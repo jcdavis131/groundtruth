@@ -33,13 +33,13 @@ import type { LayerFeature } from "@/lib/layers/types";
 import { buildDrought, buildGauges, buildReservoirs, buildWells, intersectsTexas, mergeFlood, type NwpsRow, type TwdbRow } from "./features";
 import { nwpsProvenance, twdbProvenance, usdmProvenance, usgsProvenance } from "./provenance";
 import { buildWaterReport, type WaterReport } from "./report";
+import { snapBbox, type Bbox } from "./bbox";
 
 export const USGS = "https://api.waterdata.usgs.gov/ogcapi/v0/collections";
 export const GAUGE_PARAMS = "00060,00065,00010,00300,00095,00400,63680,00062,00054";
 export const WELL_PARAMS = "72019,62610,62611";
-export const MAX_SPAN_DEG = 4;
-
-export type Bbox = [number, number, number, number];
+// The box grid lives in ./bbox (no server imports) so the browser can ask in the same cells.
+export { MAX_SPAN_DEG, snapBbox, type Bbox } from "./bbox";
 
 export interface UsgsRow {
   properties: {
@@ -129,20 +129,6 @@ interface TwdbReservoir {
   gauge_location?: { coordinates: [number, number] } | null;
   timestamp?: string;
   tags?: string[];
-}
-
-/** Clamp to MAX_SPAN_DEG around the centre and snap outward to a 0.5 degree grid. */
-export function snapBbox(v: Bbox): Bbox {
-  let [w, s, e, n] = v;
-  const cx = (w + e) / 2;
-  const cy = (s + n) / 2;
-  w = Math.max(w, cx - MAX_SPAN_DEG / 2);
-  e = Math.min(e, cx + MAX_SPAN_DEG / 2);
-  s = Math.max(s, cy - MAX_SPAN_DEG / 2);
-  n = Math.min(n, cy + MAX_SPAN_DEG / 2);
-  const f = (x: number) => Math.floor(x * 2) / 2;
-  const c = (x: number) => Math.ceil(x * 2) / 2;
-  return [f(w), f(s), c(e), c(n)];
 }
 
 export async function usgsItems<T>(collection: string, params: Record<string, string>): Promise<UsgsCollection<T>> {

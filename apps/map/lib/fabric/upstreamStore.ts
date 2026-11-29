@@ -13,6 +13,7 @@ import { bboxContains, ringsBbox, ringsContain, type BBox } from "./geo";
 import { FLOOD_CATEGORIES, flowClass, flowPercentile, median, type FlowClass, type FlowNormals } from "./condition";
 import type { CoverUnit, HucLevel } from "./upstream";
 import type { UpstreamResult } from "./fetch";
+import { snappedBboxParam } from "@/lib/water/bbox";
 
 /** Most units drawn; the rest contribute names and areas only. */
 export const DRAW_CAP = 600;
@@ -202,7 +203,8 @@ async function readGauges(lon: number, lat: number, alive: () => boolean, set: (
   const box: BBox = [Math.max(catchment[0], lon - h), Math.max(catchment[1], lat - h), Math.min(catchment[2], lon + h), Math.min(catchment[3], lat + h)];
   set({ gaugeStatus: "loading", gaugeBox: box });
   try {
-    const bbox = box.map((x) => x.toFixed(3)).join(",");
+    // Asked in the server's own cells (lib/water/bbox.ts); the rows are cut to the catchments below either way.
+    const bbox = snappedBboxParam(box);
     const [rows, nwps] = await Promise.all([
       getData<GaugeRow[]>(`/api/water?op=gauges&param=00060&bbox=${bbox}`),
       getData<NwpsRow[]>(`/api/water?op=nwps&bbox=${bbox}`).catch(() => [] as NwpsRow[]),

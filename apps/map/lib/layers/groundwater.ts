@@ -16,6 +16,7 @@ import { buildDrought, buildWells, type WellExtra } from "@/lib/water/features";
 import type { FetchContext, FetchResult, LayerDefinition, LayerFeature } from "./types";
 import { proxy } from "./aircraft";
 import { viewBbox } from "./water";
+import { snappedBboxParam } from "@/lib/water/bbox";
 
 export type { WellExtra, DroughtExtra } from "@/lib/water/features";
 export { DROUGHT_COLOR, DROUGHT_LABEL } from "@/lib/water/features";
@@ -52,7 +53,7 @@ async function fetchGroundwater(ctx: FetchContext): Promise<FetchResult> {
   let wells: LayerFeature<Point>[] = [];
   if (ctx.view.height <= WELL_MAX_HEIGHT_M) {
     const bbox = viewBbox(ctx, 250_000);
-    const env = await proxy<WellReading[]>(`/api/water?op=wells&bbox=${bbox.map((x) => x.toFixed(2)).join(",")}`, ctx).catch(
+    const env = await proxy<WellReading[]>(`/api/water?op=wells&bbox=${snappedBboxParam(bbox)}`, ctx).catch(
       (e: Error) => {
         notes.push(`USGS: ${e.message.slice(0, 60)}`);
         return null;

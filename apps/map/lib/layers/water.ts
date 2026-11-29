@@ -16,6 +16,7 @@ import type { MultiLineString, Point, Polygon } from "geojson";
 import { bboxAround, haversine } from "@/lib/globe/geo";
 import { fmtReading, isStale, qualityIndex, screenReadings, type Reading, type Screen } from "@/lib/water/quality";
 import type { GaugeReading } from "@/app/api/water/route";
+import { snappedBboxParam } from "@/lib/water/bbox";
 import type { BaseProps, FetchContext, FetchResult, LayerDefinition, LayerFeature, RefineContext, LoadedBoxExtra } from "./types";
 import { civicLoadedBox } from "./civicBox";
 import { proxy } from "./aircraft";
@@ -369,7 +370,9 @@ async function fetchWater(ctx: FetchContext): Promise<FetchResult> {
 
   if (ctx.view.height <= GAUGE_MAX_HEIGHT_M) {
     const bbox = viewBbox(ctx, 250_000);
-    const bboxParam = bbox.map((x) => x.toFixed(2)).join(",");
+    // Asked in the server's own cells, so views a pan apart share one edge entry (lib/water/bbox.ts).
+    // The Texas test and the reservoir filter below keep the view's own box.
+    const bboxParam = snappedBboxParam(bbox);
     const [gauges, nwps, twdb] = await Promise.all([
       proxy<GaugeReading[]>(`/api/water?op=gauges&bbox=${bboxParam}`, ctx).catch((e: Error) => {
         notes.push(`USGS: ${e.message.slice(0, 60)}`);
