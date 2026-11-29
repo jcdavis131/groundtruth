@@ -1,6 +1,9 @@
 // The box grid the browser and the water route share. The browser sends the
 // snapped box so views a pan apart ask one URL (one edge entry, at most one
 // publisher call); these cases hold the three things that depends on.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_SPAN_DEG, snapBbox, snappedBboxParam, type Bbox } from "./bbox";
 import { groundwaterLayer } from "@/lib/layers/groundwater";
@@ -124,5 +127,46 @@ describe("the water layers ask in the server's cells", () => {
     await groundwaterLayer.fetch(ctx([-98.31, 29.72, -97.19, 30.83]));
     await groundwaterLayer.fetch(ctx([-98.32, 29.73, -97.18, 30.84]));
     expect(urls.filter((u) => u.startsWith("/api/water?op=wells"))).toEqual(["/api/water?op=wells&bbox=-98.5,29.5,-97,31", "/api/water?op=wells&bbox=-98.5,29.5,-97,31"]);
+  });
+});
+
+describe("every browser caller of the snapped ops", () => {
+  // The layer cases above drive two call sites; the others (the upstream panel, turbidity)
+  // need a catchment or a Sentinel scene to reach. This reads the source instead: any
+  // line that builds a gauges, flood-point or wells URL with a box must build it from
+  // snappedBboxParam, in a file that imports it.
+  // apps/map, from this file (lib/water), so the check does not depend on where vitest was started.
+  const APP = fileURLToPath(new URL("../..", import.meta.url));
+  const ROOTS = ["lib", "components", "app"];
+  const CALL = /\/api\/water\?op=(gauges|nwps|wells)[^`"']*bbox=\$\{/;
+
+  function sources(dir: string, out: string[] = []): string[] {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== "node_modules" && e.name !== "api") sources(p, out);
+      } else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) out.push(p);
+    }
+    return out;
+  }
+
+  it("sends the snapped box, never a rounded view box", () => {
+    const callers: string[] = [];
+    for (const file of ROOTS.flatMap((r) => sources(join(APP, r)))) {
+      const text = readFileSync(file, "utf8");
+      const all = text.split(/\r?\n/);
+      const lines = all.filter((l) => CALL.test(l));
+      if (!lines.length) continue;
+      callers.push(relative(APP, file).split(sep).join("/"));
+      expect(text, file).toContain('import { snappedBboxParam } from "@/lib/water/bbox"');
+      // The box handed to the URL is not a rounded one built a line earlier either.
+      expect(all.filter((l) => /\bbbox\w*\s*=.*toFixed/.test(l)), file).toEqual([]);
+      for (const l of lines) {
+        expect(l, file).not.toContain("toFixed");
+        expect(/bbox=\$\{(snappedBboxParam\(|bboxParam\}|bbox\})/.test(l), `${file}: ${l.trim()}`).toBe(true);
+      }
+    }
+    // The four known callers; a new one shows up here and has to be looked at.
+    expect(callers.sort()).toEqual(["lib/fabric/upstreamStore.ts", "lib/layers/groundwater.ts", "lib/layers/turbidity.ts", "lib/layers/water.ts"]);
   });
 });
