@@ -15,6 +15,44 @@ export class UpstreamError extends Error {
   }
 }
 
+/** Headers a publisher uses to say what its limit is and when to come back. */
+const REFUSAL_HEADERS = ["retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "ratelimit-policy"];
+
+const HOUR_MS = 3600_000;
+const bootedAt = Date.now();
+/** Start times of this process's calls in the last hour, per upstream name. */
+const sent = new Map<string, number[]>();
+
+function noteSent(name: string, now: number): number {
+  let t = sent.get(name);
+  if (!t) sent.set(name, (t = []));
+  t.push(now);
+  while (t.length && now - t[0] >= HOUR_MS) t.shift();
+  return t.length;
+}
+
+/**
+ * The log line for a 429. upstream() keeps 120 characters of a refusal's body
+ * and none of its headers, so a refusal could not be read: how large the limit
+ * is, when it lifts, and whether this process's own calls could have reached
+ * it. The line names the publisher's host only: a path or a query can carry a
+ * visitor's key. The count is this server process's alone, not the site's.
+ */
+export function refusalLine(name: string, url: string, res: Response, now = Date.now()): string {
+  let host = "unparsed-url";
+  try {
+    host = new URL(url).host;
+  } catch {
+    // keep the placeholder
+  }
+  const said = REFUSAL_HEADERS.flatMap((h) => {
+    const v = res.headers?.get(h);
+    return v ? [`${h}=${v.replace(/[^\w.,;:=-]/g, "_").slice(0, 80)}`] : [];
+  });
+  const mine = sent.get(name)?.filter((t) => now - t < HOUR_MS).length ?? 0;
+  return `upstream.refused name=${name} status=${res.status} host=${host} ${said.length ? said.join(" ") : "no-limit-headers"} this-process-sent-1h=${mine} process-age-s=${Math.round((now - bootedAt) / 1000)}`;
+}
+
 /** fetch() with a timeout, a polite User-Agent and no Next.js data cache. */
 export async function upstream(
   name: string,
@@ -25,12 +63,14 @@ export async function upstream(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
+    noteSent(name, Date.now());
     const res = await fetch(url, {
       ...rest,
       cache: "no-store",
       signal: ctrl.signal,
       headers: { "user-agent": USER_AGENT, accept: "application/json", ...(headers ?? {}) },
     });
+    if (res.status === 429) console.warn(refusalLine(name, url, res));
     if (!res.ok) {
       const raw = await res.text().catch(() => "");
       // Upstreams often answer with an HTML error page; keep only readable text.
