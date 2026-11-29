@@ -16,16 +16,23 @@ export class UpstreamError extends Error {
 }
 
 /** Headers a publisher uses to say what its limit is and when to come back. */
-const REFUSAL_HEADERS = ["retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "ratelimit-policy"];
+const REFUSAL_HEADERS = ["retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset"];
 
-const HOUR_MS = 3600_000;
+const MINUTE_MS = 60_000;
+/** The count covers this minute and the 59 before it. */
+const WINDOW_MINUTES = 60;
+/** More hosts than this app talks to; past it the oldest host's count is dropped. */
+const MAX_HOSTS = 256;
 const bootedAt = Date.now();
 /**
- * Start times of this process's calls in the last hour, per publisher host. By
- * host and not by upstream name: several names can talk to one host, and a
- * publisher counts what reaches it.
+ * Calls this process started in the last hour, per publisher host, as one
+ * number per minute: at most WINDOW_MINUTES numbers a host and MAX_HOSTS hosts,
+ * whatever the call rate. By host and not by upstream name: several names can
+ * talk to one host, and a publisher counts what reaches it. A call is counted
+ * when it starts, so one that never left (a refused connection, a timeout) is
+ * counted too.
  */
-const sent = new Map<string, number[]>();
+const sent = new Map<string, Map<number, number>>();
 
 function hostOf(url: string): string {
   try {
@@ -36,27 +43,57 @@ function hostOf(url: string): string {
 }
 
 function noteSent(host: string, now: number): void {
-  let t = sent.get(host);
-  if (!t) sent.set(host, (t = []));
-  t.push(now);
-  while (t.length && now - t[0] >= HOUR_MS) t.shift();
+  const minute = Math.floor(now / MINUTE_MS);
+  let m = sent.get(host);
+  if (!m) {
+    if (sent.size >= MAX_HOSTS) sent.delete(sent.keys().next().value as string);
+    sent.set(host, (m = new Map()));
+  }
+  m.set(minute, (m.get(minute) ?? 0) + 1);
+  if (m.size > WINDOW_MINUTES) for (const k of m.keys()) if (k <= minute - WINDOW_MINUTES) m.delete(k);
+}
+
+/** How many per-minute numbers are held for a host: the test that the count's memory is bounded reads this. */
+export function sentMinutesHeld(host: string): number {
+  return sent.get(host)?.size ?? 0;
+}
+
+function sentInWindow(host: string, now: number): number {
+  const minute = Math.floor(now / MINUTE_MS);
+  let n = 0;
+  for (const [k, c] of sent.get(host) ?? []) if (k > minute - WINDOW_MINUTES && k <= minute) n += c;
+  return n;
+}
+
+/** Plain characters only, so a value can neither break the line nor carry markup. */
+function plain(v: unknown, max: number): string {
+  return String(v).replace(/[^\w.,;:=-]/g, "_").slice(0, max);
 }
 
 /**
  * The log line for a 429. upstream() keeps 120 characters of a refusal's body
  * and none of its headers, so a refusal could not be read: how large the limit
  * is, when it lifts, and whether this process's own calls could have reached
- * it. The line names the publisher's host only: a path or a query can carry a
- * visitor's key. The count is this server process's alone, not the site's.
+ * it. Of the URL the line names the host only: a path or a query can carry a
+ * visitor's key. The header values are the publisher's own words, cut to 80
+ * plain characters. The count is this server process's alone, not the site's.
  */
 export function refusalLine(name: string, url: string, res: Response, now = Date.now()): string {
   const host = hostOf(url);
   const said = REFUSAL_HEADERS.flatMap((h) => {
-    const v = res.headers?.get(h);
-    return v ? [`${h}=${v.replace(/[^\w.,;:=-]/g, "_").slice(0, 80)}`] : [];
+    const v: unknown = res.headers?.get?.(h);
+    return typeof v === "string" && v ? [`${h}=${plain(v, 80)}`] : [];
   });
-  const mine = sent.get(host)?.filter((t) => now - t < HOUR_MS).length ?? 0;
-  return `upstream.refused name=${name} status=${res.status} host=${host} ${said.length ? said.join(" ") : "no-limit-headers"} this-process-sent-to-host-1h=${mine} process-age-s=${Math.round((now - bootedAt) / 1000)}`;
+  return `upstream.refused name=${plain(name, 60)} status=${res.status} host=${host} ${said.length ? said.join(" ") : "no-limit-headers"} this-process-sent-to-host-1h=${sentInWindow(host, now)} process-age-s=${Math.round((now - bootedAt) / 1000)}`;
+}
+
+/** Write the line; a failure to write it must never replace the refusal the caller is about to get. */
+function logRefusal(name: string, url: string, res: Response): void {
+  try {
+    console.warn(refusalLine(name, url, res));
+  } catch {
+    // the log line is a courtesy; the UpstreamError below is the contract
+  }
 }
 
 /** fetch() with a timeout, a polite User-Agent and no Next.js data cache. */
@@ -76,7 +113,7 @@ export async function upstream(
       signal: ctrl.signal,
       headers: { "user-agent": USER_AGENT, accept: "application/json", ...(headers ?? {}) },
     });
-    if (res.status === 429) console.warn(refusalLine(name, url, res));
+    if (res.status === 429) logRefusal(name, url, res);
     if (!res.ok) {
       const raw = await res.text().catch(() => "");
       // Upstreams often answer with an HTML error page; keep only readable text.
