@@ -20,15 +20,26 @@ const REFUSAL_HEADERS = ["retry-after", "x-ratelimit-limit", "x-ratelimit-remain
 
 const HOUR_MS = 3600_000;
 const bootedAt = Date.now();
-/** Start times of this process's calls in the last hour, per upstream name. */
+/**
+ * Start times of this process's calls in the last hour, per publisher host. By
+ * host and not by upstream name: several names can talk to one host, and a
+ * publisher counts what reaches it.
+ */
 const sent = new Map<string, number[]>();
 
-function noteSent(name: string, now: number): number {
-  let t = sent.get(name);
-  if (!t) sent.set(name, (t = []));
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "unparsed-url";
+  }
+}
+
+function noteSent(host: string, now: number): void {
+  let t = sent.get(host);
+  if (!t) sent.set(host, (t = []));
   t.push(now);
   while (t.length && now - t[0] >= HOUR_MS) t.shift();
-  return t.length;
 }
 
 /**
@@ -39,18 +50,13 @@ function noteSent(name: string, now: number): number {
  * visitor's key. The count is this server process's alone, not the site's.
  */
 export function refusalLine(name: string, url: string, res: Response, now = Date.now()): string {
-  let host = "unparsed-url";
-  try {
-    host = new URL(url).host;
-  } catch {
-    // keep the placeholder
-  }
+  const host = hostOf(url);
   const said = REFUSAL_HEADERS.flatMap((h) => {
     const v = res.headers?.get(h);
     return v ? [`${h}=${v.replace(/[^\w.,;:=-]/g, "_").slice(0, 80)}`] : [];
   });
-  const mine = sent.get(name)?.filter((t) => now - t < HOUR_MS).length ?? 0;
-  return `upstream.refused name=${name} status=${res.status} host=${host} ${said.length ? said.join(" ") : "no-limit-headers"} this-process-sent-1h=${mine} process-age-s=${Math.round((now - bootedAt) / 1000)}`;
+  const mine = sent.get(host)?.filter((t) => now - t < HOUR_MS).length ?? 0;
+  return `upstream.refused name=${name} status=${res.status} host=${host} ${said.length ? said.join(" ") : "no-limit-headers"} this-process-sent-to-host-1h=${mine} process-age-s=${Math.round((now - bootedAt) / 1000)}`;
 }
 
 /** fetch() with a timeout, a polite User-Agent and no Next.js data cache. */
@@ -63,7 +69,7 @@ export async function upstream(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    noteSent(name, Date.now());
+    noteSent(hostOf(url), Date.now());
     const res = await fetch(url, {
       ...rest,
       cache: "no-store",

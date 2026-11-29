@@ -17,17 +17,17 @@ describe("a refused publisher call", () => {
   it("logs the publisher's limit headers and still throws the same error", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     answerWith(429, { "retry-after": "1800", "x-ratelimit-limit": "50", "x-ratelimit-remaining": "0" }, '{"error":{"code":"OVER_RATE_LIMIT"}}');
-    const err = await upstream("refusal-test-a", "https://pub.example/items?f=json").catch((e: unknown) => e);
+    const err = await upstream("refusal-test-a", "https://a.pub.example/items?f=json").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UpstreamError);
     expect((err as UpstreamError).status).toBe(429);
     expect((err as UpstreamError).message).toContain("OVER_RATE_LIMIT");
     expect(warn).toHaveBeenCalledTimes(1);
     const line = String(warn.mock.calls[0][0]);
-    expect(line).toMatch(/^upstream\.refused name=refusal-test-a status=429 host=pub\.example /);
+    expect(line).toMatch(/^upstream\.refused name=refusal-test-a status=429 host=a\.pub\.example /);
     expect(line).toContain("retry-after=1800");
     expect(line).toContain("x-ratelimit-limit=50");
     expect(line).toContain("x-ratelimit-remaining=0");
-    expect(line).toContain("this-process-sent-1h=1");
+    expect(line).toContain("this-process-sent-to-host-1h=1");
   });
 
   it("names the host only: no path, no query, so no key", async () => {
@@ -41,15 +41,16 @@ describe("a refused publisher call", () => {
     expect(line).toContain("no-limit-headers");
   });
 
-  it("counts this process's calls to the name in the last hour, the answered ones too", async () => {
+  it("counts this process's calls to the host in the last hour: the answered ones, and other names on the same host", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     answerWith(200, {});
-    await upstream("refusal-test-c", "https://pub.example/a");
-    await upstream("refusal-test-c", "https://pub.example/b");
+    await upstream("refusal-test-c", "https://c.pub.example/a");
+    await upstream("refusal-test-c-other-name", "https://c.pub.example/b");
+    await upstream("refusal-test-c", "https://elsewhere.example/a");
     expect(warn).not.toHaveBeenCalled();
     answerWith(429, {});
-    await upstream("refusal-test-c", "https://pub.example/c").catch(() => {});
-    expect(String(warn.mock.calls[0][0])).toContain("this-process-sent-1h=3");
+    await upstream("refusal-test-c", "https://c.pub.example/c").catch(() => {});
+    expect(String(warn.mock.calls[0][0])).toContain("this-process-sent-to-host-1h=3");
   });
 
   it("says nothing for other failures", async () => {
