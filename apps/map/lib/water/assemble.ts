@@ -263,11 +263,21 @@ export async function opWells(bbox: Bbox): Promise<WaterOp<WellReading[]>> {
   };
 }
 
+/**
+ * How long the `nwps` gate stays shut after NWPS answers 429. NWPS sends no
+ * Retry-After and no limit headers; its own 429 body stated 10 requests in 5
+ * minutes (read 2026-11-29, #233), so a gate that reopened after 30 s asked
+ * again about ten times inside the window it had just been refused for. Five
+ * minutes is that stated window, chosen by Cam on 2026-11-30. The gate is per
+ * server process and shared by the map's water route and the place pages.
+ */
+export const NWPS_BACKOFF_MS = 5 * 60_000;
+
 export async function opNwps(bbox: Bbox): Promise<WaterOp<NwpsRow[]>> {
   const [w, s, e, n] = bbox;
   const r = await cached("nwps:" + bbox.join(","), 5 * 60_000, async () => {
     const url = `https://api.water.noaa.gov/nwps/v1/gauges?bbox.xmin=${w}&bbox.ymin=${s}&bbox.xmax=${e}&bbox.ymax=${n}&srid=EPSG_4326`;
-    const json = await polite("nwps", 300, 30_000, () => upstreamJson<{ gauges?: NwpsGauge[] }>("nwps", url, { timeoutMs: 30_000 }));
+    const json = await polite("nwps", 300, NWPS_BACKOFF_MS, () => upstreamJson<{ gauges?: NwpsGauge[] }>("nwps", url, { timeoutMs: 30_000 }));
     return (json.gauges ?? []).map((g) => ({
       lid: g.lid,
       name: g.name,
