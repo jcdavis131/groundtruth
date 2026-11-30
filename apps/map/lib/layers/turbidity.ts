@@ -22,6 +22,7 @@ import type { UtmZone } from "@/lib/water/utm";
 import { bboxAround, haversine } from "@/lib/globe/geo";
 import type { BaseProps, FetchContext, FetchResult, LayerDefinition, LayerFeature, ViewState } from "./types";
 import { proxy } from "./aircraft";
+import { snappedBboxParam } from "@/lib/water/bbox";
 
 export const TURBIDITY_MAX_HEIGHT_M = 300_000;
 const LOOKBACK_DAYS = 90;
@@ -108,7 +109,7 @@ async function fetchTurbidity(ctx: FetchContext): Promise<FetchResult> {
   let gauges: GaugeReading[] = [];
   try {
     const env = await proxy<GaugeReading[]>(
-      `/api/water?op=gauges&param=63680&bbox=${[w, s, e, n].map((x) => x.toFixed(2)).join(",")}`,
+      `/api/water?op=gauges&param=63680&bbox=${snappedBboxParam([w, s, e, n])}`,
       ctx,
     );
     gauges = env.data.filter((g) => g.lon >= w && g.lon <= e && g.lat >= s && g.lat <= n);
