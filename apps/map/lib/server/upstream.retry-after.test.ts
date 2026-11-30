@@ -104,6 +104,39 @@ describe("the gate after a refusal", () => {
     expect(await ask("ra-cap")).toEqual({ ok: true });
   });
 
+  it("holds 15 minutes as the cap", () => {
+    expect(RETRY_AFTER_CAP_MS).toBe(900_000);
+  });
+
+  it("is not reopened early by a later refusal that names a shorter wait, or none", async () => {
+    // Two calls in flight on one gate: the first is refused with 138 s, the second, answering a second later, with no Retry-After.
+    const replies: Array<(r: Response) => void> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        reached++;
+        return new Promise<Response>((resolve) => replies.push(resolve));
+      }),
+    );
+    const call = () => polite("ra-overlap", 100, BACKOFF_MS, () => upstreamJson("pub", "https://retry.pub.example/q")).catch((e: unknown) => e);
+    const a = call();
+    const b = call();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(reached).toBe(2);
+    replies[0](new Response("{}", { status: 429, headers: { "retry-after": "138" } }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    replies[1](new Response("{}", { status: 429 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await a).toBeInstanceOf(UpstreamError);
+    expect(await b).toBeInstanceOf(UpstreamError);
+    // 31 s after the second refusal its own 30 s has passed; the first refusal's 138 s has not.
+    await vi.advanceTimersByTimeAsync(31_000);
+    const third = call();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(reached, "the later refusal moved the gate back inside the publisher's 138 s").toBe(2);
+    expect(await third).toBeInstanceOf(UpstreamError);
+  });
+
   it("leaves a status the gate does not back off on alone, whatever its Retry-After", async () => {
     answer = () => new Response("{}", { status: 503, headers: { "retry-after": "600" } });
     const first = await ask("ra-503");
@@ -129,7 +162,7 @@ describe("retryAfterMs", () => {
     expect(retryAfterMs(res(" 169 "), T0)).toBe(169_000);
     expect(retryAfterMs(res(new Date(T0 + 60_000).toUTCString()), T0)).toBe(60_000);
     expect(retryAfterMs(res(new Date(T0 - 60_000).toUTCString()), T0)).toBeUndefined();
-    for (const bad of [null, "", "0", "-3", "5.5", "1e3", "soon", "9".repeat(12)]) expect(retryAfterMs(res(bad), T0), String(bad)).toBeUndefined();
+    for (const bad of [null, "", "0", "-3", "5.5", "1e3", "soon", "9".repeat(12), "12/01/2094", "2094-01-01T00:00:00Z"]) expect(retryAfterMs(res(bad), T0), String(bad)).toBeUndefined();
     expect(retryAfterMs({} as Response, T0)).toBeUndefined();
     const thrower = { headers: { get: () => { throw new Error("no headers for you"); } } } as unknown as Response;
     expect(retryAfterMs(thrower, T0)).toBeUndefined();

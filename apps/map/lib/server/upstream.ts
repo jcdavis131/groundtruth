@@ -207,7 +207,8 @@ export async function polite<T>(
     return await fn();
   } catch (err) {
     if (err instanceof UpstreamError && backoffOn.includes(err.status)) {
-      g.blockedUntil = Date.now() + Math.max(backoffMs, Math.min(err.retryAfterMs ?? 0, RETRY_AFTER_CAP_MS));
+      // Raised, never moved back: a call already in flight can be refused later with a shorter wait, or none.
+      g.blockedUntil = Math.max(g.blockedUntil, Date.now() + Math.max(backoffMs, Math.min(err.retryAfterMs ?? 0, RETRY_AFTER_CAP_MS)));
       g.lastError = err;
     }
     throw err;
