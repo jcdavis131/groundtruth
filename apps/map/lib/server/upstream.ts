@@ -10,9 +10,40 @@ export class UpstreamError extends Error {
     public readonly upstream: string,
     public readonly status: number,
     message: string,
+    /** How long the publisher asked callers to stay away (its Retry-After header), when it said so in a form that could be read. */
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
   }
+}
+
+/**
+ * The longest a publisher's Retry-After is allowed to hold a gate shut. A
+ * publisher can ask for any wait, and a wrong or hostile value must not close a
+ * source for a day; past this the gate opens and asks once more.
+ */
+export const RETRY_AFTER_CAP_MS = 15 * 60_000;
+
+/**
+ * A Retry-After header as milliseconds from `now`: whole seconds, or an HTTP
+ * date. Absent, unreadable or already past gives undefined, so the caller keeps
+ * its own wait.
+ */
+export function retryAfterMs(res: Response, now = Date.now()): number | undefined {
+  let raw: unknown;
+  try {
+    raw = res.headers?.get?.("retry-after");
+  } catch {
+    // headers that cannot be read must not replace the refusal the caller is about to get
+    return undefined;
+  }
+  if (typeof raw !== "string") return undefined;
+  const v = raw.trim();
+  if (/^\d{1,9}$/.test(v)) return Number(v) > 0 ? Number(v) * 1000 : undefined;
+  // Only a value that reads as a date is given to Date.parse, which would otherwise take "5.5" or "-3" as a year.
+  if (!/^[A-Za-z]{3},? /.test(v)) return undefined;
+  const at = Date.parse(v);
+  return Number.isFinite(at) && at > now ? at - now : undefined;
 }
 
 /** Headers a publisher uses to say what its limit is and when to come back. */
@@ -123,7 +154,7 @@ export async function upstream(
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 120);
-      throw new UpstreamError(name, res.status, `${name} ${res.status}${body ? ": " + body : ""}`);
+      throw new UpstreamError(name, res.status, `${name} ${res.status}${body ? ": " + body : ""}`, retryAfterMs(res));
     }
     return res;
   } finally {
@@ -135,10 +166,13 @@ export async function upstream(
  * Per-upstream politeness gate: at most one request every `minIntervalMs`,
  * callers queue behind each other. After a 429 (or any status in
  * `backoffOn`, e.g. a 503 from a county server) the gate closes for
- * `backoffMs` and callers fail fast with the last error instead of piling on,
- * the ones already queued behind the 429 included (they re-check when their
- * turn comes). The gate is keyed by name and kept per server process: it does
- * not cap a host that several names talk to, or several instances.
+ * `backoffMs`, or for the publisher's own Retry-After when that is longer (up
+ * to RETRY_AFTER_CAP_MS): a call sent before then is refused again and can
+ * only lengthen the wait. Callers fail fast with the last error instead of
+ * piling on, the ones already queued behind the 429 included (they re-check
+ * when their turn comes). The gate is keyed by name and kept per server
+ * process: it does not cap a host that several names talk to, or several
+ * instances.
  */
 const gates = new Map<string, { next: number; blockedUntil: number; lastError?: Error }>();
 
@@ -173,7 +207,7 @@ export async function polite<T>(
     return await fn();
   } catch (err) {
     if (err instanceof UpstreamError && backoffOn.includes(err.status)) {
-      g.blockedUntil = Date.now() + backoffMs;
+      g.blockedUntil = Date.now() + Math.max(backoffMs, Math.min(err.retryAfterMs ?? 0, RETRY_AFTER_CAP_MS));
       g.lastError = err;
     }
     throw err;
