@@ -166,8 +166,26 @@ describe("waterReportAt", () => {
     expect(a.caveats).toContain("USGS gauges did not answer.");
     expect(a.caveats).toContain("USGS wells did not answer.");
     expect(a.caveats).toContain("US Drought Monitor did not answer.");
+    expect(a.caveats.some((c) => c.startsWith("NOAA flood points (NWPS) did not answer"))).toBe(true);
     expect(a.caveats).toContain("Server report: satellite turbidity is only computed in a browser, so that term is absent here.");
     expect(a.retrievedAt).toBe(new Date(NOW).toISOString());
+  });
+
+  it("says so when only NWPS fails, and says nothing when it answers", async () => {
+    const { waterReportAt } = await load();
+    const ok = await waterReportAt(LON, LAT, { now: NOW });
+    expect(ok.caveats.some((c) => c.includes("NWPS"))).toBe(false);
+
+    const fresh = await load();
+    h.fetchJson.mockImplementation(async (_name: string, url: string) => {
+      if (url.includes("api.water.noaa.gov")) throw new Error("nwps 429");
+      return payloadFor(url);
+    });
+    const a = await fresh.waterReportAt(LON, LAT, { now: NOW });
+    expect(a.report.gauges.loaded).toBe(true);
+    expect(a.report.gauges.items.map((i) => i.id)).not.toContain("nwps:ELMT2");
+    expect(a.caveats).toContain("NOAA flood points (NWPS) did not answer: flood status is missing from this report, which is not a finding of no flooding.");
+    expect(a.caveats).not.toContain("USGS gauges did not answer.");
   });
 
   it("fetches each upstream once for two reports at the same point", async () => {

@@ -375,6 +375,8 @@ export async function waterReportAt(lon: number, lat: number, opts: { now?: numb
     water.push(...g);
     if (nwps) water.push(...mergeFlood(g, nwps.data));
   } else caveats.push("USGS gauges did not answer.");
+  // Without this line a report built while NWPS is refusing reads "0 flooding", which is a claim NWPS did not make.
+  if (!nwps) caveats.push("NOAA flood points (NWPS) did not answer: flood status is missing from this report, which is not a finding of no flooding.");
   if (twdb) {
     const [w, s, e, n] = bbox;
     water.push(...buildReservoirs(twdb.data.filter((r) => r.lon >= w && r.lon <= e && r.lat >= s && r.lat <= n)));
