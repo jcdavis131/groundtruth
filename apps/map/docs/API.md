@@ -169,7 +169,7 @@ Bounding boxes are snapped outward (water: 0.5° grid, 4° max span; economy: 1�
 
 ## Rate limits and courtesy
 
-There is no key and no quota on this API. Behind it, the server rate-gates each upstream (one request per 150–400 ms per upstream, backing off for 30–60 s after a 429; county and state parcel servers one request per second per host, five minutes off after a 429 or a 503) and answers from cache whenever it can, so a burst from you becomes at most one upstream call per table. Please still:
+There is no key and no quota on this API. Behind it, the server rate-gates each upstream (one request per 150–400 ms per upstream, backing off for 30–60 s after a 429, or five minutes for NOAA NWPS; county and state parcel servers one request per second per host, five minutes off after a 429 or a 503) and answers from cache whenever it can, so a burst from you becomes at most one upstream call per table. Please still:
 
 - send a `User-Agent` that identifies your project;
 - fetch tables once and keep them (the CSV is a file; save it);
