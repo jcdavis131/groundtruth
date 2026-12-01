@@ -163,6 +163,8 @@ describe("waterReportAt", () => {
     expect(a.report.wells.loaded).toBe(false);
     expect(a.report.turbidity.loaded).toBe(false);
     expect(a.report.stress.score).toBeNull();
+    expect(a.report.gauges.summary).toBe("Surface water layer not loaded");
+    expect(a.report.gauges.data.flooding).toBeNull();
     expect(a.caveats).toContain("USGS gauges did not answer.");
     expect(a.caveats).toContain("USGS wells did not answer.");
     expect(a.caveats).toContain("US Drought Monitor did not answer.");
@@ -186,6 +188,35 @@ describe("waterReportAt", () => {
     expect(a.report.gauges.items.map((i) => i.id)).not.toContain("nwps:ELMT2");
     expect(a.caveats).toContain("NOAA flood points (NWPS) did not answer: flood status is missing from this report, which is not a finding of no flooding.");
     expect(a.caveats).not.toContain("USGS gauges did not answer.");
+    // The count is unknown, not zero, in the summary and in the data.
+    expect(a.report.gauges.summary).toContain("flood status unknown");
+    expect(a.report.gauges.summary).not.toMatch(/\d+ flooding/);
+    expect(a.report.gauges.data.flooding).toBeNull();
+    expect(ok.report.gauges.summary).toContain("0 flooding");
+    expect(ok.report.gauges.data.flooding).toBe(0);
+  });
+
+  it("gives no flood count when USGS gauges fail, though NWPS answered", async () => {
+    const { waterReportAt } = await load();
+    h.fetchJson.mockImplementation(async (_name: string, url: string) => {
+      if (url.includes("/latest-continuous/items")) throw new Error("usgs 429");
+      return payloadFor(url);
+    });
+    const a = await waterReportAt(LON, LAT, { now: NOW });
+    // Flood points are merged onto the gauge list, so without it none are in the report.
+    expect(a.report.gauges.loaded).toBe(false);
+    expect(a.report.gauges.summary).toBe("Surface water layer not loaded");
+    expect(a.report.gauges.data.flooding).toBeNull();
+    expect(a.caveats).toContain("USGS gauges did not answer.");
+  });
+
+  it("counts 0 flooding when NWPS answered with no points: the source answered, so the count is a count", async () => {
+    const { waterReportAt } = await load();
+    h.fetchJson.mockImplementation(async (_name: string, url: string) => (url.includes("api.water.noaa.gov") ? { gauges: [] } : payloadFor(url)));
+    const a = await waterReportAt(LON, LAT, { now: NOW });
+    expect(a.report.gauges.summary).toContain("0 flooding");
+    expect(a.report.gauges.data.flooding).toBe(0);
+    expect(a.caveats.some((c) => c.includes("NWPS"))).toBe(false);
   });
 
   it("fetches each upstream once for two reports at the same point", async () => {

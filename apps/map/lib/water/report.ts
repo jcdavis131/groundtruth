@@ -58,7 +58,12 @@ export interface WaterReport {
   generatedAt: number;
   drought: ReportSection<{ dm: number | null }>;
   reservoirs: ReportSection<{ weightedPercentFull: number | null }>;
-  gauges: ReportSection<{ flooding: number; meanQuality: number | null; stale: number; worst: "ok" | "watch" | "poor" | null }>;
+  /**
+   * `flooding` is null when the caller said the flood source is not in the report
+   * (`loaded.flood: false`): unknown, not zero. When the source answered, it is a
+   * count, and 0 can also mean no flood point lies within the gauge radius.
+   */
+  gauges: ReportSection<{ flooding: number | null; meanQuality: number | null; stale: number; worst: "ok" | "watch" | "poor" | null }>;
   wells: ReportSection<{ aquifers: string[] }>;
   turbidity: ReportSection<{ medianFnu: number | null; scene: string | null }>;
   stress: { score: number | null; label: string; terms: StressTerm[]; formula: string; provenance: Provenance[] };
@@ -74,7 +79,14 @@ export interface ReportSources {
   water: LayerFeature[];
   groundwater: LayerFeature[];
   turbidity: LayerFeature[];
-  loaded: { water: boolean; groundwater: boolean; turbidity: boolean };
+  /**
+   * `flood: false` says the caller knows the flood source (NWPS) is not in
+   * `water`: it did not answer, or the gauge list its points ride on did not. A
+   * count of gauges in flood would then be a zero nobody measured. `true` says
+   * the source answered, whether or not any of its points fall in the radius.
+   * Left out, the caller does not say and the count is reported as before.
+   */
+  loaded: { water: boolean; groundwater: boolean; turbidity: boolean; flood?: boolean };
   /** Extra caveats from the caller (e.g. "server report: no turbidity"). */
   caveats?: string[];
 }
@@ -260,6 +272,7 @@ export function buildWaterReport(lon: number, lat: number, src: ReportSources, n
   }
   gItems.sort((a, b) => (a.flag === "poor" ? -1 : b.flag === "poor" ? 1 : a.distanceKm - b.distanceKm));
   const meanQuality = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+  const floodKnown = src.loaded.flood !== false;
   const gaugeProvenance: Provenance[] = [];
   if (usgsGauges) gaugeProvenance.push(usgsProvenance({ collection: "latest-continuous", params: [...gaugeParams].sort(), period: latestIso(gaugeLatest), retrievedAt: at, notes: [`${usgsGauges} sites within ${R.gauges} km`] }));
   if (nwpsGauges) gaugeProvenance.push(nwpsProvenance(at, floodLatest));
@@ -274,14 +287,14 @@ export function buildWaterReport(lon: number, lat: number, src: ReportSources, n
       ? "Surface water layer not loaded"
       : gItems.length === 0
         ? "No gauges within 75 km (descend below 1,500 km to load them)"
-        : `${gItems.length} gauges · ${flooding} flooding · ${scores.length} with quality panels` +
+        : `${gItems.length} gauges · ${floodKnown ? `${flooding} flooding` : "flood status unknown"} · ${scores.length} with quality panels` +
           (meanQuality != null ? ` averaging ${(meanQuality * 100).toFixed(0)} %` : "") +
           (stale ? ` · ${stale} stale` : ""),
     basis:
       "USGS latest readings screened against EPA freshwater criteria (DO ≥ 5 mg/L, pH 6.5–9, conductance, turbidity, temperature); NWS flood categories where a NWPS gauge is co-located.",
     provenance: gaugeProvenance,
     items: gItems.slice(0, 10),
-    data: { flooding, meanQuality, stale, worst },
+    data: { flooding: floodKnown ? flooding : null, meanQuality, stale, worst },
   };
 
   // Wells: aquifers and latest levels within 75 km.

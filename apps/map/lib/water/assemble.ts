@@ -375,7 +375,7 @@ export async function waterReportAt(lon: number, lat: number, opts: { now?: numb
     water.push(...g);
     if (nwps) water.push(...mergeFlood(g, nwps.data));
   } else caveats.push("USGS gauges did not answer.");
-  // Without this line a report built while NWPS is refusing reads "0 flooding", which is a claim NWPS did not make.
+  // The gauge summary then says "flood status unknown" (loaded.flood below); this line says why.
   if (!nwps) caveats.push("NOAA flood points (NWPS) did not answer: flood status is missing from this report, which is not a finding of no flooding.");
   if (twdb) {
     const [w, s, e, n] = bbox;
@@ -393,7 +393,9 @@ export async function waterReportAt(lon: number, lat: number, opts: { now?: numb
       water,
       groundwater,
       turbidity: [],
-      loaded: { water: !!gauges, groundwater: !!(drought || wells), turbidity: false },
+      // Flood points ride on the gauge list (mergeFlood above), so the flood source is in the report only when
+      // both answered. An NWPS answer with no point in the radius still counts as answered: the count is then 0.
+      loaded: { water: !!gauges, groundwater: !!(drought || wells), turbidity: false, flood: !!(gauges && nwps) },
       caveats,
     },
     now,
