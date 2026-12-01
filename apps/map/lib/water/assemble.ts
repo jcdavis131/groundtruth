@@ -393,7 +393,8 @@ export async function waterReportAt(lon: number, lat: number, opts: { now?: numb
       water,
       groundwater,
       turbidity: [],
-      loaded: { water: !!gauges, groundwater: !!(drought || wells), turbidity: false },
+      // Flood points ride on the gauge list (mergeFlood above), so they are in the report only when both answered.
+      loaded: { water: !!gauges, groundwater: !!(drought || wells), turbidity: false, flood: !!(gauges && nwps) },
       caveats,
     },
     now,

@@ -90,3 +90,24 @@ describe("buildWaterReport provenance", () => {
     expect(r.reservoirs.provenance[0].seriesId).toBe("latest-continuous 00062,00054");
   });
 });
+
+describe("buildWaterReport flood count", () => {
+  const build = (flood?: boolean) =>
+    buildWaterReport(LON, LAT, { water: water(), groundwater: groundwater(), turbidity: [], loaded: { water: true, groundwater: true, turbidity: false, ...(flood === undefined ? {} : { flood }) } }, NOW);
+
+  it("counts gauges in flood when the caller does not say, or says flood points are in", () => {
+    for (const r of [build(), build(true)]) {
+      expect(r.gauges.summary).toBe("1 gauges · 0 flooding · 1 with quality panels averaging 75 %");
+      expect(r.gauges.data.flooding).toBe(0);
+    }
+  });
+
+  it("says flood status is unknown, and gives no count, when the caller says flood points are absent", () => {
+    const r = build(false);
+    expect(r.gauges.summary).toBe("1 gauges · flood status unknown · 1 with quality panels averaging 75 %");
+    expect(r.gauges.data.flooding).toBeNull();
+    // Nothing else in the section moves.
+    const known = build();
+    expect({ ...r.gauges, summary: "", data: { ...r.gauges.data, flooding: 0 } }).toEqual({ ...known.gauges, summary: "" });
+  });
+});
