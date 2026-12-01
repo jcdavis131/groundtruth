@@ -58,7 +58,11 @@ export interface WaterReport {
   generatedAt: number;
   drought: ReportSection<{ dm: number | null }>;
   reservoirs: ReportSection<{ weightedPercentFull: number | null }>;
-  /** `flooding` is null when flood points did not make it into the report: unknown, not zero. */
+  /**
+   * `flooding` is null when the caller said the flood source is not in the report
+   * (`loaded.flood: false`): unknown, not zero. When the source answered, it is a
+   * count, and 0 can also mean no flood point lies within the gauge radius.
+   */
   gauges: ReportSection<{ flooding: number | null; meanQuality: number | null; stale: number; worst: "ok" | "watch" | "poor" | null }>;
   wells: ReportSection<{ aquifers: string[] }>;
   turbidity: ReportSection<{ medianFnu: number | null; scene: string | null }>;
@@ -76,9 +80,11 @@ export interface ReportSources {
   groundwater: LayerFeature[];
   turbidity: LayerFeature[];
   /**
-   * `flood: false` says the caller knows flood points (NWPS) are not in `water`,
-   * so a count of gauges in flood would be a zero nobody measured. Left out, the
-   * caller does not say and the count is reported as before.
+   * `flood: false` says the caller knows the flood source (NWPS) is not in
+   * `water`: it did not answer, or the gauge list its points ride on did not. A
+   * count of gauges in flood would then be a zero nobody measured. `true` says
+   * the source answered, whether or not any of its points fall in the radius.
+   * Left out, the caller does not say and the count is reported as before.
    */
   loaded: { water: boolean; groundwater: boolean; turbidity: boolean; flood?: boolean };
   /** Extra caveats from the caller (e.g. "server report: no turbidity"). */

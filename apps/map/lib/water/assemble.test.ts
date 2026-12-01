@@ -210,6 +210,15 @@ describe("waterReportAt", () => {
     expect(a.caveats).toContain("USGS gauges did not answer.");
   });
 
+  it("counts 0 flooding when NWPS answered with no points: the source answered, so the count is a count", async () => {
+    const { waterReportAt } = await load();
+    h.fetchJson.mockImplementation(async (_name: string, url: string) => (url.includes("api.water.noaa.gov") ? { gauges: [] } : payloadFor(url)));
+    const a = await waterReportAt(LON, LAT, { now: NOW });
+    expect(a.report.gauges.summary).toContain("0 flooding");
+    expect(a.report.gauges.data.flooding).toBe(0);
+    expect(a.caveats.some((c) => c.includes("NWPS"))).toBe(false);
+  });
+
   it("fetches each upstream once for two reports at the same point", async () => {
     const { waterReportAt } = await load();
     await waterReportAt(LON, LAT, { now: NOW });
