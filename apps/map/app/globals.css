@@ -28,6 +28,12 @@
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+  --color-tone-sky: var(--tone-sky);
+  --color-tone-yellow: var(--tone-yellow);
+  --color-tone-mint: var(--tone-mint);
+  --color-tone-amber: var(--tone-amber);
+  --color-tone-cyan: var(--tone-cyan);
+  --color-tone-pink: var(--tone-pink);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -98,6 +104,16 @@
   --paper-2: #bbc2c8;
   --rule-firm: #2b343b;
   --accent-deep: #76004b;
+  /* Tool tones (measure, area, profile, trade): dark inks on paper, each at
+     least 5.9:1 on the sheet; the cockpit swaps in the neon values. */
+  --tone-sky: #0b5c86;
+  --tone-yellow: #6b5200;
+  --tone-mint: #0a5446;
+  --tone-amber: #723c00;
+  --tone-cyan: #0a5a73;
+  --tone-pink: #8a1554;
+  /* Selected text ink, paired with the signal-tinted highlight. */
+  --selection-ink: #060e15;
   --chart-1: #970d63;
   --chart-2: #0d9488;
   --chart-3: #b45309;
@@ -194,6 +210,14 @@
   --night-glass-deep: rgba(4, 6, 9, 0.9);
   --night-bracket: rgba(214, 230, 242, 0.55);
   --night-bright: #eef3f7;
+  --night-rule-firm: rgba(214, 230, 242, 0.55);
+  --night-tone-sky: #7dd3fc;
+  --night-tone-yellow: #ffe45e;
+  --night-tone-mint: #5ef2c2;
+  --night-tone-amber: #ffb454;
+  --night-tone-cyan: #4dd8ff;
+  --night-tone-pink: #f472b6;
+  --night-selection-ink: #ffffff;
 }
 .dark {
   --background: var(--night-background);
@@ -223,6 +247,14 @@
   --chart-3: var(--night-chart-3);
   --chart-4: var(--night-chart-4);
   --chart-5: var(--night-chart-5);
+  --rule-firm: var(--night-rule-firm);
+  --tone-sky: var(--night-tone-sky);
+  --tone-yellow: var(--night-tone-yellow);
+  --tone-mint: var(--night-tone-mint);
+  --tone-amber: var(--night-tone-amber);
+  --tone-cyan: var(--night-tone-cyan);
+  --tone-pink: var(--night-tone-pink);
+  --selection-ink: var(--night-selection-ink);
   --radius: 0.125rem;
   --sidebar: var(--night-sidebar);
   --sidebar-foreground: var(--night-sidebar-foreground);
@@ -292,7 +324,7 @@
   }
   ::selection {
     background: color-mix(in oklab, var(--signal) 38%, transparent);
-    color: var(--signal-foreground);
+    color: var(--selection-ink);
   }
   :focus-visible {
     outline: 1px solid var(--signal);
@@ -913,6 +945,7 @@ html:not(.dark) * {
 }
 [data-mode="desk"][data-theme="light"] ::selection {
   background: var(--selection);
+  color: var(--selection-ink);
 }
 [data-mode="desk"][data-theme="light"] ::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb);

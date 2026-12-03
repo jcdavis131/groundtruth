@@ -118,7 +118,7 @@ export default function MarketReportPanel() {
     <div className="hud-panel pointer-events-auto flex max-h-[min(62vh,720px)] flex-col">
       <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
         <div className="min-w-0">
-          <div className="hud-label" style={{ color: "#F472B6" }}>
+          <div className="hud-label" style={{ color: "var(--tone-pink)" }}>
             <Landmark className="mr-1 inline size-3" />
             Market report
           </div>

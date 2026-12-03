@@ -107,6 +107,22 @@ describe("/api/watch", () => {
     expect(r.headers.get("access-control-allow-origin")).toBe("*");
   });
 
+  it("POST refuses to overwrite an id without its edit key", async () => {
+    const first = await (await post("", { watchlist: wl })).json();
+    expect(typeof first.data.editKey).toBe("string");
+
+    const hijack = await post("", { watchlist: { ...wl, title: "not yours" } });
+    expect(hijack.status).toBe(409);
+    const wrong = await post("", { watchlist: { ...wl, title: "not yours" }, editKey: "guess" });
+    expect(wrong.status).toBe(409);
+
+    const owner = await post("", { watchlist: { ...wl, title: "Rivers, renamed" }, editKey: first.data.editKey });
+    expect(owner.status).toBe(200);
+    const j = await owner.json();
+    expect(j.data.editKey).toBe(first.data.editKey);
+    expect(decodeTokenSync(j.data.token).title).toBe("Rivers, renamed");
+  });
+
   it("POST without a store still mints a token and says so", async () => {
     setDefaultKv(null);
     const r = await post("", { watchlist: wl });

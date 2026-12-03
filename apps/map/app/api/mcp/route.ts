@@ -34,6 +34,14 @@ export const dynamic = "force-dynamic";
 /** JSON-RPC bodies are small; a megabyte is far more than any tools/call needs. */
 export const MAX_BODY_BYTES = 1_048_576;
 
+/**
+ * Batch limits. Each tools/call fans out to several of this app's own routes,
+ * so an unbounded batch lets one unauthenticated POST start thousands of
+ * function invocations.
+ */
+export const MAX_BATCH_MESSAGES = 20;
+export const MAX_BATCH_TOOL_CALLS = 5;
+
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
@@ -115,6 +123,12 @@ export async function POST(req: Request) {
   } catch {
     return rpcError(400, -32700, "Parse error: invalid JSON");
   }
+  if (Array.isArray(parsed)) {
+    const calls = parsed.filter((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "tools/call").length;
+    if (parsed.length > MAX_BATCH_MESSAGES || calls > MAX_BATCH_TOOL_CALLS) {
+      return rpcError(400, -32600, `batch too large: at most ${MAX_BATCH_MESSAGES} messages and ${MAX_BATCH_TOOL_CALLS} tools/call per request`);
+    }
+  }
 
   const server = createServer({
     fetchJson: httpFetchJson(baseUrl(req), fetch, undefined, protectionBypass(req)),
@@ -134,7 +148,9 @@ export async function POST(req: Request) {
     const res = await transport.handleRequest(new Request(req.url, { method: "POST", headers, body: text }), { parsedBody: parsed });
     return withCors(res);
   } catch (err) {
-    return rpcError(500, -32603, err instanceof Error ? err.message : "internal error");
+    // Details stay in the server log; an internal message can name paths or hosts.
+    console.error("mcp: request failed", err);
+    return rpcError(500, -32603, "internal error");
   } finally {
     // JSON mode: the response body is complete once handleRequest resolves.
     void transport.close();

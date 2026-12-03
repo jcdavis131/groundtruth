@@ -34,7 +34,7 @@ function Tab({ id, label }: { id: "inside" | "watch" | "report"; label: string }
       type="button"
       onClick={() => setTab(id)}
       aria-pressed={tab === id}
-      className={`flex-1 border px-2 py-1 text-[10px] ${tab === id ? "border-[#7DD3FC]/70 bg-[#7DD3FC]/10 text-[#7DD3FC]" : "border-border text-foreground/75 hover:bg-accent hover:text-primary"}`}
+      className={`flex-1 border px-2 py-1 text-[10px] ${tab === id ? "border-tone-sky/70 bg-tone-sky/10 text-tone-sky" : "border-border text-foreground/75 hover:bg-accent hover:text-primary"}`}
     >
       {label}
     </button>
@@ -122,7 +122,7 @@ function Watch({ inView, ring }: { inView: boolean; ring: Ring }) {
         <button
           type="button"
           onClick={() => (watching ? stop() : start())}
-          className="flex items-center gap-1.5 border border-[#7DD3FC]/60 px-2 py-0.5 text-[10px] text-[#7DD3FC] hover:bg-[#7DD3FC]/10"
+          className="flex items-center gap-1.5 border border-tone-sky/60 px-2 py-0.5 text-[10px] text-tone-sky hover:bg-tone-sky/10"
         >
           <Binoculars className="size-3" />
           {watching ? "Stop watching" : "Watch this area"}
@@ -164,7 +164,7 @@ function Watch({ inView, ring }: { inView: boolean; ring: Ring }) {
           {log.map((e, i) => (
             <li key={`${e.at}:${e.layer}:${e.id}:${i}`} className="flex items-baseline gap-1.5 text-[10px]">
               <span className="shrink-0 tabular-nums text-muted-foreground">{new Date(e.at).toLocaleTimeString()}</span>
-              <span className={`shrink-0 ${e.kind === "arrived" ? "text-[#7DD3FC]" : "text-muted-foreground"}`}>{e.kind === "arrived" ? "in" : "out"}</span>
+              <span className={`shrink-0 ${e.kind === "arrived" ? "text-tone-sky" : "text-muted-foreground"}`}>{e.kind === "arrived" ? "in" : "out"}</span>
               <button type="button" onClick={() => flyToSelection({ layer: e.layer, id: e.id })} className="truncate text-left text-foreground/80 hover:text-primary" title={`${labels[e.layer] ?? e.layer}: ${e.name}`}>
                 {e.name}
               </button>
@@ -180,7 +180,7 @@ function Report({ report, onBuild, where }: { report: AreaReport | null; onBuild
   if (!report)
     return (
       <div className="px-3 py-2">
-        <button type="button" onClick={onBuild} className="flex items-center gap-1.5 border border-[#7DD3FC]/60 px-2 py-0.5 text-[10px] text-[#7DD3FC] hover:bg-[#7DD3FC]/10">
+        <button type="button" onClick={onBuild} className="flex items-center gap-1.5 border border-tone-sky/60 px-2 py-0.5 text-[10px] text-tone-sky hover:bg-tone-sky/10">
           <FileText className="size-3" /> Build the land report
         </button>
         <div className="mt-1 text-[9px] leading-snug text-muted-foreground">

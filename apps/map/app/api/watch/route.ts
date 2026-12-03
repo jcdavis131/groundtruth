@@ -19,7 +19,7 @@
 
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cached } from "@/lib/server/cache";
 import { cacheControl } from "@/lib/server/respond";
 import type { Provenance } from "@/lib/provenance/types";
@@ -102,6 +102,19 @@ async function readJsonBody(req: NextRequest): Promise<{ ok: true; body: Record<
 interface StoredList {
   token: string;
   storedAt: string;
+  /** sha256 of the edit key handed to whoever first published this id. */
+  ownerHash?: string;
+}
+
+const hashEditKey = (k: string) => createHash("sha256").update(k).digest("hex");
+
+/** Whether `editKey` proves ownership of a stored list (constant-time compare). */
+function ownsList(stored: StoredList, editKey: string): boolean {
+  if (!stored.ownerHash) return true; // published before ownership existed: the next publisher claims it
+  if (!editKey) return false;
+  const a = Buffer.from(hashEditKey(editKey), "hex");
+  const b = Buffer.from(stored.ownerHash, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 async function loadStored(kv: KeyValueStore | null, id: string): Promise<StoredList | null> {
@@ -262,9 +275,17 @@ export async function POST(req: NextRequest) {
     const kv = defaultKv();
     let stored = false;
     let storeError: string | undefined;
+    // An id belongs to whoever first published it: overwriting needs the edit
+    // key returned then, so nobody can repoint another person's short feed URL.
+    let editKey = typeof body.body.editKey === "string" ? body.body.editKey.slice(0, 128) : "";
     if (kv) {
+      const existing = await loadStored(kv, v.value.id);
+      if (existing && !ownsList(existing, editKey)) {
+        return bad(`id "${v.value.id}" is already published by someone else; choose another id, or send the editKey you got when you published it`, undefined, 409);
+      }
+      if (!existing?.ownerHash || !editKey) editKey = randomBytes(24).toString("base64url");
       try {
-        await kv.set(`watch:${v.value.id}`, JSON.stringify({ token, storedAt: new Date().toISOString() } satisfies StoredList));
+        await kv.set(`watch:${v.value.id}`, JSON.stringify({ token, storedAt: new Date().toISOString(), ownerHash: hashEditKey(editKey) } satisfies StoredList));
         stored = true;
       } catch (err) {
         storeError = err instanceof Error ? err.message : String(err);
@@ -275,7 +296,7 @@ export async function POST(req: NextRequest) {
     if (!kv) caveats.push("This server keeps no store (GEV_WATCH_KV=off); the token URLs work, the short id does not.");
     else if (!stored) caveats.push(`Store write failed (${storeError}); the token URLs work, the short id does not.`);
     return json({
-      data: { id: v.value.id, token, stored, urls, shortUrls: stored ? { rss: `${origin}/api/watch?id=${v.value.id}&format=rss`, atom: `${origin}/api/watch?id=${v.value.id}&format=atom`, json: `${origin}/api/watch?id=${v.value.id}&format=json` } : null, tokenChars: token.length, limit: LIMITS.tokenChars },
+      data: { id: v.value.id, token, stored, editKey: stored ? editKey : undefined, urls, shortUrls: stored ? { rss: `${origin}/api/watch?id=${v.value.id}&format=rss`, atom: `${origin}/api/watch?id=${v.value.id}&format=atom`, json: `${origin}/api/watch?id=${v.value.id}&format=json` } : null, tokenChars: token.length, limit: LIMITS.tokenChars },
       generatedAt: new Date().toISOString(),
       caveats,
     });

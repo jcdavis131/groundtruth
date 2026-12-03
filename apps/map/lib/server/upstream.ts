@@ -176,6 +176,14 @@ export async function upstream(
  */
 const gates = new Map<string, { next: number; blockedUntil: number; lastError?: Error }>();
 
+/**
+ * Longest a caller may queue at a gate. Without a cap, a burst of distinct
+ * cache misses books slots past the function's time limit and every later
+ * visitor's call to that upstream times out; past this a caller is refused
+ * with a 429 and books no slot.
+ */
+export const MAX_GATE_WAIT_MS = 20_000;
+
 /** What a caller turned away by a closed gate gets: the error that closed it, or a 429 saying so. */
 function closedError(upstreamName: string, g: { lastError?: Error }): Error {
   return g.lastError ?? new UpstreamError(upstreamName, 429, `${upstreamName} cooling down after 429`);
@@ -196,6 +204,9 @@ export async function polite<T>(
   const now = Date.now();
   if (g.blockedUntil > now) throw closedError(upstreamName, g);
   const slot = Math.max(now, g.next);
+  if (slot - now > MAX_GATE_WAIT_MS) {
+    throw new UpstreamError(upstreamName, 429, `${upstreamName} queue full, try again shortly`);
+  }
   g.next = slot + minIntervalMs;
   const wait = slot - now;
   if (wait > 0) {
@@ -237,8 +248,11 @@ export function jsonError(err: unknown, fallback = "upstream failure") {
       { status: 502 },
     );
   }
-  const message = err instanceof Error ? err.message : fallback;
-  return NextResponse.json({ error: message }, { status: 502 });
+  // Anything that is not an upstream answer is an internal failure. Its text
+  // can name file paths (ENOENT) or internal hosts, so it goes to the server
+  // log and the caller gets the generic fallback.
+  console.error("route error:", err);
+  return NextResponse.json({ error: fallback }, { status: 502 });
 }
 
 export function num(v: string | null, fallback: number, min?: number, max?: number): number {

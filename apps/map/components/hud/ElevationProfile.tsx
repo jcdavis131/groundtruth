@@ -106,7 +106,7 @@ export default function ElevationProfile({ shape }: { shape: Shape }) {
             type="button"
             onClick={ask}
             disabled={loading}
-            className="flex items-center gap-1 border border-[#5EF2C2]/60 px-1.5 py-0.5 text-[9px] text-[#5EF2C2] hover:bg-[#5EF2C2]/10 disabled:opacity-60"
+            className="flex items-center gap-1 border border-tone-mint/60 px-1.5 py-0.5 text-[9px] text-tone-mint hover:bg-tone-mint/10 disabled:opacity-60"
           >
             <Mountain className="size-3" /> {loading ? "reading tiles…" : "Profile"}
           </button>

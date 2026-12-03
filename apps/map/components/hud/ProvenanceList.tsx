@@ -6,6 +6,7 @@
 
 import { ExternalLink } from "lucide-react";
 import type { Provenance } from "@/lib/provenance/types";
+import { safeHref } from "@/lib/safeHref";
 
 const KIND_CLASS: Record<Provenance["kind"], string> = {
   published: "border-primary/50 text-primary",
@@ -32,7 +33,7 @@ export default function ProvenanceList({ items, max = 12, className = "" }: Prov
   return (
     <ul className={`space-y-1 ${className}`}>
       {shown.map((p, i) => {
-        const href = p.upstreamUrl ?? p.source.url;
+        const href = safeHref(p.upstreamUrl ?? p.source.url);
         const released = day(p.releasedAt);
         const retrieved = day(p.retrievedAt);
         return (

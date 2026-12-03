@@ -73,7 +73,7 @@ export default function MeasurePanel() {
             onClick={() => setMode(mode)}
             aria-pressed={m.mode === mode}
             className={`flex flex-1 items-center justify-center gap-1.5 border px-2 py-1 text-[11px] ${
-              m.mode === mode ? "border-[#FFE45E]/70 bg-[#FFE45E]/10 text-[#FFE45E]" : "border-border text-foreground/75 hover:bg-accent hover:text-primary"
+              m.mode === mode ? "border-tone-yellow/70 bg-tone-yellow/10 text-tone-yellow" : "border-border text-foreground/75 hover:bg-accent hover:text-primary"
             }`}
           >
             <Icon className="size-3" />
@@ -121,7 +121,7 @@ export default function MeasurePanel() {
               <button
                 type="button"
                 onClick={() => setMeasure({ mode: "off" })}
-                className="border border-[#FFE45E]/60 px-1.5 py-0.5 text-[9px] text-[#FFE45E] hover:bg-[#FFE45E]/10"
+                className="border border-tone-yellow/60 px-1.5 py-0.5 text-[9px] text-tone-yellow hover:bg-tone-yellow/10"
                 title="Stop drawing; clicks select objects again"
               >
                 Done
@@ -132,7 +132,7 @@ export default function MeasurePanel() {
             <button
               type="button"
               onClick={() => useArea.getState().setOpen(true)}
-              className="mt-1 flex items-center gap-1.5 border border-[#7DD3FC]/60 px-1.5 py-0.5 text-[9px] text-[#7DD3FC] hover:bg-[#7DD3FC]/10"
+              className="mt-1 flex items-center gap-1.5 border border-tone-sky/60 px-1.5 py-0.5 text-[9px] text-tone-sky hover:bg-tone-sky/10"
               title="List what the loaded layers hold inside this area, watch it for arrivals and departures, export it, or build its land report"
             >
               <ScanSearch className="size-3" /> What&apos;s inside

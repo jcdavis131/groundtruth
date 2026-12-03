@@ -12,6 +12,7 @@
 // what the footer says cannot drift apart.
 
 import type { Provenance } from "@/lib/provenance/types";
+import { safeHref } from "@/lib/safeHref";
 
 const KIND_TONE: Record<Provenance["kind"], string> = {
   published: "border-primary/50 text-primary",
@@ -54,7 +55,7 @@ export default function ProvenanceFooter({ provenance, citations, caveats, gener
                 <span className="text-foreground">{p.source.name}</span>
                 <span className="text-muted-foreground">{p.source.publisher}</span>
                 <a
-                  href={p.upstreamUrl ?? p.source.url}
+                  href={safeHref(p.upstreamUrl ?? p.source.url)}
                   target="_blank"
                   rel="noreferrer noopener"
                   className="text-primary underline"

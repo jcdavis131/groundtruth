@@ -42,11 +42,25 @@ describe("security headers", () => {
 
   it("covers every request with exactly one rule", async () => {
     const rs = await rules();
-    expect(rs).toHaveLength(2);
-    for (const r of rs) expect(r.source).toBe("/:path*");
-    // The two conditions are exact complements, so no request falls through
-    // uncovered and none collects both policies.
+    expect(rs).toHaveLength(3);
+    // Every non-root path: one unconditional rule.
+    const rest = rs.filter((r) => r.source === "/:path+");
+    expect(rest).toHaveLength(1);
+    expect(rest[0].has).toBeUndefined();
+    expect(rest[0].missing).toBeUndefined();
+    // The root: two rules whose conditions are exact complements, so no
+    // request falls through uncovered and none collects both policies.
+    expect(plain(rs).source).toBe("/");
+    expect(embed(rs).source).toBe("/");
     expect(plain(rs).missing).toEqual(embed(rs).has);
+  });
+
+  it("keeps every path but the globe page unframeable, even with ?embed=1", async () => {
+    // Otherwise appending embed=1 to /docs or the settings view would let any
+    // https page frame it (clickjacking where visitors paste API keys).
+    const rest = (await rules()).find((r) => r.source === "/:path+")!;
+    expect(directive(get(rest, "content-security-policy")!, "frame-ancestors")).toBe("frame-ancestors 'none'");
+    expect(get(rest, "X-Frame-Options")).toBe("DENY");
   });
 
   it("lets Cesium instantiate WebAssembly, without opening up eval", async () => {

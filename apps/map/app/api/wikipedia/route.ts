@@ -23,7 +23,8 @@ export async function GET(req: NextRequest) {
   const op = q.get("op") ?? "nearby";
   try {
     if (op === "summary") {
-      const title = q.get("title")?.trim();
+      // Capped: the title is a cache key, and Wikipedia titles are at most 255 bytes.
+      const title = q.get("title")?.trim().slice(0, 300);
       if (!title) return bad("title is required: /api/wikipedia?op=summary&title=Austin,%20Texas");
       const r = await cached(`wiki-route:summary:${title.toLowerCase()}`, 6 * 3600_000, () => wikiSummary(title));
       if (!r.value) return Response.json({ error: `no Wikipedia article for "${title}"` }, { status: 404 });

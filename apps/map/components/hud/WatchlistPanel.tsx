@@ -268,11 +268,27 @@ export default function WatchlistPanel() {
   const onPublish = useCallback(async () => {
     if (!wl) return;
     try {
-      const res = await fetch("/api/watch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ watchlist: wl }) });
-      const body = (await res.json()) as { data?: { id: string; stored: boolean; shortUrls: Record<string, string> | null }; error?: string; details?: string[]; caveats?: string[] };
+      // The server hands the first publisher of an id an edit key; it is kept
+      // in this browser and sent back so only this browser can republish it.
+      const keySlot = `gev:watch:editKey:${wl.id}`;
+      let editKey: string | undefined;
+      try {
+        editKey = localStorage.getItem(keySlot) ?? undefined;
+      } catch {
+        editKey = undefined;
+      }
+      const res = await fetch("/api/watch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ watchlist: wl, editKey }) });
+      const body = (await res.json()) as { data?: { id: string; stored: boolean; editKey?: string; shortUrls: Record<string, string> | null }; error?: string; details?: string[]; caveats?: string[] };
       if (!res.ok || !body.data) {
         watchLog("warn", `Publish failed: ${body.error ?? res.status}${body.details ? " · " + body.details.join("; ") : ""}`);
         return;
+      }
+      if (body.data.editKey) {
+        try {
+          localStorage.setItem(keySlot, body.data.editKey);
+        } catch {
+          // Private mode: the list is published, but republishing this id later will need a new id.
+        }
       }
       setPublished(body.data);
       watchLog("info", body.data.stored ? `Published as id ${body.data.id}; short feed URLs are ready.` : `Token minted; this server keeps no store, so use the token URLs. ${(body.caveats ?? []).join(" ")}`);
@@ -320,13 +336,13 @@ export default function WatchlistPanel() {
     <div className="hud-panel pointer-events-auto flex max-h-[min(62vh,720px)] flex-col">
       <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
         <div className="min-w-0">
-          <div className="hud-label" style={{ color: "#FBBF24" }}>
+          <div className="hud-label" style={{ color: "var(--tone-amber)" }}>
             <Bell className="mr-1 inline size-3" />
             Watchlist
           </div>
           {wl ? (
             <input
-              className="hud-display w-full truncate bg-transparent text-[15px] font-semibold leading-tight text-foreground outline-none"
+              className="hud-display w-full truncate bg-transparent text-[15px] font-semibold leading-tight text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
               value={wl.title}
               onChange={(e) => rename(wl.id, e.target.value)}
               aria-label="Watchlist title"

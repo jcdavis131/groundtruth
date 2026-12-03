@@ -228,7 +228,7 @@ export default function ScreenerPanel() {
         {!s.loading && s.ranKind && rows.length === 0 && !s.error && <div className="px-3 py-4 text-[11px] text-muted-foreground">No {KIND_LABEL[s.ranKind].toLowerCase()} match. Loosen a condition or check the fields list.</div>}
         {!s.loading && rows.length > 0 && (
           <table className="w-full border-collapse text-[10px] leading-tight">
-            <thead className="sticky top-0 z-10 bg-[rgba(6,14,18,0.96)]">
+            <thead className="sticky top-0 z-10 bg-card">
               <tr>
                 <th className="px-2 py-1 text-left font-normal text-muted-foreground">#</th>
                 {columns.map((k) => {
@@ -250,11 +250,19 @@ export default function ScreenerPanel() {
               {rows.map((r, i) => (
                 <tr
                   key={r.id}
+                  tabIndex={0}
+                  aria-selected={s.selectedId === r.id}
                   onClick={() => {
                     s.selectRow(r.id);
                     goToRow(r);
                   }}
-                  className={`cursor-pointer border-t border-border/40 hover:bg-accent ${s.selectedId === r.id ? "bg-primary/10" : ""}`}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    s.selectRow(r.id);
+                    goToRow(r);
+                  }}
+                  className={`cursor-pointer border-t border-border/40 hover:bg-accent focus-visible:bg-accent ${s.selectedId === r.id ? "bg-primary/10" : ""}`}
                   title={`${r.name} · fly to ${r.geo[1].toFixed(3)}, ${r.geo[0].toFixed(3)}`}
                 >
                   <td className="px-2 py-0.5 tabular-nums text-muted-foreground">{i + 1}</td>

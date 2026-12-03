@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import { ExternalLink, Pause, Play, SkipForward, Square } from "lucide-react";
 import { DWELL_S, useTeleport } from "@/lib/live/teleportStore";
 import { useNow } from "@/lib/hooks/useNow";
+import { safeHref } from "@/lib/safeHref";
 
 function ago(ms: number): string {
   const m = Math.round(Math.abs(ms) / 60_000);
@@ -76,7 +77,7 @@ export default function TeleportCaption() {
                 {item.time != null && (item.time <= now ? `began ${ago(now - item.time)} ago` : `begins in ${ago(item.time - now)}`)}
                 {item.until != null && ` · ${item.until > now ? `ends in ${ago(item.until - now)}` : "ended"}`}
                 {" · "}
-                <a href={item.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-primary hover:underline">
+                <a href={safeHref(item.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-primary hover:underline">
                   {item.kind === "alert" ? "NWS alert" : "USGS event"} <ExternalLink className="size-2.5" />
                 </a>
               </div>
