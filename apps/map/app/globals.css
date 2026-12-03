@@ -1,7 +1,7 @@
 /* Hallmark · shape: app screen + document templates · genre: editorial · theme: Almanac (deal 2/3, seed open-data-atlas-places-globe-6177·341200d3·2026-12-03·r0) · redesign: full
  * nav: kept (top bar, breadcrumbs) · signature: the county document's fact table set as a printed sheet · states: default, hover, focus, active, disabled, loading, empty, error
- * axes: mid/grotesk-sans/chromatic-magenta · posture: restrained · contrast: pass (ink 11.9:1, muted 6.1:1, magenta 5.1:1 on slate paper) · v2.0.0 */
-/* Hallmark · pre-emit critique: P3 H2 E3 S3 R3 V3 · weakest: H, the globe keeps its dark night viewport and cockpit mode, so the Almanac sheet carries the documents and desk chrome while the data stays the colour on the globe */
+ * axes: mid/grotesk-sans/chromatic-magenta · posture: restrained · contrast: computed (on paper and sheet: ink 11.9 and 16.0, muted 6.1 and 8.3, magenta 5.0 and 6.8, alert and warn 5.4 and 7.4, charts 5.4 or more on paper; the lowest, magenta on the paper-2 step, is 4.6) · v2.0.0 */
+/* Hallmark · pre-emit critique: not scored (render tier unavailable here: no puppeteer-core) · weakest: the hero, the globe keeps its dark night viewport and cockpit mode, so the Almanac sheet carries the documents and desk chrome while the data stays the colour on the globe */
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -884,10 +884,10 @@ html:not(.dark) * {
   --input: #3b434b;
   --ring: #9d0367;
   --chart-1: #970d63;
-  --chart-2: #0b5c4d;
-  --chart-3: #8a4a00;
+  --chart-2: #0a5446;
+  --chart-3: #723c00;
   --chart-4: #1d3f9e;
-  --chart-5: #4b5563;
+  --chart-5: #3f4650;
   --sidebar: #e5eaef;
   --sidebar-foreground: #060e15;
   --sidebar-primary: #970d63;
