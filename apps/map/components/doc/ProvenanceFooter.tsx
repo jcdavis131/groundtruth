@@ -48,7 +48,7 @@ export default function ProvenanceFooter({ provenance, citations, caveats, gener
           {provenance.map((p, i) => (
             <li key={`${p.source.id}|${p.seriesId ?? ""}|${p.period ?? ""}|${p.kind}|${i}`} className="text-[13px] leading-snug">
               <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className={`shrink-0 rounded-sm border px-1.5 py-px text-[11px] uppercase tracking-wider ${KIND_TONE[p.kind]}`}>
+                <span className={`shrink-0 rounded-sm border px-1.5 py-px text-[11px] ${KIND_TONE[p.kind]}`}>
                   {p.kind}
                 </span>
                 <span className="text-foreground">{p.source.name}</span>
@@ -64,9 +64,9 @@ export default function ProvenanceFooter({ provenance, citations, caveats, gener
               </div>
               <div className="text-muted-foreground">
                 {p.seriesId ? <span className="font-mono">{p.seriesId}</span> : null}
-                {p.period ? <span className="tabular-nums">{p.seriesId ? " · " : ""}period {p.period}</span> : null}
-                {day(p.releasedAt) ? <span className="tabular-nums"> · released {day(p.releasedAt)}</span> : null}
-                <span className="tabular-nums"> · retrieved {day(p.retrievedAt)}</span>
+                {p.period ? <span className="tabular-nums">{p.seriesId ? ", " : ""}period {p.period}</span> : null}
+                {day(p.releasedAt) ? <span className="tabular-nums">, released {day(p.releasedAt)}</span> : null}
+                <span className="tabular-nums">, retrieved {day(p.retrievedAt)}</span>
                 {p.kind === "estimate" && p.method ? <span> · {p.method}</span> : null}
               </div>
             </li>

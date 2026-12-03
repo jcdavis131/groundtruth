@@ -89,7 +89,7 @@ export default function MobileSheet({ children }: { children: ReactNode }) {
             if (sheet === "peek") setSheet("half");
             else toggleSheet();
           }}
-          className="flex h-8 flex-1 items-center justify-center gap-2 text-[10px] uppercase tracking-widest text-muted-foreground"
+          className="flex h-8 flex-1 items-center justify-center gap-2 text-[10px] text-muted-foreground"
           aria-label={sheet === "tall" ? "Shrink panel" : "Expand panel"}
         >
           <span className="mobile-sheet-grip" aria-hidden />

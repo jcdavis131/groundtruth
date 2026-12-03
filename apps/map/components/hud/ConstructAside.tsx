@@ -91,7 +91,7 @@ function Stack({ fabric }: { fabric: Fabric }) {
         if (!nodes.length) return null;
         return (
           <div key={d} className="mb-1.5">
-            <div className="text-[9px] uppercase tracking-widest" style={{ color: DOMAINS[d].color }}>
+            <div className="text-[9px]" style={{ color: DOMAINS[d].color }}>
               {DOMAINS[d].label} · {DOMAINS[d].question.toLowerCase()}
             </div>
             <ul>

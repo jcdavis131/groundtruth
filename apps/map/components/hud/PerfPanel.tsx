@@ -225,7 +225,7 @@ export default function PerfPanel() {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex h-8 w-full items-center justify-between px-2 uppercase tracking-widest"
+        className="flex h-8 w-full items-center justify-between px-2"
       >
         <span>perf{view ? ` · ${view}` : ""}</span>
         <span className="tabular-nums text-muted-foreground">{f?.p95 != null ? `p95 ${ms(f.p95)} ms` : ""}</span>

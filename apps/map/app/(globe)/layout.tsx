@@ -1,23 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "../globals.css";
 import { Providers } from "../providers";
 import EyeAnalytics from "@/components/analytics/EyeAnalytics";
 import { BASE_METADATA, BASE_DESCRIPTION } from "@/lib/seo/base";
-
-const mono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-  display: "swap",
-});
-
-// One display face (tracked, uppercase, used with restraint) and one text face
-// (mono, tabular figures for every reading). Both variable, both display=swap.
-const display = Geist({
-  variable: "--font-display",
-  subsets: ["latin"],
-  display: "swap",
-});
+import { fontVariables } from "@/lib/fonts";
 
 // A bare string, not a template: the globe is the home route and its rendered
 // <title> must not move.
@@ -41,7 +27,7 @@ const THEME_INIT = `(function(){try{var q=new URLSearchParams(location.search).g
 
 export default function GlobeLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${mono.variable} ${display.variable} h-full antialiased`}>
+    <html lang="en" className={`${fontVariables} h-full antialiased`}>
       <head>
         {/* Apply the stored chrome theme before first paint so there is no flash.
             `?theme=dark|light` overrides the stored preference for the session. */}

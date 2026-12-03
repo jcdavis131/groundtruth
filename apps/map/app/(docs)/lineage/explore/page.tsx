@@ -101,7 +101,7 @@ function SearchView({ q, type }: { q: string; type: SearchType }) {
         Search
       </h2>
       <form method="get" action="/lineage/explore" className="mt-4">
-        <label htmlFor="q" className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="q" className="text-[13px] font-semibold text-muted-foreground">
           Query
         </label>
         <input id="q" name="q" defaultValue={q} className={input} placeholder="grouped-query attention" />
@@ -149,15 +149,15 @@ function ChainView({ from, to, direction }: { from: string; to: string; directio
         Lineage chain
       </h2>
       <form method="get" action="/lineage/explore" className="mt-4">
-        <label htmlFor="from" className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="from" className="text-[13px] font-semibold text-muted-foreground">
           From
         </label>
         <input id="from" name="from" defaultValue={from} className={input} />
-        <label htmlFor="to" className="mt-3 block text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="to" className="mt-3 block text-[13px] font-semibold text-muted-foreground">
           To
         </label>
         <input id="to" name="to" defaultValue={to} className={input} />
-        <label htmlFor="direction" className="mt-3 block text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="direction" className="mt-3 block text-[13px] font-semibold text-muted-foreground">
           Direction
         </label>
         <select id="direction" name="direction" defaultValue={direction} className={input}>
@@ -184,7 +184,7 @@ function ChainView({ from, to, direction }: { from: string; to: string; directio
               </p>
               {i < result.edges.length ? (
                 <p className="mt-1 text-[13px] text-muted-foreground" data-edge-type={result.edges[i].type}>
-                  ↓ {result.edges[i].type} — {result.edges[i].axis}
+                  ↓ {result.edges[i].type}, {result.edges[i].axis}
                 </p>
               ) : null}
             </li>
@@ -212,11 +212,11 @@ function TimelineView({ yearStart, yearEnd }: { yearStart: number; yearEnd: numb
       </h2>
       <form method="get" action="/lineage/explore" className="mt-4">
         <input type="hidden" name="view" value="timeline" />
-        <label htmlFor="year_start" className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="year_start" className="text-[13px] font-semibold text-muted-foreground">
           From year
         </label>
         <input id="year_start" name="year_start" inputMode="numeric" defaultValue={yearStart} className={input} />
-        <label htmlFor="year_end" className="mt-3 block text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="year_end" className="mt-3 block text-[13px] font-semibold text-muted-foreground">
           To year
         </label>
         <input id="year_end" name="year_end" inputMode="numeric" defaultValue={yearEnd} className={input} />
@@ -264,11 +264,11 @@ function GraphView({ id, depth }: { id: string; depth: number }) {
       </h2>
       <form method="get" action="/lineage/explore" className="mt-4">
         <input type="hidden" name="view" value="graph" />
-        <label htmlFor="graph-id" className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="graph-id" className="text-[13px] font-semibold text-muted-foreground">
           Centre node id
         </label>
         <input id="graph-id" name="id" defaultValue={id} className={input} placeholder="arxiv:2305.13245" />
-        <label htmlFor="depth" className="mt-3 block text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label htmlFor="depth" className="mt-3 block text-[13px] font-semibold text-muted-foreground">
           Depth (0–4)
         </label>
         <input id="depth" name="depth" inputMode="numeric" defaultValue={depth} className={input} />

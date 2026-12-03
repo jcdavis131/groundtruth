@@ -136,7 +136,7 @@ export default function InsightsPanel() {
         ) : error ? (
           <div className="px-3 py-3 text-[10px] text-muted-foreground">Insights did not answer: {error.slice(0, 80)}</div>
         ) : !county ? (
-          <div className="px-3 py-3 text-[10px] text-muted-foreground">No US county under the camera target — fly over the United States to see findings.</div>
+          <div className="px-3 py-3 text-[10px] text-muted-foreground">No US county under the camera target. Fly over the United States to see findings.</div>
         ) : findings.length === 0 ? (
           <div className="px-3 py-3 text-[10px] text-muted-foreground">No findings for {county.name} in the latest brief.</div>
         ) : (

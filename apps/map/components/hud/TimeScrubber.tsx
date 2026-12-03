@@ -67,7 +67,7 @@ export function TimeScrubberView(p: TimeScrubberViewProps) {
         <button
           type="button"
           onClick={p.onEngage}
-          className="hud-panel flex items-center gap-2 px-3 py-2 text-[11px] uppercase tracking-[0.18em] text-foreground/80 hover:text-primary"
+          className="hud-panel flex items-center gap-2 px-3 py-2 text-[11px] text-foreground/80 hover:text-primary"
           title="Spin the world back: play energy history on the globe"
         >
           <History className="size-4" />
@@ -91,7 +91,7 @@ export function TimeScrubberView(p: TimeScrubberViewProps) {
           </button>
           <div className="min-w-[86px] text-center">
             <div className="font-mono text-2xl font-semibold leading-none tabular-nums">{p.year}</div>
-            <div className="mt-0.5 text-[9px] uppercase tracking-[0.22em] text-foreground/50">
+            <div className="mt-0.5 text-[9px] text-foreground/50">
               {p.animate ? "playing" : "paused"}
             </div>
           </div>
@@ -122,7 +122,7 @@ export function TimeScrubberView(p: TimeScrubberViewProps) {
           <button
             type="button"
             onClick={p.onLive}
-            className="flex items-center gap-1.5 border border-signal/60 bg-signal/10 px-2 py-1 text-[10px] uppercase tracking-widest text-signal"
+            className="flex items-center gap-1.5 border border-signal/60 bg-signal/10 px-2 py-1 text-[10px] text-signal"
             title="Back to the live clock"
           >
             <Radio className="size-3" />

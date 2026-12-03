@@ -141,7 +141,7 @@ function ItemRow({ item, resolved, onRemove }: { item: Watchlist["items"][number
         title={geo ? "Fly to" : "No coordinates"}
       >
         <div className="flex items-baseline gap-1 text-[10px] leading-tight">
-          <span className="shrink-0 uppercase tracking-wider" style={{ color: KIND_COLOR[item.kind], fontSize: 8 }}>
+          <span className="shrink-0" style={{ color: KIND_COLOR[item.kind], fontSize: 8 }}>
             {item.kind}
           </span>
           <span className="truncate text-foreground/90">{resolved?.ok ? resolved.name : itemLabel(item)}</span>
@@ -433,7 +433,7 @@ export default function WatchlistPanel() {
             <ul className="mt-1 space-y-0.5">
               {(["rss", "atom", "json"] as const).map((k) => (
                 <li key={k} className="flex items-center gap-1 text-[10px]">
-                  <span className="w-8 uppercase text-muted-foreground">{k}</span>
+                  <span className="w-8 text-muted-foreground">{k}</span>
                   <a href={urls[k]} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-foreground/80 hover:text-primary">
                     {urls[k].replace(origin, "")}
                   </a>
@@ -456,7 +456,7 @@ export default function WatchlistPanel() {
             <ul className="mt-1 space-y-0.5">
               {Object.entries(published.shortUrls).map(([k, u]) => (
                 <li key={k} className="flex items-center gap-1 text-[10px]">
-                  <span className="w-8 uppercase text-muted-foreground">{k}</span>
+                  <span className="w-8 text-muted-foreground">{k}</span>
                   <span className="min-w-0 flex-1 truncate text-foreground/80">{u.replace(origin, "")}</span>
                   <button type="button" className={iconBtn} onClick={() => copyText(u, `${k.toUpperCase()} short URL copied.`)} aria-label={`Copy short ${k} URL`} title="Copy URL">
                     <Copy className="size-3" />

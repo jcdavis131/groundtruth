@@ -60,7 +60,7 @@ export default function GaugeHistory({ site, param, latest, invert }: Props) {
       <div className="flex items-baseline justify-between">
         <span className="hud-label">{label} · 365 d daily mean</span>
         <span className="text-[9px] tabular-nums text-muted-foreground">
-          {fmt(min)} – {fmt(max)}
+          {fmt(min)} to {fmt(max)}
         </span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 block h-[54px] w-full" role="img" aria-label={`${label} over the last year`}>

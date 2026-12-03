@@ -77,7 +77,7 @@ function CopyCitations({ provenance, what }: { provenance: Provenance[]; what: s
   };
   return (
     <div className="flex justify-end border-t border-border/60 px-3 py-1.5">
-      <button type="button" onClick={copy} className="flex items-center gap-1 text-[9px] uppercase tracking-widest text-muted-foreground hover:text-primary" title={lines.join("\n")}>
+      <button type="button" onClick={copy} className="flex items-center gap-1 text-[9px] text-muted-foreground hover:text-primary" title={lines.join("\n")}>
         <Copy className="size-3" /> copy {lines.length} citation{lines.length === 1 ? "" : "s"}
       </button>
     </div>
@@ -190,7 +190,7 @@ function CategoryList({ title, rows, total }: { title: string; rows: Array<{ nam
   if (!rows.length) return null;
   return (
     <div className="mt-1">
-      <div className="text-[9px] uppercase tracking-widest text-muted-foreground">{title}</div>
+      <div className="text-[9px] text-muted-foreground">{title}</div>
       <table className="w-full text-[9px] leading-tight">
         <tbody>
           {rows.map((r, i) => (

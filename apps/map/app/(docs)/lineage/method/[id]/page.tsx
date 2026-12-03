@@ -75,15 +75,15 @@ function EdgeCard({ edge, otherId, direction }: { edge: LineageEdge; otherId: st
         · confidence {ev.confidence} ({ev.confidenceBasis})
       </p>
       <dl>
-        <dt className="mt-3 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Bottleneck</dt>
+        <dt className="mt-3 text-[12px] font-semibold text-muted-foreground">Bottleneck</dt>
         <dd className="mt-1 max-w-[48rem] text-[15px] leading-relaxed text-foreground">
           &ldquo;{ev.bottleneck.text}&rdquo; <QuoteSource sourceId={ev.bottleneck.sourceId} />
         </dd>
-        <dt className="mt-3 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Mechanism</dt>
+        <dt className="mt-3 text-[12px] font-semibold text-muted-foreground">Mechanism</dt>
         <dd className="mt-1 max-w-[48rem] text-[15px] leading-relaxed text-foreground">
           &ldquo;{ev.mechanism.text}&rdquo; <QuoteSource sourceId={ev.mechanism.sourceId} />
         </dd>
-        <dt className="mt-3 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Trade-off</dt>
+        <dt className="mt-3 text-[12px] font-semibold text-muted-foreground">Trade-off</dt>
         <dd className="mt-1 max-w-[48rem] text-[15px] leading-relaxed text-foreground">
           {ev.tradeoff ? (
             <>

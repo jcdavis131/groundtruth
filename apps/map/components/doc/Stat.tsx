@@ -69,9 +69,9 @@ export function PeerLine({ peer, format = num }: { peer: PeerStat; format?: Valu
 
 export default function Stat({ label, display, unit, asOf, peers, basis, suppressed, peerFormat = num }: StatProps) {
   return (
-    <div className="rounded-sm border border-border bg-card p-3">
-      <div className="text-[13px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-[22px] font-semibold leading-tight tabular-nums text-foreground">
+    <div className="border-t-2 border-foreground bg-card px-3 pb-3 pt-2">
+      <div className="text-[13px] text-muted-foreground">{label}</div>
+      <div className="mt-1 text-[26px] font-medium leading-none tracking-[-0.04em] tabular-nums text-foreground">
         {display}
         {unit ? <span className="ml-1 text-[13px] font-normal text-muted-foreground">{unit}</span> : null}
       </div>

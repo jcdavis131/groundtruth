@@ -86,21 +86,21 @@ export default function ExploreDialog() {
               <button
                 type="button"
                 onClick={startTour}
-                className="flex items-center gap-2 border border-primary/50 px-3 py-1 text-[10px] uppercase tracking-widest text-primary hover:bg-primary/10"
+                className="flex items-center gap-2 border border-primary/50 px-3 py-1 text-[10px] text-primary hover:bg-primary/10"
               >
                 <Play className="size-3" /> Play the tour
               </button>
             </div>
             {PRESET_GROUPS.map((g) => (
             <div key={g.title} className="mb-3">
-            <div className="mb-1 text-[9px] uppercase tracking-widest text-muted-foreground">{g.title}</div>
+            <div className="mb-1 text-[9px] text-muted-foreground">{g.title}</div>
             <ul className="grid gap-2 sm:grid-cols-2">
               {g.presets.map((p) => (
                 <li key={p.id} className="border border-border/70 p-3">
                   <div className="flex items-start justify-between gap-2">
                     <button type="button" onClick={() => go(p)} className="min-w-0 text-left" title="Fly there">
                       <div className="hud-display text-[13px] font-semibold text-foreground hover:text-primary">{p.title}</div>
-                      <div className="text-[9px] uppercase tracking-widest text-muted-foreground">{p.region}</div>
+                      <div className="text-[9px] text-muted-foreground">{p.region}</div>
                     </button>
                     <button
                       type="button"
@@ -117,7 +117,7 @@ export default function ExploreDialog() {
                     {p.layers.map((id) => (
                       <span
                         key={id}
-                        className="rounded border px-1.5 py-0.5 text-[9px] uppercase tracking-wider"
+                        className="rounded border px-1.5 py-0.5 text-[9px]"
                         style={{ color: LAYER_BY_ID[id]?.color, borderColor: `${LAYER_BY_ID[id]?.color}66` }}
                       >
                         {LAYER_BY_ID[id]?.label ?? id}
@@ -137,7 +137,7 @@ export default function ExploreDialog() {
               <button
                 type="button"
                 onClick={exportGauges}
-                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
                 title="Every USGS / NWS / TWDB reading currently loaded"
               >
                 <Download className="size-3" /> Gauges CSV{gauges ? ` (${gauges.toLocaleString()})` : ""}
@@ -145,7 +145,7 @@ export default function ExploreDialog() {
               <button
                 type="button"
                 onClick={exportChips}
-                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
                 title="Turbidity chips with scene provenance as GeoJSON polygons"
               >
                 <Download className="size-3" /> Turbidity chips GeoJSON{chips ? ` (${chips})` : ""}
@@ -153,7 +153,7 @@ export default function ExploreDialog() {
               <button
                 type="button"
                 onClick={exportAreas}
-                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
                 title="Every county or state currently loaded: home value, rent, jobs, wages"
               >
                 <Download className="size-3" /> Counties CSV{areas ? ` (${areas})` : ""}
@@ -161,7 +161,7 @@ export default function ExploreDialog() {
               <button
                 type="button"
                 onClick={exportTrade}
-                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
                 title="Harbours and border crossings currently loaded with their volumes"
               >
                 <Download className="size-3" /> Ports & crossings CSV{trade ? ` (${trade})` : ""}
@@ -169,7 +169,7 @@ export default function ExploreDialog() {
               <button
                 type="button"
                 onClick={() => void copyShareLink()}
-                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+                className="flex items-center gap-2 border border-border px-3 py-1.5 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
               >
                 <Link2 className="size-3" /> Copy link to this view
               </button>

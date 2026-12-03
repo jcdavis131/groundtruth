@@ -182,7 +182,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       {!embed && (
         <a
           href="#hud-layers"
-          className="sr-only focus:not-sr-only focus:absolute focus:left-1/2 focus:top-16 focus:z-50 focus:-translate-x-1/2 focus:bg-popover focus:px-3 focus:py-2 focus:text-[11px] focus:uppercase focus:tracking-[0.22em] focus:text-foreground"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-1/2 focus:top-16 focus:z-50 focus:-translate-x-1/2 focus:bg-popover focus:px-3 focus:py-2 focus:text-[11px] focus:text-foreground"
         >
           Skip to the layer controls
         </a>
@@ -293,7 +293,7 @@ function EmbedBadge() {
       href={typeof window === "undefined" ? "/" : window.location.href.replace(/([?&])embed=1&?/, "$1").replace(/[?&]$/, "")}
       target="_blank"
       rel="noreferrer"
-      className="hud-panel pointer-events-auto absolute left-3 top-3 z-30 flex items-center gap-2.5 px-3 py-1.5 text-[10px] uppercase tracking-[0.22em] text-foreground hover:text-primary"
+      className="hud-panel pointer-events-auto absolute left-3 top-3 z-30 flex items-center gap-2.5 px-3 py-1.5 text-[10px] text-foreground hover:text-primary"
       title="Open the full cockpit"
     >
       <span className="hud-lamp" aria-hidden />

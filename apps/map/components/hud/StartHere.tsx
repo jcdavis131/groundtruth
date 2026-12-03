@@ -41,7 +41,7 @@ export default function StartHere({ collapsible = false }: { collapsible?: boole
           </span>
         )}
         <div className="flex items-center gap-1">
-          <button type="button" onClick={() => setPickerOpen(true)} className="whitespace-nowrap text-[10px] uppercase tracking-widest text-muted-foreground hover:text-primary">
+          <button type="button" onClick={() => setPickerOpen(true)} className="whitespace-nowrap text-[10px] text-muted-foreground hover:text-primary">
             change lens
           </button>
           <button type="button" onClick={() => dismiss(id)} className="flex size-7 items-center justify-center text-muted-foreground hover:text-foreground" aria-label="Dismiss start here">

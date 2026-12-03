@@ -47,7 +47,7 @@ export default function SectionStatus({ state }: { state: SectionState }) {
   const retrieved = day(state.retrievedAt);
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] leading-snug">
-      <span className={`shrink-0 rounded-sm border px-1.5 py-px text-[11px] uppercase tracking-wider ${TONE[state.status]}`}>
+      <span className={`shrink-0 rounded-sm border px-1.5 py-px text-[11px] ${TONE[state.status]}`}>
         {LABEL[state.status]}
       </span>
       {asOf ? <span className="text-muted-foreground tabular-nums">as of {asOf}</span> : null}

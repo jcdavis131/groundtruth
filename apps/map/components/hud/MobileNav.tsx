@@ -97,7 +97,7 @@ export default function MobileNav() {
       <button
         type="button"
         onClick={() => setPickerOpen(true)}
-        className="flex min-h-[52px] min-w-[68px] shrink-0 flex-col items-center justify-center gap-1 border-r border-border px-2 text-[8.5px] uppercase tracking-[0.16em]"
+        className="flex min-h-[52px] min-w-[68px] shrink-0 flex-col items-center justify-center gap-1 border-r border-border px-2 text-[8.5px]"
         style={{ color: persona?.color ?? "var(--primary)" }}
         aria-label={persona ? `Lens: ${persona.title}. Change lens` : "Choose a lens"}
       >
@@ -114,7 +114,7 @@ export default function MobileNav() {
               type="button"
               onClick={() => togglePanel(c.id)}
               aria-pressed={on}
-              className={`relative flex min-h-[52px] min-w-[68px] shrink-0 snap-start flex-col items-center justify-center gap-1 px-2 text-[8.5px] uppercase tracking-[0.16em] ${
+              className={`relative flex min-h-[52px] min-w-[68px] shrink-0 snap-start flex-col items-center justify-center gap-1 px-2 text-[8.5px] ${
                 on ? "text-primary" : "text-foreground/70"
               }`}
             >

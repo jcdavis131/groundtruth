@@ -38,7 +38,7 @@ export default function FieldControls() {
             aria-checked={p === pov}
             onClick={() => setPref("fieldPov", p)}
             title={DOMAINS[p].question}
-            className="rounded border px-1.5 py-0.5 uppercase tracking-widest"
+            className="rounded border px-1.5 py-0.5"
             style={{
               borderColor: p === pov ? DOMAINS[p].color : "var(--border)",
               color: p === pov ? DOMAINS[p].color : "var(--muted-foreground)",

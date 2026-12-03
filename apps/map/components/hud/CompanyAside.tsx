@@ -170,13 +170,13 @@ export default function CompanyAside({ feature }: { feature: LayerFeature }) {
       )}
 
       <div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-3 py-2 text-[9px]">
-        <a href={x.edgarUrl} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1 border border-border px-2 py-1 uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary">
+        <a href={x.edgarUrl} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1 border border-border px-2 py-1 text-foreground/80 hover:bg-accent hover:text-primary">
           <ExternalLink className="size-3" /> EDGAR
         </a>
-        <button type="button" onClick={() => copy(d?.citation ?? `U.S. Securities and Exchange Commission. EDGAR company filings, CIK ${x.cik}. ${x.edgarUrl}.`, "Citation")} className="flex items-center gap-1 border border-border px-2 py-1 uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary">
+        <button type="button" onClick={() => copy(d?.citation ?? `U.S. Securities and Exchange Commission. EDGAR company filings, CIK ${x.cik}. ${x.edgarUrl}.`, "Citation")} className="flex items-center gap-1 border border-border px-2 py-1 text-foreground/80 hover:bg-accent hover:text-primary">
           <Copy className="size-3" /> Cite
         </button>
-        <button type="button" onClick={() => d && copy(JSON.stringify(d, null, 2), "Dossier JSON")} disabled={!d} className="flex items-center gap-1 border border-border px-2 py-1 uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary disabled:opacity-40">
+        <button type="button" onClick={() => d && copy(JSON.stringify(d, null, 2), "Dossier JSON")} disabled={!d} className="flex items-center gap-1 border border-border px-2 py-1 text-foreground/80 hover:bg-accent hover:text-primary disabled:opacity-40">
           <Copy className="size-3" /> JSON
         </button>
       </div>

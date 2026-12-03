@@ -237,7 +237,7 @@ export default function IndicatorsPanel() {
             role="tab"
             aria-selected={category === c}
             onClick={() => setCategory(c)}
-            className={`rounded border px-1.5 py-0.5 text-[9px] uppercase tracking-wide ${category === c ? "border-primary/70 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
+            className={`rounded border px-1.5 py-0.5 text-[9px] ${category === c ? "border-primary/70 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
           >
             {c === "all" ? "All" : CATEGORY_LABEL[c]}
           </button>

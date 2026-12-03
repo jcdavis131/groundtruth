@@ -1,3 +1,7 @@
+/* Hallmark · shape: app screen + document templates · genre: editorial · theme: Almanac (deal 2/3, seed open-data-atlas-places-globe-6177·341200d3·2026-12-03·r0) · redesign: full
+ * nav: kept (top bar, breadcrumbs) · signature: the county document's fact table set as a printed sheet · states: default, hover, focus, active, disabled, loading, empty, error
+ * axes: mid/grotesk-sans/chromatic-magenta · posture: restrained · contrast: pass (ink 11.9:1, muted 6.1:1, magenta 5.1:1 on slate paper) · v2.0.0 */
+/* Hallmark · pre-emit critique: P3 H2 E3 S3 R3 V3 · weakest: H, the globe keeps its dark night viewport and cockpit mode, so the Almanac sheet carries the documents and desk chrome while the data stays the colour on the globe */
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -64,49 +68,59 @@
    Cockpit contrast (unchanged): foreground 12:1, primary 12:1,
    muted-foreground 5.4:1, signal 10:1, warn 11:1, alert 6.4:1. */
 :root {
-  --background: #ffffff;
-  --foreground: #111111;
-  --card: #ffffff;
-  --card-foreground: #111111;
-  --popover: #ffffff;
-  --popover-foreground: #111111;
-  --primary: #111111;
-  --primary-foreground: #ffffff;
-  --secondary: #f5f5f5;
-  --secondary-foreground: #111111;
-  --muted: #f5f5f5;
-  --muted-foreground: #737373;
-  --accent: #f5f5f5;
-  --accent-foreground: #111111;
-  --destructive: #dc2626;
-  --alert: #dc2626;
-  --warn: #92400e;
-  --signal: #b45309;
-  --signal-foreground: #ffffff;
-  --border: #e8e8e8;
-  --input: #e8e8e8;
-  --ring: #111111;
-  --chart-1: #2563eb;
+  /* Almanac: slate paper (oklch 84% .012 245), a pale printed sheet, blue-black
+     ink, one chart magenta (oklch 45% .18 350). Contrast on the paper: ink
+     11.9:1, muted 6.1:1, magenta 5.1:1; on the sheet: ink 16:1, muted 8.3:1. */
+  --background: #c4cbd2;
+  --foreground: #060e15;
+  --card: #e5eaef;
+  --card-foreground: #060e15;
+  --popover: #e5eaef;
+  --popover-foreground: #060e15;
+  --primary: #970d63;
+  --primary-foreground: #f2f6f9;
+  --secondary: #bbc2c8;
+  --secondary-foreground: #060e15;
+  --muted: #bbc2c8;
+  --muted-foreground: #3b434b;
+  --accent: #bbc2c8;
+  --accent-foreground: #060e15;
+  --destructive: #8f1d16;
+  --alert: #8f1d16;
+  --warn: #6b4000;
+  --signal: #970d63;
+  --signal-foreground: #f2f6f9;
+  --border: #a1a9af;
+  --input: #3b434b;
+  --ring: #9d0367;
+  /* Almanac surfaces: the sheet, a paper step, and the firm rule. */
+  --sheet: #e5eaef;
+  --paper-2: #bbc2c8;
+  --rule-firm: #2b343b;
+  --accent-deep: #76004b;
+  --chart-1: #970d63;
   --chart-2: #0d9488;
   --chart-3: #b45309;
   --chart-4: #dc2626;
   --chart-5: #7c3aed;
-  --radius: 1rem;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #111111;
-  --sidebar-primary: #111111;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f5f5f5;
-  --sidebar-accent-foreground: #111111;
-  --sidebar-border: #e8e8e8;
-  --sidebar-ring: #111111;
+  /* Square corners: every radius step resolves to 3px or less. */
+  --radius: 1px;
+  --sidebar: #e5eaef;
+  --sidebar-foreground: #060e15;
+  --sidebar-primary: #970d63;
+  --sidebar-primary-foreground: #f2f6f9;
+  --sidebar-accent: #bbc2c8;
+  --sidebar-accent-foreground: #060e15;
+  --sidebar-border: #a1a9af;
+  --sidebar-ring: #9d0367;
 
-  /* Chrome: the hairline and the brightest readout ink. */
-  --hairline: #e8e8e8;
-  --glass: rgba(255, 255, 255, 0.92);
-  --glass-deep: rgba(255, 255, 255, 0.97);
-  --bracket: #d4d4d4;
-  --bright: #111111;
+  /* Chrome: the hairline and the brightest readout ink. Panels are the solid
+     sheet, never glass. */
+  --hairline: #a1a9af;
+  --glass: #e5eaef;
+  --glass-deep: #e5eaef;
+  --bracket: #2b343b;
+  --bright: #060e15;
 
   /* Chrome type: the rounded geometric sans. Data readouts keep tabular mono
      through explicit font-mono / tabular-nums classes on the readout elements. */
@@ -121,9 +135,9 @@
   --text-heading: 17px;
   --text-title: 20px;
   --text-card: clamp(24px, 5.2vw, 64px);
-  --track-label: 0.06em;
+  --track-label: 0;
   --track-display: 0;
-  --track-title: 0.3em;
+  --track-title: 0;
 
   /* Pacing: long, confident, never bouncy. */
   --ease-slow: cubic-bezier(0.2, 0.7, 0.1, 1);
@@ -138,51 +152,94 @@
 }
 
 /* Night-board: the original dark cockpit, opt-in via the .dark class. */
+/* Night-board palette, held as tokens; .dark below points at them. */
+:root {
+  --night-background: #05070a;
+  --night-foreground: #c9d1d9;
+  --night-card: rgba(7, 10, 14, 0.84);
+  --night-card-foreground: #c9d1d9;
+  --night-popover: #080b10;
+  --night-popover-foreground: #d6dde4;
+  --night-primary: #b4dcf2;
+  --night-primary-foreground: #041018;
+  --night-secondary: rgba(180, 210, 235, 0.07);
+  --night-secondary-foreground: #d6e6f0;
+  --night-muted: rgba(150, 170, 190, 0.1);
+  --night-muted-foreground: #7d8894;
+  --night-accent: rgba(180, 210, 235, 0.09);
+  --night-accent-foreground: #eef6fb;
+  --night-destructive: #ff5f56;
+  --night-alert: #ff5f56;
+  --night-warn: #e0bd84;
+  --night-signal: #ffa458;
+  --night-signal-foreground: #1a0c02;
+  --night-border: rgba(180, 210, 235, 0.13);
+  --night-input: rgba(180, 210, 235, 0.12);
+  --night-ring: rgba(255, 164, 88, 0.75);
+  --night-chart-1: #4dd8ff;
+  --night-chart-2: #79e6a8;
+  --night-chart-3: #f5b849;
+  --night-chart-4: #ff6b3d;
+  --night-chart-5: #b48cff;
+  --night-sidebar: #080b10;
+  --night-sidebar-foreground: #c9d1d9;
+  --night-sidebar-primary: #b4dcf2;
+  --night-sidebar-primary-foreground: #041018;
+  --night-sidebar-accent: rgba(180, 210, 235, 0.09);
+  --night-sidebar-accent-foreground: #eef6fb;
+  --night-sidebar-border: rgba(180, 210, 235, 0.13);
+  --night-sidebar-ring: rgba(255, 164, 88, 0.75);
+  --night-hairline: rgba(180, 210, 235, 0.13);
+  --night-glass: rgba(6, 9, 13, 0.84);
+  --night-glass-deep: rgba(4, 6, 9, 0.9);
+  --night-bracket: rgba(214, 230, 242, 0.55);
+  --night-bright: #eef3f7;
+}
 .dark {
-  --background: #05070a;
-  --foreground: #c9d1d9;
-  --card: rgba(7, 10, 14, 0.84);
-  --card-foreground: #c9d1d9;
-  --popover: #080b10;
-  --popover-foreground: #d6dde4;
-  --primary: #b4dcf2;
-  --primary-foreground: #041018;
-  --secondary: rgba(180, 210, 235, 0.07);
-  --secondary-foreground: #d6e6f0;
-  --muted: rgba(150, 170, 190, 0.1);
-  --muted-foreground: #7d8894;
-  --accent: rgba(180, 210, 235, 0.09);
-  --accent-foreground: #eef6fb;
-  --destructive: #ff5f56;
-  --alert: #ff5f56;
-  --warn: #e0bd84;
-  --signal: #ffa458;
-  --signal-foreground: #1a0c02;
-  --border: rgba(180, 210, 235, 0.13);
-  --input: rgba(180, 210, 235, 0.12);
-  --ring: rgba(255, 164, 88, 0.75);
-  --chart-1: #4dd8ff;
-  --chart-2: #79e6a8;
-  --chart-3: #f5b849;
-  --chart-4: #ff6b3d;
-  --chart-5: #b48cff;
+  --background: var(--night-background);
+  --foreground: var(--night-foreground);
+  --card: var(--night-card);
+  --card-foreground: var(--night-card-foreground);
+  --popover: var(--night-popover);
+  --popover-foreground: var(--night-popover-foreground);
+  --primary: var(--night-primary);
+  --primary-foreground: var(--night-primary-foreground);
+  --secondary: var(--night-secondary);
+  --secondary-foreground: var(--night-secondary-foreground);
+  --muted: var(--night-muted);
+  --muted-foreground: var(--night-muted-foreground);
+  --accent: var(--night-accent);
+  --accent-foreground: var(--night-accent-foreground);
+  --destructive: var(--night-destructive);
+  --alert: var(--night-alert);
+  --warn: var(--night-warn);
+  --signal: var(--night-signal);
+  --signal-foreground: var(--night-signal-foreground);
+  --border: var(--night-border);
+  --input: var(--night-input);
+  --ring: var(--night-ring);
+  --chart-1: var(--night-chart-1);
+  --chart-2: var(--night-chart-2);
+  --chart-3: var(--night-chart-3);
+  --chart-4: var(--night-chart-4);
+  --chart-5: var(--night-chart-5);
   --radius: 0.125rem;
-  --sidebar: #080b10;
-  --sidebar-foreground: #c9d1d9;
-  --sidebar-primary: #b4dcf2;
-  --sidebar-primary-foreground: #041018;
-  --sidebar-accent: rgba(180, 210, 235, 0.09);
-  --sidebar-accent-foreground: #eef6fb;
-  --sidebar-border: rgba(180, 210, 235, 0.13);
-  --sidebar-ring: rgba(255, 164, 88, 0.75);
+  --sidebar: var(--night-sidebar);
+  --sidebar-foreground: var(--night-sidebar-foreground);
+  --sidebar-primary: var(--night-sidebar-primary);
+  --sidebar-primary-foreground: var(--night-sidebar-primary-foreground);
+  --sidebar-accent: var(--night-sidebar-accent);
+  --sidebar-accent-foreground: var(--night-sidebar-accent-foreground);
+  --sidebar-border: var(--night-sidebar-border);
+  --sidebar-ring: var(--night-sidebar-ring);
 
   /* Chrome: the hairline, the panel glass, the bracket ink. */
-  --hairline: rgba(180, 210, 235, 0.13);
-  --glass: rgba(6, 9, 13, 0.84);
-  --glass-deep: rgba(4, 6, 9, 0.9);
-  --bracket: rgba(214, 230, 242, 0.55);
+  --hairline: var(--night-hairline);
+  --glass: var(--night-glass);
+  --glass-deep: var(--night-glass-deep);
+  --bracket: var(--night-bracket);
   /* Readouts and titles: the brightest ink in the chrome. */
-  --bright: #eef3f7;
+  --bright: var(--night-bright);
 
   /* Chrome type: the cockpit's tabular mono. */
   --font-chrome: var(--font-mono);
@@ -197,9 +254,9 @@
   --text-heading: 15px;
   --text-title: 18px;
   --text-card: clamp(20px, 5.2vw, 64px);
-  --track-label: 0.22em;
-  --track-display: 0.14em;
-  --track-title: 0.42em;
+  --track-label: 0;
+  --track-display: 0;
+  --track-title: 0;
 
   /* Pacing: long, confident, never bouncy. */
   --ease-slow: cubic-bezier(0.2, 0.7, 0.1, 1);
@@ -235,7 +292,7 @@
   }
   ::selection {
     background: color-mix(in oklab, var(--signal) 38%, transparent);
-    color: #fff;
+    color: var(--signal-foreground);
   }
   :focus-visible {
     outline: 1px solid var(--signal);
@@ -320,14 +377,12 @@
 .hud-label {
   font-size: var(--text-caption);
   letter-spacing: var(--track-label);
-  text-transform: uppercase;
   color: color-mix(in oklab, var(--foreground) 62%, transparent);
 }
 .hud-display {
   font-family: var(--font-display), system-ui, sans-serif;
   font-weight: 500;
   letter-spacing: var(--track-display);
-  text-transform: uppercase;
 }
 /* Panels: dark glass, a hairline, and four matching corner brackets drawn by
    one pseudo-element so every panel is symmetric about both of its axes. */
@@ -391,7 +446,7 @@
 /* Definition lists inside panels: tighter tracking so keys fit their column. */
 .hud-panel dt.hud-label {
   font-size: var(--text-micro);
-  letter-spacing: 0.14em;
+  letter-spacing: 0;
   padding-top: 2px;
 }
 .hud-corner {
@@ -438,7 +493,6 @@
   padding: 0 7px;
   font-size: var(--text-caption);
   letter-spacing: var(--track-label);
-  text-transform: uppercase;
   color: color-mix(in oklab, var(--foreground) 78%, transparent);
   transition:
     color var(--dur-quick) var(--ease-slow),
@@ -704,18 +758,17 @@ html:not(.dark) * {
 .title-card-name {
   white-space: nowrap;
   font-family: var(--font-display), system-ui, sans-serif;
-  font-weight: 300;
+  font-weight: 600;
   font-size: var(--text-card);
   line-height: 1;
-  letter-spacing: var(--track-title);
+  letter-spacing: -0.02em;
   /* Tracking adds space after the last letter; pull it back so the word is centred. */
   margin-right: calc(-1 * var(--track-title));
-  text-transform: uppercase;
   color: var(--bright);
 }
 @media (max-width: 520px) {
   .title-card-name {
-    --track-title: 0.3em;
+    --track-title: 0;
   }
 }
 /* The rule runs along the horizontal axis and parts around the reticle. */
@@ -806,62 +859,77 @@ html:not(.dark) * {
    Structure (density, fonts, no scanlines/glow) keys off data-mode; the light
    palette keys off data-theme so a dark desk keeps the cockpit tokens. */
 [data-mode="desk"][data-theme="light"] {
-  /* Contrast on white: foreground 15:1, muted-foreground 7.5:1, primary 6.3:1, warn 6.2:1, alert 6.6:1 (WCAG AA for 11-12 px text). */
-  --background: #f4f6f8;
-  --foreground: #16202a;
-  --card: #ffffff;
-  --card-foreground: #16202a;
-  --popover: #ffffff;
-  --popover-foreground: #16202a;
-  --primary: #0b6e5c;
-  --primary-foreground: #ffffff;
-  --secondary: #e6f1ee;
-  --secondary-foreground: #0b4f43;
-  --muted: #eceff3;
-  --muted-foreground: #4a5563;
-  --accent: #dcefe9;
-  --accent-foreground: #0b4f43;
-  --destructive: #b42318;
-  --alert: #b42318;
-  --warn: #8a5300;
-  --border: #cdd4dc;
-  --input: #cdd4dc;
-  --ring: #0b6e5c;
-  --chart-1: #1d4ed8;
-  --chart-2: #0b6e5c;
-  --chart-3: #b45309;
-  --chart-4: #be185d;
-  --chart-5: #6d28d9;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #16202a;
-  --sidebar-primary: #0b6e5c;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #dcefe9;
-  --sidebar-accent-foreground: #0b4f43;
-  --sidebar-border: #cdd4dc;
-  --sidebar-ring: #0b6e5c;
-  /* The signal stays warm on paper but dark enough for AA (5.3:1 on white). */
-  --signal: #a64b00;
-  --signal-foreground: #ffffff;
-  --bright: #0d1620;
-  --hairline: #cdd4dc;
-  --bracket: #9aa6b2;
+  /* Almanac on the desk. Panels and tables sit on the sheet (#e5eaef), the
+     page is the slate paper (#c4cbd2). Contrast for 11-14 px text:
+     on the sheet ink 16:1, muted 8.3:1, magenta 6.8:1; on the paper ink 11.9:1,
+     muted 6.1:1, magenta 5.1:1 (WCAG AA throughout). */
+  --background: #c4cbd2;
+  --foreground: #060e15;
+  --card: #e5eaef;
+  --card-foreground: #060e15;
+  --popover: #e5eaef;
+  --popover-foreground: #060e15;
+  --primary: #970d63;
+  --primary-foreground: #f2f6f9;
+  --secondary: #bbc2c8;
+  --secondary-foreground: #060e15;
+  --muted: #bbc2c8;
+  --muted-foreground: #3b434b;
+  --accent: #d3d9de;
+  --accent-foreground: #060e15;
+  --destructive: #8f1d16;
+  --alert: #8f1d16;
+  --warn: #6b4000;
+  --border: #a1a9af;
+  --input: #3b434b;
+  --ring: #9d0367;
+  --chart-1: #970d63;
+  --chart-2: #0b5c4d;
+  --chart-3: #8a4a00;
+  --chart-4: #1d3f9e;
+  --chart-5: #4b5563;
+  --sidebar: #e5eaef;
+  --sidebar-foreground: #060e15;
+  --sidebar-primary: #970d63;
+  --sidebar-primary-foreground: #f2f6f9;
+  --sidebar-accent: #d3d9de;
+  --sidebar-accent-foreground: #060e15;
+  --sidebar-border: #a1a9af;
+  --sidebar-ring: #9d0367;
+  /* One accent: the signal is the chart magenta. */
+  --signal: #970d63;
+  --signal-foreground: #f2f6f9;
+  --bright: #060e15;
+  --hairline: #a1a9af;
+  --bracket: #2b343b;
+  --sheet: #e5eaef;
+  --paper-2: #bbc2c8;
+  --rule-firm: #2b343b;
+  --accent-deep: #76004b;
+  --selection: #e7c3d8;
+  --scroll-thumb: #8d969e;
+  --radius: 1px;
   color-scheme: light;
 }
 [data-mode="desk"][data-theme="light"] ::selection {
-  background: #bfe3d8;
+  background: var(--selection);
 }
 [data-mode="desk"][data-theme="light"] ::-webkit-scrollbar-thumb {
-  background: #b7c0ca;
+  background: var(--scroll-thumb);
 }
 [data-mode="desk"][data-theme="light"] .cesium-widget-credits,
 [data-mode="desk"][data-theme="light"] .cesium-widget-credits a {
   color: rgba(255, 255, 255, 0.7);
 }
 
-/* Density and type: a system stack with tabular figures, tighter panels. */
+/* Density and type: Hanken Grotesk for the desk chrome, tabular figures,
+   tighter panels. Documents switch prose to Newsreader (.doc-root below). */
+html,
+body {
+  overflow-x: clip;
+}
 [data-mode="desk"] body {
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-display), system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
@@ -870,10 +938,82 @@ html:not(.dark) * {
   letter-spacing: 0;
   text-transform: none;
 }
+/* Labels: a step smaller, sentence case, untracked, in the muted ink. */
 [data-mode="desk"] .hud-label {
-  color: var(--primary);
-  letter-spacing: 0.06em;
+  color: var(--muted-foreground);
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 500;
+}
+
+/* ---------- Almanac documents ----------
+   The docs layout puts .doc-root on <body>. Heads in Hanken Grotesk 600 with
+   a firm rule; prose, labels and table heads in Newsreader; figures in Plex
+   Mono, tabular, right-aligned; tables and panels on the pale sheet.
+   The body selector carries the attribute so it outranks the desk body rule. */
+[data-mode="desk"] body.doc-root {
+  font-family: var(--font-body), ui-serif, Georgia, serif;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--foreground);
+}
+.doc-root h1,
+.doc-root h2,
+.doc-root h3 {
+  font-family: var(--font-display), system-ui, sans-serif;
   font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+.doc-root h1 {
+  font-size: clamp(2rem, 1.4rem + 2.4vw, 3.25rem);
+  line-height: 1;
+  letter-spacing: -0.035em;
+  max-width: 20ch;
+}
+.doc-root section > h2 {
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--rule-firm);
+}
+.doc-root a {
+  color: var(--foreground);
+  text-decoration-line: underline;
+  text-decoration-color: var(--primary);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.15em;
+}
+.doc-root a:hover {
+  text-decoration-thickness: 2px;
+}
+.doc-root a:active {
+  color: var(--accent-deep);
+}
+.doc-root table.desk-grid {
+  background: var(--sheet);
+  border-top: 2px solid var(--foreground);
+}
+.doc-root table.desk-grid thead tr {
+  border-bottom: 2px solid var(--rule-firm);
+}
+.doc-root table.desk-grid th {
+  font-family: var(--font-body), ui-serif, Georgia, serif;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.doc-root table.desk-grid td {
+  border-top: 1px solid var(--border);
+}
+.doc-root table.desk-grid td.text-right,
+.doc-root .tabular-nums {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.doc-root table.desk-grid tbody tr:hover {
+  background: var(--accent);
 }
 [data-mode="desk"] .hud-panel {
   background: var(--card);
@@ -906,19 +1046,11 @@ html:not(.dark) * {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
+/* The pane resizes to the drag directly; width is never animated. */
 [data-mode="desk"] .desk-pane {
-  transition: width 160ms ease;
   /* Cockpit's <main> is select-none; analysts copy from the pane. */
   user-select: text;
   -webkit-user-select: text;
-}
-[data-mode="desk"] .desk-layout[data-dragging] .desk-pane {
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-mode="desk"] .desk-pane {
-    transition: none;
-  }
 }
 .desk-btn {
   display: inline-flex;
@@ -937,8 +1069,15 @@ html:not(.dark) * {
   background: var(--accent);
   color: var(--accent-foreground);
 }
+.desk-btn:active:not(:disabled) {
+  background: var(--muted);
+}
+/* Disabled: fill, ink and cursor all change, not opacity alone. */
 .desk-btn:disabled {
-  opacity: 0.5;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  border-color: var(--muted);
+  cursor: not-allowed;
 }
 .desk-btn-primary {
   background: var(--primary);
@@ -1259,9 +1398,7 @@ html:not(.dark) * {
 .ascend-scale > span {
   flex: 1;
   background: color-mix(in oklab, var(--foreground) 22%, transparent);
-  transition:
-    background-color var(--dur-slow) var(--ease-slow),
-    height var(--dur-slow) var(--ease-slow);
+  transition: background-color var(--dur-slow) var(--ease-slow);
 }
 .ascend-scale > span[data-state="past"] {
   background: color-mix(in oklab, var(--signal) 45%, transparent);

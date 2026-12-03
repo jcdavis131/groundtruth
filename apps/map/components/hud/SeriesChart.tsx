@@ -56,7 +56,7 @@ export default function SeriesChart({ title, rows: rowsIn, points, color = "var(
       <div className="flex items-baseline justify-between gap-2">
         <span className="hud-label truncate">{title}</span>
         <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground">
-          {fmt(min)} – {fmt(max)}
+          {fmt(min)} to {fmt(max)}
         </span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 block h-[54px] w-full" role="img" aria-label={ariaLabel ?? title}>

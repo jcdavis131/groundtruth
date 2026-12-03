@@ -46,7 +46,7 @@ export default function TeleportCaption() {
   if (!t.active) return null;
   const item = t.items[t.index];
   const left = Math.max(0, Math.ceil(DWELL_S - (now - t.startedAt) / 1000));
-  const btn = "flex flex-1 items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] uppercase tracking-[0.22em] text-foreground/80 hover:bg-accent hover:text-primary";
+  const btn = "flex flex-1 items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary";
 
   return (
     <div data-teleport-controls className="pointer-events-auto absolute inset-x-2 top-[calc(max(8px,env(safe-area-inset-top))_+_102px)] z-30 md:inset-x-auto md:bottom-[104px] md:left-1/2 md:top-auto md:w-[440px] md:-translate-x-1/2">
@@ -55,7 +55,7 @@ export default function TeleportCaption() {
           <span className="hud-label text-signal">
             Teleport{t.items.length ? ` · ${t.index + 1}/${t.items.length}` : ""}
           </span>
-          <span className="text-[9px] uppercase tracking-[0.18em] tabular-nums text-muted-foreground">{t.auto ? `next in ${left}s` : "live · strongest first"}</span>
+          <span className="text-[9px] tabular-nums text-muted-foreground">{t.auto ? `next in ${left}s` : "live · strongest first"}</span>
         </div>
         <div className="px-3 py-2.5">
           {t.status === "loading" && (
@@ -99,7 +99,7 @@ export default function TeleportCaption() {
           <button
             type="button"
             onClick={() => t.stop()}
-            className="flex items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] uppercase tracking-[0.22em] text-foreground/80 hover:bg-accent hover:text-alert"
+            className="flex items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-alert"
             title="Stop teleporting"
             aria-label="Stop teleporting"
           >

@@ -72,7 +72,7 @@ export default function AscendCaption() {
   const last = a.index >= a.steps.length - 1;
   const left = Math.max(0, Math.ceil((STEP_MS - (now - a.startedAt)) / 1000));
   const power = node.areaKm2 && node.areaKm2 > 0 ? Math.floor(Math.log10(node.areaKm2)) : null;
-  const btn = "flex h-8 flex-1 items-center justify-center gap-2 border border-border px-3 text-[10px] uppercase tracking-[0.22em] text-foreground/80 hover:bg-accent hover:text-primary disabled:opacity-40";
+  const btn = "flex h-8 flex-1 items-center justify-center gap-2 border border-border px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary disabled:opacity-40";
 
   return (
     <div
@@ -86,7 +86,7 @@ export default function AscendCaption() {
           <span className="hud-label text-signal">
             Ascend · {a.index + 1}/{a.steps.length}
           </span>
-          <span className="text-[9px] uppercase tracking-[0.18em] tabular-nums text-muted-foreground">
+          <span className="text-[9px] tabular-nums text-muted-foreground">
             {a.manual ? "step with ← →" : last ? "top of the stack" : `next in ${left}s · tap to stop`}
           </span>
         </div>
@@ -122,7 +122,7 @@ export default function AscendCaption() {
           <button
             type="button"
             onClick={() => a.stop()}
-            className="flex h-8 items-center justify-center gap-2 border border-border px-3 text-[10px] uppercase tracking-[0.22em] text-foreground/80 hover:bg-accent hover:text-alert"
+            className="flex h-8 items-center justify-center gap-2 border border-border px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-alert"
             aria-label="Stop the ascent"
             title="Stop the ascent"
           >

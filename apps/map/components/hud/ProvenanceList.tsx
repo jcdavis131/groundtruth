@@ -38,7 +38,7 @@ export default function ProvenanceList({ items, max = 12, className = "" }: Prov
         return (
           <li key={`${p.source.id}|${p.seriesId ?? ""}|${p.period ?? ""}|${p.kind}|${i}`} className="text-[9px] leading-snug">
             <div className="flex items-baseline gap-1.5">
-              <span className={`shrink-0 rounded-sm border px-1 text-[8px] uppercase tracking-wider ${KIND_CLASS[p.kind]}`}>{p.kind}</span>
+              <span className={`shrink-0 rounded-sm border px-1 text-[8px] ${KIND_CLASS[p.kind]}`}>{p.kind}</span>
               <span className="min-w-0 truncate text-foreground/90" title={`${p.source.publisher} · ${p.source.name}`}>
                 {p.source.name}
               </span>

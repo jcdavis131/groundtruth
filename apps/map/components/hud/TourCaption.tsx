@@ -81,18 +81,18 @@ export default function TourCaption() {
           <span className="hud-label text-signal">
             Tour · {tour.index + 1}/{PRESETS.length}
           </span>
-          <span className="text-[9px] uppercase tracking-[0.18em] tabular-nums text-muted-foreground">{tour.paused ? "paused" : `next in ${left}s`}</span>
+          <span className="text-[9px] tabular-nums text-muted-foreground">{tour.paused ? "paused" : `next in ${left}s`}</span>
         </div>
         <div className="px-3 py-2.5">
           <div className="hud-display text-[15px] text-[var(--bright)]">{preset.title}</div>
-          <div className="text-[9px] uppercase tracking-widest text-muted-foreground">{preset.region}</div>
+          <div className="text-[9px] text-muted-foreground">{preset.region}</div>
           <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-foreground/85 md:line-clamp-none">{preset.blurb}</p>
         </div>
         <div className="flex gap-2 border-t border-border p-2">
           <button
             type="button"
             onClick={() => setTour({ paused: !tour.paused, startedAt: tour.paused ? Date.now() : tour.startedAt })}
-            className="flex flex-1 items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] uppercase tracking-[0.22em] text-foreground/80 hover:bg-accent hover:text-primary"
+            className="flex flex-1 items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
           >
             {tour.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
             {tour.paused ? "Resume" : "Pause"}
@@ -100,14 +100,14 @@ export default function TourCaption() {
           <button
             type="button"
             onClick={next}
-            className="flex flex-1 items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] uppercase tracking-[0.22em] text-foreground/80 hover:bg-accent hover:text-primary"
+            className="flex flex-1 items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
           >
             <SkipForward className="size-3" /> Next
           </button>
           <button
             type="button"
             onClick={() => setTour({ active: false, paused: false })}
-            className="flex items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] uppercase tracking-[0.22em] text-foreground/80 hover:bg-accent hover:text-alert"
+            className="flex items-center justify-center gap-2 border border-border h-8 px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-alert"
             title="Stop the tour"
             aria-label="Stop the tour"
           >

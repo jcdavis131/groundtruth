@@ -44,7 +44,7 @@ export default function Timeline({ compact = false }: { compact?: boolean } = {}
           <button
             type="button"
             onClick={() => goLive()}
-            className={`flex items-center gap-1.5 border px-2 py-1 text-[10px] uppercase tracking-widest ${
+            className={`flex items-center gap-1.5 border px-2 py-1 text-[11px] ${
               live ? "border-signal/60 bg-signal/10 text-signal" : "border-border text-foreground/70 hover:text-primary"
             }`}
             title="Snap the mission clock to now"
@@ -86,7 +86,7 @@ export default function Timeline({ compact = false }: { compact?: boolean } = {}
           </button>
           <div className="ml-auto text-[11px] tabular-nums text-foreground/90">
             {compact ? fmtUtc(mission).slice(11) : fmtUtc(mission)}
-            <span className={`ml-2 text-[9px] tracking-widest ${live ? "text-signal" : "text-warn"}`}>
+            <span className={`ml-2 text-[9px] ${live ? "text-signal" : "text-warn"}`}>
               {live ? "T+0" : `${clock.offsetMs > 0 ? "+" : "−"}${fmtOffset(Math.abs(clock.offsetMs))}`}
             </span>
           </div>
@@ -112,7 +112,7 @@ export default function Timeline({ compact = false }: { compact?: boolean } = {}
               style={{ left: `${((h + 24) / 48) * 100}%` }}
             >
               <div className={`h-2 w-px ${h === 0 ? "bg-foreground/60" : "bg-border"}`} />
-              <div className="mt-2 text-[9px] tabular-nums tracking-[0.12em] text-muted-foreground">{h === 0 ? "NOW" : `${h > 0 ? "+" : ""}${h}h`}</div>
+              <div className="mt-2 text-[9px] tabular-nums text-muted-foreground">{h === 0 ? "NOW" : `${h > 0 ? "+" : ""}${h}h`}</div>
             </div>
           ))}
           <input

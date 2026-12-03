@@ -237,7 +237,7 @@ export default function StrataRail() {
         {/* The stack. */}
         {nodes.length > 0 && (
           <>
-            <div className="strata-head grid grid-cols-[8px_var(--strata-kind-w)_1fr_44px_30px] items-center gap-x-2 px-3 pb-1 pt-2 text-[9px] uppercase tracking-[0.18em] text-muted-foreground">
+            <div className="strata-head grid grid-cols-[8px_var(--strata-kind-w)_1fr_44px_30px] items-center gap-x-2 px-3 pb-1 pt-2 text-[9px] text-muted-foreground">
               <span />
               <span>Kind</span>
               <span>Name</span>
@@ -288,7 +288,7 @@ function StrataRow({ n, s, focused, cmp }: { n: ConstructNode; s: InsideStats | 
         title={`${n.name} (${DOMAINS[n.domain].label}: ${DOMAINS[n.domain].question.toLowerCase()})`}
       >
         <span className="size-2" style={{ background: color, boxShadow: shared ? "0 0 0 1px var(--background), 0 0 0 2px var(--signal)" : undefined }} aria-hidden />
-        <span className="truncate text-[9px] uppercase tracking-[0.06em]" style={{ color: focused ? "var(--signal)" : color }}>
+        <span className="truncate text-[9px]" style={{ color: focused ? "var(--signal)" : color }}>
           {SHORT_KIND[n.kind]}
         </span>
         <span className="min-w-0">
