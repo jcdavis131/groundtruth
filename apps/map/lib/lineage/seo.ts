@@ -167,7 +167,7 @@ export function searchSeedGraph(
     hits.push({ id: node.id, kind: node.kind, name: node.name, year: node.year, score, snippet: snippetFor(node), tier, overlap });
   }
   hits.sort((a, b) => b.tier - a.tier || b.overlap - a.overlap || a.year - b.year || (a.id < b.id ? -1 : 1));
-  return hits.slice(0, Math.max(1, Math.min(100, limit))).map(({ tier: _tier, overlap: _overlap, ...hit }) => hit);
+  return hits.slice(0, Math.max(1, Math.min(100, limit))).map(({ id, kind, name, year, score, snippet }) => ({ id, kind, name, year, score, snippet }));
 }
 
 /** BFS chain between two method ids over strong edges (SPEC C4 #6). */

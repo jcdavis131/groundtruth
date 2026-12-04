@@ -122,7 +122,7 @@ export function extractMentions(
     // A sentence-opening verb ("Combine Quantum Flux Attention") is one
     // regex match: strip leading stop words and judge the remainder, so
     // the method name inside is still seen.
-    let words = match[0].split(/\s+/);
+    const words = match[0].split(/\s+/);
     while (words.length > 0 && TITLE_STOP.has(words[0].toLowerCase())) {
       words.shift();
     }

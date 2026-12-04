@@ -36,8 +36,12 @@ function post(path: string, body: unknown): NextRequest {
   });
 }
 
+// The routes' JSON is read loosely here; each assertion names the field it needs.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = any;
+
 async function body(res: Response) {
-  return res.json() as Promise<Record<string, any>>;
+  return res.json() as Promise<Record<string, Loose>>;
 }
 
 describe("manifest (#1)", () => {
@@ -151,13 +155,13 @@ describe("edges (#7)", () => {
   it("edge_type=replaces returns only replaces edges", async () => {
     const data = await body(await edgesGET(get("/api/lineage/edges?edge_type=replaces&limit=10")));
     expect(data.total).toBe(1);
-    expect(data.edges.every((e: any) => e.type === "replaces")).toBe(true);
+    expect(data.edges.every((e: Loose) => e.type === "replaces")).toBe(true);
   });
 
   it("background edges are excluded by default", async () => {
     const data = await body(await edgesGET(get("/api/lineage/edges?limit=1000")));
     expect(data.total).toBe(88);
-    expect(data.edges.every((e: any) => e.type !== "background")).toBe(true);
+    expect(data.edges.every((e: Loose) => e.type !== "background")).toBe(true);
   });
 });
 
@@ -215,7 +219,7 @@ describe("methods (#9)", () => {
     const data = await body(await methodsGET(get("/api/lineage/methods")));
     expect(data.total).toBe(60);
     const filtered = await body(await methodsGET(get("/api/lineage/methods?q=grouped-query")));
-    expect(filtered.methods.some((m: any) => m.id === "gqa")).toBe(true);
+    expect(filtered.methods.some((m: Loose) => m.id === "gqa")).toBe(true);
   });
 
   it("one method carries parents, children, papers", async () => {
@@ -244,7 +248,7 @@ describe("methods (#9)", () => {
       }),
     );
     expect(data.chain[0].node.id).toBe("gqa");
-    const years = data.chain.map((c: any) => c.node.year);
+    const years = data.chain.map((c: Loose) => c.node.year);
     for (let i = 1; i < years.length; i++) {
       expect(years[i]).toBeGreaterThanOrEqual(years[i - 1]);
     }
@@ -267,7 +271,7 @@ describe("methods (#9)", () => {
         params: Promise.resolve({ method_id: "gqa" }),
       }),
     );
-    expect(data.papers.some((p: any) => p.id === "arxiv:2305.13245")).toBe(true);
+    expect(data.papers.some((p: Loose) => p.id === "arxiv:2305.13245")).toBe(true);
   });
 
   it("timeline groups methods by year", async () => {
@@ -275,7 +279,7 @@ describe("methods (#9)", () => {
       await timelineGET(get("/api/lineage/timeline?year_start=2014&year_end=2024")),
     );
     expect(data.years.length).toBeGreaterThan(0);
-    const years = data.years.map((y: any) => y.year);
+    const years = data.years.map((y: Loose) => y.year);
     expect(years[0]).toBeGreaterThanOrEqual(2014);
     expect(years[years.length - 1]).toBeLessThanOrEqual(2024);
     for (let i = 1; i < years.length; i++) {

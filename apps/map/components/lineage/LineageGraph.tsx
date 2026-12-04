@@ -8,7 +8,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 export interface GraphNode {
   id: string;
@@ -97,14 +97,10 @@ function simulate(nodes: GraphNode[], edges: GraphEdge[]): Array<{ x: number; y:
 }
 
 export function LineageGraphInner({ nodes, edges, truncated, truncatedCount }: LineageGraphProps) {
-  const [positions, setPositions] = useState<Array<{ x: number; y: number }> | null>(null);
+  const positions = useMemo(() => simulate(nodes, edges), [nodes, edges]);
   const [scale, setScale] = useState(1);
   const pinch = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchDist = useRef<number | null>(null);
-
-  useEffect(() => {
-    setPositions(simulate(nodes, edges));
-  }, [nodes, edges]);
 
   if (nodes.length > MAX_NODES) {
     return (

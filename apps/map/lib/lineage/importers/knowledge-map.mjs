@@ -36,7 +36,7 @@ function fail(message) {
   throw new Error(`knowledge-map importer: ${message}`);
 }
 
-function parseFrontmatter(text, file) {
+function parseFrontmatter(text) {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!match) return { fields: {}, body: text };
   const fields = {};
@@ -48,7 +48,7 @@ function parseFrontmatter(text, file) {
 }
 
 function entryFromMarkdown(file, text) {
-  const { fields, body } = parseFrontmatter(text, file);
+  const { fields, body } = parseFrontmatter(text);
   const heading = body.match(/^#\s+(.+)$/m);
   const id = fields.id ?? path.basename(file, path.extname(file));
   return {
