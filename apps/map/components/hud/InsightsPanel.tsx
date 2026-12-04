@@ -81,27 +81,33 @@ export default function InsightsPanel() {
   useEffect(() => {
     if (!open) return;
     if (timer.current) window.clearTimeout(timer.current);
+    // A run superseded by a newer camera position must not write its late
+    // answers over the newer county's (county A's brief landing after B's).
+    let stale = false;
     timer.current = window.setTimeout(() => {
       void (async () => {
         setLoading(true);
         setError(null);
         try {
           const c = await countyFor(view.lon, view.lat);
+          if (stale) return;
           setCounty(c);
           if (!c) {
             setBrief(null);
           } else {
             const b = await briefFor(c.fips);
+            if (stale) return;
             setBrief(b);
           }
         } catch (e) {
-          setError(e instanceof Error ? e.message : "could not load insights");
+          if (!stale) setError(e instanceof Error ? e.message : "could not load insights");
         } finally {
-          setLoading(false);
+          if (!stale) setLoading(false);
         }
       })();
     }, 1200);
     return () => {
+      stale = true;
       if (timer.current) window.clearTimeout(timer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -136,7 +142,7 @@ export default function InsightsPanel() {
         ) : error ? (
           <div className="px-3 py-3 text-[10px] text-muted-foreground">Insights did not answer: {error.slice(0, 80)}</div>
         ) : !county ? (
-          <div className="px-3 py-3 text-[10px] text-muted-foreground">No US county under the camera target — fly over the United States to see findings.</div>
+          <div className="px-3 py-3 text-[10px] text-muted-foreground">No US county under the camera target. Fly over the United States to see findings.</div>
         ) : findings.length === 0 ? (
           <div className="px-3 py-3 text-[10px] text-muted-foreground">No findings for {county.name} in the latest brief.</div>
         ) : (

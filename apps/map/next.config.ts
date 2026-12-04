@@ -87,11 +87,18 @@ const nextConfig: NextConfig = {
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: permissions },
     ];
-    // `?embed=1` is the documented iframe view (README shows the embed code),
-    // so that one request may be framed; every other request may not. The two
-    // rules are exact complements — `missing` matches whenever the `has` would
-    // not — so a request always gets one of them and never both.
+    // `?embed=1` on the globe page `/` is the documented iframe view (README
+    // shows the embed code), so that one request may be framed; every other
+    // request may not. Any other path stays unframeable even with `embed=1`,
+    // or the query would let a hostile page frame (and clickjack) any route.
+    // `/:path+` covers every non-root path; on `/` the two rules are exact
+    // complements (`missing` vs `has`), so a request gets exactly one rule.
     const embedQuery = [{ type: "query" as const, key: "embed", value: "1" }];
+    const deny = [
+      { key: "Content-Security-Policy", value: csp("'none'") },
+      { key: "X-Frame-Options", value: "DENY" },
+      ...common,
+    ];
     return [
       // The embedder's weights (public/embed/<model>-<commit8>/, lib/embed/pins.ts) carry their
       // pin in the path, and the loader checks each file's sha256, so they never change in place.
@@ -100,17 +107,10 @@ const nextConfig: NextConfig = {
         source: "/embed/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
+      { source: "/:path+", headers: deny },
+      { source: "/", missing: embedQuery, headers: deny },
       {
-        source: "/:path*",
-        missing: embedQuery,
-        headers: [
-          { key: "Content-Security-Policy", value: csp("'none'") },
-          { key: "X-Frame-Options", value: "DENY" },
-          ...common,
-        ],
-      },
-      {
-        source: "/:path*",
+        source: "/",
         has: embedQuery,
         // No X-Frame-Options here: it has no "any origin" value, and
         // frame-ancestors is the control browsers honour when both are set.

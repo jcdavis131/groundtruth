@@ -118,7 +118,7 @@ export default function InfoPanel() {
         <div className="hud-panel">
           <div className="flex h-10 items-center justify-between border-b border-border px-3">
             <span className="hud-label">Signal log</span>
-            <span className="text-[9px] uppercase tracking-[0.18em] tabular-nums text-muted-foreground" title="Live contacts: aircraft, ships and satellites on the globe now">
+            <span className="text-[9px] tabular-nums text-muted-foreground" title="Live contacts: aircraft, ships and satellites on the globe now">
               {contacts > 0 ? `${contacts.toLocaleString()} contacts` : "standing by"}
             </span>
           </div>
@@ -143,7 +143,7 @@ export default function InfoPanel() {
               </li>
             ))}
           </ul>
-          <div className="border-t border-border px-3 py-2 text-[9px] uppercase tracking-[0.18em] text-muted-foreground">Select any object on the globe for its dossier</div>
+          <div className="border-t border-border px-3 py-2 text-[9px] text-muted-foreground">Select any object on the globe for its dossier</div>
         </div>
       </aside>
     );
@@ -194,18 +194,18 @@ export default function InfoPanel() {
       <div className="hud-panel hud-panel-lit hud-enter">
         <div className="flex items-start justify-between gap-2 border-b border-border px-3 pb-2.5 pt-3">
           <div className="min-w-0">
-            <div className="hud-label flex items-center gap-2 text-[9px]">
-              <span className="size-1.5 shrink-0 rounded-full" style={{ background: color }} aria-hidden />
+            <h2 className="hud-display truncate text-[16px] leading-tight text-[var(--bright)]" title={p.name}>
+              {p.name}
+            </h2>
+            <div className="hud-label mt-1 flex items-center gap-2 text-[11px]">
+              <span className="h-3 w-0.5 shrink-0" style={{ background: color }} aria-hidden />
               <span className="truncate">
-                {def?.label ?? p.layer} · {p.kind ?? "object"}
+                {def?.label ?? p.layer}, {p.kind ?? "object"}
               </span>
               {p.simulated && <span className="text-warn">Simulated</span>}
               {estimate && <span className="text-warn">{estimate}</span>}
             </div>
-            <h2 className="hud-display mt-1.5 truncate text-[16px] leading-tight text-[var(--bright)]" title={p.name}>
-              {p.name}
-            </h2>
-            <div className="mt-1 text-[9px] text-muted-foreground">
+            <div className="mt-1 text-[11px] text-muted-foreground">
               src {p.source}
               {p.observedAt ? ` · seen ${timeAgo(p.observedAt)}` : ""}
             </div>
@@ -221,13 +221,13 @@ export default function InfoPanel() {
         </div>
 
         {isLiveLayer && !live && (
-          <div className="border-b border-warn/40 bg-warn/10 px-3 py-1 text-[9px] tracking-widest text-warn">
+          <div className="border-b border-warn/40 bg-warn/10 px-3 py-1 text-[9px] text-warn">
             MISSION CLOCK NOT LIVE · SHOWING LAST KNOWN POSITION
           </div>
         )}
 
         {banner && (
-          <div className="border-b border-border/60 bg-primary/5 px-3 py-1 text-[9px] tracking-widest text-foreground/80">{banner}</div>
+          <div className="border-b border-border/60 bg-primary/5 px-3 py-1 text-[9px] text-foreground/80">{banner}</div>
         )}
 
         {p.imageUrl && <CameraStill key={p.imageUrl} url={p.imageUrl} name={p.name} />}
@@ -314,7 +314,7 @@ export default function InfoPanel() {
             <button
               type="button"
               onClick={() => lonlat && flyTo(lonlat[0], lonlat[1], { height: 900, pitchDeg: -60 })}
-              className="flex flex-1 items-center justify-center gap-2 border border-border px-2 py-1.5 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+              className="flex flex-1 items-center justify-center gap-2 border border-border px-2 py-1.5 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
             >
               <Crosshair className="size-3.5" />
               Fly to
@@ -324,7 +324,7 @@ export default function InfoPanel() {
               <button
                 type="button"
                 onClick={() => (following ? stopFollowing() : startFollowing())}
-                className={`flex flex-1 items-center justify-center gap-2 border px-2 py-1.5 text-[10px] uppercase tracking-widest ${
+                className={`flex flex-1 items-center justify-center gap-2 border px-2 py-1.5 text-[11px] ${
                   following
                     ? "border-signal/60 bg-signal/10 text-signal"
                     : "border-border text-foreground/80 hover:bg-accent hover:text-primary"
@@ -336,7 +336,7 @@ export default function InfoPanel() {
               <button
                 type="button"
                 onClick={() => flyToSelection(selected)}
-                className="flex flex-1 items-center justify-center gap-2 border border-border px-2 py-1.5 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+                className="flex flex-1 items-center justify-center gap-2 border border-border px-2 py-1.5 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
               >
                 <Crosshair className="size-3.5" />
                 Fly to
@@ -474,7 +474,7 @@ function CameraStill({ url, name }: { url: string; name: string }) {
           onError={() => setFailed(true)}
         />
       )}
-      <div className="absolute left-2 top-2 flex items-center gap-1 text-[9px] tracking-widest text-alert">
+      <div className="absolute left-2 top-2 flex items-center gap-1 text-[9px] text-alert">
         <span className="hud-dot blink" /> PUBLIC FEED
       </div>
       <div className="absolute bottom-1 right-2 text-[9px] text-white/60">
@@ -554,7 +554,7 @@ function SatPasses({ omm }: { omm: SatExtra["omm"] }) {
         </ul>
       )}
       <div className="mt-1 text-[9px] leading-snug text-muted-foreground">
-        Predicted from public CelesTrak elements via SGP4 — approximate, degrades as elements age.
+        Predicted from public CelesTrak elements via SGP4: approximate, degrades as elements age.
       </div>
     </div>
   );

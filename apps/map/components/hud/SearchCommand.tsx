@@ -281,7 +281,7 @@ export default function SearchCommand() {
                 >
                   <Radar className="size-3.5" style={{ color: def?.color }} />
                   <span className="text-foreground">{p.name}</span>
-                  <span className="ml-auto text-[9px] uppercase tracking-widest text-muted-foreground">
+                  <span className="ml-auto text-[9px] text-muted-foreground">
                     {def?.label} {p.kind ? `· ${p.kind}` : ""}
                   </span>
                 </CommandItem>
@@ -307,7 +307,7 @@ export default function SearchCommand() {
                 >
                   <Sparkles className="size-3.5" style={{ color: def?.color }} />
                   <span className="text-foreground">{p.name}</span>
-                  <span className="ml-auto text-[9px] uppercase tracking-widest text-muted-foreground">
+                  <span className="ml-auto text-[9px] text-muted-foreground">
                     {def?.label} · {score.toFixed(2)}
                   </span>
                 </CommandItem>
@@ -336,7 +336,7 @@ export default function SearchCommand() {
                 >
                   <Library className="size-3.5 text-muted-foreground" />
                   <span className="truncate">{c.title}</span>
-                  <span className="ml-auto text-[9px] uppercase tracking-widest text-muted-foreground">
+                  <span className="ml-auto text-[9px] text-muted-foreground">
                     catalogue · {c.score.toFixed(2)}
                   </span>
                 </CommandItem>,
@@ -374,7 +374,7 @@ export default function SearchCommand() {
               >
                 <Grid3x3 className="size-3.5 text-muted-foreground" />
                 <span className="truncate">{c.label}</span>
-                <span className="ml-auto text-[9px] uppercase tracking-widest text-muted-foreground">{c.section != null ? "section" : "township"}</span>
+                <span className="ml-auto text-[9px] text-muted-foreground">{c.section != null ? "section" : "township"}</span>
               </CommandItem>
             ))}
           </CommandGroup>
@@ -394,7 +394,7 @@ export default function SearchCommand() {
               >
                 <MapPin className="size-3.5 text-primary" />
                 <span className="truncate">{h.name}</span>
-                <span className="ml-auto text-[9px] uppercase tracking-widest text-muted-foreground">{h.type}</span>
+                <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
               </CommandItem>,
               jev && JEV_PLACE_TYPES.has(h.type) ? (
                 <CommandItem

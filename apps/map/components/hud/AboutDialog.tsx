@@ -70,8 +70,8 @@ export default function AboutButton({ compact = false }: { compact?: boolean }) 
                       <span className="hud-display text-[12px]" style={{ color: l.color }}>
                         {l.label}
                       </span>
-                      {l.simulated && <span className="ml-2 text-[9px] tracking-widest text-warn">SIMULATED</span>}
-                      {l.estimate && <span className="ml-2 text-[9px] tracking-widest text-warn">ESTIMATE</span>}
+                      {l.simulated && <span className="ml-2 text-[9px] text-warn">SIMULATED</span>}
+                      {l.estimate && <span className="ml-2 text-[9px] text-warn">ESTIMATE</span>}
                       <span className="text-muted-foreground"> · {l.attribution}</span>
                       <div className="text-foreground/75">{l.description}</div>
                     </span>

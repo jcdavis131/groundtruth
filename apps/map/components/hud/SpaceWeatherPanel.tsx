@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Sun, X } from "lucide-react";
 import { useGlobe } from "@/lib/store/globe";
 import { DONKI_DISCLAIMER, gScale, type SpaceWeather } from "@/lib/space/weather";
+import { safeHref } from "@/lib/safeHref";
 
 async function getWeather(): Promise<SpaceWeather> {
   const r = await fetch("/api/space?op=weather");
@@ -114,7 +115,7 @@ export default function SpaceWeatherPanel() {
               <ul className="mt-0.5 space-y-0.5 text-[10px] leading-tight">
                 {w.flares.slice(0, 8).map((f) => (
                   <li key={f.id} className="flex justify-between gap-2 tabular-nums">
-                    <a href={f.link} target="_blank" rel="noreferrer" className="text-foreground/90 hover:text-primary">
+                    <a href={safeHref(f.link)} target="_blank" rel="noreferrer" className="text-foreground/90 hover:text-primary">
                       {f.classType ?? "class n/r"}
                     </a>
                     <span className="truncate text-muted-foreground">
@@ -141,7 +142,7 @@ export default function SpaceWeatherPanel() {
               <ul className="mt-0.5 space-y-1 text-[10px] leading-snug">
                 {w.notices.slice(0, 6).map((n) => (
                   <li key={n.id}>
-                    <a href={n.url} target="_blank" rel="noreferrer" className="text-foreground/90 hover:text-primary">
+                    <a href={safeHref(n.url)} target="_blank" rel="noreferrer" className="text-foreground/90 hover:text-primary">
                       {n.type} · {utc(n.issued)}
                     </a>
                     {n.summary && <div className="text-[9px] text-muted-foreground">{n.summary}</div>}

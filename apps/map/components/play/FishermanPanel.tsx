@@ -80,7 +80,7 @@ export default function FishermanPanel() {
         )}
         {!reeling && !castError && !haul && !cast && (
           <div className="py-2 text-[12px] text-muted-foreground">
-            Cast anywhere on land. Open water gets no bite — the hook needs a county.
+            Cast anywhere on land. Open water gets no bite: the hook needs a county.
           </div>
         )}
       </div>

@@ -72,8 +72,20 @@ export default function CountyCompanies({ fips, limit = 8 }: { fips: string | nu
               const x = f.properties.extra as CompanyExtra;
               const rev = x.facts.Revenues;
               return (
-                <tr key={f.properties.id} className="cursor-pointer align-baseline hover:text-primary" onClick={() => goTo(f)} title={`${f.properties.name} · ${x.sector.gicsTitle}`}>
-                  <td className="w-12 shrink-0 pr-1 font-semibold tabular-nums" style={{ color: SECTOR_COLOR[x.sector.gics] }}>
+                <tr
+                  key={f.properties.id}
+                  tabIndex={0}
+                  className="cursor-pointer align-baseline hover:text-primary focus-visible:text-primary"
+                  onClick={() => goTo(f)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    goTo(f);
+                  }}
+                  title={`${f.properties.name}, ${x.sector.gicsTitle}`}
+                >
+                  {/* The sector colour is a swatch, not the ticker's ink: several sector hues fail contrast as text on the light sheet. */}
+                  <td className="w-12 shrink-0 pl-1.5 pr-1 font-semibold tabular-nums text-foreground" style={{ boxShadow: `inset 3px 0 0 ${SECTOR_COLOR[x.sector.gics]}` }}>
                     {x.ticker}
                   </td>
                   <td className="max-w-[120px] truncate pr-1 text-foreground/85">{f.properties.name}</td>

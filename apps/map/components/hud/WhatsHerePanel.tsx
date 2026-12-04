@@ -63,13 +63,13 @@ export default function WhatsHerePanel() {
       </div>
 
       <div className="flex gap-1 px-3 py-2">
-        <button type="button" onClick={() => go()} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary">
+        <button type="button" onClick={() => go()} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary">
           <Crosshair className="size-3" /> Fly here
         </button>
-        <button type="button" onClick={() => go("water")} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary">
+        <button type="button" onClick={() => go("water")} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary">
           <Droplets className="size-3" /> Water report
         </button>
-        <button type="button" onClick={() => go("market")} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary">
+        <button type="button" onClick={() => go("market")} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary">
           <Landmark className="size-3" /> Market report
         </button>
       </div>
@@ -79,7 +79,7 @@ export default function WhatsHerePanel() {
           <button
             type="button"
             onClick={() => void askJevAboutPoint(pick.lon, pick.lat)}
-            className="flex w-full items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+            className="flex w-full items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary"
           >
             <MessageCircleQuestionMark className="size-3" /> Ask Jev about this place
           </button>

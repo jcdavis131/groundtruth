@@ -10,6 +10,24 @@ interface Entry<T> {
 }
 
 const store = new Map<string, Entry<unknown>>();
+
+/**
+ * Entry cap. Many keys come from visitor input (titles, boxes, ids), so an
+ * unbounded store is a memory-exhaustion lever. The Map keeps insertion
+ * order; a hit or a write moves the key to the end, and the front (least
+ * recently used) is evicted past the cap.
+ */
+export const MAX_CACHE_ENTRIES = 2000;
+
+function remember(key: string, entry: Entry<unknown>): void {
+  store.delete(key);
+  store.set(key, entry);
+  while (store.size > MAX_CACHE_ENTRIES) {
+    const oldest = store.keys().next().value;
+    if (oldest === undefined) break;
+    store.delete(oldest);
+  }
+}
 const inflight = new Map<string, Promise<unknown>>();
 /** Keys whose producer recently timed out or failed: callers fail fast until `until`. */
 const cooling = new Map<string, { until: number; error: Error }>();
@@ -60,6 +78,7 @@ export async function cached<T>(
   const now = Date.now();
   const hit = store.get(key) as Entry<T> | undefined;
   if (hit && hit.expires > now) {
+    remember(key, hit);
     return { value: hit.value, age: now - hit.storedAt, hit: true };
   }
   const stale = (): Cached<T> | null => (hit ? { value: hit.value, age: now - hit.storedAt, hit: true } : null);
@@ -78,7 +97,7 @@ export async function cached<T>(
   if (!p) {
     p = produce()
       .then((value) => {
-        store.set(key, { value, expires: Date.now() + ttlMs, storedAt: Date.now() });
+        remember(key, { value, expires: Date.now() + ttlMs, storedAt: Date.now() });
         cooling.delete(key);
         return value;
       })

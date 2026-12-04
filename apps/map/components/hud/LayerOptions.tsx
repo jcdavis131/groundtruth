@@ -29,7 +29,7 @@ function RiskPicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Hazard</span>
+        <span className="w-14 shrink-0">Hazard</span>
         <select
           value={pick}
           onChange={(e) => setPref("nriHazard", e.target.value)}
@@ -72,7 +72,7 @@ function LandmarksChip() {
         type="button"
         aria-pressed={on}
         onClick={() => setPref("nhlOnly", !on)}
-        className={`border px-2 py-0.5 text-[10px] uppercase tracking-widest ${on ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-foreground/80 hover:bg-accent"}`}
+        className={`border px-2 py-0.5 text-[10px] ${on ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-foreground/80 hover:bg-accent"}`}
       >
         Landmarks only
       </button>
@@ -90,7 +90,7 @@ function MeasurePicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Measure</span>
+        <span className="w-14 shrink-0">Measure</span>
         <select
           value={pick}
           onChange={(e) => setPref("placesMeasure", e.target.value)}
@@ -124,7 +124,7 @@ function SviThemePicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Theme</span>
+        <span className="w-14 shrink-0">Theme</span>
         <select
           value={String(theme)}
           onChange={(e) => setPref("sviTheme", e.target.value)}
@@ -164,7 +164,7 @@ function ClosedHospitalsChip() {
         type="button"
         aria-pressed={all}
         onClick={() => setPref("hospitalStatus", all ? "open" : "all")}
-        className={`border px-2 py-0.5 text-[10px] uppercase tracking-widest ${all ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-foreground/80 hover:bg-accent"}`}
+        className={`border px-2 py-0.5 text-[10px] ${all ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-foreground/80 hover:bg-accent"}`}
       >
         Closed too
       </button>
@@ -179,7 +179,7 @@ function BroadbandPicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Measure</span>
+        <span className="w-14 shrink-0">Measure</span>
         <select
           value={String(m)}
           onChange={(e) => setPref("broadbandMeasure", e.target.value)}
@@ -217,7 +217,7 @@ function HousingPicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Measure</span>
+        <span className="w-14 shrink-0">Measure</span>
         <select
           value={String(m)}
           onChange={(e) => setPref("housingMeasure", e.target.value)}
@@ -266,7 +266,7 @@ function HousingPicker() {
               type="button"
               aria-pressed={on}
               onClick={() => setPref("housingParts", (on ? parts.filter((p) => p !== id) : [...parts, id]).join(","))}
-              className={`border px-2 py-0.5 text-[10px] uppercase tracking-widest ${on ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-foreground/80 hover:bg-accent"}`}
+              className={`border px-2 py-0.5 text-[10px] ${on ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-foreground/80 hover:bg-accent"}`}
             >
               {label}
             </button>
@@ -302,7 +302,7 @@ function WrcPicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Rank</span>
+        <span className="w-14 shrink-0">Rank</span>
         <select
           value={String(m)}
           onChange={(e) => setPref("wrcMeasure", e.target.value)}
@@ -317,7 +317,7 @@ function WrcPicker() {
         </select>
       </label>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Among</span>
+        <span className="w-14 shrink-0">Among</span>
         <select
           value={scope}
           onChange={(e) => setPref("wrcScope", e.target.value === "state" ? "state" : "national")}

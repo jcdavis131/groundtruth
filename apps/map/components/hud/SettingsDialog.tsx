@@ -83,7 +83,7 @@ function KeyField({ id }: { id: ApiKeyId }) {
           href={meta.url}
           target="_blank"
           rel="noreferrer"
-          className="flex items-center gap-1 text-[9px] uppercase tracking-widest text-primary/80 hover:text-primary"
+          className="flex items-center gap-1 text-[9px] text-primary/80 hover:text-primary"
         >
           get key <ExternalLink className="size-3" />
         </a>
@@ -264,19 +264,19 @@ function ObserverLocation() {
           <button
             type="button"
             onClick={() => setPref("observer", null)}
-            className="ml-auto flex items-center gap-1 border border-border px-2 py-1 text-[10px] uppercase tracking-widest text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="ml-auto flex items-center gap-1 border border-border px-2 py-1 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <Trash2 className="size-3" /> Clear
           </button>
         </div>
       ) : (
-        <div className="text-[11px] text-muted-foreground">Not set — pass predictions need it.</div>
+        <div className="text-[11px] text-muted-foreground">Not set: pass predictions need it.</div>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={useMyLocation}
-          className="flex items-center gap-1 border border-border px-2 py-1 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+          className="flex items-center gap-1 border border-border px-2 py-1 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
         >
           <LocateFixed className="size-3" /> Use my location
         </button>
@@ -299,7 +299,7 @@ function ObserverLocation() {
         <button
           type="button"
           onClick={setManual}
-          className="border border-border px-2 py-1 text-[10px] uppercase tracking-widest text-foreground/80 hover:bg-accent hover:text-primary"
+          className="border border-border px-2 py-1 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary"
         >
           Set
         </button>

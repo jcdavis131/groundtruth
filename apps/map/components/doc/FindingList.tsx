@@ -27,7 +27,7 @@ export default function FindingList({ findings }: { findings: Finding[] }) {
       {findings.map((f) => (
         <li key={f.id} id={f.id} className="max-w-[48rem]">
           <p className="text-[15px] leading-relaxed text-foreground">
-            <span className={`mr-2 rounded-sm border px-1.5 py-px align-middle text-[11px] uppercase tracking-wider ${TONE[f.severity]}`}>
+            <span className={`mr-2 rounded-sm border px-1.5 py-px align-middle text-[11px] ${TONE[f.severity]}`}>
               {f.severity}
             </span>
             {f.sentence}

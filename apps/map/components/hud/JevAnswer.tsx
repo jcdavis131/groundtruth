@@ -125,7 +125,7 @@ function Section({ r, i, reducedMotion }: { r: RichSection; i: number; reducedMo
       <div className="flex items-baseline gap-2">
         <h3 className="hud-label">{s.title}</h3>
         {r.marker && (
-          <span data-jev-marker={s.key} className="ml-auto text-[9px] uppercase tracking-widest text-amber-500/90">
+          <span data-jev-marker={s.key} className="ml-auto text-[9px] text-amber-500/90">
             <Gl segs={r.marker} />
           </span>
         )}

@@ -93,7 +93,7 @@ function dayLabel(iso: string): string {
 function Badge({ precision }: { precision: "official" | "approximate" }) {
   return (
     <span
-      className="rounded border px-1 text-[8px] uppercase tracking-wide"
+      className="rounded border px-1 text-[8px]"
       style={precision === "official" ? { borderColor: "var(--primary)", color: "var(--primary)" } : { borderColor: "var(--warn)", color: "var(--warn)" }}
       title={precision === "official" ? "Follows a schedule the publisher posts" : "Inferred from the publisher's usual cadence; the window is the honest answer"}
     >

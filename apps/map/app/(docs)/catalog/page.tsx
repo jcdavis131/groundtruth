@@ -38,7 +38,7 @@ export const metadata: Metadata = {
 };
 
 const h2 = "mt-10 text-[22px] font-semibold leading-tight text-foreground";
-const dt = "mt-3 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground";
+const dt = "mt-3 text-[12px] font-semibold text-muted-foreground";
 const dd = "mt-1 max-w-[48rem] text-[15px] leading-relaxed text-foreground";
 
 function Card({ c }: { c: Collection }) {

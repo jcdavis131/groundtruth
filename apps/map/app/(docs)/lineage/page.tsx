@@ -69,7 +69,7 @@ export default function LineagePage() {
 
       <main id="main">
         <header className="mt-2">
-          <p className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <p className="text-[13px] font-semibold text-muted-foreground">
             Built for research agents
           </p>
           <h1 className="mt-1 text-[30px] font-semibold leading-tight text-foreground">Method Lineage</h1>
@@ -80,7 +80,7 @@ export default function LineagePage() {
             The causal chain of method evolution, structured as a graph you can compute on. {counts.spanYears} years
             of methods, every edge cited verbatim.
           </p>
-          <p className="mt-2 text-[15px] font-semibold text-foreground">Queryable · Traceable · Callable</p>
+          <p className="mt-2 text-[15px] font-semibold text-foreground">Queryable, traceable, callable.</p>
           <p className="mt-4 flex flex-wrap gap-3">
             <Link href="/lineage/explore" className={btn}>
               Open the explorer
@@ -92,7 +92,7 @@ export default function LineagePage() {
         </header>
 
         <section aria-label="Live seed graph" className="mt-10 border-t border-border pt-4">
-          <p className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <p className="text-[13px] font-semibold text-muted-foreground">
             Live seed graph
           </p>
           <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -169,7 +169,7 @@ export default function LineagePage() {
             How it is built
           </h2>
           <p className={p}>
-            How the graph is built — A short pipeline turns cited papers into a computable causal topology.
+            How the graph is built: a short pipeline turns cited papers into a computable causal topology.
           </p>
           <h3 className="mt-6 text-[18px] font-semibold leading-snug text-foreground">Stage 1 — Build</h3>
           <div className={card}>
@@ -313,7 +313,7 @@ export default function LineagePage() {
             Roadmap
           </h2>
           <p className={p}>
-            Seed graph v1 (shipped) · API v1 (shipped) · Knowledge-map import (when the source is named)
+            Seed graph v1 (shipped); API v1 (shipped); knowledge-map import (when the source is named)
           </p>
           <h3 className="mt-6 text-[18px] font-semibold leading-snug text-foreground">
             Give your agent a structured scientific memory
@@ -332,10 +332,10 @@ export default function LineagePage() {
       <footer className="mt-12 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
         <p className="text-[15px] font-semibold text-foreground">Built for the research community</p>
         <p className="mt-2">
-          Method Lineage — A causal record of method evolution, built for agents. Structured, queryable, callable.
+          Method Lineage: a causal record of method evolution, built for agents. Structured, queryable, callable.
         </p>
         <p className="mt-2">
-          Papers indexed <span className="tabular-nums">{counts.papers}</span> · Open · Code and seed graph (
+          Papers indexed <span className="tabular-nums">{counts.papers}</span>. Open: code and seed graph (
           <a href={REPO} className="text-primary underline">
             repository
           </a>

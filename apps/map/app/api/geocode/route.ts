@@ -4,7 +4,7 @@
 
 import type { NextRequest } from "next/server";
 import { cached } from "@/lib/server/cache";
-import { jsonError, proxied, upstreamJson } from "@/lib/server/upstream";
+import { jsonError, polite, proxied, upstreamJson } from "@/lib/server/upstream";
 
 interface NominatimHit {
   display_name: string;
@@ -16,19 +16,19 @@ interface NominatimHit {
   boundingbox?: [string, string, string, string];
 }
 
-let lastCall = 0;
-
 export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim().slice(0, 120);
   if (q.length < 2) return proxied([]);
   try {
     const r = await cached(`geocode:${q.toLowerCase()}`, 3_600_000, async () => {
-      const wait = Math.max(0, 1100 - (Date.now() - lastCall));
-      if (wait > 0) await new Promise((res) => setTimeout(res, wait));
-      lastCall = Date.now();
-      const hits = await upstreamJson<NominatimHit[]>(
-        "nominatim",
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}`,
+      // The shared gate serialises concurrent lookups (a read-then-write
+      // timestamp let simultaneous misses fire together and break
+      // Nominatim's one-per-second policy). Same name as the sports route.
+      const hits = await polite("nominatim", 1100, 60_000, () =>
+        upstreamJson<NominatimHit[]>(
+          "nominatim",
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}`,
+        ),
       );
       return hits.map((h) => ({
         name: h.display_name,

@@ -406,7 +406,7 @@ function SeriesPicker({ onClose }: { onClose: () => void }) {
   }, [result, q]);
 
   return (
-    <div className="desk-noprint border-b border-border bg-card px-2 py-2" role="dialog" aria-label="Add a series">
+    <div className="desk-noprint border-b border-border bg-card px-2 py-2" role="region" aria-label="Add a series">
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-[10px] text-muted-foreground">
           Source{" "}
@@ -432,7 +432,12 @@ function SeriesPicker({ onClose }: { onClose: () => void }) {
           <X className="size-3" />
         </button>
       </div>
-      <div className="mt-1 max-h-48 overflow-y-auto" aria-live="polite">
+      {/* One short live line, not the whole list: a live region around up to
+          200 results made screen readers re-read them on every keystroke. */}
+      <p className="sr-only" role="status">
+        {busy ? "Loading" : result?.ok ? `${items.length} ${items.length === 1 ? "match" : "matches"}` : ""}
+      </p>
+      <div className="mt-1 max-h-48 overflow-y-auto">
         {busy && <p className="px-1 py-1 text-[10px] text-muted-foreground">loading…</p>}
         {!busy && result && !result.ok && <p className="px-1 py-1 text-[10px] text-warn">{result.message}</p>}
         {!busy && source === "history" && !isCountyFips(fips) && <p className="px-1 py-1 text-[10px] text-muted-foreground">Enter a five-digit county FIPS{cameraFips ? ` (camera is over ${cameraFips})` : ""}.</p>}

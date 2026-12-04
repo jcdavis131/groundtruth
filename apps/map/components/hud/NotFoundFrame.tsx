@@ -29,7 +29,7 @@ export default function NotFoundFrame() {
         <p className="text-[12px] text-foreground/75">There is no view at this address.</p>
         <Link
           href="/"
-          className="mt-8 inline-flex h-9 items-center border border-border px-4 text-[10px] uppercase tracking-[0.22em] text-foreground hover:bg-accent hover:text-primary"
+          className="mt-8 inline-flex h-9 items-center border border-border px-4 text-[10px] text-foreground hover:bg-accent hover:text-primary"
         >
           Back to the globe
         </Link>

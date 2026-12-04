@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GET, MAX_BODY_BYTES, OPTIONS, POST } from "./route";
+import { GET, MAX_BATCH_MESSAGES, MAX_BATCH_TOOL_CALLS, MAX_BODY_BYTES, OPTIONS, POST } from "./route";
 
 const URL_ = "http://localhost:3000/api/mcp";
 
@@ -41,6 +41,15 @@ describe("POST /api/mcp", () => {
     expect(res.status).toBe(413);
     const declared = await post("{}", { "content-length": String(MAX_BODY_BYTES + 5) });
     expect(declared.status).toBe(413);
+  });
+
+  it("rejects batches with too many messages or tools/call before running any", async () => {
+    const call = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "water_report", arguments: {} } });
+    const calls = await post(Array.from({ length: MAX_BATCH_TOOL_CALLS + 1 }, (_, i) => call(i)));
+    expect(calls.status).toBe(400);
+    expect(((await calls.json()) as { error: { code: number } }).error.code).toBe(-32600);
+    const many = await post(Array.from({ length: MAX_BATCH_MESSAGES + 1 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "ping" })));
+    expect(many.status).toBe(400);
   });
 
   it("rejects invalid JSON with a -32700 parse error", async () => {

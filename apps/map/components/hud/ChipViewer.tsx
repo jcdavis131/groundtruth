@@ -223,7 +223,7 @@ export default function ChipViewer({ defaultChip = "gpu" }: { defaultChip?: Chip
       <div className="relative mx-3 mt-2 overflow-hidden rounded-sm border border-border/60 bg-[#0e0c09]">
         {failed ? (
           <div className="flex h-[300px] items-center justify-center p-4 text-center text-[12px] text-muted-foreground">
-            3D view unavailable on this device — the captions and specs below still apply.
+            3D view unavailable on this device; the captions and specs below still apply.
           </div>
         ) : (
           <>

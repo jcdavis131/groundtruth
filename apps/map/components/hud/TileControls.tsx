@@ -87,7 +87,7 @@ function WaybackPicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Release</span>
+        <span className="w-14 shrink-0">Release</span>
         <select
           value={release?.release ?? ""}
           onChange={(e) => setPref("waybackRelease", e.target.value ? Number(e.target.value) : null)}
@@ -122,7 +122,7 @@ function TopoPicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Edition</span>
+        <span className="w-14 shrink-0">Edition</span>
         <select
           value={wanted != null && present ? String(wanted) : ""}
           onChange={(e) => setPref("topoYear", e.target.value ? Number(e.target.value) : null)}
@@ -160,7 +160,7 @@ function NaipPicker() {
   return (
     <>
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">Year</span>
+        <span className="w-14 shrink-0">Year</span>
         <select
           value={wanted != null && present ? String(wanted) : ""}
           onChange={(e) => setPref("naipYear", e.target.value ? Number(e.target.value) : null)}
@@ -196,7 +196,7 @@ export default function TileControls({ id }: { id: LayerId }) {
   return (
     <div className="mt-1.5 space-y-1 pl-4 text-[10px] text-muted-foreground md:text-[9px]">
       <label className="flex items-center gap-2">
-        <span className="w-14 shrink-0 uppercase tracking-widest">{id === "flood" ? "FEMA map" : id === "wetlands" ? "Raster" : "Opacity"}</span>
+        <span className="w-14 shrink-0">{id === "flood" ? "FEMA map" : id === "wetlands" ? "Raster" : "Opacity"}</span>
         <input
           type="range"
           min={0.1}
@@ -211,7 +211,7 @@ export default function TileControls({ id }: { id: LayerId }) {
       </label>
       {id === "sealevel" && (
         <label className="flex items-center gap-2">
-          <span className="w-14 shrink-0 uppercase tracking-widest">Scenario</span>
+          <span className="w-14 shrink-0">Scenario</span>
           <select
             value={isSlrFeet(ft) ? ft : SLR_DEFAULT_FT}
             onChange={(e) => setPref("seaLevelFt", Number(e.target.value))}

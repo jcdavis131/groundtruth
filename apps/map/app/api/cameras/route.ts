@@ -17,6 +17,7 @@
 
 import type { NextRequest } from "next/server";
 import { cached } from "@/lib/server/cache";
+import { keyTag } from "@/lib/server/keyTag";
 import { jsonError, keyFrom, num, polite, upstream, upstreamJson } from "@/lib/server/upstream";
 import { badRequest, ok, options, withCors } from "@/lib/server/respond";
 import { retrying } from "@/lib/server/net";
@@ -183,7 +184,7 @@ export async function GET(req: NextRequest) {
         const lat = num(q.get("lat"), 0, -90, 90);
         const lon = num(q.get("lon"), 0, -180, 180);
         const radius = num(q.get("radius"), 100, 1, 250);
-        const ck = `cams:windy:${lat.toFixed(1)}:${lon.toFixed(1)}:${Math.round(radius)}`;
+        const ck = `cams:windy:${lat.toFixed(1)}:${lon.toFixed(1)}:${Math.round(radius)}:${keyTag(key)}`;
         const url = `https://api.windy.com/webcams/api/v3/webcams?lang=en&limit=50&nearby=${lat},${lon},${radius}&include=images,location,player,urls`;
         const r = await cached(ck, 5 * 60_000, () => upstreamJson("windy", url, { headers: { "x-windy-api-key": key } }));
         // The key never reaches the cache line or the provenance: the URL carries no key.

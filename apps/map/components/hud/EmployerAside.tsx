@@ -114,7 +114,7 @@ function EquityCompensation({ ticker }: { ticker: string | null }) {
   if (q.isError || !q.data?.data) {
     return (
       <p className="text-[12px] leading-snug text-muted-foreground">
-        No equity dossier for this employer yet — the pilot covers 70 companies.
+        No equity dossier for this employer yet: the pilot covers 70 companies.
       </p>
     );
   }
@@ -144,7 +144,7 @@ function EquityCompensation({ ticker }: { ticker: string | null }) {
       {d.blackoutWindowEstimate && (
         <div className="mt-2">
           {/* The estimate label is rendered verbatim, per the dossier contract. */}
-          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
             {d.blackoutWindowEstimate.label}
           </span>
           <p className="mt-1 text-[12px] leading-snug">{d.blackoutWindowEstimate.statement}</p>
@@ -226,7 +226,7 @@ export default function EmployerAside({ feature }: { feature: LayerFeature }) {
         </div>
 
         <div className="mt-3 border-t border-border/60 pt-2">
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1 text-[11px] font-semibold text-muted-foreground">
             Equity compensation
           </div>
           <EquityCompensation ticker={ticker} />

@@ -130,7 +130,7 @@ export default function TopBar() {
       <div className="hud-panel pointer-events-auto col-start-1 flex h-12 min-w-0 items-center justify-self-start overflow-x-auto [scrollbar-width:none]">
         <div className="flex shrink-0 items-center gap-3 pl-4 pr-4">
           <span className={ready ? "hud-lamp" : "hud-lamp hud-lamp-off blink"} role="img" aria-label={ready ? "Globe online" : "Globe starting"} />
-          <h1 className="hud-display whitespace-nowrap text-[13px] leading-none tracking-[0.3em] text-[var(--bright)]">Embedding Atlas</h1>
+          <h1 className="hud-display whitespace-nowrap text-[13px] leading-none text-[var(--bright)]">Embedding Atlas</h1>
         </div>
         <div className="hud-rule" />
         <div className="flex shrink-0 items-center px-1">

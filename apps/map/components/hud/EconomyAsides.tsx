@@ -298,7 +298,7 @@ function CountryAside({ feature }: { feature: LayerFeature }) {
       {p && (
         <div className="mt-1 grid grid-cols-2 gap-x-3 text-[9px] leading-snug">
           <div>
-            <div className="text-[#FFB454]">exports {p.exportsTotal != null ? fmtUsd(p.exportsTotal * 1000) : ""}</div>
+            <div className="text-tone-amber">exports {p.exportsTotal != null ? fmtUsd(p.exportsTotal * 1000) : ""}</div>
             {p.exports.slice(0, 8).map((t) => (
               <div key={t.iso3} className="flex justify-between gap-1 tabular-nums">
                 <span className="truncate">{t.name}</span>
@@ -307,7 +307,7 @@ function CountryAside({ feature }: { feature: LayerFeature }) {
             ))}
           </div>
           <div>
-            <div className="text-[#4DD8FF]">imports {p.importsTotal != null ? fmtUsd(p.importsTotal * 1000) : ""}</div>
+            <div className="text-tone-cyan">imports {p.importsTotal != null ? fmtUsd(p.importsTotal * 1000) : ""}</div>
             {p.imports.slice(0, 8).map((t) => (
               <div key={t.iso3} className="flex justify-between gap-1 tabular-nums">
                 <span className="truncate">{t.name}</span>

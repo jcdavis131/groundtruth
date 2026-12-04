@@ -9,13 +9,16 @@
 import type { NextRequest } from "next/server";
 import { snapPointQuery } from "@/lib/layers/pointQuery";
 import { cached } from "@/lib/server/cache";
+import { keyTag } from "@/lib/server/keyTag";
 import { jsonError, keyFrom, num, polite, proxied, upstream, upstreamJson } from "@/lib/server/upstream";
 
 const OPENSKY_TOKEN_URL =
   "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token";
 
 async function openskyToken(id: string, secret: string): Promise<string> {
-  const { value } = await cached(`opensky:token:${id}`, 25 * 60_000, async () => {
+  // Keyed by id and secret together: a caller with the right id and a wrong
+  // secret must not be handed another visitor's token.
+  const { value } = await cached(`opensky:token:${keyTag(id, secret)}`, 25 * 60_000, async () => {
     const body = new URLSearchParams({
       grant_type: "client_credentials",
       client_id: id,
@@ -44,7 +47,7 @@ export async function GET(req: NextRequest) {
       if (source === "adsbx") {
         const rapid = keyFrom(req, "ADSBX_RAPIDAPI_KEY");
         if (!rapid) return Response.json({ error: "ADSBX_RAPIDAPI_KEY not set" }, { status: 400 });
-        const r = await cached(key, 8_000, () =>
+        const r = await cached(`${key}:${keyTag(rapid)}`, 8_000, () =>
           upstreamJson(
             "adsbexchange",
             `https://adsbexchange-com1.p.rapidapi.com/v2/lat/${lat}/lon/${lon}/dist/${dist}/`,
@@ -77,8 +80,15 @@ export async function GET(req: NextRequest) {
     }
 
     if (source === "opensky") {
-      const bbox = (q.get("bbox") ?? "").split(",").map(Number);
-      const hasBbox = bbox.length === 4 && bbox.every(Number.isFinite);
+      // Snapped outward to a 0.5° grid so arbitrary floats can't mint
+      // unlimited cache entries (each anonymous world answer is several MB).
+      const raw = (q.get("bbox") ?? "").split(",").map(Number);
+      const hasBbox = raw.length === 4 && raw.every(Number.isFinite);
+      const snap = (v: number, up: boolean, lim: number) =>
+        Math.max(-lim, Math.min(lim, (up ? Math.ceil(v * 2) : Math.floor(v * 2)) / 2));
+      const bbox = hasBbox
+        ? [snap(raw[0], false, 180), snap(raw[1], false, 90), snap(raw[2], true, 180), snap(raw[3], true, 90)]
+        : raw;
       const params = hasBbox
         ? `?lamin=${bbox[1]}&lomin=${bbox[0]}&lamax=${bbox[3]}&lomax=${bbox[2]}`
         : "";

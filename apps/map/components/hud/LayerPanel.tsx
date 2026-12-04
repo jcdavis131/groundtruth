@@ -38,7 +38,7 @@ function LayerRow({
         <button
           type="button"
           onClick={() => setLayer(l.id, !on)}
-          className="hud-display min-w-0 flex-1 text-left text-[13px] leading-tight tracking-[0.1em] md:text-[11.5px]"
+          className="hud-display min-w-0 flex-1 text-left text-[13px] leading-tight md:text-[11.5px]"
           style={{ color: on ? "var(--accent-foreground)" : "var(--muted-foreground)" }}
           title={l.description}
         >
@@ -66,9 +66,9 @@ function LayerRow({
       {(on || l.simulated || l.estimate) && (
         <div className="mt-1 flex items-center justify-between gap-2 pl-4 text-[10px] text-muted-foreground md:text-[9px]">
           <span className="flex min-w-0 items-center gap-2">
-            {l.simulated && <span className="shrink-0 border border-warn/40 px-1 text-[8px] tracking-[0.18em] text-warn">SIMULATED</span>}
+            {l.simulated && <span className="shrink-0 border border-warn/40 px-1 text-[8px] text-warn">SIMULATED</span>}
             {l.estimate && (
-              <span className="shrink-0 border border-warn/40 px-1 text-[8px] tracking-[0.18em] text-warn" title={l.estimate}>
+              <span className="shrink-0 border border-warn/40 px-1 text-[8px] text-warn" title={l.estimate}>
                 ESTIMATE
               </span>
             )}
@@ -110,7 +110,7 @@ export default function LayerPanel({ embedded = false }: { embedded?: boolean } 
   const header = (
     <div className="flex h-10 items-center justify-between border-b border-border px-3">
       <span className="hud-label">Signal layers</span>
-      <span className="text-[9px] uppercase tracking-[0.18em] tabular-nums text-muted-foreground">
+      <span className="text-[9px] tabular-nums text-muted-foreground">
         <span className="text-foreground">{on}</span> / {LAYERS.length} on
       </span>
     </div>
@@ -176,7 +176,7 @@ function CompactLayers({
       {layers.field && <FieldControls />}
       {LAYERS.filter((l) => layers[l.id] && (PICTURE_LAYERS.has(l.id) || OPTION_LAYERS.has(l.id))).map((l) => (
         <div key={l.id} className="mt-2">
-          <div className="px-1 text-[9px] uppercase tracking-widest" style={{ color: l.color }}>
+          <div className="px-1 text-[9px]" style={{ color: l.color }}>
             {l.label}
           </div>
           <TileControls id={l.id} />
@@ -187,7 +187,7 @@ function CompactLayers({
         <>
           {showAll && (
             <>
-              <div className="mt-2 px-1 pb-1 text-[9px] uppercase tracking-widest text-muted-foreground">
+              <div className="mt-2 px-1 pb-1 text-[9px] text-muted-foreground">
                 Everything else
               </div>
               <Tiles items={groups.more} layers={layers} status={status} setLayer={setLayer} />
@@ -196,7 +196,7 @@ function CompactLayers({
           <button
             type="button"
             onClick={() => setShowAll((v) => !v)}
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-border/70 py-2 text-[10px] uppercase tracking-widest text-muted-foreground hover:text-foreground"
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-border/70 py-2 text-[10px] text-muted-foreground hover:text-foreground"
             aria-expanded={showAll}
           >
             {showAll ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
@@ -253,13 +253,13 @@ function Tiles({
             <span className="hud-dot shrink-0" style={{ color: l.color, opacity: on ? 1 : 0.35 }} />
             <span className="min-w-0 flex-1">
               <span
-                className="hud-display line-clamp-2 block text-[11px] leading-tight font-semibold tracking-wider"
+                className="hud-display line-clamp-2 block text-[11px] leading-tight font-semibold"
                 style={{ color: on ? l.color : "var(--muted-foreground)" }}
               >
                 {l.label}
               </span>
               {(l.simulated || l.estimate) && (
-                <span className="block text-[8px] uppercase tracking-widest text-warn">
+                <span className="block text-[8px] text-warn">
                   {l.simulated ? "Simulated" : "Estimate"}
                 </span>
               )}
