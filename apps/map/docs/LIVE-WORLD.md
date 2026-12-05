@@ -16,6 +16,8 @@ Each enabled map layer keeps its existing fetch schedule, source cache and geogr
 
 The frame inventories configured layers even when they are disabled or unavailable. Moving actors, environmental conditions, geometry, analytical context, imagery surfaces and flow grids have separate roles. An imagery descriptor does not prove its tiles loaded or supply a numeric elevation. A derived position or gameplay effect does not become a published observation.
 
+Weather observation times are normalized to UTC. If Open-Meteo refuses a request because of its quota, the service can use one fresh nearby NOAA National Weather Service station observation in US coverage. That sample retains its actual station location, publisher and timestamp and is marked partial; it is not a replacement grid. Measurements the station does not publish in comparable units remain unknown. If neither source supplies a usable sample, the world uses its stated base game handling.
+
 Successful answers, fresh empty results, incomplete coverage, old views, settling streams, stale data and errors remain distinct. A partial or failed update cannot prove that an object disappeared. Observation dates and fetch dates are separate. Source observations can change scene conditions while the player's distance and session progress continue.
 
 ## Interfaces

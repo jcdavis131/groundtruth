@@ -1,8 +1,6 @@
-// Layer: weather. Live current atmospheric conditions from Open-Meteo
-// (keyless, global), sampled on a coarse grid around the camera view.
-// Points are coloured by temperature; a barb on each point shows wind
-// direction (blowing toward) and speed. Labelled as sampled current
-// conditions everywhere it appears — never a forecast, never modelled.
+// Layer: weather. Open-Meteo current conditions sampled on a coarse grid around
+// the view, or one nearby US National Weather Service station on a quota refusal.
+// Temperature colours the point. Wind direction and speed drive its barb.
 
 import type { Point } from "geojson";
 import type {
@@ -85,6 +83,21 @@ function fmtTemp(t: number | null): string {
   return t == null ? "n/a" : `${t.toFixed(1)}°C`;
 }
 
+/** Use explicitly reported station conditions while leaving the WMO code empty. */
+function stationKind(conditions: string | null | undefined): string {
+  const text = conditions?.toLowerCase() ?? "";
+  if (/\bthunderstorms?\b/.test(text)) return "storm";
+  if (/\bfog\b/.test(text)) return "fog";
+  if (/\bsnow\b/.test(text)) return /\bshowers?\b/.test(text) ? "snow-showers" : "snow";
+  if (/\bdrizzle\b/.test(text)) return "drizzle";
+  if (/\bshowers?\b/.test(text)) return "showers";
+  if (/\brain\b/.test(text)) return "rain";
+  if (text === "cloudy" || text === "overcast") return "overcast";
+  if (text === "partly cloudy" || text === "mostly cloudy" || text === "partly sunny") return "partly-cloudy";
+  if (text === "clear" || text === "sunny") return "clear";
+  return "unknown";
+}
+
 async function fetchWeather(ctx: FetchContext): Promise<FetchResult> {
   const { lats, lons, stepDeg } = gridFor(ctx.view);
   // Open-Meteo takes parallel arrays; expand the grid row-major.
@@ -95,26 +108,30 @@ async function fetchWeather(ctx: FetchContext): Promise<FetchResult> {
     `/api/weather?lats=${glats.map((x) => x.toFixed(2)).join(",")}&lons=${glons.map((x) => x.toFixed(2)).join(",")}`,
     ctx,
   );
+  const stationFallback = env.source === "nws-api";
+  const source = stationFallback ? "NOAA National Weather Service" : env.source === "open-meteo" ? "Open-Meteo" : env.source;
   const stepM = stepDeg * 111_320;
   const features: LayerFeature<Point>[] = env.data.points.map((p) => {
     const windTo = p.windDirDeg == null ? undefined : (p.windDirDeg + 180) % 360;
     const barbLenM = Math.min(0.45, Math.max(0.1, (p.windMs ?? 0) / 20)) * stepM;
+    const conditions = p.conditions ?? weatherWord(p.weatherCode);
+    const time = p.time && /(?:Z|[+-]\d{2}:\d{2})$/.test(p.time) ? Date.parse(p.time) : NaN;
     return {
       type: "Feature",
       geometry: { type: "Point", coordinates: [p.lon, p.lat, 0] },
       properties: {
-        id: `wx:${p.lat.toFixed(2)},${p.lon.toFixed(2)}`,
+        id: p.station ? `wx:nws:${p.station}` : `wx:${p.lat.toFixed(2)},${p.lon.toFixed(2)}`,
         layer: "weather",
-        name: `${fmtTemp(p.tempC)} · ${weatherWord(p.weatherCode)}`,
-        kind: weatherBucket(p.weatherCode),
+        name: `${fmtTemp(p.tempC)} · ${conditions}`,
+        kind: stationFallback ? stationKind(p.conditions) : weatherBucket(p.weatherCode),
         heading: windTo,
         speed: p.windMs ?? undefined,
-        observedAt: p.time ? Date.parse(p.time) : undefined,
-        source: "Open-Meteo",
+        observedAt: Number.isFinite(time) ? time : undefined,
+        source: p.source ?? source,
         details: {
           temperature: fmtTemp(p.tempC),
           "feels like": fmtTemp(p.feelsLikeC),
-          conditions: weatherWord(p.weatherCode),
+          conditions,
           humidity: p.humidityPct == null ? null : `${p.humidityPct.toFixed(0)}%`,
           precipitation: p.precipMm == null ? null : `${p.precipMm.toFixed(1)} mm`,
           "cloud cover": p.cloudCoverPct == null ? null : `${p.cloudCoverPct.toFixed(0)}%`,
@@ -122,7 +139,8 @@ async function fetchWeather(ctx: FetchContext): Promise<FetchResult> {
             p.windMs == null || p.windDirDeg == null
               ? null
               : `${p.windMs.toFixed(1)} m/s from ${Math.round(p.windDirDeg)}°`,
-          observed: p.time ?? null,
+          observed: Number.isFinite(time) ? p.time : null,
+          ...(p.station ? { station: p.station } : {}),
         },
         extra: { tempC: p.tempC, windMs: p.windMs, windDirTo: windTo, barbLenM },
       },
@@ -130,9 +148,10 @@ async function fetchWeather(ctx: FetchContext): Promise<FetchResult> {
   });
   return {
     collection: { type: "FeatureCollection", features },
-    source: "Open-Meteo",
+    source,
     fetchedAt: Date.now(),
-    note: `${features.length} live samples around view · current conditions, not a forecast`,
+    note: stationFallback ? "One nearby NOAA station observation" : `${features.length} live samples around view · current conditions, not a forecast`,
+    meta: { count: features.length, ...(stationFallback ? { partial: true } : {}) },
   };
 }
 
@@ -145,6 +164,6 @@ export const weatherLayer: LayerDefinition = {
   updateIntervalMs: 600_000,
   defaultEnabled: true,
   viewDependent: true,
-  attribution: "Open-Meteo",
+  attribution: "Open-Meteo and NOAA National Weather Service (US station observations)",
   fetch: fetchWeather,
 };
