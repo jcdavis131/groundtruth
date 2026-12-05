@@ -2,7 +2,27 @@
 
 Live world combines a real geographic scene with the map's existing layer responses. Enter it from **Tools → Enter live world** at the place you want to explore. The vehicle and its handling are a simulation. The roads, building footprints and observation inputs come from their named public sources.
 
-The first runtime is the arxiviq browser map. The JSON frame is the exchange boundary for a later native Breakwater consumer; a downloaded frame alone is not a continuously connected native game.
+The browser and native Breakwater consume the same regional world frame. Each keeps its own vehicle and driving progress. A local connection sends successive browser frames to the native game; downloading a frame provides an offline snapshot.
+
+## Connect Breakwater
+
+Start the companion from the Breakwater source directory with Python 3.10 or later:
+
+```powershell
+python tools/live_world/bridge.py
+```
+
+It prints the path to its live frame. Start a native build that supports live world with that path. The default Windows command, run from the directory containing the build, is:
+
+```powershell
+.\breakwater.exe --live-world "$env:LOCALAPPDATA\Breakwater\live-world\frame.json"
+```
+
+On arxiviq.com, enter a live world and select **Connect to Breakwater**. Leave the small connection window open. The browser reports acknowledged updates; the native HUD shows the accepted revision, layer count and connection state. Enable the map layers you need to add their observations. Their existing source schedules determine when new data arrives.
+
+In Breakwater, use **Cruise** to drive, **Left** or **Right** to choose a turn at a junction, and **Brake** or **Pause** to stop. **Sources** opens the layer inspector. Accept a changed map region with **Reset / join**. Losing the connection keeps the last accepted geometry and suspends observed weather effects after the connection expires. The session uses its own state directory and does not load campaign saves.
+
+The companion runs on this computer at `127.0.0.1:41781`. It accepts the arxiviq.com browser window and writes a bounded, ordered stream to its owned frame file. The browser does not send provider credentials. Local development uses the companion's `--dev` option and exactly `http://localhost:4183`; `--state-dir` selects a new or empty isolated session directory.
 
 ## Geography and play
 
