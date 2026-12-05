@@ -15,7 +15,8 @@ const fixture = {
   version: 0.6,
   osm3s: { timestamp_osm_base: OSM_AT },
   elements: [
-    { type: "way", id: 10001, nodes: [1, 2], tags: { highway: "residential", name: "fixture road name", oneway: "-1" },
+    { type: "way", id: 10001, nodes: [1, 2],
+      tags: { highway: "residential", name: "fixture road name", oneway: "-1", "width:carriageway": "6 m", tunnel: "yes" },
       geometry: [{ lon: -85.76, lat: 38.28 }, { lon: -85.77, lat: 38.28 }] },
     { type: "way", id: 10002, nodes: [3, 4, 5, 3],
       tags: { building: "yes", "building:levels": "2", "addr:street": "fixture address", owner: "fixture owner", "contact:email": "fixture contact" },
@@ -50,9 +51,9 @@ describe("GET /api/world/scene", () => {
     expect(json).not.toMatch(/fixture road name|fixture address|fixture owner|fixture contact|addr:|contact:email/);
     const { data, provenance, generatedAt } = JSON.parse(json) as Enveloped<WorldScene>;
     expect(data).toMatchObject({
-      schema: "arxiviq.scene/1", origin: { lon: -85.7645, lat: 38.2805 }, radiusM: 1000, fetchedAt: CLOCK, complete: false,
+      schema: "arxiviq.scene/2", origin: { lon: -85.7645, lat: 38.2805 }, radiusM: 1000, fetchedAt: CLOCK, complete: false,
       source: { publisher: "OpenStreetMap contributors", observedAt: OSM_AT, license: "https://www.openstreetmap.org/copyright" },
-      roads: [{ nodeIds: [1, 2], oneway: "reverse" }],
+      roads: [{ nodeIds: [1, 2], oneway: "reverse", widthM: 6, widthSource: "osm-width:carriageway", tunnel: true }],
       buildings: [{ heightM: 6, heightSource: "levels" }],
     });
     expect(provenance).toMatchObject([

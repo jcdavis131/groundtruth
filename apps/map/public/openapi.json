@@ -4198,6 +4198,82 @@
         }
       }
     },
+    "/api/world/terrain": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Measured USGS 3DEP terrain with NOAA GEOID18 conversion inputs",
+        "operationId": "worldTerrain",
+        "description": "Public keyless USGS bare-earth numeric GeoTIFF, sampled to at most 129 by 129 cells, and four NOAA GEOID18 corner offsets. Supported CONUS windows only. Heights remain NAVD88 metres. Bilinear geoid conversion gives approximate WGS84 visualization heights, not a reference-frame or epoch transformation. NoData remains null. Bridge decks, tunnels and structures are not inferred. Failed reads return explicit unavailable data; successful regions are cached for one hour. Acquisition dates and source survey resolution are unknown. Browser can retain older same-region terrain marked stale. No user-supplied source URL.",
+        "parameters": [
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "description": "Origin longitude in degrees. The whole query box must stay clear of the antimeridian.",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": -180,
+              "exclusiveMaximum": 180
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "description": "Origin latitude in degrees. The whole query box must remain within 85 degrees north and south.",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": -85,
+              "exclusiveMaximum": 85
+            }
+          },
+          {
+            "name": "radius",
+            "in": "query",
+            "description": "Scene radius in metres. If omitted the server uses 1,000 metres.",
+            "schema": {
+              "type": "number",
+              "minimum": 250,
+              "maximum": 1500,
+              "default": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provenance envelope; data status may be unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldTerrainResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing, malformed, duplicate or unsupported query parameters, an out-of-range radius or an unsupported geographic window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "summary": "CORS preflight",
+        "operationId": "worldTerrainOptions",
+        "responses": {
+          "204": {
+            "description": "No content."
+          }
+        }
+      }
+    },
     "/api/world/scene": {
       "get": {
         "tags": [
@@ -6638,6 +6714,213 @@
         "additionalProperties": true,
         "description": "Route-specific fields (bbox, level, asOf, globe, ...) sit beside these at the top level."
       },
+      "WorldTerrain": {
+        "type": "object",
+        "required": [
+          "schema",
+          "status",
+          "origin",
+          "radiusM",
+          "fetchedAt",
+          "checkedAt",
+          "source",
+          "grid",
+          "geoid",
+          "verticalDatum",
+          "notes"
+        ],
+        "properties": {
+          "schema": {
+            "const": "arxiviq.terrain/1"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "partial",
+              "stale",
+              "unavailable"
+            ]
+          },
+          "origin": {
+            "type": "object",
+            "required": [
+              "lon",
+              "lat"
+            ],
+            "properties": {
+              "lon": {
+                "type": "number",
+                "exclusiveMinimum": -180,
+                "exclusiveMaximum": 180
+              },
+              "lat": {
+                "type": "number",
+                "exclusiveMinimum": -85,
+                "exclusiveMaximum": 85
+              }
+            }
+          },
+          "radiusM": {
+            "type": "number",
+            "minimum": 250,
+            "maximum": 1500
+          },
+          "fetchedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "checkedAt": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "name",
+              "publisher",
+              "url",
+              "license",
+              "observedAt"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "publisher": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "license": {
+                "type": "string"
+              },
+              "observedAt": {
+                "type": "null",
+                "description": "Individual DEM acquisition/publication dates are unavailable from this export."
+              }
+            }
+          },
+          "grid": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "width",
+              "height",
+              "bbox",
+              "elevationsM"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 129
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 129
+              },
+              "bbox": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number"
+                },
+                "description": "WGS84 sample centers ordered west,south,east,north. Rows run north to south."
+              },
+              "elevationsM": {
+                "type": "array",
+                "maxItems": 16641,
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": -12000,
+                  "maximum": 12000
+                },
+                "description": "Row-major north first NAVD88 metres; null is NoData. Exact length width*height."
+              }
+            }
+          },
+          "geoid": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "model",
+              "offsetsM",
+              "errorM",
+              "sourceUrl",
+              "fetchedAt"
+            ],
+            "properties": {
+              "model": {
+                "const": "GEOID18"
+              },
+              "offsetsM": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": -150,
+                  "maximum": 150
+                },
+                "description": "Metres at SW,SE,NW,NE sample-grid corners."
+              },
+              "errorM": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10
+              },
+              "sourceUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "fetchedAt": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "verticalDatum": {
+            "const": "NAVD88"
+          },
+          "notes": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          }
+        }
+      },
+      "WorldTerrainResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WorldTerrain"
+              }
+            }
+          }
+        ]
+      },
       "WorldSceneResponse": {
         "allOf": [
           {
@@ -6687,15 +6970,39 @@
       },
       "WorldScene": {
         "type": "object",
-        "required": ["schema", "origin", "bbox", "radiusM", "fetchedAt", "source", "roads", "buildings", "complete", "notes"],
+        "required": [
+          "schema",
+          "origin",
+          "bbox",
+          "radiusM",
+          "fetchedAt",
+          "source",
+          "roads",
+          "buildings",
+          "complete",
+          "notes"
+        ],
         "properties": {
-          "schema": { "const": "arxiviq.scene/1" },
+          "schema": {
+            "const": "arxiviq.scene/2"
+          },
           "origin": {
             "type": "object",
-            "required": ["lon", "lat"],
+            "required": [
+              "lon",
+              "lat"
+            ],
             "properties": {
-              "lon": { "type": "number", "exclusiveMinimum": -180, "exclusiveMaximum": 180 },
-              "lat": { "type": "number", "exclusiveMinimum": -85, "exclusiveMaximum": 85 }
+              "lon": {
+                "type": "number",
+                "exclusiveMinimum": -180,
+                "exclusiveMaximum": 180
+              },
+              "lat": {
+                "type": "number",
+                "exclusiveMinimum": -85,
+                "exclusiveMaximum": 85
+              }
             }
           },
           "bbox": {
@@ -6704,13 +7011,33 @@
             "minItems": 4,
             "maxItems": 4,
             "prefixItems": [
-              { "type": "number", "exclusiveMinimum": -180, "exclusiveMaximum": 180 },
-              { "type": "number", "minimum": -85, "maximum": 85 },
-              { "type": "number", "exclusiveMinimum": -180, "exclusiveMaximum": 180 },
-              { "type": "number", "minimum": -85, "maximum": 85 }
+              {
+                "type": "number",
+                "exclusiveMinimum": -180,
+                "exclusiveMaximum": 180
+              },
+              {
+                "type": "number",
+                "minimum": -85,
+                "maximum": 85
+              },
+              {
+                "type": "number",
+                "exclusiveMinimum": -180,
+                "exclusiveMaximum": 180
+              },
+              {
+                "type": "number",
+                "minimum": -85,
+                "maximum": 85
+              }
             ]
           },
-          "radiusM": { "type": "number", "minimum": 250, "maximum": 1500 },
+          "radiusM": {
+            "type": "number",
+            "minimum": 250,
+            "maximum": 1500
+          },
           "fetchedAt": {
             "type": "integer",
             "minimum": 0,
@@ -6718,14 +7045,34 @@
           },
           "source": {
             "type": "object",
-            "required": ["name", "publisher", "url", "license", "observedAt"],
+            "required": [
+              "name",
+              "publisher",
+              "url",
+              "license",
+              "observedAt"
+            ],
             "properties": {
-              "name": { "type": "string" },
-              "publisher": { "const": "OpenStreetMap contributors" },
-              "url": { "type": "string", "format": "uri" },
-              "license": { "type": "string", "format": "uri", "description": "OpenStreetMap attribution and ODbL licence notice." },
+              "name": {
+                "type": "string"
+              },
+              "publisher": {
+                "const": "OpenStreetMap contributors"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "license": {
+                "type": "string",
+                "format": "uri",
+                "description": "OpenStreetMap attribution and ODbL licence notice."
+              },
               "observedAt": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date-time",
                 "description": "The upstream OpenStreetMap database timestamp, or null when unavailable."
               }
@@ -6734,12 +7081,16 @@
           "roads": {
             "type": "array",
             "maxItems": 800,
-            "items": { "$ref": "#/components/schemas/WorldSceneRoad" }
+            "items": {
+              "$ref": "#/components/schemas/WorldSceneRoad"
+            }
           },
           "buildings": {
             "type": "array",
             "maxItems": 1200,
-            "items": { "$ref": "#/components/schemas/WorldSceneBuilding" }
+            "items": {
+              "$ref": "#/components/schemas/WorldSceneBuilding"
+            }
           },
           "complete": {
             "const": false,
@@ -6747,8 +7098,14 @@
           },
           "notes": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "description": "Scope and omissions, including any feature or vertex limit reached."
+          },
+          "terrain": {
+            "$ref": "#/components/schemas/WorldTerrain",
+            "description": "Attached by the browser after the separate terrain request; absent in the road/building response."
           }
         }
       },
@@ -6764,26 +7121,85 @@
       },
       "WorldSceneRoad": {
         "type": "object",
-        "required": ["id", "nodeIds", "coordinates", "highway", "oneway", "bridge", "level"],
+        "required": [
+          "id",
+          "nodeIds",
+          "coordinates",
+          "highway",
+          "oneway",
+          "bridge",
+          "level",
+          "widthM",
+          "widthSource",
+          "tunnel"
+        ],
         "properties": {
-          "id": { "type": "string", "pattern": "^osm:way:[1-9][0-9]*$" },
+          "id": {
+            "type": "string",
+            "pattern": "^osm:way:[1-9][0-9]*$"
+          },
           "nodeIds": {
             "type": "array",
             "minItems": 2,
             "maxItems": 512,
             "description": "Original OpenStreetMap node IDs in the same order as coordinates. Junctions use shared IDs.",
-            "items": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
           },
           "coordinates": {
             "type": "array",
             "minItems": 2,
             "maxItems": 512,
-            "items": { "$ref": "#/components/schemas/WorldScenePoint" }
+            "items": {
+              "$ref": "#/components/schemas/WorldScenePoint"
+            }
           },
-          "highway": { "type": "string", "description": "The OpenStreetMap highway tag from the supported motor-road classes." },
-          "oneway": { "enum": ["forward", "reverse", "both"], "description": "Travel direction relative to the source node order." },
-          "bridge": { "type": "boolean" },
-          "level": { "type": ["integer", "null"], "minimum": -10, "maximum": 10, "description": "The numeric OpenStreetMap layer, when usable." }
+          "highway": {
+            "type": "string",
+            "description": "The OpenStreetMap highway tag from the supported motor-road classes."
+          },
+          "oneway": {
+            "enum": [
+              "forward",
+              "reverse",
+              "both"
+            ],
+            "description": "Travel direction relative to the source node order."
+          },
+          "bridge": {
+            "type": "boolean"
+          },
+          "level": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": -10,
+            "maximum": 10,
+            "description": "The numeric OpenStreetMap layer, when usable."
+          },
+          "widthM": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "description": "Contributor-published metres; null when missing or ambiguous. No class or lane-count defaults."
+          },
+          "widthSource": {
+            "enum": [
+              "osm-width",
+              "osm-width:carriageway",
+              "unknown"
+            ]
+          },
+          "tunnel": {
+            "type": "boolean"
+          }
         }
       },
       "WorldSceneBuilding": {

@@ -38,11 +38,45 @@ describe("OSM scene geometry", () => {
       way(3, [301, 302], [SHARED, END], { highway: "motorway" }),
     ]), FETCHED_AT);
     expect(scene.roads).toEqual([
-      { id: "osm:way:1", nodeIds: [101, 102], coordinates: [START, SHARED], highway: "residential", bridge: true, level: 1, oneway: "reverse" },
-      { id: "osm:way:2", nodeIds: [102, 103], coordinates: [SHARED, END], highway: "residential", bridge: false, level: null, oneway: "both" },
-      { id: "osm:way:3", nodeIds: [301, 302], coordinates: [SHARED, END], highway: "motorway", bridge: false, level: null, oneway: "forward" },
+      { id: "osm:way:1", nodeIds: [101, 102], coordinates: [START, SHARED], highway: "residential", bridge: true, level: 1, oneway: "reverse", tunnel: false, widthM: null, widthSource: "unknown" },
+      { id: "osm:way:2", nodeIds: [102, 103], coordinates: [SHARED, END], highway: "residential", bridge: false, level: null, oneway: "both", tunnel: false, widthM: null, widthSource: "unknown" },
+      { id: "osm:way:3", nodeIds: [301, 302], coordinates: [SHARED, END], highway: "motorway", bridge: false, level: null, oneway: "forward", tunnel: false, widthM: null, widthSource: "unknown" },
     ]);
     expect(scene).toMatchObject({ fetchedAt: FETCHED_AT, observedAt: SNAPSHOT_AT });
+  });
+
+  it.each([
+    [{ width: "10.5" }, 10.5, "osm-width"],
+    [{ width: "28'8\"" }, 8.7376, "osm-width"],
+    [{ width: "17'8\"" }, 5.3848, "osm-width"],
+    [{ width: "32 ft" }, 9.7536, "osm-width"],
+    [{ width: "100 m" }, 100, "osm-width"],
+    [{ width: "7", "width:carriageway": "5.1 m" }, 5.1, "osm-width:carriageway"],
+    [{ width: "7", "width:carriageway": "4-5" }, 7, "osm-width"],
+    [{ width: "6-7m", est_width: "7", maxwidth: "5", lanes: "2" }, null, "unknown"],
+    [{ width: "7;8" }, null, "unknown"],
+    [{ width: "12 yards" }, null, "unknown"],
+    [{ width: "8'12\"" }, null, "unknown"],
+    [{ width: "1e1" }, null, "unknown"],
+    [{ width: "100.1" }, null, "unknown"],
+    [{ width: "-1" }, null, "unknown"],
+    [{ width: "0" }, null, "unknown"],
+  ] as const)("uses unambiguous OSM width tags %j", (tags, widthM, widthSource) => {
+    const [road] = parseSceneGeometry(reply([
+      way(1, [1, 2], [START, END], { highway: "residential", ...tags }),
+    ]), FETCHED_AT).roads;
+    expect(road.widthSource).toBe(widthSource);
+    if (widthM === null) expect(road.widthM).toBeNull();
+    else expect(road.widthM).toBeCloseTo(widthM, 8);
+  });
+
+  it.each([
+    [undefined, false], ["no", false], ["false", false], ["0", false],
+    ["yes", true], ["building_passage", true], ["culvert", true], ["", true],
+  ] as const)("preserves explicit tunnel tagging %s", (tag, tunnel) => {
+    const tags = tag === undefined ? { highway: "residential" } : { highway: "residential", tunnel: tag };
+    const [road] = parseSceneGeometry(reply([way(1, [1, 2], [START, END], tags as Record<string, string>)]), FETCHED_AT).roads;
+    expect(road.tunnel).toBe(tunnel);
   });
 
   it("excludes private, pedestrian and conditional ways, and refuses unresolved reversible direction", () => {

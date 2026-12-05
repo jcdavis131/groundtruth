@@ -15,10 +15,12 @@ import type * as CesiumNS from "cesium";
 import type { MultiLineString, MultiPolygon, Polygon } from "geojson";
 import { getCesium } from "./cesium";
 import { getGlow, getIcon, iconKey, type IconKind } from "./icons";
-import { DEG } from "./geo";
+import { DEG, haversine } from "./geo";
 import { LAYER_LABEL_PRIORITY } from "./labelBudget";
 import { addOrdered, createTileLayer, inHeightGate, removeOrdered, type TileHealth, type TileSpec } from "./tiles";
 import type { LayerCollection, LayerFeature, LayerId } from "@/lib/layers/types";
+import type { WorldRegion } from "@/lib/liveWorld/contract";
+import { hasTerrainSurface, sampleTerrain, type SceneTerrain } from "@/lib/liveWorld/terrain";
 
 export type LonLatAlt = [lon: number, lat: number, alt: number];
 
@@ -156,6 +158,42 @@ function labelFontCss(): string {
 }
 const MAX_HISTORY = 240;
 
+type ObservationTerrain = { terrain?: SceneTerrain; region?: WorldRegion; listeners: Set<() => void> };
+const terrainByViewer = new WeakMap<CesiumNS.Viewer, ObservationTerrain>();
+const ALTITUDE_REQUIRED_ACTORS = new Set<LayerId>(["aircraft", "ships", "satellites", "iss"]);
+
+function observationTerrain(viewer: CesiumNS.Viewer) {
+  let context = terrainByViewer.get(viewer);
+  if (!context) terrainByViewer.set(viewer, context = { listeners: new Set() });
+  return context;
+}
+
+export function setLiveWorldObservationTerrain(viewer: CesiumNS.Viewer, terrain?: SceneTerrain, region?: WorldRegion) {
+  const context = observationTerrain(viewer);
+  if (context.terrain === terrain && context.region === region) return;
+  context.terrain = terrain;
+  context.region = region;
+  for (const listener of context.listeners) listener();
+}
+
+function inWorldRegion(region: WorldRegion | undefined, lon: number, lat: number) {
+  return !!region && haversine(region.lat, region.lon, lat, lon) <= region.radiusM;
+}
+
+export function withholdUnknownActorAltitude(layer: LayerId, region: WorldRegion | undefined, lon: number, lat: number, sourceHeight: number | null | undefined) {
+  return ALTITUDE_REQUIRED_ACTORS.has(layer) && !Number.isFinite(sourceHeight) && inWorldRegion(region, lon, lat);
+}
+
+export function observationPointHeight(terrain: SceneTerrain | undefined, lon: number, lat: number, sourceHeight: number | null | undefined, region?: WorldRegion) {
+  if (sourceHeight != null) return sourceHeight;
+  const box = terrain?.grid?.bbox;
+  const area = region ?? (terrain && { ...terrain.origin, radiusM: terrain.radiusM });
+  const within = box ? lon >= box[0] && lat >= box[1] && lon <= box[2] && lat <= box[3] :
+    inWorldRegion(area, lon, lat);
+  if (!within) return 0;
+  return hasTerrainSurface(terrain, lon, lat) ? sampleTerrain(terrain, lon, lat)?.ellipsoidHeightM ?? null : null;
+}
+
 export class LayerRenderer {
   readonly layer: LayerId;
   readonly style: LayerStyle;
@@ -167,6 +205,7 @@ export class LayerRenderer {
   private readonly fx: CesiumNS.BillboardCollection;
   private readonly ground: CesiumNS.PrimitiveCollection;
   private readonly groundOk: boolean;
+  private readonly detachTerrain: () => void;
   private overlayLayer: CesiumNS.ImageryLayer | null = null;
   private tileLayers: Array<{ spec: TileSpec; layer: CesiumNS.ImageryLayer; inGate: boolean }> = [];
   /** The viewer's opacity for this layer's pictures; null = each spec's own default. */
@@ -201,6 +240,17 @@ export class LayerRenderer {
     this.labels = scene.primitives.add(new C.LabelCollection({ scene }));
     this.ground = scene.groundPrimitives.add(new C.PrimitiveCollection());
     this.groundOk = C.GroundPrimitive.isSupported(scene);
+    const context = observationTerrain(viewer);
+    const replaceTerrain = () => {
+      if (this.destroyed || this.viewer.isDestroyed() || (this.style.position && !ALTITUDE_REQUIRED_ACTORS.has(this.layer))) return;
+      const now = this.currentTimeMs();
+      for (const item of this.items.values()) {
+        const { geometry, properties } = item.feature;
+        if (geometry.type === "Point" && geometry.coordinates[2] == null && properties.altitude == null && !properties.simulated) this.place(item, now);
+      }
+    };
+    context.listeners.add(replaceTerrain);
+    this.detachTerrain = () => { context.listeners.delete(replaceTerrain); };
   }
 
   get show() {
@@ -384,11 +434,19 @@ export class LayerRenderer {
 
   private lonLatAlt(item: Item, timeMs: number): LonLatAlt | null {
     const f = item.feature;
-    if (this.style.position) return this.style.position(f, timeMs);
     if (f.geometry.type === "Point") {
       const [lon, lat, alt] = f.geometry.coordinates;
-      return [lon, lat, alt ?? f.properties.altitude ?? 0];
+      const context = f.properties.simulated ? undefined : observationTerrain(this.viewer);
+      const sourceHeight = alt ?? f.properties.altitude;
+      if (this.style.position) {
+        const position = this.style.position(f, timeMs);
+        return position && !withholdUnknownActorAltitude(this.layer, context?.region, position[0], position[1], sourceHeight) ? position : null;
+      }
+      if (ALTITUDE_REQUIRED_ACTORS.has(this.layer)) return withholdUnknownActorAltitude(this.layer, context?.region, lon, lat, sourceHeight) ? null : [lon, lat, sourceHeight ?? 0];
+      const height = observationPointHeight(context?.terrain, lon, lat, sourceHeight, context?.region);
+      return height === null ? null : [lon, lat, height];
     }
+    if (this.style.position) return this.style.position(f, timeMs);
     if (!item.anchor) item.anchor = anchorOf(f) ?? undefined;
     return item.anchor ?? null;
   }
@@ -812,6 +870,7 @@ export class LayerRenderer {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.detachTerrain();
     // React unmounts the globe before the layer bridges; a destroyed viewer
     // has already released every collection below.
     if (this.viewer.isDestroyed()) {
