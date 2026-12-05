@@ -4,6 +4,16 @@
   "AGENTS.md says one source needs a key today (AISStream). The code has more hosts that take a key the user enters: Google 3D Tiles, ADS-B Exchange via RapidAPI, OpenSky OAuth, AISStream, Windy Webcams, ElevenLabs. All are optional: each is off until a person pastes a key in Settings (AISStream also runs for the snapshot collector if the operator sets AISSTREAM_KEY); no key ships in the repo. pendingCam marks the one AGENTS.md already names. Whether the others stay, go, or are named in AGENTS.md is Cam's call."
  ],
  "hosts": {
+  "127.0.0.1": {
+   "kind": "request",
+   "publisher": "Breakwater companion on the user's own computer",
+   "keyless": true,
+   "note": "Opt-in live-world receiver at fixed loopback port 41781, opened by a user click. Exact window, origin and challenge checks guard postMessage; the companion issues its own short-lived local session token. No public provider credential, browser CSP exception or externally exposed listener is added."
+  },
+  "arxiviq.com": {
+   "kind": "identifier",
+   "note": "Exact production origin comparison for the local native-world connection; this bare-host literal is not fetched."
+  },
   "maps.vk.com": {
    "kind": "request",
    "publisher": "VK Maps (OpenStreetMap Overpass API)",
