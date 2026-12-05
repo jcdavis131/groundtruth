@@ -14,7 +14,6 @@ describe("persona registry", () => {
       for (const l of p.heavy ?? []) expect(p.layers).toContain(l);
       for (const pr of p.presets) expect(presetIds.has(pr), `${p.id} preset ${pr}`).toBe(true);
       expect(new Set(p.nav).size).toBe(p.nav.length);
-      expect(p.steps.length).toBeGreaterThan(0);
       expect(p.who.length).toBeGreaterThan(0);
       expect(Math.abs(p.start.lat)).toBeLessThanOrEqual(90);
       expect(Math.abs(p.start.lon)).toBeLessThanOrEqual(180);

@@ -12,12 +12,6 @@ export type PersonaId = "realestate" | "economist" | "trader" | "water" | "logis
 /** Panels a lens can open on arrival; ids match lib/personas/actions.ts. */
 export type PanelId = "layers" | "strata" | "water" | "market" | "space" | "measure" | "signals" | "screen" | "releases" | "watch" | "explore" | "teleport" | "share" | "command" | "fisherman";
 
-export interface PersonaStep {
-  text: string;
-  /** Tapping the step opens this panel. */
-  panel?: PanelId;
-}
-
 export interface Persona {
   id: PersonaId;
   title: string;
@@ -43,8 +37,6 @@ export interface Persona {
   nav: PanelId[];
   /** Explore preset ids shown first under "For your lens". */
   presets: string[];
-  /** First steps, shown once per lens in a "Start here" card. */
-  steps: PersonaStep[];
   /** Words the voice intent parser maps to this lens. */
   aliases: string[];
 }
@@ -65,11 +57,6 @@ export const PERSONAS: Persona[] = [
     screener: { kind: "county", query: "home.yoyPct > 5 AND jobs.yoy.emp > 0 SORT momentum DESC LIMIT 50" },
     nav: ["market", "screen", "signals", "watch", "layers", "releases", "explore", "share", "water"],
     presets: ["austin-housing", "bay-area-values", "states-markets"],
-    steps: [
-      { text: "Open the market report for the county under the reticle: typical home value, rent, mortgage against wages.", panel: "market" },
-      { text: "Screen every county by momentum, price-to-rent or one-year change.", panel: "screen" },
-      { text: "Watch a county and get an RSS feed when its numbers move.", panel: "watch" },
-    ],
     aliases: ["realtor", "real estate", "real estate agent", "broker", "appraiser", "home buyer", "investor", "landlord"],
   },
   {
@@ -87,11 +74,6 @@ export const PERSONAS: Persona[] = [
     screener: { kind: "county", query: "jobs.yoy.emp < 0 AND avgWeeklyWage.yoyPct > 0 SORT jobs.yoy.emp ASC LIMIT 50" },
     nav: ["signals", "releases", "screen", "market", "watch", "layers", "explore", "share", "water"],
     presets: ["states-markets", "world-trade", "laredo"],
-    steps: [
-      { text: "Read the signals: river stages, freight, housing, energy, labour and trade, each with its threshold and source.", panel: "signals" },
-      { text: "Check the release calendar and what moved since the last release.", panel: "releases" },
-      { text: "Screen counties or countries, then export the CSV with provenance footers.", panel: "screen" },
-    ],
     aliases: ["economist", "macro", "analyst", "researcher", "journalist", "policy"],
   },
   {
@@ -110,11 +92,6 @@ export const PERSONAS: Persona[] = [
     screener: { kind: "port", query: "teu.yoyPct < 0 SORT teu DESC LIMIT 30" },
     nav: ["signals", "watch", "screen", "market", "layers", "releases", "explore", "share", "water"],
     presets: ["la-long-beach", "houston-ship-channel", "world-trade"],
-    steps: [
-      { text: "Freight and energy signals first: Laredo trucks, LA and Long Beach TEU, ships waiting for a berth, diesel, WTI.", panel: "signals" },
-      { text: "Tap a company for its filings, XBRL facts and sector ETF bridge; zoom below 3,000 km to see them.", panel: "layers" },
-      { text: "Put ports, counties and indicators on a watchlist and subscribe to the feed.", panel: "watch" },
-    ],
     aliases: ["trader", "stock trader", "markets", "portfolio manager", "pm", "hedge fund", "quant"],
   },
   {
@@ -132,11 +109,6 @@ export const PERSONAS: Persona[] = [
     screener: { kind: "county", query: "SORT home.yoyPct DESC LIMIT 20" },
     nav: ["water", "layers", "signals", "watch", "explore", "share", "releases", "screen", "market"],
     presets: ["bexar-reservoirs", "edwards-aquifer", "chesapeake", "lake-erie", "lake-mead"],
-    steps: [
-      { text: "Open the water report: drought class, reservoir storage, gauge flood status and chemistry, wells and aquifers.", panel: "water" },
-      { text: "Tap a gauge for a year of daily values; below 300 km the turbidity chips appear next to the gauges.", panel: "layers" },
-      { text: "Watch a gauge and get an alert when the stage crosses a level.", panel: "watch" },
-    ],
     aliases: ["biologist", "hydrologist", "ecologist", "water", "environmental", "conservation", "utility", "scientist"],
   },
   {
@@ -155,11 +127,6 @@ export const PERSONAS: Persona[] = [
     screener: { kind: "crossing", query: "SORT trucks DESC LIMIT 30" },
     nav: ["signals", "screen", "layers", "watch", "releases", "explore", "share", "market", "water"],
     presets: ["laredo", "la-long-beach", "houston-ship-channel", "detroit-windsor"],
-    steps: [
-      { text: "Freight signals: truck crossings, container volume, ships waiting for a berth, the Shanghai to LA box rate.", panel: "signals" },
-      { text: "Rank crossings by trucks or ports by TEU, then export.", panel: "screen" },
-      { text: "Tap a harbour for its volumes; tap a crossing for 25 months of counts.", panel: "layers" },
-    ],
     aliases: ["logistics", "supply chain", "shipping", "freight", "trade", "operations", "importer", "exporter"],
   },
   {
@@ -177,11 +144,6 @@ export const PERSONAS: Persona[] = [
     screener: { kind: "county", query: "jobs.emp > 50000 SORT avgWeeklyWage.yoyPct DESC LIMIT 50" },
     nav: ["market", "layers", "screen", "signals", "watch", "releases", "explore", "share", "water"],
     presets: ["austin-housing", "states-markets"],
-    steps: [
-      { text: "Tap a county for federal obligations by award family and dollars per covered job, with recipients and agencies.", panel: "layers" },
-      { text: "Tap a bank office for deposits, the county deposit market and its HHI.", panel: "layers" },
-      { text: "The market report adds home values, wages and the companies headquartered there.", panel: "market" },
-    ],
     aliases: ["banker", "banking", "public finance", "municipal", "muni", "government", "grant", "treasurer", "city"],
   },
   {
@@ -197,11 +159,6 @@ export const PERSONAS: Persona[] = [
     open: "layers",
     nav: ["layers", "explore", "teleport", "water", "market", "signals", "screen", "releases", "watch", "share"],
     presets: ["constructs-austin", "constructs-field-texas", "constructs-bexar"],
-    steps: [
-      { text: "Tap the white Here node for every construct over the camera target, grouped by point of view." },
-      { text: "Pick a point of view for the construct field and zoom: states give way to counties, water regions to subwatersheds.", panel: "layers" },
-      { text: "Select a watershed and trace where its water goes; gauges along the way are joined to it." },
-    ],
     aliases: ["civic", "planner", "planning", "jurisdiction", "district", "constructs", "urbanist"],
   },
   {
@@ -217,10 +174,6 @@ export const PERSONAS: Persona[] = [
     start: { lon: -97.74, lat: 30.27, height: 12_000_000, label: "orbit" },
     nav: ["layers", "explore", "teleport", "water", "market", "signals", "screen", "releases", "watch", "share"],
     presets: ["planet", "bexar-reservoirs", "world-trade"],
-    steps: [
-      { text: "Tap anything on the globe for its dossier; the layers panel says what each feed covers.", panel: "layers" },
-      { text: "Explore has curated places and a guided tour.", panel: "explore" },
-    ],
     aliases: ["explorer", "everything", "default", "all", "spy", "tourist", "curious"],
   },
 ];
