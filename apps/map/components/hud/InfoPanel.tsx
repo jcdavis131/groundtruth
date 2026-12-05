@@ -190,7 +190,7 @@ export default function InfoPanel() {
   const hydroPick = hydroPart && !hydroPart.loading && !hydroPart.error ? ((hydroPart.data as ReachAnswer | null) ?? { comid: null, reach: null }) : null;
 
   return (
-    <aside className="pointer-events-auto w-full" aria-label={`Selected: ${p.name}`}>
+    <aside id="selected-record" data-record-key={`${p.layer}:${p.id}`} tabIndex={-1} className="pointer-events-auto w-full focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Selected: ${p.name}`}>
       <div className="hud-panel hud-panel-lit hud-enter">
         <div className="flex items-start justify-between gap-2 border-b border-border px-3 pb-2.5 pt-3">
           <div className="min-w-0">

@@ -3,7 +3,7 @@
 // and the embed snippet. The things a visitor needs to get somewhere
 // interesting fast and take the data home.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Compass, Copy, Download, Link2, Play } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LAYER_BY_ID } from "@/lib/layers";
@@ -13,12 +13,15 @@ import { applyShare, copyShareLink, shareQuery, shareUrl } from "@/lib/globe/sha
 import { useGlobe } from "@/lib/store/globe";
 import { useLens } from "@/lib/personas/store";
 import { PERSONA_BY_ID } from "@/lib/personas/registry";
+import { startFieldTrip } from "@/lib/fieldtrip/actions";
 
 export default function ExploreDialog() {
   const open = useGlobe((s) => s.exploreOpen);
   const setOpen = useGlobe((s) => s.setExploreOpen);
   const status = useGlobe((s) => s.status);
+  const ready = useGlobe((s) => s.ready);
   const [copied, setCopied] = useState<string | null>(null);
+  const tripLaunch = useRef(false);
   const personaId = useLens((s) => s.personaId);
   const persona = personaId ? PERSONA_BY_ID[personaId] : null;
   const lensPresets = persona ? persona.presets.map((id) => PRESETS.find((p) => p.id === id)).filter((p): p is Preset => !!p) : [];
@@ -54,7 +57,11 @@ export default function ExploreDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="hud-panel max-h-[88vh] w-[min(760px,calc(100vw-24px))] overflow-y-auto rounded-none p-0 sm:max-w-[760px]">
+      <DialogContent finalFocus={() => {
+        const launched = tripLaunch.current;
+        tripLaunch.current = false;
+        return launched ? document.getElementById("field-trip-title") ?? true : true;
+      }} className="hud-panel max-h-[88vh] w-[min(760px,calc(100vw-24px))] overflow-y-auto rounded-none p-0 sm:max-w-[760px]">
         <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle className="hud-display flex items-center gap-2 text-lg text-primary">
             <Compass className="size-4" /> Explore
@@ -65,6 +72,16 @@ export default function ExploreDialog() {
         </DialogHeader>
 
         <div className="space-y-5 px-5 py-4 text-[11px] leading-relaxed">
+          <section className="border border-primary/40 bg-primary/5 p-4" aria-label="Explore the real map">
+            <div className="hud-label text-primary">A field trip from here</div>
+            <p className="mb-3 mt-2 max-w-[58ch] text-[13px] text-foreground/85">
+              Follow up to three real records within 50 km of the map target. Every stop keeps its source, dates and dossier.
+            </p>
+            <button type="button" disabled={!ready} onClick={() => { tripLaunch.current = true; startFieldTrip(); }} className="min-h-11 border border-primary/50 px-4 text-[13px] font-medium text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50">
+              Start field trip here
+            </button>
+            <p className="mt-2 text-[11px] text-muted-foreground">Uses eligible records already loaded on your map. A small trip can have fewer than three stops.</p>
+          </section>
           {persona && lensPresets.length > 0 && (
             <section>
               <div className="hud-label mb-2" style={{ color: persona.color }}>

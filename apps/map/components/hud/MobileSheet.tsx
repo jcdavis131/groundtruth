@@ -14,6 +14,7 @@ import { closeAllPanels, sheetStops, snapSheet, useMobile, useOpenPanels } from 
 import StartHere from "./StartHere";
 
 const TITLES: Record<string, string> = {
+  fieldtrip: "Field trip",
   layers: "Layers",
   strata: "Strata",
   water: "Water report",
@@ -83,6 +84,7 @@ export default function MobileSheet({ children }: { children: ReactNode }) {
         }}
       >
         <button
+          id="mobile-panel-toggle"
           type="button"
           onClick={() => {
             if (dragged.current) return;
@@ -107,7 +109,7 @@ export default function MobileSheet({ children }: { children: ReactNode }) {
       </div>
       {/* The panel the visitor asked for comes first; the lens's start-here
           card follows it, folded, so it never pushes that panel off screen. */}
-      <div className="mobile-sheet-body flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pt-2">
+      <div inert={sheet === "peek" && open.includes("fieldtrip")} className="mobile-sheet-body flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pt-2">
         {children}
         <StartHere collapsible />
       </div>

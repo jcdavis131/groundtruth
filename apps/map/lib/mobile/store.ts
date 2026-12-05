@@ -13,6 +13,8 @@ import { useStrata } from "@/lib/fabric/strataStore";
 import { measureOpen } from "@/lib/globe/measure";
 import { areaRing, useArea } from "@/lib/aoi/store";
 import { useHere } from "@/lib/whatshere/here";
+import { useFieldTrip } from "@/lib/fieldtrip/store";
+import { cancelFieldTripFlight } from "@/lib/fieldtrip/flight";
 
 /** Peek shows the sheet's header row (the strata rail's focused construct); half and tall show the panels. */
 export type SheetHeight = "peek" | "half" | "tall";
@@ -55,6 +57,7 @@ export const useMobile = create<MobileState>()((set) => ({
 export function openPanels(): string[] {
   const g = useGlobe.getState();
   const out: string[] = [];
+  if (useFieldTrip.getState().open) out.push("fieldtrip");
   if (useMobile.getState().layersOpen) out.push("layers");
   if (g.layers.constructs && useStrata.getState().railOpen) out.push("strata");
   if (g.waterReportOpen) out.push("water");
@@ -73,6 +76,8 @@ export function openPanels(): string[] {
 
 /** Close every panel and drop the selection; the sheet disappears. */
 export function closeAllPanels(): void {
+  if (useFieldTrip.getState().open) cancelFieldTripFlight();
+  useFieldTrip.getState().close();
   useMobile.getState().setLayersOpen(false);
   useStrata.getState().setRailOpen(false);
   const g = useGlobe.getState();
@@ -94,6 +99,7 @@ export function closeAllPanels(): void {
  * ids; the sheet renders when it is non-empty.
  */
 export function useOpenPanels(): string[] {
+  const fieldtrip = useFieldTrip((s) => s.open);
   const layers = useMobile((s) => s.layersOpen);
   const constructsOn = useGlobe((s) => s.layers.constructs);
   const railOpen = useStrata((s) => s.railOpen);
@@ -112,6 +118,7 @@ export function useOpenPanels(): string[] {
   const watch = useWatchlists((s) => s.open);
   const screen = useScreener((s) => s.open);
   const out: string[] = [];
+  if (fieldtrip) out.push("fieldtrip");
   if (layers) out.push("layers");
   if (strata) out.push("strata");
   if (water) out.push("water");

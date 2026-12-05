@@ -13,6 +13,7 @@ import { ageRange, type GeologyAnswer } from "@/lib/infra/geology";
 import { useNow } from "@/lib/hooks/useNow";
 import { askJevAboutPoint } from "@/lib/jev/store";
 import { useJevOn } from "./AskJevOverlay";
+import { startFieldTrip } from "@/lib/fieldtrip/actions";
 
 const ACCENT = "#7DD3FC";
 
@@ -71,6 +72,12 @@ export default function WhatsHerePanel() {
         </button>
         <button type="button" onClick={() => go("market")} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary">
           <Landmark className="size-3" /> Market report
+        </button>
+      </div>
+
+      <div className="px-3 pb-2">
+        <button type="button" onClick={() => startFieldTrip({ lon: pick.lon, lat: pick.lat })} className="flex min-h-11 w-full items-center justify-center gap-2 border border-primary/50 px-3 text-[12px] text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          <MapPin className="size-3.5" /> Start field trip here
         </button>
       </div>
 

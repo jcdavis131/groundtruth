@@ -51,6 +51,10 @@ import FishermanPanel from "@/components/play/FishermanPanel";
 import { LAYERS } from "@/lib/layers";
 import { expandPerfLink } from "@/lib/perf/link";
 import PerfOverlay from "./PerfOverlay";
+import FieldTripPanel from "@/components/fieldtrip/FieldTripPanel";
+import FieldTripScene from "@/components/fieldtrip/FieldTripScene";
+import { useFieldTrip } from "@/lib/fieldtrip/store";
+import { closeFieldTrip } from "@/lib/fieldtrip/actions";
 
 const CesiumGlobe = dynamic(() => import("@/components/globe/CesiumGlobe"), {
   ssr: false,
@@ -168,7 +172,8 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
         const st = useGlobe.getState();
         // First Escape leaves a play mode; then a measure tool (the shape
         // stays); the next one deselects.
-        if (usePlay.getState().mode !== "off") usePlay.getState().setMode("off");
+        if (useFieldTrip.getState().open) closeFieldTrip();
+        else if (usePlay.getState().mode !== "off") usePlay.getState().setMode("off");
         else if (st.measure.mode !== "off") st.setMeasure({ mode: "off" });
         else st.select(null);
       }
@@ -190,6 +195,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       <CesiumGlobe />
       <LayerHost />
       <FogVeil />
+      <FieldTripScene />
       <TimeMachineTicker />
       <PerfOverlay />
       <HudFrame />
@@ -206,6 +212,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom))" }}
           >
             <MobileSheet>
+              <FieldTripPanel />
               {layersOpen && <LayerPanel embedded />}
               <StrataRail />
               <CommandPanel />
@@ -247,6 +254,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             data-hud-occluder
             className="desk-hud-only pointer-events-none absolute right-[11px] top-[71px] z-30 flex max-h-[calc(100vh-190px)] w-[calc(var(--col-w)+2px)] max-w-[calc(100vw-22px)] flex-col gap-2 overflow-y-auto p-px [scrollbar-width:thin] xl:max-h-[calc(100vh-82px)]"
           >
+            <FieldTripPanel />
             <StrataRail />
             <StartHere />
             <CommandPanel />
