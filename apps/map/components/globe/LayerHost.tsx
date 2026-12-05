@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { LAYERS } from "@/lib/layers";
-import { viewKey, type FetchResult, type LayerDefinition } from "@/lib/layers/types";
+import { viewKey, type FetchResult, type LayerDefinition, type ViewState } from "@/lib/layers/types";
 import { getViewer } from "@/lib/globe/cesium";
 import { LayerRenderer } from "@/lib/globe/renderer";
 import { getRenderer, registerRenderer, unregisterRenderer } from "@/lib/globe/registry";
@@ -20,6 +20,8 @@ import { useSettings, type Prefs } from "@/lib/store/settings";
 import { useNow } from "@/lib/hooks/useNow";
 import { useStrata } from "@/lib/fabric/strataStore";
 import { markLayer, tracing } from "@/lib/perf/trace";
+import { worldQueryView } from "@/lib/liveWorld/project";
+import { useWorldModel } from "@/lib/liveWorld/store";
 import EmergenceBridge from "./EmergenceBridge";
 import TraceOverlay from "./TraceOverlay";
 import NldiOverlay from "./NldiOverlay";
@@ -47,11 +49,19 @@ const OPTION_KEYS: Partial<Record<LayerDefinition["id"], Array<keyof Prefs>>> = 
 
 export default function LayerHost() {
   const ready = useGlobe((s) => s.ready);
-  if (!ready) return null;
+  return ready ? <ReadyLayers /> : null;
+}
+
+function ReadyLayers() {
+  const region = useWorldModel((s) => s.region);
+  const generation = useWorldModel((s) => s.generation);
+  const pinned = useMemo(() => region ? worldQueryView(region) : null, [region]);
+  const settled = useSettledView(pinned != null);
+  const view = pinned ?? settled;
   return (
     <>
       {LAYERS.map((def) => (
-        <LayerBridge key={def.id} def={def} />
+        <LayerBridge key={def.id} def={def} view={view} worldGeneration={pinned ? generation : null} />
       ))}
       <EmergenceBridge />
       <TraceOverlay />
@@ -68,13 +78,13 @@ export default function LayerHost() {
  * rate-limits at a handful of requests per second), so the view used for
  * query keys only updates once the camera has been still for a moment.
  */
-function useSettledView(delayMs = 700, followCadenceMs = 5000) {
-  const live = useGlobe((s) => s.view);
-  const following = useGlobe((s) => s.following);
-  const [settled, setSettled] = useState(live);
+function useSettledView(paused: boolean, delayMs = 700, followCadenceMs = 5000) {
+  const live = useGlobe((s) => paused ? null : s.view);
+  const following = useGlobe((s) => !paused && s.following);
+  const [settled, setSettled] = useState(() => useGlobe.getState().view);
   // Free camera: settle once it has been still for a moment.
   useEffect(() => {
-    if (following) return;
+    if (!live || following) return;
     const id = setTimeout(() => setSettled(live), delayMs);
     return () => clearTimeout(id);
   }, [live, delayMs, following]);
@@ -89,12 +99,11 @@ function useSettledView(delayMs = 700, followCadenceMs = 5000) {
   return settled;
 }
 
-function LayerBridge({ def }: { def: LayerDefinition }) {
+function LayerBridge({ def, view, worldGeneration }: { def: LayerDefinition; view: ViewState; worldGeneration: number | null }) {
   const enabled = useGlobe((s) => s.layers[def.id]);
   // The constructs stack can be pinned to a point (lib/fabric/strataStore.ts);
   // its view key reads the pin, so a pin change must re-render the bridge.
-  useStrata((s) => (def.id === "constructs" ? s.pin : null));
-  const view = useSettledView();
+  const pin = useStrata((s) => (def.id === "constructs" ? s.pin : null));
   const setStatus = useGlobe((s) => s.setStatus);
   const pushLog = useGlobe((s) => s.pushLog);
   const keys = useSettings((s) => s.keys);
@@ -103,11 +112,14 @@ function LayerBridge({ def }: { def: LayerDefinition }) {
   const clockOffset = useGlobe((s) => s.clock.offsetMs);
   const timeMachine = useGlobe((s) => s.clock.timeMachine);
   const playbackYear = useGlobe((s) => s.playbackYear);
+  const tileError = useGlobe((s) => s.status[def.id]?.error?.startsWith("tiles failing") === true);
   // Time-aware layers (energy history) re-fetch when the playback year
   // changes; other layers keep their keys untouched.
   const playbackKey = (TIME_AWARE_LAYER_IDS as readonly string[]).includes(def.id) && timeMachine
     ? playbackYear
     : null;
+  const hidden = timeMachine && (PLAYBACK_HIDDEN_LAYER_IDS as readonly string[]).includes(def.id);
+  const historical = hidden || playbackKey != null || (def.timeDependent === true && clockOffset !== 0);
   // Time-dependent layers (satellite scenes) re-fetch when the mission clock
   // crosses into another UTC day; a coarse minute tick is plenty for that.
   const minute = useNow(60_000);
@@ -156,11 +168,10 @@ function LayerBridge({ def }: { def: LayerDefinition }) {
   useEffect(() => {
     if (!rendererRef.current) return;
     // ERCOT is live-only: hidden while the time machine is engaged.
-    const hidden = timeMachine && (PLAYBACK_HIDDEN_LAYER_IDS as readonly string[]).includes(def.id);
     rendererRef.current.show = enabled && !hidden;
     // The satellite propagation worker only needs to run while the layer shows.
     if (def.id === "satellites") satWorker.setEnabled(enabled);
-  }, [enabled, def.id, timeMachine]);
+  }, [enabled, def.id, hidden]);
 
   useEffect(() => {
     rendererRef.current?.setLabelsEnabled(labels);
@@ -178,6 +189,9 @@ function LayerBridge({ def }: { def: LayerDefinition }) {
   const depsKey = useGlobe((s) => (def.dependsOn ?? []).map((id) => `${s.layers[id] ? 1 : 0}:${s.status[id]?.fetchedAt ?? 0}:${s.status[id]?.error ? 1 : 0}`).join("|"));
 
   const vk = def.viewDependent ? (def.viewKey?.(view) ?? viewKey(view)) : "static";
+  // Cached camera answers may share a coarse key with the new world. Give its
+  // view-dependent queries a separate key while reusing their fetch and poll.
+  const worldScope = worldGeneration != null && def.viewDependent ? `${view.lon},${view.lat},${view.height}` : null;
   const optionsKey = useMemo(() => {
     const ks = OPTION_KEYS[def.id] ?? [];
     return JSON.stringify(ks.map((k) => prefs[k]));
@@ -186,7 +200,7 @@ function LayerBridge({ def }: { def: LayerDefinition }) {
   // TanStack re-reads queryFn on every render, so the closure always carries
   // the latest settled view, keys and prefs without touching refs in render.
   const query = useQuery({
-    queryKey: ["layer", def.id, vk, optionsKey, missionDay, playbackKey],
+    queryKey: ["layer", def.id, vk, optionsKey, missionDay, playbackKey, worldScope],
     // Each answer carries the view key it was fetched for, so one kept on screen while
     // the next view loads (keepPreviousData) still says which view it describes, and the
     // view itself: an interval refetch under the same key asks with the latest view.
@@ -216,7 +230,7 @@ function LayerBridge({ def }: { def: LayerDefinition }) {
     placeholderData: keepPreviousData,
   });
 
-  const { data: fetched, error, isFetching } = query;
+  const { data: fetched, error, isFetching, isPlaceholderData } = query;
 
   // What is drawn: the fetched result, refined by the layers it depends on.
   // The renderer is updated before the status below, so a layer refining on
@@ -275,6 +289,18 @@ function LayerBridge({ def }: { def: LayerDefinition }) {
   useEffect(() => {
     setStatus(def.id, { loading: isFetching });
   }, [isFetching, def.id, setStatus]);
+
+  // Both consumers see the same post-refine result. The world reconciler also
+  // gets query state so a held camera answer cannot pass for current coverage.
+  const outOfScopePin = pin != null && (pin.lon !== view.lon || pin.lat !== view.lat);
+  useEffect(() => {
+    if (worldGeneration == null) return;
+    useWorldModel.getState().publishLayer({
+      id: def.id, generation: worldGeneration, enabled, historical,
+      placeholder: isPlaceholderData || outOfScopePin,
+      loading: isFetching, error: error != null, tileError, viewKey: vk, result: data,
+    });
+  }, [data, def.id, enabled, error, historical, isFetching, isPlaceholderData, outOfScopePin, tileError, vk, worldGeneration]);
 
   return null;
 }

@@ -7,6 +7,8 @@ import { useReleases } from "@/lib/releases/store";
 import { useWatchlists } from "@/lib/watch/store";
 import { useScreener } from "@/lib/screener/store";
 import { usePlay } from "@/lib/play/store";
+import { useLiveWorldSession } from "@/lib/liveWorld/session";
+import { useWorldModel } from "@/lib/liveWorld/store";
 
 describe("mobile panel bookkeeping", () => {
   beforeEach(() => closeAllPanels());
@@ -60,6 +62,16 @@ describe("mobile panel bookkeeping", () => {
       expect(usePlay.getState().mode).toBe("off");
       expect(openPanels()).toEqual([]);
     }
+  });
+
+  it("opens the live world sheet and stops its model when every panel is dismissed", () => {
+    useLiveWorldSession.getState().begin({ lon: -85.7645, lat: 38.2805, radiusM: 1000 }, false);
+    expect(openPanels()).toEqual(["live-world"]);
+    expect(useWorldModel.getState().active).toBe(true);
+    closeAllPanels();
+    expect(openPanels()).toEqual([]);
+    expect(useLiveWorldSession.getState().open).toBe(false);
+    expect(useWorldModel.getState().active).toBe(false);
   });
 });
 

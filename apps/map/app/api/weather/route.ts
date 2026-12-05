@@ -1,7 +1,7 @@
 // Open-Meteo current-conditions proxy. Keyless, global, no signup:
 //   /api/weather?lats=52.52,48.85&lons=13.41,2.35
 // Up to 36 coordinate pairs per call; cached 10 min per coordinate set.
-// Returns live CURRENT conditions only (never a forecast, never modelled).
+// Returns the publisher's current-conditions product.
 
 import type { NextRequest } from "next/server";
 import { cached } from "@/lib/server/cache";
@@ -12,7 +12,7 @@ const MAX_POINTS = 36;
 export interface WeatherPoint {
   lat: number;
   lon: number;
-  /** ISO time of the observation as reported by Open-Meteo. */
+  /** Publisher sample time as ISO 8601 in UTC. */
   time: string | null;
   tempC: number | null;
   feelsLikeC: number | null;
@@ -28,7 +28,7 @@ export interface WeatherPoint {
 }
 
 interface OpenMeteoCurrent {
-  time?: string;
+  time?: number;
   temperature_2m?: number;
   apparent_temperature?: number;
   relative_humidity_2m?: number;
@@ -49,10 +49,13 @@ function toPoint(r: OpenMeteoOne): WeatherPoint {
   const c = r.current ?? {};
   const n = (v: unknown): number | null =>
     typeof v === "number" && Number.isFinite(v) ? v : null;
+  const seconds = n(c.time);
   return {
     lat: r.latitude,
     lon: r.longitude,
-    time: typeof c.time === "string" ? c.time : null,
+    time: seconds != null && Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 8.64e12
+      ? new Date(seconds * 1000).toISOString()
+      : null,
     tempC: n(c.temperature_2m),
     feelsLikeC: n(c.apparent_temperature),
     humidityPct: n(c.relative_humidity_2m),
@@ -88,12 +91,12 @@ export async function GET(req: NextRequest) {
     );
   const key = lats.map((x) => x.toFixed(2)).join(",") + "|" + lons.map((x) => x.toFixed(2)).join(",");
   try {
-    const r = await cached(`openmeteo:${key}`, 600_000, () =>
+    const r = await cached(`openmeteo:utc:${key}`, 600_000, () =>
       upstreamJson<OpenMeteoOne | OpenMeteoOne[]>(
         "open-meteo",
         `https://api.open-meteo.com/v1/forecast?latitude=${lats.join(",")}&longitude=${lons.join(",")}` +
           `&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m` +
-          `&wind_speed_unit=ms&timezone=auto&forecast_days=1`,
+          `&wind_speed_unit=ms&timezone=GMT&timeformat=unixtime&forecast_days=1`,
       ),
     );
     const raw = Array.isArray(r.value) ? r.value : [r.value];

@@ -14,6 +14,7 @@ import { useHere } from "@/lib/whatshere/here";
 import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { cancelFieldTripFlight } from "@/lib/fieldtrip/flight";
 import { usePlay } from "@/lib/play/store";
+import { useLiveWorldSession } from "@/lib/liveWorld/session";
 
 /** Peek shows the sheet's header row (the strata rail's focused construct); half and tall show the panels. */
 export type SheetHeight = "peek" | "half" | "tall";
@@ -66,6 +67,7 @@ export const useMobile = create<MobileState>()((set) => ({
 export function openPanels(): string[] {
   const g = useGlobe.getState();
   const out: string[] = [];
+  if (useLiveWorldSession.getState().open) out.push("live-world");
   if (useFieldTrip.getState().open) out.push("fieldtrip");
   if (useMobile.getState().layersOpen) out.push("layers");
   if (g.layers.constructs && useStrata.getState().railOpen) out.push("strata");
@@ -88,6 +90,7 @@ export function openPanels(): string[] {
 
 /** Close every panel and drop the selection; the sheet disappears. */
 export function closeAllPanels(): void {
+  useLiveWorldSession.getState().close();
   if (useFieldTrip.getState().open) cancelFieldTripFlight();
   useFieldTrip.getState().close();
   useMobile.getState().setLayersOpen(false);
@@ -113,6 +116,7 @@ export function closeAllPanels(): void {
  * ids; the sheet renders when it is non-empty.
  */
 export function useOpenPanels(): string[] {
+  const liveWorld = useLiveWorldSession((s) => s.open);
   const fieldtrip = useFieldTrip((s) => s.open);
   const layers = useMobile((s) => s.layersOpen);
   const constructsOn = useGlobe((s) => s.layers.constructs);
@@ -134,6 +138,7 @@ export function useOpenPanels(): string[] {
   const watch = useWatchlists((s) => s.open);
   const screen = useScreener((s) => s.open);
   const out: string[] = [];
+  if (liveWorld) out.push("live-world");
   if (fieldtrip) out.push("fieldtrip");
   if (layers) out.push("layers");
   if (strata) out.push("strata");

@@ -55,6 +55,12 @@ import FieldTripPanel from "@/components/fieldtrip/FieldTripPanel";
 import FieldTripScene from "@/components/fieldtrip/FieldTripScene";
 import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { closeFieldTrip } from "@/lib/fieldtrip/actions";
+import LiveWorldPanel from "@/components/live-world/LiveWorldPanel";
+import LiveWorldScene from "@/components/live-world/LiveWorldScene";
+import { useLiveWorldSession } from "@/lib/liveWorld/session";
+import { useTeleport } from "@/lib/live/teleportStore";
+import { useAscend } from "@/lib/fabric/strataClient";
+import { useDesk } from "@/lib/desk/store";
 
 const CesiumGlobe = dynamic(() => import("@/components/globe/CesiumGlobe"), {
   ssr: false,
@@ -158,7 +164,25 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
     };
   }, []);
 
-  // Keyboard: ⌘K / Ctrl+K search, comma settings, Escape leaves a measure tool, then deselects.
+  // Camera-driven experiences yield as soon as another mode takes ownership.
+  useEffect(() => {
+    const leaveWorld = () => {
+      if (useLiveWorldSession.getState().open) useLiveWorldSession.getState().close();
+    };
+    const unsubscribes = [
+      usePlay.subscribe((s) => { if (s.mode !== "off") leaveWorld(); }),
+      useFieldTrip.subscribe((s) => { if (s.open) leaveWorld(); }),
+      useTeleport.subscribe((s) => { if (s.active) leaveWorld(); }),
+      useAscend.subscribe((s) => { if (s.active) leaveWorld(); }),
+      useDesk.subscribe((s) => { if (s.mode === "desk") leaveWorld(); }),
+      useGlobe.subscribe((s) => {
+        if (s.tour.active || s.measure.mode !== "off" || s.embed || s.clock.timeMachine) leaveWorld();
+      }),
+    ];
+    return () => { for (const unsubscribe of unsubscribes) unsubscribe(); };
+  }, []);
+
+  // Keyboard: ⌘K / Ctrl+K search, comma settings, Escape leaves a mode, then deselects.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -170,6 +194,8 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       } else if (!typing && e.key === ",") {
         setSettingsOpen(true);
       } else if (e.key === "Escape") {
+        // Live world's own keyboard handler pauses it. Its explicit Exit button closes it.
+        if (useLiveWorldSession.getState().open) return;
         const st = useGlobe.getState();
         // First Escape leaves a play mode; then a measure tool (the shape
         // stays); the next one deselects.
@@ -204,6 +230,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       <LayerHost />
       <FogVeil />
       <FieldTripScene />
+      <LiveWorldScene />
       <TimeMachineTicker />
       <PerfOverlay />
       <HudFrame />
@@ -220,6 +247,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom))" }}
           >
             <MobileSheet>
+              <LiveWorldPanel />
               <FieldTripPanel />
               {layersOpen && <LayerPanel embedded />}
               <StrataRail />
@@ -262,6 +290,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             data-hud-occluder
             className="desk-hud-only map-panel-stack pointer-events-none absolute right-3 top-[76px] z-30 flex max-h-[calc(100dvh-156px)] w-[var(--col-w)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-y-auto [scrollbar-width:thin]"
           >
+            <LiveWorldPanel />
             <FieldTripPanel />
             <StrataRail />
             <StartHere />

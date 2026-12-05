@@ -3,6 +3,7 @@
 import type { SourceRef } from "./types";
 
 export const SOURCES = {
+  openstreetmap: { id: "openstreetmap", name: "OpenStreetMap roads and building footprints", publisher: "OpenStreetMap contributors", url: "https://www.openstreetmap.org/copyright", license: "Open Database License (ODbL) 1.0; https://www.openstreetmap.org/copyright, read 2026-12-05: credit OpenStreetMap and its contributors; adapted databases remain under ODbL. Building heights estimated from levels remain separate from published heights.", licenseId: "ODbL-1.0" },
   "bls-oews": { id: "bls-oews", name: "Occupational Employment and Wage Statistics", publisher: "U.S. Bureau of Labor Statistics", url: "https://www.bls.gov/oes/", license: "public domain", licenseId: "us-gov-work" },
   "bls-qcew": { id: "bls-qcew", name: "Quarterly Census of Employment and Wages", publisher: "U.S. Bureau of Labor Statistics", url: "https://www.bls.gov/cew/", license: "public domain", licenseId: "us-gov-work" },
   "bls-ces-sm": { id: "bls-ces-sm", name: "Current Employment Statistics, State and Metro Area", publisher: "U.S. Bureau of Labor Statistics", url: "https://www.bls.gov/sae/", license: "public domain", licenseId: "us-gov-work" },

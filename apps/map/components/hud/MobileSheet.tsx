@@ -14,6 +14,7 @@ import { closeAllPanels, sheetStops, snapSheet, useMobile, useOpenPanels, type S
 import StartHere from "./StartHere";
 
 const TITLES: Record<string, string> = {
+  "live-world": "Live world",
   fieldtrip: "Field trip",
   layers: "Layers",
   strata: "Strata",
