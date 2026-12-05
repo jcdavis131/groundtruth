@@ -22,6 +22,10 @@ A photorealistic 3D globe that fuses live public signals: every aircraft broadca
 | --- | --- | --- |
 | ![night](docs/screenshot-night.jpg) | ![cameras](docs/screenshot-cameras.png) | ![replay](docs/screenshot-replay-iss.png) |
 
+**Live world.** Open **Tools → Enter live world** to drive a simulated car through OpenStreetMap roads and building footprints around the current view. Enabled map layers feed a shared, versioned regional world state on their existing refresh schedules; nearby current weather affects game handling. Source dates, missing data and partial coverage remain visible. [Controls, source limits and the shared world format](docs/LIVE-WORLD.md).
+
+Weather times use UTC. On an Open-Meteo quota refusal, US views can use a fresh nearby NOAA station observation, with its actual location, source and limited coverage shown.
+
 ## Water: rivers, lakes, aquifers, and what the satellite sees
 
 Four layers and one report, all keyless, all labelled by what they are.

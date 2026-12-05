@@ -5,6 +5,7 @@
 import { useEffect } from "react";
 import { LayoutPanelLeft } from "lucide-react";
 import { useDesk } from "@/lib/desk/store";
+import { useLiveWorldSession } from "@/lib/liveWorld/session";
 
 export default function DeskToggle({ menuItemClassName, onSelect }: { menuItemClassName?: string; onSelect?: () => void } = {}) {
   const mode = useDesk((s) => s.mode);
@@ -12,6 +13,7 @@ export default function DeskToggle({ menuItemClassName, onSelect }: { menuItemCl
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || useLiveWorldSession.getState().open) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key !== "d" && e.key !== "D") return;
       const t = e.target as HTMLElement | null;

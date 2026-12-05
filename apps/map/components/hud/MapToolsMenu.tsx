@@ -1,20 +1,24 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { Activity, Bell, CalendarDays, ChevronDown, CircleStop, Compass, Crosshair, Droplets, Ellipsis, Home, Landmark, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Sun, Table2, Zap, type LucideIcon } from "lucide-react";
+import { Activity, Bell, CalendarDays, ChevronDown, CircleStop, Compass, Crosshair, Droplets, Ellipsis, Gamepad2, Home, Landmark, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Sun, Table2, Zap, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import PlayToggles from "@/components/play/PlayToggles";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
 import { setMeasureMode } from "@/lib/globe/measure";
 import { useTeleport } from "@/lib/live/teleportStore";
-import { useMobile, useOpenPanels } from "@/lib/mobile/store";
+import { closeAllPanels, useMobile, useOpenPanels } from "@/lib/mobile/store";
 import { isPanelOpen, setPanel } from "@/lib/personas/actions";
 import { GUIDE_BY_ID } from "@/lib/personas/guides";
 import { PERSONA_BY_ID, type PanelId, type PersonaId } from "@/lib/personas/registry";
 import { useLens } from "@/lib/personas/store";
 import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
+import { useLiveWorldSession } from "@/lib/liveWorld/session";
+import { closeLiveWorld, startLiveWorld } from "@/lib/liveWorld/actions";
+import { useDesk } from "@/lib/desk/store";
+import { useAscend } from "@/lib/fabric/strataClient";
 import AboutButton from "./AboutDialog";
 import DeskToggle from "./DeskToggle";
 import { CatalogLink } from "./FrontDoor";
@@ -180,6 +184,7 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
   const measuring = useGlobe((state) => state.measure.mode !== "off");
   const insights = useGlobe((state) => state.insightsOpen);
   const teleporting = useTeleport((state) => state.active);
+  const worldOpen = useLiveWorldSession((state) => state.open);
 
   function run(action: () => void) {
     setOpen(false);
@@ -224,6 +229,19 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
               </section>
               <section aria-label="Map controls and play modes" className="mt-1 grid grid-cols-2 gap-x-1 border-t border-border pt-1">
+                <ToolItem id="map-live-world-trigger" icon={Gamepad2} aria-pressed={worldOpen} onClick={() => {
+                  transfersFocus.current = true;
+                  run(() => {
+                    if (worldOpen) closeLiveWorld();
+                    else {
+                      closeAllPanels();
+                      useDesk.getState().setMode("hud");
+                      useAscend.getState().stop();
+                      expandSheet(mobile);
+                      void startLiveWorld();
+                    }
+                  });
+                }}>{worldOpen ? "Exit live world" : "Enter live world"}</ToolItem>
                 <ToolItem icon={Home} onClick={() => run(homeView)}>Home view</ToolItem>
                 <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>
                 <ToolItem icon={Zap} onClick={() => run(() => {

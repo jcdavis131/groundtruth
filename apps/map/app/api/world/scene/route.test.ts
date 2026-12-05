@@ -1,0 +1,119 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SCENE_TTL_MS } from "@/lib/liveWorld/sceneSource";
+import type { WorldScene } from "@/lib/liveWorld/scene";
+import type { Enveloped } from "@/lib/provenance/types";
+import { GET, OPTIONS } from "./route";
+
+vi.mock("@/lib/server/upstream", async (importOriginal) => {
+  const helpers = await importOriginal<typeof import("@/lib/server/upstream")>();
+  return { ...helpers, polite: <T,>(_name: string, _interval: number, _backoff: number, run: () => Promise<T>) => run() };
+});
+
+const CLOCK = Date.parse("2026-12-05T15:20:00Z");
+const OSM_AT = "2026-12-05T15:19:12Z";
+const fixture = {
+  version: 0.6,
+  osm3s: { timestamp_osm_base: OSM_AT },
+  elements: [
+    { type: "way", id: 10001, nodes: [1, 2], tags: { highway: "residential", name: "fixture road name", oneway: "-1" },
+      geometry: [{ lon: -85.76, lat: 38.28 }, { lon: -85.77, lat: 38.28 }] },
+    { type: "way", id: 10002, nodes: [3, 4, 5, 3],
+      tags: { building: "yes", "building:levels": "2", "addr:street": "fixture address", owner: "fixture owner", "contact:email": "fixture contact" },
+      geometry: [{ lon: -85.76, lat: 38.28 }, { lon: -85.77, lat: 38.28 }, { lon: -85.77, lat: 38.29 }, { lon: -85.76, lat: 38.28 }] },
+  ],
+};
+
+const request = (query: string) => new Request(`http://localhost/api/world/scene?${query}`);
+const fetcher = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  fetcher.mockReset();
+  fetcher.mockImplementation(async () => Response.json(fixture));
+  vi.stubGlobal("fetch", fetcher);
+  vi.setSystemTime(CLOCK);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("GET /api/world/scene", () => {
+  it("returns one anonymous licensed scene while coalescing identical requests", async () => {
+    const req = () => request("lon=-85.7645&lat=38.2805");
+    const [response, simultaneous] = await Promise.all([GET(req()), GET(req())]);
+    expect(response.status).toBe(200);
+    expect(simultaneous.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    const json = await response.text();
+    expect(json).not.toMatch(/fixture road name|fixture address|fixture owner|fixture contact|addr:|contact:email/);
+    const { data, provenance, generatedAt } = JSON.parse(json) as Enveloped<WorldScene>;
+    expect(data).toMatchObject({
+      schema: "arxiviq.scene/1", origin: { lon: -85.7645, lat: 38.2805 }, radiusM: 1000, fetchedAt: CLOCK, complete: false,
+      source: { publisher: "OpenStreetMap contributors", observedAt: OSM_AT, license: "https://www.openstreetmap.org/copyright" },
+      roads: [{ nodeIds: [1, 2], oneway: "reverse" }],
+      buildings: [{ heightM: 6, heightSource: "levels" }],
+    });
+    expect(provenance).toMatchObject([
+      { source: { id: "openstreetmap", licenseId: "ODbL-1.0" }, kind: "published", releasedAt: OSM_AT, retrievedAt: new Date(CLOCK).toISOString() },
+      { kind: "estimate", method: expect.stringContaining("3 metres"), inputs: [{ sourceId: "openstreetmap", releasedAt: OSM_AT }] },
+    ]);
+    expect(generatedAt).toBe(new Date(CLOCK).toISOString());
+    expect(fetcher).toHaveBeenCalledOnce();
+    const [url, init] = fetcher.mock.calls[0];
+    expect(url).toBe(provenance[0].upstreamUrl);
+    expect(init).toMatchObject({ method: "POST", redirect: "error", cache: "no-store" });
+    expect(init?.body).toBeInstanceOf(URLSearchParams);
+    expect((init?.body as URLSearchParams).get("data")).toContain("out geom");
+
+    vi.setSystemTime(CLOCK + 30_000);
+    const again = await (await GET(req())).json() as Enveloped<WorldScene>;
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(again.data.fetchedAt).toBe(CLOCK);
+    expect(again.generatedAt).toBe(new Date(CLOCK + 30_000).toISOString());
+  });
+
+  it("rejects invalid coordinates and offers the shared CORS preflight", async () => {
+    const bad = await GET(request("lon=179.999&lat=0&radius=500"));
+    expect(bad.status).toBe(400);
+    expect(bad.headers.get("access-control-allow-origin")).toBe("*");
+    expect(await bad.json()).toMatchObject({ error: expect.stringContaining("antimeridian") });
+    const cors = OPTIONS();
+    expect(cors.status).toBe(204);
+    expect(cors.headers.get("access-control-allow-methods")).toBe("GET, OPTIONS");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["runtime error: Query timed out at line 3", 504, "timed out"],
+    ["runtime error: fixture publisher detail", 502, "incomplete"],
+  ] as const)("rejects a partial publisher response with status %s → %d", async (remark, status, message) => {
+    fetcher.mockImplementation(async () => Response.json({ ...fixture, remark }));
+    const result = await GET(request("lon=-82&lat=38.28&radius=250"));
+    expect(result.status).toBe(status);
+    expect(result.headers.get("access-control-allow-origin")).toBe("*");
+    const json = await result.text();
+    expect(json).toContain(message);
+    expect(json).not.toContain("fixture publisher detail");
+    expect(json).not.toContain("roads");
+  });
+
+  it("fails an expired refresh, preserves the old retrieval time and accepts a subsequent real refresh", async () => {
+    const req = () => request("lon=-83&lat=38.28&radius=500");
+    const before = await (await GET(req())).json() as Enveloped<WorldScene>;
+    expect(before.data.fetchedAt).toBe(CLOCK);
+
+    const later = CLOCK + SCENE_TTL_MS + 1;
+    vi.setSystemTime(later);
+    fetcher.mockResolvedValueOnce(Response.json({ elements: [] }));
+    const failed = await GET(req());
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "OpenStreetMap could not refresh this scene." });
+
+    const after = await (await GET(req())).json() as Enveloped<WorldScene>;
+    expect(after.data.fetchedAt).toBe(later);
+    expect(after.data.source.observedAt).toBe(OSM_AT);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+});

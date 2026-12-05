@@ -4,6 +4,12 @@
   "AGENTS.md says one source needs a key today (AISStream). The code has more hosts that take a key the user enters: Google 3D Tiles, ADS-B Exchange via RapidAPI, OpenSky OAuth, AISStream, Windy Webcams, ElevenLabs. All are optional: each is off until a person pastes a key in Settings (AISStream also runs for the snapshot collector if the operator sets AISSTREAM_KEY); no key ships in the repo. pendingCam marks the one AGENTS.md already names. Whether the others stay, go, or are named in AGENTS.md is Cam's call."
  ],
  "hosts": {
+  "maps.vk.com": {
+   "kind": "request",
+   "publisher": "VK Maps (OpenStreetMap Overpass API)",
+   "keyless": true,
+   "note": "Bounded public road and building geometry for live world scenes. Global public instance listed in the OpenStreetMap Overpass API instance table, read 2026-12-05; no credentials or personal query fields."
+  },
   "adsb.lol": {
    "kind": "link",
    "publisher": "adsb.lol"

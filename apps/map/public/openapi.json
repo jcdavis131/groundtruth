@@ -4198,6 +4198,133 @@
         }
       }
     },
+    "/api/world/scene": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "OpenStreetMap roads and building footprints for a local simulation scene",
+        "operationId": "worldScene",
+        "description": "Reads OpenStreetMap via the VK Maps Overpass relay. Data is credited to OpenStreetMap contributors under ODbL 1.0. A successful source read is held in the server for 15 minutes, and the open Live world view requests a refresh every 30 minutes. The source database timestamp, server retrieval time and response assembly time are separate. The radius defines a WGS84 query box. Selected ways keep their full source geometry, which may extend beyond the box. Road coverage is limited to supported motor-road classes. Building coverage includes closed building ways and omits multipolygon relations. Feature and vertex limits may omit more ways. The response does not include names, addresses, owners or contact tags.",
+        "parameters": [
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "description": "Origin longitude in degrees. The whole query box must stay clear of the antimeridian.",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": -180,
+              "exclusiveMaximum": 180
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "description": "Origin latitude in degrees. The whole query box must remain within 85 degrees north and south.",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": -85,
+              "exclusiveMaximum": 85
+            }
+          },
+          {
+            "name": "radius",
+            "in": "query",
+            "description": "Scene radius in metres. If omitted the server uses 1,000 metres.",
+            "schema": {
+              "type": "number",
+              "minimum": 250,
+              "maximum": 1500,
+              "default": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The scene and source receipts. A dated source response can contain no supported features.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "$ref": "#/components/headers/Cors"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldSceneResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing, malformed, duplicate or unsupported query parameters, an out-of-range radius or an unsupported geographic window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The upstream scene exceeded the source response byte limit. Try a smaller radius.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The source failed, reported an incomplete response or returned malformed data. An expired cache entry does not stand in for a failed refresh.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The scene loader is busy or the upstream rate limited the request. Try again shortly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Overpass reported a timeout or the server reached its 22-second scene loading deadline.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "summary": "CORS preflight",
+        "operationId": "worldSceneOptions",
+        "responses": {
+          "204": {
+            "description": "No content."
+          }
+        }
+      }
+    },
     "/api/ml": {
       "get": {
         "summary": "Phase 1 ML models: momentum-v1 12-month county ZHVI-change forecast and county-sim-v1 similar-county embedding",
@@ -6510,6 +6637,177 @@
         },
         "additionalProperties": true,
         "description": "Route-specific fields (bbox, level, asOf, globe, ...) sit beside these at the top level."
+      },
+      "WorldSceneResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "required": ["caveats"],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WorldScene"
+              },
+              "provenance": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 2,
+                "description": "The published OpenStreetMap receipt and, when heights use building:levels, a separate estimate receipt.",
+                "items": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Provenance"
+                    },
+                    {
+                      "properties": {
+                        "inputs": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "object",
+                            "required": ["sourceId", "upstreamRecordUrl", "retrievedAt"],
+                            "properties": {
+                              "sourceId": { "const": "openstreetmap" },
+                              "upstreamRecordUrl": { "type": "string", "format": "uri" },
+                              "retrievedAt": { "type": "string", "format": "date-time" },
+                              "releasedAt": { "type": "string", "format": "date-time" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "WorldScene": {
+        "type": "object",
+        "required": ["schema", "origin", "bbox", "radiusM", "fetchedAt", "source", "roads", "buildings", "complete", "notes"],
+        "properties": {
+          "schema": { "const": "arxiviq.scene/1" },
+          "origin": {
+            "type": "object",
+            "required": ["lon", "lat"],
+            "properties": {
+              "lon": { "type": "number", "exclusiveMinimum": -180, "exclusiveMaximum": 180 },
+              "lat": { "type": "number", "exclusiveMinimum": -85, "exclusiveMaximum": 85 }
+            }
+          },
+          "bbox": {
+            "type": "array",
+            "description": "Query window in WGS84 degrees, ordered west, south, east, north.",
+            "minItems": 4,
+            "maxItems": 4,
+            "prefixItems": [
+              { "type": "number", "exclusiveMinimum": -180, "exclusiveMaximum": 180 },
+              { "type": "number", "minimum": -85, "maximum": 85 },
+              { "type": "number", "exclusiveMinimum": -180, "exclusiveMaximum": 180 },
+              { "type": "number", "minimum": -85, "maximum": 85 }
+            ]
+          },
+          "radiusM": { "type": "number", "minimum": 250, "maximum": 1500 },
+          "fetchedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Server retrieval time in Unix milliseconds. Cache hits preserve the original value."
+          },
+          "source": {
+            "type": "object",
+            "required": ["name", "publisher", "url", "license", "observedAt"],
+            "properties": {
+              "name": { "type": "string" },
+              "publisher": { "const": "OpenStreetMap contributors" },
+              "url": { "type": "string", "format": "uri" },
+              "license": { "type": "string", "format": "uri", "description": "OpenStreetMap attribution and ODbL licence notice." },
+              "observedAt": {
+                "type": ["string", "null"],
+                "format": "date-time",
+                "description": "The upstream OpenStreetMap database timestamp, or null when unavailable."
+              }
+            }
+          },
+          "roads": {
+            "type": "array",
+            "maxItems": 800,
+            "items": { "$ref": "#/components/schemas/WorldSceneRoad" }
+          },
+          "buildings": {
+            "type": "array",
+            "maxItems": 1200,
+            "items": { "$ref": "#/components/schemas/WorldSceneBuilding" }
+          },
+          "complete": {
+            "const": false,
+            "description": "Coverage is partial because only supported roads and closed building ways are included."
+          },
+          "notes": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Scope and omissions, including any feature or vertex limit reached."
+          }
+        }
+      },
+      "WorldScenePoint": {
+        "type": "array",
+        "description": "Longitude and latitude in WGS84 degrees.",
+        "minItems": 2,
+        "maxItems": 2,
+        "prefixItems": [
+          { "type": "number", "minimum": -180, "maximum": 180 },
+          { "type": "number", "minimum": -90, "maximum": 90 }
+        ]
+      },
+      "WorldSceneRoad": {
+        "type": "object",
+        "required": ["id", "nodeIds", "coordinates", "highway", "oneway", "bridge", "level"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^osm:way:[1-9][0-9]*$" },
+          "nodeIds": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 512,
+            "description": "Original OpenStreetMap node IDs in the same order as coordinates. Junctions use shared IDs.",
+            "items": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+          },
+          "coordinates": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 512,
+            "items": { "$ref": "#/components/schemas/WorldScenePoint" }
+          },
+          "highway": { "type": "string", "description": "The OpenStreetMap highway tag from the supported motor-road classes." },
+          "oneway": { "enum": ["forward", "reverse", "both"], "description": "Travel direction relative to the source node order." },
+          "bridge": { "type": "boolean" },
+          "level": { "type": ["integer", "null"], "minimum": -10, "maximum": 10, "description": "The numeric OpenStreetMap layer, when usable." }
+        }
+      },
+      "WorldSceneBuilding": {
+        "type": "object",
+        "required": ["id", "rings", "heightM", "heightSource"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^osm:way:[1-9][0-9]*$" },
+          "rings": {
+            "type": "array",
+            "minItems": 1,
+            "description": "One closed exterior ring from the original building way.",
+            "items": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 512,
+              "items": { "$ref": "#/components/schemas/WorldScenePoint" }
+            }
+          },
+          "heightM": { "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1200 },
+          "heightSource": {
+            "enum": ["published", "levels", "unknown"],
+            "description": "Published OpenStreetMap height, an estimate of 3 metres per building:levels, or an unknown height with null heightM."
+          }
+        }
       },
       "FeatureCollection": {
         "type": "object",
