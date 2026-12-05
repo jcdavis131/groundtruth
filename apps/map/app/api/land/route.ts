@@ -709,12 +709,14 @@ async function opHeritage(kind: HeritageKind, bbox: Bbox | null): Promise<OpResu
     };
   }
   if (kind === "nha") {
-    const r = await cached("heritage:nha", 7 * DAY, async () => buildNha((await geo(NPS_NHA, { outFields: NHA_FIELDS.join(","), geometryPrecision: "3", maxAllowableOffset: "0.01" })).features));
+    const r = await cached("heritage:nha:npmap", 7 * DAY, async () => buildNha((await geo(NPS_NHA, { outFields: NHA_FIELDS.join(","), geometryPrecision: "3", maxAllowableOffset: "0.01" })).features));
     return {
       data: { type: "FeatureCollection", features: r.value },
-      meta: { source: "NPS National Heritage Areas (WASO_NHA_Map2026)", kind, count: r.value.length, cacheAge: r.age },
+      meta: { source: "NPS National Heritage Areas (WAS_NHA_NPMap)", kind, count: r.value.length, cacheAge: r.age },
       ttlS: 86_400,
-      provenance: [prov("nps-nha", "WASO_NHA_Map2026 layer 0, simplified to 0.01 degrees", NPS_NHA, r.age)],
+      provenance: [prov("nps-nha", "WAS_NHA_NPMap layer 1 (NationalHeritageArea_NPMap), simplified to 0.01 degrees", NPS_NHA, r.age, [
+        "In the public ArcGIS item metadata read 2026-12-05, NPS dates the geometry to April 2025 and the metadata to December 2025.",
+      ])],
       caveats: [NHA_CAVEAT, "Each area's description is NPS's own text, shown as NPS serves it; it is not searched or embedded."],
     };
   }

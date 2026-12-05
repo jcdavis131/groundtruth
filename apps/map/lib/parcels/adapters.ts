@@ -1226,9 +1226,9 @@ const nyTaxParcels: ParcelAdapter = {
   sourceId: "nys-tax-parcels",
   coverage: "New York counties that contribute to the public parcel service (all five New York City boroughs and some 33 other counties)",
   ownerPublished: true,
-  host: "gisservices.its.ny.gov",
+  host: "nysgeohub.ny.gov",
   kind: "query",
-  url: () => "https://gisservices.its.ny.gov/arcgis/rest/services/NYS_Tax_Parcels_Public/FeatureServer/1",
+  url: () => "https://nysgeohub.ny.gov/arcgis/rest/services/Parcels/NYS_Tax_Parcels_Public/FeatureServer/1",
   outFields: [
     "COUNTY_NAME",
     "MUNI_NAME",

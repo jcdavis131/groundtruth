@@ -4,7 +4,7 @@
 //   units         NPS Land Resources Division's authorised unit boundaries
 //                 (layer 2, polygons by box) and their centroids (layer 0, one
 //                 national pull), 437 each
-//   nha           National Heritage Areas (WASO_NHA_Map2026), 62, one national pull
+//   nha           National Heritage Areas (public WAS_NHA_NPMap layer 1), one national pull
 //   battlefields  American Battlefield Protection Program survey areas: Civil War,
 //                 Revolutionary War and War of 1812 study areas (layers 0, 5, 8)
 //                 and core areas (1, 6, 9); the resurvey and Potential National
@@ -20,7 +20,7 @@ import type { LayerFeature } from "@/lib/layers/types";
 
 export const NPS_ARCGIS = "https://services1.arcgis.com/fBc8EJBxQRMcHlei/arcgis/rest/services";
 export const NPS_LRD = `${NPS_ARCGIS}/NPS_Land_Resources_Division_Boundary_and_Tract_Data_Service/FeatureServer`;
-export const NPS_NHA = `${NPS_ARCGIS}/WASO_NHA_Map2026/FeatureServer/0`;
+export const NPS_NHA = `${NPS_ARCGIS}/WAS_NHA_NPMap/FeatureServer/1`;
 export const NPS_ABPP = `${NPS_ARCGIS}/ABPP_Battlefield_Boundaries/FeatureServer`;
 export const NPS_WHS = `${NPS_ARCGIS}/World_Heritage_Sites/FeatureServer/0`;
 
@@ -31,7 +31,7 @@ export function isHeritageKind(v: unknown): v is HeritageKind {
 }
 
 export const UNIT_FIELDS = ["UNIT_CODE", "UNIT_NAME", "UNIT_TYPE", "STATE", "REGION", "DATE_EDIT"] as const;
-export const NHA_FIELDS = ["name", "UNIT", "url", "description", "vintage"] as const;
+export const NHA_FIELDS = ["OBJECTID", "Name", "Description", "URL"] as const;
 export const ABPP_FIELDS = ["SITE", "NAME", "WAR", "STATE", "BOUNDARY", "Acres"] as const;
 export const WHS_FIELDS = ["RESNAME", "UNIT", "WHS_Ref", "WHS_Link", "WebLink"] as const;
 
@@ -54,7 +54,7 @@ export const ABPP_STUDY_DEFINITION =
   "NPS: the draft Update to the Report on the Nation's Civil War Battlefields \"defined 'study area' as the maximum delineation of a battlefield, providing the tactical context of the battle and including all places related or contributing to the battle event. The Battlefield Boundary is where troops deployed and maneuvered before, during, and after the engagement.\"";
 export const ABPP_CAVEAT =
   "Battlefield boundaries are survey boundaries, not property lines: most of the land inside is private and not open to visitors. Core areas are drawn as ABPP delineates them, inside the study area.";
-export const NHA_CAVEAT = "A heritage area is a partnership region, not federal land.";
+export const NHA_CAVEAT = "A heritage area is a partnership region, not federal land. The public view can include inactive designations. Activity status is unavailable in the view.";
 export const WHS_CAVEAT = "World Heritage Sites with an NPS-published boundary, one site per inscription (a serial inscription's components are drawn together); the UNESCO page is linked as the service gives it.";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -115,30 +115,30 @@ export function buildUnits(rows: readonly Row[], shape: "point" | "polygon"): La
 /** National Heritage Areas, with NPS's description shown as NPS serves it (never embedded). */
 export function buildNha(rows: readonly Row[]): LayerFeature[] {
   const out: LayerFeature[] = [];
-  rows.forEach((r, i) => {
+  for (const r of rows) {
     const p = r.properties ?? {};
-    if (!isPoly(r.geometry)) return;
-    const name = str(p.name) ?? "National Heritage Area, unnamed in source";
-    const unit = str(p.UNIT);
+    const objectId = p.OBJECTID;
+    if (!isPoly(r.geometry) || typeof objectId !== "number" || !Number.isSafeInteger(objectId) || objectId < 1) continue;
+    const name = str(p.Name) ?? "National Heritage Area, unnamed in source";
     const extra: HeritageExtra = { kind: "nha", group: null, shape: "polygon" };
     out.push({
       type: "Feature",
       geometry: r.geometry,
       properties: {
-        id: `nps-nha:${unit ?? i}`,
+        id: `nps-nha:oid:${objectId}`,
         layer: "heritage",
         name,
         kind: "nha",
         source: "NPS National Heritage Areas",
         details: {
-          "about (NPS)": str(p.description),
-          "heritage area site": https(p.url),
+          "about (NPS)": str(p.Description),
+          "heritage area site": https(p.URL),
           "what this is": "a partnership region designated by Congress, not federal land",
         },
         extra,
       },
     });
-  });
+  }
   return out;
 }
 

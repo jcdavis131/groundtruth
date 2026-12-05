@@ -370,6 +370,43 @@ describe("op=crithab, species ranges", () => {
 describe("op=heritage", () => {
   const ABPP = "/ABPP_Battlefield_Boundaries/FeatureServer/";
   const byLayer: Record<string, unknown> = { 0: abpp0, 1: abpp1, 5: abpp5, 6: abpp6, 8: abpp8 };
+  const NHA_PUBLIC = "https://services1.arcgis.com/fBc8EJBxQRMcHlei/arcgis/rest/services/WAS_NHA_NPMap/FeatureServer/1";
+
+  it("asks only the public NHA view's named fields and cites that view in the reply", async () => {
+    // WAS_NHA_NPMap layer 1 response read 2026-12-05, restricted to one recorded geometry and a description excerpt.
+    const geometry = { type: "Polygon", coordinates: [[[-114.628, 32.706], [-114.727, 32.707], [-114.701, 32.745], [-114.628, 32.729], [-114.628, 32.706]]] };
+    answer = (url) => url.startsWith(`${NHA_PUBLIC}/query?`) ? json({
+      type: "FeatureCollection",
+      features: [{ type: "Feature", id: 7, geometry, properties: {
+        OBJECTID: 7, Name: "Yuma Crossing National Heritage Area", Description: "commemorates the natural ford on the Colorado River", URL: "http://www.yumaheritage.com/",
+      } }],
+    }) : null;
+
+    const { status, body } = await get("op=heritage&kind=nha");
+    expect(status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(param(calls[0], "outFields")).toBe("OBJECTID,Name,Description,URL");
+    expect(param(calls[0], "maxAllowableOffset")).toBe("0.01");
+    expect(param(calls[0], "token")).toBeNull();
+    expect(body).toMatchObject({
+      source: "NPS National Heritage Areas (WAS_NHA_NPMap)", kind: "nha", count: 1,
+      provenance: [{ upstreamUrl: NHA_PUBLIC, retrievedAt: expect.any(String), seriesId: expect.stringContaining("layer 1 (NationalHeritageArea_NPMap)") }],
+      data: { type: "FeatureCollection", features: [{ geometry, properties: {
+        id: "nps-nha:oid:7", name: "Yuma Crossing National Heritage Area",
+        details: { "heritage area site": "http://www.yumaheritage.com/", "about (NPS)": "commemorates the natural ford on the Colorado River" },
+      } }] },
+    });
+    expect(body.provenance?.[0]).not.toHaveProperty("period");
+    expect(body.caveats?.join(" ")).toMatch(/can include inactive designations.*Activity status is unavailable/);
+  });
+
+  it("reports a publisher token requirement as an outage and does not fall back to another layer", async () => {
+    answer = (url) => url.startsWith(`${NHA_PUBLIC}/query?`) ? json({ error: { code: 499, message: "Token Required" } }) : null;
+    const { status, body } = await get("op=heritage&kind=nha");
+    expect(status).toBe(502);
+    expect(body).toMatchObject({ error: "nps-heritage: Token Required", status: 499 });
+    expect(calls).toHaveLength(1);
+  });
 
   it("asks six ABPP layers in the snapped box, named fields only, and reads a layer that fails as unknown", async () => {
     answer = (u) => {

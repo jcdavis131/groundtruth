@@ -326,6 +326,16 @@ describe("statewide services", () => {
     expect(r.values?.year).toBe("roll year 2025");
   });
 
+  it("New York: keeps the contributor parcel ID and leaves unpublished values missing", () => {
+    const fx = load("ny-its.json");
+    const adapter = ADAPTER_BY_ID.get(fx.adapter)!;
+    expect(adapter.ownerPublished).toBe(true);
+    expect(adapter.idField).toBe("SWIS_SBL_ID");
+    const r = adapter.normalize({ ...fx.rows[0].properties, LAND_AV: null, TOTAL_AV: null, FULL_MARKET_VAL: null }, { county: fx.county });
+    expect(r.otherIds?.["SWIS+SBL"]).toBe("01010007600700010010000000");
+    expect(r.values).toBeUndefined();
+  });
+
   it("Connecticut: \"Current Owner\" towns are withheld with their mailing address (derived: the Capitol payload with the suppression tokens)", () => {
     const fx = load("ct-cama.json");
     expect(norm("ct-cama.json").owner).toMatchObject({ names: ["STATE OF CONN CAPITOL"] });
