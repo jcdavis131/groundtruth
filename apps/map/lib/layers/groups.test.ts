@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupLayers, erroringLayers } from "./groups";
+import { erroringLayers, groupLayers, searchLayers } from "./groups";
 import { LAYERS } from "./index";
 import type { LayerDefinition, LayerId } from "./types";
 
@@ -38,6 +38,16 @@ describe("groupLayers", () => {
   it("preserves registry order inside each group", () => {
     const g = groupLayers(ALL, { lens: ["earthquakes", "aircraft"] });
     expect(g.primary.map((l) => l.id)).toEqual(["aircraft", "earthquakes"]);
+  });
+
+  it("keeps the open browser's grouping when a visible switch changes", () => {
+    const on = { aircraft: true, ships: false };
+    const snapshot = groupLayers(ALL, { on });
+    on.aircraft = false;
+    on.ships = true;
+    expect(snapshot.primary).toEqual([A]);
+    expect(snapshot.more).toEqual([B, C, D]);
+    expect(groupLayers(ALL, { on }).primary).toEqual([B]);
   });
 
   it("ignores layers explicitly switched off", () => {
@@ -89,5 +99,22 @@ describe("erroringLayers", () => {
 
   it("is empty when nothing is broken", () => {
     expect(erroringLayers(ALL, { aircraft: true }, {})).toEqual([]);
+  });
+});
+
+describe("searchLayers", () => {
+  it("matches all terms across names, descriptions, and publishers, ignoring case and whitespace", () => {
+    const rain = { ...D, label: "Rain readings", description: "Precipitation measurements", attribution: "NOAA" };
+    expect(searchLayers([A, rain, B], "  NOAA  precipitation ")).toEqual([rain]);
+    expect(searchLayers([A, rain, B], "rain readings")).toEqual([rain]);
+    expect(searchLayers([A, rain, B], "noaa aircraft")).toEqual([]);
+  });
+
+  it("finds every layer by id across both groups, keeping their displayed order", () => {
+    const groups = groupLayers(LAYERS, { lens: ["water"], on: { trade: true } });
+    const catalogue = [...groups.primary, ...groups.more];
+    for (const definition of LAYERS) expect(searchLayers(catalogue, definition.id)).toContain(definition);
+    expect(searchLayers(catalogue, " \t ")).toEqual(catalogue);
+    expect(searchLayers(catalogue, "water")).toEqual(catalogue.filter((item) => searchLayers([item], "water").length === 1));
   });
 });

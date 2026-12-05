@@ -1238,7 +1238,7 @@ body {
   max-height: min(48dvh, 480px);
 }
 .mobile-sheet-tall {
-  max-height: calc(100dvh - 190px);
+  max-height: 100%;
 }
 .mobile-sheet .hud-panel {
   width: 100% !important;
@@ -1269,7 +1269,7 @@ body {
   scrollbar-width: none;
 }
 /* Cesium's credit strip sits under the nav on phones; give it room. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 480px) {
   .cesium-viewer-bottom {
     bottom: 128px !important;
   }
@@ -1369,6 +1369,77 @@ body {
 }
 .mobile-sheet {
   transition: max-height var(--dur-slow) var(--ease-slow);
+}
+
+/* Map workspace: one navigation row, on-demand tools, and quiet panel edges. */
+.map-panel-stack > * {
+  flex-shrink: 0;
+}
+.map-panel-stack .hud-panel,
+.map-toolbar,
+.map-tools-menu,
+.mobile-nav,
+#hud-layers .hud-panel,
+.mobile-sheet .hud-panel,
+.map-timeline .hud-panel {
+  border-radius: 12px;
+}
+.map-panel-stack .hud-panel::before,
+.map-toolbar::before,
+.map-tools-menu::before,
+.mobile-nav::before,
+#hud-layers .hud-panel::before,
+.mobile-sheet .hud-panel::before,
+.map-timeline .hud-panel::before {
+  display: none;
+}
+.report-panel {
+  overflow: hidden;
+}
+.report-panel .hud-label {
+  font-size: 11px;
+}
+.report-actions-menu > button {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  height: auto;
+  justify-content: flex-start;
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 12px;
+}
+.report-actions-menu > button > svg {
+  flex-shrink: 0;
+}
+.report-actions-menu > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.map-time-controls {
+  max-height: min(50dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mobile-stack {
+  top: calc(76px + env(safe-area-inset-top, 0px));
+  justify-content: flex-end;
+}
+.mobile-stack > :not(.mobile-sheet) {
+  flex-shrink: 0;
+}
+.mobile-sheet {
+  flex-shrink: 1;
+}
+.mobile-sheet .report-panel > div:first-child {
+  flex-wrap: nowrap;
+}
+.mobile-stack .map-time-controls {
+  max-height: min(45dvh, max(0px, calc(100dvh - 212px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))));
+}
+.mobile-stack:has(.mobile-sheet) .map-time-controls {
+  max-height: min(45dvh, max(0px, calc(100dvh - 276px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))));
 }
 .mobile-sheet-dragging {
   transition: none;

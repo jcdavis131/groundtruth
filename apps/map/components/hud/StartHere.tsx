@@ -37,7 +37,9 @@ export default function StartHere({ collapsible = false }: { collapsible?: boole
         if (collapsible) {
           document.getElementById("professional-guide-toggle")?.focus();
           setExpanded(false);
-        } else if (step.action.panel === "layers") document.getElementById("hud-layers")?.focus();
+        } else if (step.action.panel === "layers") {
+          requestAnimationFrame(() => document.getElementById("hud-layers")?.focus());
+        }
         if (isMobileViewport()) useMobile.getState().setSheet("tall");
       }
     }

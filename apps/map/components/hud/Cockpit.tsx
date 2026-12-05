@@ -38,7 +38,6 @@ import AscendCaption from "./AscendCaption";
 import { useStrata } from "@/lib/fabric/strataStore";
 import { applyShare, parseShare, startUrlSync } from "@/lib/globe/share";
 import Timeline from "./Timeline";
-import TimeScrubber from "./TimeScrubber";
 import TimeMachineTicker from "@/components/globe/TimeMachineTicker";
 import SettingsDialog from "./SettingsDialog";
 import SearchCommand from "./SearchCommand";
@@ -162,6 +161,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
   // Keyboard: ⌘K / Ctrl+K search, comma settings, Escape leaves a measure tool, then deselects.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -188,6 +188,13 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       {!embed && (
         <a
           href="#hud-layers"
+          onClick={(event) => {
+            event.preventDefault();
+            if (mobile) useMobile.getState().setSheet("tall");
+            useMobile.getState().setLayersOpen(true);
+            // Wait for the panel to mount, or for a peek sheet to lose inert.
+            requestAnimationFrame(() => document.getElementById("hud-layers")?.focus());
+          }}
           className="sr-only focus:not-sr-only focus:absolute focus:left-1/2 focus:top-16 focus:z-50 focus:-translate-x-1/2 focus:bg-popover focus:px-3 focus:py-2 focus:text-[11px] focus:text-foreground"
         >
           Skip to the layer controls
@@ -233,7 +240,6 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
               <InfoPanel />
             </MobileSheet>
             <Timeline compact />
-            <TimeScrubber />
             <MobileNav />
           </div>
           <TourCaption />
@@ -248,13 +254,13 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       ) : (
         <>
           <TopBar />
-          <LayerPanel />
+          {layersOpen && <LayerPanel />}
           {/* The right column mirrors the layer column: same width, same top, same
               gutter, and it scrolls as one when a dossier runs past the frame.
               p-px and the 1 px offsets leave room for the panels' corner brackets. */}
           <div
             data-hud-occluder
-            className="desk-hud-only pointer-events-none absolute right-[11px] top-[71px] z-30 flex max-h-[calc(100vh-190px)] w-[calc(var(--col-w)+2px)] max-w-[calc(100vw-22px)] flex-col gap-2 overflow-y-auto p-px [scrollbar-width:thin] xl:max-h-[calc(100vh-82px)]"
+            className="desk-hud-only map-panel-stack pointer-events-none absolute right-3 top-[76px] z-30 flex max-h-[calc(100dvh-156px)] w-[var(--col-w)] max-w-[calc(100vw-24px)] flex-col gap-3 overflow-y-auto [scrollbar-width:thin]"
           >
             <FieldTripPanel />
             <StrataRail />
@@ -276,9 +282,6 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
           </div>
           <div data-hud-occluder className="pointer-events-none absolute bottom-16 right-3 z-30 max-w-[calc(100vw-24px)]">
             <ScreenerPanel />
-          </div>
-          <div className="absolute bottom-3 left-3 z-30 w-[320px] max-w-[calc(100vw-24px)]">
-            <TimeScrubber />
           </div>
           <Timeline />
           <FieldLegendHud />

@@ -2,6 +2,7 @@
 // Right-hand panel: selected object dossier, or the signal log when idle.
 
 import { useEffect, useState } from "react";
+import FadeContent from "@/components/react-bits/FadeContent";
 import { useQuery } from "@tanstack/react-query";
 import { Crosshair, LocateFixed, X } from "lucide-react";
 import type { IssStream as IssStreamInfo } from "@/lib/space/weather";
@@ -115,13 +116,15 @@ export default function InfoPanel() {
   if (!selected || !feature) {
     return (
       <aside className="pointer-events-auto hidden w-full md:block">
-        <div className="hud-panel">
-          <div className="flex h-10 items-center justify-between border-b border-border px-3">
+        <details className="hud-panel group">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 [&::-webkit-details-marker]:hidden">
             <span className="hud-label">Signal log</span>
             <span className="text-[9px] tabular-nums text-muted-foreground" title="Live contacts: aircraft, ships and satellites on the globe now">
-              {contacts > 0 ? `${contacts.toLocaleString()} contacts` : "standing by"}
+              {contacts > 0 ? `${contacts.toLocaleString()} contacts` : "Activity"}
+              <span className="ml-2 group-open:hidden">+</span>
+              <span className="ml-2 hidden group-open:inline">−</span>
             </span>
-          </div>
+          </summary>
           <ul className="max-h-[38vh] space-y-1 overflow-y-auto px-3 py-2.5 text-[10px] leading-relaxed" aria-live="polite">
             {log.length === 0 && (
               <li className="flex items-center gap-2 text-muted-foreground">
@@ -144,7 +147,7 @@ export default function InfoPanel() {
             ))}
           </ul>
           <div className="border-t border-border px-3 py-2 text-[9px] text-muted-foreground">Select any object on the globe for its dossier</div>
-        </div>
+        </details>
       </aside>
     );
   }
@@ -191,7 +194,7 @@ export default function InfoPanel() {
 
   return (
     <aside id="selected-record" data-record-key={`${p.layer}:${p.id}`} tabIndex={-1} className="pointer-events-auto w-full focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Selected: ${p.name}`}>
-      <div className="hud-panel hud-panel-lit hud-enter">
+      <FadeContent key={`${p.layer}:${p.id}`} className="hud-panel hud-panel-lit">
         <div className="flex items-start justify-between gap-2 border-b border-border px-3 pb-2.5 pt-3">
           <div className="min-w-0">
             <h2 className="hud-display truncate text-[16px] leading-tight text-[var(--bright)]" title={p.name}>
@@ -213,7 +216,7 @@ export default function InfoPanel() {
           <button
             type="button"
             onClick={() => useGlobe.getState().select(null)}
-            className="-mr-1 -mt-1 flex size-7 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="-mr-1 -mt-1 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
             aria-label="Close (Esc)"
           >
             <X className="size-3.5" />
@@ -344,7 +347,7 @@ export default function InfoPanel() {
             </>
           )}
         </div>
-      </div>
+      </FadeContent>
     </aside>
   );
 }

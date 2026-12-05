@@ -9,11 +9,13 @@ import { Braces, Copy, FileDown, Landmark, Link2, Quote, RefreshCw, X } from "lu
 import { useGlobe } from "@/lib/store/globe";
 import { marketCitations, marketReportText, type MarketItem, type MarketReport, type MarketSection } from "@/lib/economy/report";
 import ProvenanceList from "./ProvenanceList";
+import ReportActions, { ReportCopyButton } from "./ReportActions";
+import FadeContent from "@/components/react-bits/FadeContent";
 import CountyCompanies from "./CountyCompanies";
 import { ForecastLine, SimilarPlaces } from "./MlPanels";
 import { marketReportFromGlobe } from "@/lib/economy/reportClient";
 import { fmtNum, fmtPct, fmtUsd } from "@/lib/economy/features";
-import { copyShareLink } from "@/lib/globe/share";
+import { shareUrl } from "@/lib/globe/share";
 import { downloadText } from "@/lib/explore/export";
 import { getRenderer } from "@/lib/globe/registry";
 import { flyToSelection } from "@/lib/globe/camera";
@@ -49,14 +51,6 @@ const FLAG: Record<NonNullable<MarketItem["flag"]>, string> = {
   poor: "text-alert",
 };
 
-/** Clipboard write with the outcome on the log line, the same way the copy-as-text button reports. */
-function copyToClipboard(text: string, done: string) {
-  navigator.clipboard.writeText(text).then(
-    () => useGlobe.getState().pushLog({ level: "info", text: done }),
-    () => useGlobe.getState().pushLog({ level: "warn", text: "Clipboard blocked." }),
-  );
-}
-
 function selectItem(item: MarketItem) {
   const r = getRenderer(item.layer);
   const f = r?.getFeature(item.id);
@@ -68,7 +62,7 @@ function selectItem(item: MarketItem) {
 
 function Section({ s, children }: { s: MarketSection; children?: React.ReactNode }) {
   return (
-    <section className="border-t border-border/60 px-3 py-2">
+    <section className="border-t border-border/60 px-4 py-3">
       <div className="flex items-baseline justify-between gap-2">
         <span className="hud-label">{s.title}</span>
         <span className="text-[9px] text-muted-foreground">{s.loaded ? "" : "off"}</span>
@@ -78,7 +72,7 @@ function Section({ s, children }: { s: MarketSection; children?: React.ReactNode
         <ul className="mt-1 space-y-0.5">
           {s.items.map((it) => (
             <li key={it.id}>
-              <button type="button" onClick={() => selectItem(it)} className="grid w-full grid-cols-[1fr_auto] gap-2 text-left text-[10px] leading-tight hover:bg-accent" title="Select on the globe">
+              <button type="button" onClick={() => selectItem(it)} className="grid w-full grid-cols-[1fr_auto] gap-2 rounded-md px-1 py-1.5 text-left text-[11px] leading-snug hover:bg-accent" title="Select on the globe">
                 <span className="truncate">
                   <span className={`${it.flag ? FLAG[it.flag] : "text-foreground/80"}`}>{it.name}</span>
                   <span className="text-muted-foreground"> · {it.value}</span>
@@ -115,66 +109,73 @@ export default function MarketReportPanel() {
   const pulseItems = pulseKeys.map((k) => report?.pulse.data.items.find((i) => i.id === k)).filter((x): x is NonNullable<typeof x> => !!x);
 
   return (
-    <div className="hud-panel pointer-events-auto flex max-h-[min(62vh,720px)] flex-col">
-      <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
+    <FadeContent className="hud-panel report-panel pointer-events-auto flex max-h-[min(68vh,760px)] flex-col">
+      <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-4">
         <div className="min-w-0">
-          <div className="hud-label" style={{ color: "var(--tone-pink)" }}>
+          <h2 className="hud-label">
             <Landmark className="mr-1 inline size-3" />
             Market report
-          </div>
-          <div className="hud-display truncate text-[15px] font-semibold leading-tight text-foreground">{report ? (report.area?.name ?? formatLatLon(report.lat, report.lon)) : "reading layers…"}</div>
-          <div className="text-[9px] text-muted-foreground">{report?.area?.metro ? `${report.area.metro} · ` : ""}under the camera target · estimates with the arithmetic shown</div>
+          </h2>
+          <div className="hud-display mt-1 text-[17px] font-semibold leading-snug text-foreground">{report ? (report.area?.name ?? formatLatLon(report.lat, report.lon)) : "reading layers…"}</div>
+          <div className="text-[9px] text-muted-foreground">{report?.area?.metro ? `${report.area.metro} · ` : ""}Near the map center · estimates include their calculation</div>
         </div>
-        <div className="flex shrink-0 gap-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (!report) return;
-              navigator.clipboard.writeText(marketReportText(report)).then(
-                () => useGlobe.getState().pushLog({ level: "info", text: "Market report copied as text." }),
-                () => useGlobe.getState().pushLog({ level: "warn", text: "Clipboard blocked." }),
-              );
-            }}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="Copy report as text"
-            title="Copy as text"
-          >
-            <Copy className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => report && downloadText(`market-report-${report.lat.toFixed(3)}_${report.lon.toFixed(3)}.json`, JSON.stringify(report, null, 2), "application/json")}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="Download report as JSON"
-            title="Download JSON"
-          >
-            <FileDown className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => report && copyToClipboard(marketCitations(report).join("\n"), `${marketCitations(report).length} citation lines copied.`)}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="Copy citations"
-            title="Copy citation (one line per source)"
-          >
-            <Quote className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => report && copyToClipboard(JSON.stringify({ generatedAt: new Date(report.generatedAt).toISOString(), provenance: report.provenance, citations: report.citations }, null, 2), "Provenance JSON copied.")}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="Copy provenance as JSON"
-            title="Copy provenance JSON"
-          >
-            <Braces className="size-3.5" />
-          </button>
-          <button type="button" onClick={() => void copyShareLink()} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Copy a link to this view" title="Copy link to this view">
-            <Link2 className="size-3.5" />
-          </button>
-          <button type="button" onClick={refresh} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Recompute" title="Recompute for the current view">
-            <RefreshCw className="size-3.5" />
-          </button>
-          <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Close">
+        <div className="flex shrink-0 items-center gap-1">
+          <ReportActions>
+            <ReportCopyButton
+              type="button"
+              request={() => report ? { text: marketReportText(report), success: "Market report copied as text." } : null}
+              className="hud-btn"
+              aria-label="Copy report as text"
+              disabled={!report}
+              title="Copy as text"
+            >
+              <Copy className="size-4" /><span>Copy report as text</span>
+            </ReportCopyButton>
+            <button
+              type="button"
+              onClick={() => report && downloadText(`market-report-${report.lat.toFixed(3)}_${report.lon.toFixed(3)}.json`, JSON.stringify(report, null, 2), "application/json")}
+              className="hud-btn"
+              aria-label="Download report as JSON"
+              disabled={!report}
+              title="Download JSON"
+            >
+              <FileDown className="size-4" /><span>Download report as JSON</span>
+            </button>
+            <ReportCopyButton
+              type="button"
+              request={() => {
+                if (!report) return null;
+                const citations = marketCitations(report);
+                return { text: citations.join("\n"), success: `${citations.length} citation lines copied.` };
+              }}
+              className="hud-btn"
+              aria-label="Copy citations"
+              disabled={!report}
+              title="Copy citation (one line per source)"
+            >
+              <Quote className="size-4" /><span>Copy citations</span>
+            </ReportCopyButton>
+            <ReportCopyButton
+              type="button"
+              request={() => report ? { text: JSON.stringify({ generatedAt: new Date(report.generatedAt).toISOString(), provenance: report.provenance, citations: report.citations }, null, 2), success: "Provenance JSON copied." } : null}
+              className="hud-btn"
+              aria-label="Copy provenance as JSON"
+              disabled={!report}
+              title="Copy provenance JSON"
+            >
+              <Braces className="size-4" /><span>Copy provenance as JSON</span>
+            </ReportCopyButton>
+            <ReportCopyButton type="button" request={() => ({ text: shareUrl(), success: "Map link copied." })} className="hud-btn" aria-label="Copy a link to this view" title="Copy link to this view">
+              <Link2 className="size-4" /><span>Copy a link to this view</span>
+            </ReportCopyButton>
+            <button type="button" onClick={refresh} className="hud-btn" aria-label="Recompute" title="Recompute for the current view">
+              <RefreshCw className="size-4" /><span>Recompute</span>
+            </button>
+          </ReportActions>
+          <button type="button" onClick={() => {
+              document.getElementById("map-role-trigger")?.focus();
+              setOpen(false);
+            }} className="hud-btn" aria-label="Close market report">
             <X className="size-3.5" />
           </button>
         </div>
@@ -219,7 +220,7 @@ export default function MarketReportPanel() {
           <Section s={report.rent} />
           <ForecastLine fips={fips} />
           <SimilarPlaces fips={fips} />
-          <section className="border-t border-border/60 px-3 py-2">
+          <section className="border-t border-border/60 px-4 py-3">
             <div className="hud-label">
               Affordability <span className="text-warn">ESTIMATE</span>
             </div>
@@ -281,6 +282,6 @@ export default function MarketReportPanel() {
           </details>
         </div>
       )}
-    </div>
+    </FadeContent>
   );
 }

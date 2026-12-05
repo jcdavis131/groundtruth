@@ -1,285 +1,231 @@
 "use client";
 
-import { Switch } from "@/components/ui/switch";
-import { LAYERS } from "@/lib/layers";
-import { groupLayers, erroringLayers } from "@/lib/layers/groups";
-import type { LayerDefinition, LayerId } from "@/lib/layers/types";
-import { useGlobe, type LayerStatus } from "@/lib/store/globe";
+import FadeContent from "@/components/react-bits/FadeContent";
 import { timeAgo } from "@/lib/globe/geo";
-import { useLens } from "@/lib/personas/store";
+import { LAYERS } from "@/lib/layers";
+import { erroringLayers, groupLayers, searchLayers } from "@/lib/layers/groups";
+import type { LayerDefinition, LayerId } from "@/lib/layers/types";
+import { useMobile } from "@/lib/mobile/store";
 import { PERSONA_BY_ID } from "@/lib/personas/registry";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useLens } from "@/lib/personas/store";
+import { useGlobe, type LayerStatus } from "@/lib/store/globe";
+import { ChevronDown, Search, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import FieldControls from "./FieldControls";
-import TileControls, { PICTURE_LAYERS } from "./TileControls";
 import LayerOptions, { OPTION_LAYERS } from "./LayerOptions";
+import TileControls, { PICTURE_LAYERS } from "./TileControls";
 
-/** One layer in the pinned list: dot, name, badges, count, switch, status line. */
 function LayerRow({
-  l,
+  layer,
   on,
-  st,
+  status,
   setLayer,
 }: {
-  l: LayerDefinition;
+  layer: LayerDefinition;
   on: boolean;
-  st: LayerStatus | undefined;
+  status: LayerStatus | undefined;
   setLayer: (id: LayerId, on: boolean) => void;
 }) {
-  const toggle = (checked: boolean) => setLayer(l.id, checked);
+  const source = (on && status?.source) || layer.attribution;
+  const statusText = !on
+    ? null
+    : status?.error
+      ? "Error"
+      : !status?.fetchedAt || status.loading
+        ? "Loading…"
+        : status.picture
+          ? "Map"
+          : status.count.toLocaleString();
+  const detailId = `layer-detail-${layer.id}`;
+
   return (
-    <li className="flex min-h-[48px] flex-col justify-center px-3 py-2 md:min-h-0">
-      <div className="flex items-center gap-2.5">
-        <span
-          className="size-1.5 shrink-0 rounded-full"
-          aria-hidden
-          style={{ background: on ? l.color : "transparent", boxShadow: on ? `0 0 6px ${l.color}` : `inset 0 0 0 1px ${l.color}`, opacity: on ? 1 : 0.6 }}
-        />
-        <button
-          type="button"
-          onClick={() => setLayer(l.id, !on)}
-          className="hud-display min-w-0 flex-1 text-left text-[13px] leading-tight md:text-[11.5px]"
-          style={{ color: on ? "var(--accent-foreground)" : "var(--muted-foreground)" }}
-          title={l.description}
-        >
-          {l.label}
-        </button>
-        <span className="min-w-[44px] shrink-0 text-right text-[13px] tabular-nums text-foreground/90 md:text-[11px]">
-          {on && st ? (st.picture ? "MAP" : st.count.toLocaleString()) : "—"}
-        </span>
-        {/* Short-landscape phones keep the pinned panel, so both sizes stay. */}
-        <Switch
-          size="default"
-          checked={on}
-          onCheckedChange={toggle}
-          aria-label={`Toggle ${l.label}`}
-          className="shrink-0 md:hidden"
-        />
-        <Switch
-          size="sm"
-          checked={on}
-          onCheckedChange={toggle}
-          aria-label={`Toggle ${l.label}`}
-          className="hidden shrink-0 md:block"
-        />
-      </div>
-      {(on || l.simulated || l.estimate) && (
-        <div className="mt-1 flex items-center justify-between gap-2 pl-4 text-[10px] text-muted-foreground md:text-[9px]">
-          <span className="flex min-w-0 items-center gap-2">
-            {l.simulated && <span className="shrink-0 border border-warn/40 px-1 text-[8px] text-warn">SIMULATED</span>}
-            {l.estimate && (
-              <span className="shrink-0 border border-warn/40 px-1 text-[8px] text-warn" title={l.estimate}>
-                ESTIMATE
-              </span>
-            )}
-            {on && (
-              <span className="truncate">
-                {st?.error ? <span className="text-alert">ERR {st.error.slice(0, 60)}</span> : st?.note ? st.note : l.attribution}
-              </span>
-            )}
+    <li className="rounded-lg border border-border/60">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-describedby={detailId}
+        aria-label={layer.label}
+        onClick={() => setLayer(layer.id, !on)}
+        title={layer.description}
+        className="flex min-h-11! w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-muted/50"
+      >
+        <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: layer.color }} aria-hidden />
+        <span className="hud-display min-w-0 flex-1 text-[13px] leading-tight text-foreground">{layer.label}</span>
+        {statusText && (
+          <span
+            className={`shrink-0 text-[11px] tabular-nums ${status?.error ? "text-alert" : "text-muted-foreground"}`}
+            aria-hidden
+          >
+            {statusText}
           </span>
-          {on && <span className="shrink-0 tabular-nums">{st?.loading ? <span className="skeleton h-3 w-12" aria-label="Syncing" /> : timeAgo(st?.fetchedAt)}</span>}
-        </div>
-      )}
-      {on && l.id === "field" && <FieldControls />}
-      {on && PICTURE_LAYERS.has(l.id) && <TileControls id={l.id} />}
-      {on && OPTION_LAYERS.has(l.id) && <LayerOptions id={l.id} />}
+        )}
+        <span
+          aria-hidden
+          className={`flex h-4 w-7 shrink-0 items-center rounded-full border px-0.5 ${on ? "justify-end border-primary bg-primary text-primary-foreground" : "justify-start border-border bg-muted text-muted-foreground"}`}
+        >
+          <span className="size-2.5 rounded-full bg-current" />
+        </span>
+      </button>
+      <div id={detailId} className="space-y-1 px-2.5 pb-2 pl-7 text-[11px] leading-snug text-muted-foreground">
+        {statusText && (
+          <span className="sr-only">
+            {status?.fetchedAt && !status.loading && !status.error && !status.picture ? `${statusText} records` : statusText}.
+          </span>
+        )}
+        {(layer.simulated || layer.estimate) && (
+          <div className="flex flex-wrap gap-1.5">
+            {layer.simulated && <span className="rounded border border-warn/40 px-1 text-[10px] text-warn">SIMULATED</span>}
+            {layer.estimate && (
+              <span className="rounded border border-warn/40 px-1 text-[10px] text-warn" title={layer.estimate}>ESTIMATE</span>
+            )}
+          </div>
+        )}
+        <p className="flex items-baseline justify-between gap-2">
+          <span className="min-w-0 break-words">{source}</span>
+          {on && !!status?.fetchedAt && (
+            <span className="shrink-0 tabular-nums">{timeAgo(status.fetchedAt)}</span>
+          )}
+        </p>
+        {on && status?.error && <p className="break-words text-alert">{status.error}</p>}
+        {on && status?.note && status.note !== source && <p className="break-words">{status.note}</p>}
+      </div>
+      {on && layer.id === "field" && <div className="pr-2.5 pb-2.5"><FieldControls /></div>}
+      {on && PICTURE_LAYERS.has(layer.id) && <div className="pr-2.5 pb-2.5"><TileControls id={layer.id} /></div>}
+      {on && OPTION_LAYERS.has(layer.id) && <div className="pr-2.5 pb-2.5"><LayerOptions id={layer.id} /></div>}
     </li>
   );
 }
 
-/**
- * `embedded`: render as a block inside the mobile sheet instead of pinned to
- * the left edge. Phones get a compact two-column grid that opens on the lens's
- * own feeds, because nineteen full-width rows bury the rest of the sheet.
- *
- * The sheet covers every viewport `useIsMobile` calls a phone, so the pinned
- * list below is the desktop (and short-landscape) layout only.
- */
-export default function LayerPanel({ embedded = false }: { embedded?: boolean } = {}) {
+function LayerBrowser({ embedded, lens }: { embedded: boolean; lens?: readonly LayerId[] }) {
   const layers = useGlobe((s) => s.layers);
   const status = useGlobe((s) => s.status);
   const setLayer = useGlobe((s) => s.setLayer);
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  // Capture the groups when this lens opens. Toggling a row keeps it in place.
+  const [groups] = useState(() => groupLayers(LAYERS, { lens, on: layers }));
   const [, tick] = useState(0);
   useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), 5000);
-    return () => clearInterval(id);
+    const timer = setInterval(() => tick((n) => n + 1), 5000);
+    return () => clearInterval(timer);
   }, []);
 
-  const on = Object.values(layers).filter(Boolean).length;
-  const header = (
-    <div className="flex h-10 items-center justify-between border-b border-border px-3">
-      <span className="hud-label">Signal layers</span>
-      <span className="text-[9px] tabular-nums text-muted-foreground">
-        <span className="text-foreground">{on}</span> / {LAYERS.length} on
-      </span>
-    </div>
-  );
+  const searching = query.trim().length > 0;
+  const matches = searching ? searchLayers([...groups.primary, ...groups.more], query) : [];
+  const hiddenErrors = searching || showAll ? [] : erroringLayers(groups.more, layers, status);
+  const activeCount = LAYERS.filter((layer) => layers[layer.id]).length;
 
-  if (embedded) {
+  function rows(items: LayerDefinition[]) {
     return (
-      <aside className="pointer-events-auto w-full">
-        <div className="hud-panel">
-          {header}
-          <CompactLayers layers={layers} status={status} setLayer={setLayer} />
-        </div>
-      </aside>
+      <ul className="space-y-1.5">
+        {items.map((layer) => (
+          <LayerRow
+            key={layer.id}
+            layer={layer}
+            on={layers[layer.id]}
+            status={status[layer.id]}
+            setLayer={setLayer}
+          />
+        ))}
+      </ul>
     );
   }
 
+  function closeLayers() {
+    useMobile.getState().setLayersOpen(false);
+    document.getElementById("map-layers-trigger")?.focus();
+  }
+
   return (
-    // p-px and the 1 px offsets keep the panel on the 12 px grid while leaving
-    // room for its corner brackets inside the scroll box.
+    <>
+      <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2.5">
+        <h2 className="hud-display min-w-0 flex-1 text-base text-foreground">Layers</h2>
+        <span className="text-[11px] text-muted-foreground tabular-nums">{activeCount} of {LAYERS.length} on</span>
+        {!embedded && (
+          <button
+            type="button"
+            onClick={closeLayers}
+            aria-label="Close layers"
+            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-4" aria-hidden />
+          </button>
+        )}
+      </header>
+      <label className="mx-3 my-2.5 flex shrink-0 items-center gap-2 rounded-md border border-border bg-background/50 px-2.5 focus-within:border-ring">
+        <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="sr-only">Search layers</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search layers"
+          className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none"
+        />
+      </label>
+      <div className={`${embedded ? "" : "min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin]"} space-y-2.5 px-3 pb-3`}>
+        {searching ? (
+          <>
+            <p role="status" className="text-[11px] text-muted-foreground">
+              {matches.length === 0 ? "No layers match your search." : `${matches.length} ${matches.length === 1 ? "layer" : "layers"} found`}
+            </p>
+            {matches.length > 0 && rows(matches)}
+          </>
+        ) : (
+          <>
+            <h3 className="text-[11px] font-medium text-muted-foreground">Quick access</h3>
+            {rows(groups.primary)}
+            {groups.more.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowAll((open) => !open)}
+                  aria-expanded={showAll}
+                  aria-controls="hud-layers-catalogue"
+                  className="flex min-h-11! w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 text-left text-[12px] text-foreground hover:bg-muted/50"
+                >
+                  <span>More layers ({groups.more.length})</span>
+                  <ChevronDown className={`size-4 shrink-0 ${showAll ? "rotate-180" : ""}`} aria-hidden />
+                </button>
+                <div id="hud-layers-catalogue" hidden={!showAll}>
+                  {showAll && rows(groups.more)}
+                </div>
+              </>
+            )}
+            {hiddenErrors.length > 0 && (
+              <ul className="space-y-1 text-[11px] text-alert" aria-label="Other layers with loading errors">
+                {hiddenErrors.slice(0, 3).map(({ layer, error }) => (
+                  <li key={layer.id} className="break-words">{layer.label}: {error}</li>
+                ))}
+                {hiddenErrors.length > 3 && <li>+{hiddenErrors.length - 3} more layers with errors</li>}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The desktop panel and phone sheet share the same catalogue and controls. */
+export default function LayerPanel({ embedded = false }: { embedded?: boolean } = {}) {
+  const personaId = useLens((s) => s.personaId);
+  const lens = personaId ? PERSONA_BY_ID[personaId].layers : undefined;
+
+  return (
     <aside
-      data-hud-occluder
+      data-hud-occluder={embedded ? undefined : true}
       id="hud-layers"
       tabIndex={-1}
-      aria-label="Signal layers"
-      className="pointer-events-auto absolute left-[11px] top-[71px] z-30 max-h-[calc(100vh-190px)] w-[calc(var(--col-w)+2px)] max-w-[calc(100vw-22px)] overflow-y-auto p-px outline-none [scrollbar-width:thin] xl:max-h-[calc(100vh-82px)]"
+      aria-label="Layers"
+      className={embedded
+        ? "pointer-events-auto w-full"
+        : "pointer-events-auto absolute left-3 top-[76px] z-30 flex max-h-[calc(100dvh-140px)] w-[var(--col-w)] max-w-[calc(100vw-24px)] flex-col"}
     >
-      <div className="hud-panel">
-        {header}
-        <ul className="divide-y divide-border/60">
-          {LAYERS.map((l) => (
-            <LayerRow key={l.id} l={l} on={!!layers[l.id]} st={status[l.id]} setLayer={setLayer} />
-          ))}
-        </ul>
-      </div>
+      <FadeContent className={embedded ? "hud-panel rounded-xl" : "hud-panel flex min-h-0 flex-col overflow-hidden rounded-xl"}>
+        <LayerBrowser key={personaId ?? "default"} embedded={embedded} lens={lens} />
+      </FadeContent>
     </aside>
-  );
-}
-
-type Layers = ReturnType<typeof useGlobe.getState>["layers"];
-type Status = ReturnType<typeof useGlobe.getState>["status"];
-
-/** Phone layout: tiles, the lens's feeds first, the rest behind one disclosure. */
-function CompactLayers({
-  layers,
-  status,
-  setLayer,
-}: {
-  layers: Layers;
-  status: Status;
-  setLayer: (id: LayerDefinition["id"], on: boolean) => void;
-}) {
-  const personaId = useLens((s) => s.personaId);
-  const [showAll, setShowAll] = useState(false);
-  const lens = personaId ? PERSONA_BY_ID[personaId].layers : undefined;
-  // Freeze the split while the panel is open so tapping a tile never makes the
-  // grid reflow under the finger; it re-splits when the lens changes.
-  const groups = useMemo(() => groupLayers(LAYERS, { lens, on: useGlobe.getState().layers }), [lens]);
-  const problems = erroringLayers(LAYERS, layers, status);
-
-  return (
-    <div className="px-2 py-2">
-      <Tiles items={groups.primary} layers={layers} status={status} setLayer={setLayer} />
-      {layers.field && <FieldControls />}
-      {LAYERS.filter((l) => layers[l.id] && (PICTURE_LAYERS.has(l.id) || OPTION_LAYERS.has(l.id))).map((l) => (
-        <div key={l.id} className="mt-2">
-          <div className="px-1 text-[9px]" style={{ color: l.color }}>
-            {l.label}
-          </div>
-          <TileControls id={l.id} />
-          <LayerOptions id={l.id} />
-        </div>
-      ))}
-      {groups.more.length > 0 && (
-        <>
-          {showAll && (
-            <>
-              <div className="mt-2 px-1 pb-1 text-[9px] text-muted-foreground">
-                Everything else
-              </div>
-              <Tiles items={groups.more} layers={layers} status={status} setLayer={setLayer} />
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowAll((v) => !v)}
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-border/70 py-2 text-[10px] text-muted-foreground hover:text-foreground"
-            aria-expanded={showAll}
-          >
-            {showAll ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-            {showAll ? "Fewer layers" : `More layers (${groups.more.length})`}
-          </button>
-        </>
-      )}
-      {problems.length > 0 && (
-        <ul className="mt-2 space-y-1 border-t border-border/60 pt-2">
-          {problems.slice(0, 3).map(({ layer, error }) => (
-            <li key={layer.id} className="truncate text-[9px] text-alert" title={error}>
-              {layer.label}: {error}
-            </li>
-          ))}
-          {problems.length > 3 && (
-            <li className="text-[9px] text-alert">+{problems.length - 3} more feeds failing</li>
-          )}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function Tiles({
-  items,
-  layers,
-  status,
-  setLayer,
-}: {
-  items: LayerDefinition[];
-  layers: Layers;
-  status: Status;
-  setLayer: (id: LayerDefinition["id"], on: boolean) => void;
-}) {
-  return (
-    <div className="grid grid-cols-2 gap-1.5">
-      {items.map((l) => {
-        const on = layers[l.id];
-        const st = status[l.id];
-        return (
-          <button
-            key={l.id}
-            type="button"
-            role="switch"
-            aria-checked={on}
-            onClick={() => setLayer(l.id, !on)}
-            title={l.description}
-            className="flex min-h-[44px] items-center gap-1.5 rounded border px-2 py-1.5 text-left transition-colors"
-            style={{
-              borderColor: on ? l.color : "var(--border)",
-              background: on ? `color-mix(in srgb, ${l.color} 14%, transparent)` : "transparent",
-            }}
-          >
-            <span className="hud-dot shrink-0" style={{ color: l.color, opacity: on ? 1 : 0.35 }} />
-            <span className="min-w-0 flex-1">
-              <span
-                className="hud-display line-clamp-2 block text-[11px] leading-tight font-semibold"
-                style={{ color: on ? l.color : "var(--muted-foreground)" }}
-              >
-                {l.label}
-              </span>
-              {(l.simulated || l.estimate) && (
-                <span className="block text-[8px] text-warn">
-                  {l.simulated ? "Simulated" : "Estimate"}
-                </span>
-              )}
-            </span>
-            <span className="shrink-0 text-right text-[10px] tabular-nums text-foreground/80">
-              {!on ? (
-                "—"
-              ) : st?.error ? (
-                <span className="text-alert">ERR</span>
-              ) : st?.loading ? (
-                <span className="skeleton h-3 w-10" aria-label="Loading" />
-              ) : st?.picture ? (
-                "MAP"
-              ) : (
-                (st?.count ?? 0).toLocaleString()
-              )}
-            </span>
-          </button>
-        );
-      })}
-    </div>
   );
 }

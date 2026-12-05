@@ -1,6 +1,8 @@
 # Embedding Atlas
 
-**For your work.** Choose a field from Lens to start with relevant map layers and a real place. Quick start walks through one action at a time; Next step and Back move through the guide without claiming the work was done. Progress stays in this browser per field. Dismiss it any time, or use Lens to resume. On phones the guide folds above the open panel. **Use in your business**, available from Lens and the final guide step, explains sharing the current map, embedding it, connecting a remote MCP client, and trying a public API request. API examples name their example place; copied map links capture the view and refresh their underlying data. Copying an endpoint does not configure a client. A small, pinned React Bits entrance respects reduced motion and leaves content visible when animation is unavailable.
+**For your work.** Choose a field from the **arxiviq** button to start with relevant map layers and a real place. Quick start walks through one action at a time; Next step and Back move through the guide without claiming the work was done. Progress stays in this browser per field. Dismiss it any time, or use the **arxiviq** button to resume. On phones the guide folds above the open panel. **Use in your business**, available from the field picker and the final guide step, explains sharing the current map, embedding it, connecting a remote MCP client, and trying a public API request. API examples name their example place; copied map links capture the view and refresh their underlying data. Copying an endpoint does not configure a client. A small, pinned React Bits entrance respects reduced motion and leaves content visible when animation is unavailable.
+
+**The map workspace.** Layers opens a searchable catalogue with your field and enabled layers first. The toolbar keeps the relevant report or analysis panel close; Tools holds the remaining reports, watchlists, utilities and play modes. On phones, four fixed destinations replace the scrolling tool strip. Report actions collects copying, downloads, citations, provenance and refresh controls. Time expands the clock, replay and historical playback controls. The activity log is folded until opened. Panels use the same brief React Bits entrance as onboarding, with reduced-motion and keyboard-focus support; data refreshes do not replay it. Sources, dates, estimate labels and calculations remain available in their reports.
 
 **Field trips on the real map.** Open Explore or right-click a place for What's here, then choose **Start field trip here**. The trip selects up to three eligible records already loaded within 50 km: surface water, monitoring wells, earthquakes, public-use airports, national heritage, dams and power plants. Numbered markers connect the stops on the existing globe. Inspect each source dossier, mark it explored, and finish the trip. On a phone, **Show stop on map** folds the sheet and **Inspect record** brings the dossier into view. Escape or Close ends the trip. Empty areas stay empty; the app adds no fictional geography. The dashed trail is straight-line map exploration, not a road route. Records retain their available observation dates; **Map retrieved** dates the layer fetch, not the underlying source's age. Trips are temporary and are not included in share links.
 
@@ -233,7 +235,7 @@ Relations are only those the unit systems define (GEOID and HUC nesting, OMB met
 
 ## Lenses: who is looking
 
-The first visit asks one question, *Who is looking?*, and the answer sets the layers, the landing view, the first panel and the order of the phone nav. Every layer stays one tap away; change lens any time from the aperture button (top bar on desktop, first chip on a phone), a permalink (`?lens=water`), or by voice ("I'm a hydrologist", "switch lens to trader"). A lens is one object in `lib/personas/registry.ts`, so adding one is a data change.
+Choose your field on the first visit to set the starting layers, map view and first panel. The map toolbar keeps the field’s primary report or analysis panel within reach. Open **Layers** to search the catalogue, including feeds outside your field. Change fields from the **arxiviq** button at the top of the map, a permalink (`?lens=water`), or by voice ("I'm a hydrologist", "switch lens to trader"). A lens is defined in `lib/personas/registry.ts`.
 
 | Lens | Who | Turns on | Lands on | Opens |
 | --- | --- | --- | --- | --- |
@@ -654,7 +656,7 @@ Pinokio users: add this folder (or the repo URL) in Pinokio and press **Install*
 
 ## Optional keys (all entered in the app, none required)
 
-Press **Keys** in the top bar or hit `,`. Keys live in `localStorage` and are only ever sent to this app's own `/api` routes (as request headers) or to the vendor SDK they belong to (voice).
+Open **Tools**, then **Settings and keys**, or press `,`. Keys live in `localStorage` and are only ever sent to this app's own `/api` routes (as request headers) or to the vendor SDK they belong to (voice).
 
 | Key | Unlocks |
 | --- | --- |
