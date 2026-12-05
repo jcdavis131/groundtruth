@@ -13,6 +13,8 @@ export interface FlyOptions {
   pitchDeg?: number;
   headingDeg?: number;
   durationS?: number;
+  onComplete?: () => void;
+  onCancel?: () => void;
 }
 
 /** Fly to a lon/lat with a cinematic tilted approach. */
@@ -36,6 +38,8 @@ export function flyTo(lon: number, lat: number, opts: FlyOptions = {}) {
     orientation: { heading, pitch, roll: 0 },
     duration: opts.durationS ?? 3.2,
     easingFunction: C.EasingFunction.QUADRATIC_IN_OUT,
+    complete: opts.onComplete,
+    cancel: opts.onCancel,
   });
 }
 
