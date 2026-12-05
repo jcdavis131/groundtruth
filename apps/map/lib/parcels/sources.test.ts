@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Polygon } from "geojson";
-import { cookAddressRow, nadAddresses, NAD_NEAR_M, parsePlss, PLSS_STATES, tcadLinkFor } from "./sources";
-import { STATE_ADAPTERS } from "./adapters";
+import { cookAddressRow, nadAddresses, NAD_NEAR_M, outlinesFor, parsePlss, PLSS_STATES, tcadLinkFor } from "./sources";
+import { adapterFor, STATE_ADAPTERS } from "./adapters";
 
 const load = (name: string) => JSON.parse(readFileSync(path.join(__dirname, "fixtures", name), "utf8"));
 
@@ -97,6 +97,25 @@ describe("Cook County's parcel-address read", () => {
 });
 
 describe("outline payloads carry no owner", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("queries New York GeoHub's polygon layer with only the ID and use fields", async () => {
+    const fx = load("ny-its.json");
+    const adapter = adapterFor(fx.county)!;
+    const { geometry, properties } = fx.rows[0];
+    const feature = { type: "Feature", geometry, properties: { SWIS_SBL_ID: properties.SWIS_SBL_ID, PROP_CLASS: properties.PROP_CLASS } };
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ type: "FeatureCollection", features: [feature] }), { headers: { "content-type": "application/json" } }));
+
+    const { value } = await outlinesFor(adapter, fx.county, [-73.7578, 42.6522, -73.7568, 42.6530]);
+    expect(value.features).toHaveLength(1);
+    expect(value.features[0].properties.extra).toMatchObject({ parcelId: "01010007600700010010000000" });
+    const url = new URL(String(spy.mock.calls[0][0]));
+    expect(adapter.host).toBe(url.host);
+    expect(url.origin + url.pathname).toBe("https://nysgeohub.ny.gov/arcgis/rest/services/Parcels/NYS_Tax_Parcels_Public/FeatureServer/1/query");
+    expect(url.searchParams.get("outFields")).toBe("SWIS_SBL_ID,PROP_CLASS");
+    expect(url.searchParams.get("returnGeometry")).toBe("true");
+  });
+
   it.each(["tx-stratmap-outlines.json", "mn-parcels-outlines.json"])("%s", (name) => {
     const fx = load(name);
     expect(fx.features.length).toBeGreaterThan(10);

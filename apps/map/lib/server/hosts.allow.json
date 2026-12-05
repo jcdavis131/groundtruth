@@ -433,9 +433,9 @@
    "publisher": "Montana State Library",
    "keyless": true
   },
-  "gisservices.its.ny.gov": {
+  "nysgeohub.ny.gov": {
    "kind": "request",
-   "publisher": "New York State Office of Information Technology Services",
+   "publisher": "New York State Office of Information Technology Services (GeoHub migration verified 2026-12-05)",
    "keyless": true
   },
   "github.com": {

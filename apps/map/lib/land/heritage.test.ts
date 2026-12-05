@@ -1,10 +1,9 @@
 // National heritage on NPS answers captured 2026-10-16, unmodified: the World Heritage Sites
-// (35 rows), the National Heritage Areas (62), every unit centroid (437), the unit boundaries in
+// (35 rows), every unit centroid (437), the unit boundaries in
 // -77.5,39.75,-77,40 (APPA, GETT, EISE), and ABPP's six layers in -77.5,39.5,-77,40
 // (Gettysburg and Hanover study areas, Gettysburg's core area; no Revolutionary War or 1812).
 import { describe, expect, it } from "vitest";
 import whs from "./fixtures/nps-whs-all.json";
-import nha from "./fixtures/nps-nha-all.json";
 import centroids from "./fixtures/nps-centroids-all.json";
 import units from "./fixtures/nps-units-gettysburg.json";
 import cw from "./fixtures/abpp-0-gettysburg.json";
@@ -38,13 +37,53 @@ describe("World Heritage Sites", () => {
 });
 
 describe("National Heritage Areas", () => {
-  it("keeps NPS's text as served (the Blue Ridge em dash arrives intact; nothing to repair)", () => {
-    const areas = buildNha((nha as Fc).features);
-    expect(areas).toHaveLength(62);
-    const br = areas.find((a) => a.properties.name === "Blue Ridge National Heritage Area")!;
-    expect(String(br.properties.details?.["about (NPS)"])).toContain("three separate continents—North America");
-    // Written as escapes: the repo guard's mojibake rule forbids raw misdecoded glyphs in tracked text, and the escapes keep this regex's meaning.
-    for (const a of areas) expect(String(a.properties.details?.["about (NPS)"] ?? "")).not.toMatch(/\u00E2\u20AC|\u00C3|\uFFFD/);
+  // Public WAS_NHA_NPMap layer 1, read 2026-12-05. The two geometries and public fields are recorded here with short description excerpts.
+  const yuma: Fc["features"][number] = {
+    geometry: { type: "Polygon", coordinates: [[[-114.628, 32.706], [-114.727, 32.707], [-114.701, 32.745], [-114.628, 32.729], [-114.628, 32.706]]] },
+    properties: {
+      OBJECTID: 7,
+      Name: "Yuma Crossing National Heritage Area",
+      Description: "an important landmark of the Nation\u2019s westward expansion.",
+      URL: "http://www.yumaheritage.com/",
+    },
+  };
+  const bronzeville: Fc["features"][number] = {
+    geometry: { type: "MultiPolygon", coordinates: [
+      [[[-87.606, 41.773], [-87.592, 41.773], [-87.594, 41.766], [-87.606, 41.773]]],
+      [[[-87.606, 41.773], [-87.625, 41.773], [-87.63, 41.842], [-87.647, 41.858], [-87.607, 41.858], [-87.587, 41.81], [-87.607, 41.809], [-87.606, 41.773]]],
+    ] },
+    properties: {
+      OBJECTID: 55,
+      Name: "Bronzeville-Black Metropolis National Heritage Area",
+      Description: "Bronzeville-Black Metropolis National Heritage Area tells the story of the Great Migration.",
+      URL: "https://blackmetropolis.org/",
+    },
+  };
+
+  it("preserves the public fields and geometries and keys the records by OBJECTID regardless of row order", () => {
+    const areas = buildNha([yuma, bronzeville]);
+    expect(areas.map((area) => area.properties.id)).toEqual(["nps-nha:oid:7", "nps-nha:oid:55"]);
+    expect(buildNha([bronzeville, yuma])).toEqual([...areas].reverse());
+    expect(areas.map((area) => area.geometry)).toEqual([yuma.geometry, bronzeville.geometry]);
+    expect(areas[0].properties).toMatchObject({
+      layer: "heritage", kind: "nha", source: "NPS National Heritage Areas", name: "Yuma Crossing National Heritage Area",
+      details: {
+        "about (NPS)": "an important landmark of the Nation\u2019s westward expansion.",
+        "heritage area site": "http://www.yumaheritage.com/",
+      },
+    });
+    expect(areas[0].properties).not.toHaveProperty("observedAt");
+    expect(areas[0].properties.details).not.toHaveProperty("vintage");
+  });
+
+  it("leaves omitted public text and links empty and draws only identifiable polygons", () => {
+    const [area] = buildNha([
+      { ...yuma, properties: { OBJECTID: 7, Name: yuma.properties?.Name, Description: null, URL: null } },
+      { ...bronzeville, geometry: null },
+      { ...yuma, properties: { Name: yuma.properties?.Name } },
+    ]);
+    expect(area.properties.details).toMatchObject({ "about (NPS)": null, "heritage area site": null });
+    expect(buildNha([{ ...bronzeville, geometry: null }, { ...yuma, properties: null }])).toEqual([]);
   });
 });
 
