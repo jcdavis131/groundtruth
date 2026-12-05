@@ -1,10 +1,12 @@
 "use client";
 
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CarFront, CircleStop, Download, LocateFixed, Map, Pause, Play, RefreshCw, RotateCcw, X, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { formatLatLon } from "@/lib/globe/geo";
 import { useNow } from "@/lib/hooks/useNow";
 import { closeLiveWorld, downloadLiveWorld, frameLiveWorld, refreshLiveWorld, startLiveWorld } from "@/lib/liveWorld/actions";
+import { connectNativeWorld, nativeWorldAvailable, type NativeLinkStatus } from "@/lib/liveWorld/nativeLink";
 import { useLiveWorldSession, type DriveControl } from "@/lib/liveWorld/session";
 import { readLiveWorldWeather, useWorldModel } from "@/lib/liveWorld/store";
 
@@ -96,6 +98,46 @@ function Sources() {
   );
 }
 
+const subscribeOrigin = () => () => {};
+const browserSupportsNativeWorld = () => nativeWorldAvailable(window.location.origin);
+const serverSupportsNativeWorld = () => false;
+
+function NativeLinkControls({ hasFrame }: { hasFrame: boolean }) {
+  const supported = useSyncExternalStore(subscribeOrigin, browserSupportsNativeWorld, serverSupportsNativeWorld);
+  const stop = useRef<ReturnType<typeof connectNativeWorld> | null>(null);
+  const [status, setStatus] = useState<NativeLinkStatus>({ phase: "idle", detail: "", lastAck: null });
+  useEffect(() => () => stop.current?.(false), []);
+  if (!supported) return null;
+  const sharing = status.phase === "connecting" || status.phase === "connected";
+
+  return (
+    <div className="space-y-1">
+      <button type="button" disabled={!hasFrame && !sharing} className={`w-full ${button}`} onClick={() => {
+        if (sharing) {
+          stop.current?.();
+          stop.current = null;
+        } else {
+          stop.current = connectNativeWorld(setStatus);
+        }
+      }}>
+        {sharing ? "Disconnect Breakwater" : "Connect to Breakwater"}
+      </button>
+      <p role="status" className="text-xs leading-snug text-muted-foreground">{status.detail}</p>
+      {status.lastAck !== null && (
+        <p className="text-xs tabular-nums text-muted-foreground">Last saved by the local receiver · revision {status.lastAck}</p>
+      )}
+      <details className="rounded-md border border-border px-2 text-xs leading-relaxed text-muted-foreground">
+        <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Connection setup</summary>
+        <ol className="list-decimal space-y-1 pb-2 pl-4">
+          <li>From the Breakwater checkout, run <code>python tools/live_world/bridge.py</code>. If this map is at <code>http://localhost:4183</code>, add <code>--dev</code>.</li>
+          <li>Run <code>breakwater --live-world &quot;&lt;frame path&gt;&quot;</code> using the <code>frame.json</code> path printed by the companion.</li>
+          <li>Choose Connect to Breakwater and leave the receiver window open while you play.</li>
+        </ol>
+      </details>
+    </div>
+  );
+}
+
 export default function LiveWorldPanel() {
   const open = useLiveWorldSession((state) => state.open);
   const scene = useLiveWorldSession((state) => state.scene);
@@ -159,6 +201,7 @@ export default function LiveWorldPanel() {
           </div>
 
           <Sources />
+          <NativeLinkControls hasFrame={hasFrame} />
           <button type="button" disabled={!hasFrame} onClick={downloadLiveWorld} className={`w-full ${button}`}><Download aria-hidden="true" className="size-4" /> World snapshot (JSON)</button>
         </div>
       </section>
