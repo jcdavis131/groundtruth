@@ -1,7 +1,5 @@
-// Mobile-only HUD state. On a phone the layer list is a sheet you open rather
-// than a panel that is always on screen, and every open panel shares one
-// bottom sheet, so this store knows which panels are open across the other
-// stores and can close them all at once.
+// Shared layer visibility and phone sheet state. Every open phone panel shares
+// one bottom sheet, so this store tracks their owners and can close them together.
 
 import { create } from "zustand";
 import { useGlobe } from "@/lib/store/globe";
@@ -15,21 +13,32 @@ import { areaRing, useArea } from "@/lib/aoi/store";
 import { useHere } from "@/lib/whatshere/here";
 import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { cancelFieldTripFlight } from "@/lib/fieldtrip/flight";
+import { usePlay } from "@/lib/play/store";
 
 /** Peek shows the sheet's header row (the strata rail's focused construct); half and tall show the panels. */
 export type SheetHeight = "peek" | "half" | "tall";
 
-/** Pixel heights of the three stops for a viewport height (the CSS classes use the same numbers). */
-export function sheetStops(vh: number): Record<SheetHeight, number> {
-  return { peek: 124, half: Math.min(vh * 0.48, 480), tall: Math.max(200, vh - 190) };
+/** Pixel heights of the CSS stops, capped by the room left after the phone toolbar, timeline and nav. */
+export function sheetStops(vh: number, availableHeight = Math.max(200, vh - 190)): Record<SheetHeight, number> {
+  const tall = Math.max(0, availableHeight);
+  return { peek: Math.min(124, tall), half: Math.min(vh * 0.48, 480, tall), tall };
+}
+
+interface SnapOptions {
+  availableHeight?: number;
+  preferred?: SheetHeight;
+  startHeight?: number;
 }
 
 /** Where a drag that ended at `h` pixels settles: the nearest stop, or null (close) when dragged far below peek. */
-export function snapSheet(h: number, vh: number): SheetHeight | null {
-  const stops = sheetStops(vh);
-  if (h < stops.peek - 56) return null;
-  let best: SheetHeight = "peek";
-  for (const k of ["peek", "half", "tall"] as SheetHeight[]) if (Math.abs(stops[k] - h) < Math.abs(stops[best] - h)) best = k;
+export function snapSheet(h: number, vh: number, { availableHeight, preferred = "peek", startHeight }: SnapOptions = {}): SheetHeight | null {
+  const stops = sheetStops(vh, availableHeight);
+  if (h < Math.min(stops.peek, startHeight ?? stops.peek) - 56) return null;
+  // Two or more stops can share a height when the timeline or a short viewport takes up room.
+  let best = preferred;
+  for (const stop of ["peek", "half", "tall"] as const) {
+    if (Math.abs(stops[stop] - h) < Math.abs(stops[best] - h)) best = stop;
+  }
   return best;
 }
 
@@ -63,6 +72,9 @@ export function openPanels(): string[] {
   if (g.waterReportOpen) out.push("water");
   if (g.marketReportOpen) out.push("market");
   if (g.spaceWeatherOpen) out.push("space");
+  if (g.insightsOpen) out.push("insights");
+  const mode = usePlay.getState().mode;
+  if (mode !== "off") out.push(mode);
   if (measureOpen(g.measure)) out.push("measure");
   if (useArea.getState().open && areaRing(g.measure.shape)) out.push("area");
   if (useHere.getState().pick) out.push("here");
@@ -84,6 +96,8 @@ export function closeAllPanels(): void {
   g.setWaterReportOpen(false);
   g.setMarketReportOpen(false);
   g.setSpaceWeatherOpen(false);
+  g.setInsightsOpen(false);
+  usePlay.getState().setMode("off");
   g.setMeasure({ mode: "off", shape: null, elevation: null });
   useArea.getState().setOpen(false);
   useHere.getState().set(null);
@@ -107,6 +121,8 @@ export function useOpenPanels(): string[] {
   const water = useGlobe((s) => s.waterReportOpen);
   const market = useGlobe((s) => s.marketReportOpen);
   const space = useGlobe((s) => s.spaceWeatherOpen);
+  const insights = useGlobe((s) => s.insightsOpen);
+  const playMode = usePlay((s) => s.mode);
   const measure = useGlobe((s) => measureOpen(s.measure));
   const areaShape = useGlobe((s) => !!areaRing(s.measure.shape));
   const areaOpen = useArea((s) => s.open);
@@ -124,6 +140,8 @@ export function useOpenPanels(): string[] {
   if (water) out.push("water");
   if (market) out.push("market");
   if (space) out.push("space");
+  if (insights) out.push("insights");
+  if (playMode !== "off") out.push(playMode);
   if (measure) out.push("measure");
   if (area) out.push("area");
   if (here) out.push("here");

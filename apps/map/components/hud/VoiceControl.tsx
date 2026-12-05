@@ -11,7 +11,7 @@ import { useGlobe } from "@/lib/store/globe";
 import type { VoiceSession, VoiceStatus } from "@/lib/voice/types";
 
 /** `compact`: icon-only button for the phone header; the transcript popover drops below it. */
-export default function VoiceControl({ compact = false }: { compact?: boolean } = {}) {
+export default function VoiceControl({ compact = false, menuItemClassName }: { compact?: boolean; menuItemClassName?: string } = {}) {
   const provider = useSettings((s) => s.prefs.voiceProvider);
   const keys = useSettings((s) => s.keys);
   const pushLog = useGlobe((s) => s.pushLog);
@@ -76,27 +76,29 @@ export default function VoiceControl({ compact = false }: { compact?: boolean } 
             : "Voice";
 
   return (
-    <div className="relative">
+    <div className={menuItemClassName ? "col-span-2 min-w-0" : "relative"}>
       <button
         type="button"
         onClick={() => (active ? stop() : start())}
-        className={`${compact ? "flex size-9 items-center justify-center" : "hud-btn"} ${
+        className={`${menuItemClassName ?? (compact ? "flex size-9 items-center justify-center" : "hud-btn")} ${
           active ? "bg-alert/15 text-alert" : "text-foreground/80 hover:bg-accent hover:text-primary"
         }`}
         aria-label={compact ? label : undefined}
         title={`Voice control (${provider}). Try: "show me flights over Austin"`}
       >
         {status === "connecting" || status === "thinking" ? (
-          <Loader2 className="size-3.5 animate-spin" />
+          <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
         ) : active ? (
-          <Mic className="size-3.5 blink" />
+          <Mic aria-hidden="true" className="size-3.5 blink" />
         ) : (
-          <MicOff className="size-3.5" />
+          <MicOff aria-hidden="true" className="size-3.5" />
         )}
-        {!compact && <span className="hidden 2xl:inline">{label}</span>}
+        {menuItemClassName ? (
+          <span>{active ? `Stop voice · ${label}` : "Voice control"}</span>
+        ) : !compact && <span className="hidden 2xl:inline">{label}</span>}
       </button>
       {(transcript || reply) && (
-        <div className="hud-panel absolute right-0 top-[calc(100%+8px)] w-[320px] max-w-[calc(100vw-16px)] px-3 py-2 text-[11px]">
+        <div className={menuItemClassName ? "mx-2.5 mb-1 rounded-md border border-border px-3 py-2 text-xs" : "hud-panel absolute right-0 top-[calc(100%+8px)] w-[320px] max-w-[calc(100vw-16px)] px-3 py-2 text-[11px]"}>
           {transcript && (
             <div className="text-foreground/90">
               <span className="hud-label mr-2">you</span>

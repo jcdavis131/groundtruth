@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { LayoutPanelLeft } from "lucide-react";
 import { useDesk } from "@/lib/desk/store";
 
-export default function DeskToggle() {
+export default function DeskToggle({ menuItemClassName, onSelect }: { menuItemClassName?: string; onSelect?: () => void } = {}) {
   const mode = useDesk((s) => s.mode);
   const toggleMode = useDesk((s) => s.toggleMode);
 
@@ -28,13 +28,16 @@ export default function DeskToggle() {
   return (
     <button
       type="button"
-      onClick={toggleMode}
+      onClick={() => {
+        toggleMode();
+        onSelect?.();
+      }}
       aria-pressed={on}
-      className="hud-btn"
+      className={menuItemClassName ?? "hud-btn"}
       title={on ? "Back to the HUD (D)" : "Desk mode: light, dense table + chart + report workspace (D)"}
     >
-      <LayoutPanelLeft className="size-3.5" />
-      <span className="sr-only">Desk</span>
+      <LayoutPanelLeft aria-hidden="true" className="size-4 shrink-0" />
+      <span className={menuItemClassName ? undefined : "sr-only"}>Desk workspace</span>
     </button>
   );
 }

@@ -1,9 +1,7 @@
-// Which layers a phone shows first.
+// Which layers the browser shows first.
 //
-// Sixteen feeds is a wall on a 390 px screen, so the Layers panel on a phone
-// opens with the ones this visitor is actually using: the layers their lens
-// switched on, plus anything they have turned on since. The rest stay one tap
-// away behind "More layers" — nothing is hidden, only deferred.
+// Lead with the lens's layers and the feeds already in use. The catalogue
+// makes the remaining layers available through search or a disclosure.
 
 import type { LayerDefinition, LayerId } from "./types";
 
@@ -38,6 +36,16 @@ export function groupLayers(all: readonly LayerDefinition[], opts: GroupOptions 
   if (primary.length === 0) return { primary: [...all], more: [] };
   const shown = new Set(primary.map((l) => l.id));
   return { primary, more: all.filter((l) => !shown.has(l.id)) };
+}
+
+/** Search the layer catalogue in its existing order, regardless of which groups are expanded. */
+export function searchLayers(all: readonly LayerDefinition[], query: string): LayerDefinition[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...all];
+  return all.filter((layer) => {
+    const text = [layer.id, layer.label, layer.description, layer.attribution].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
 }
 
 /** Enabled layers whose last fetch failed, for the panel's one-line problem list. */

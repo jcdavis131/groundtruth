@@ -8,7 +8,7 @@ import { useEffect } from "react";
 import { Fish, Swords } from "lucide-react";
 import { usePlay, type PlayMode } from "@/lib/play/store";
 
-export default function PlayToggles() {
+export default function PlayToggles({ menuItemClassName, onSelect }: { menuItemClassName?: string; onSelect?: () => void } = {}) {
   const mode = usePlay((s) => s.mode);
   const setMode = usePlay((s) => s.setMode);
 
@@ -29,29 +29,33 @@ export default function PlayToggles() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const toggle = (want: PlayMode) => setMode(mode === want ? "off" : want);
-  const btn = "hud-btn";
+  const toggle = (want: PlayMode) => {
+    setMode(mode === want ? "off" : want);
+    onSelect?.();
+  };
+  const btn = menuItemClassName ?? "hud-btn hidden md:inline-flex";
+  const labelClass = menuItemClassName ? undefined : "sr-only";
   return (
     <>
       <button
         type="button"
         onClick={() => toggle("command")}
         aria-pressed={mode === "command"}
-        className={`${btn} hidden md:inline-flex`}
+        className={btn}
         title="Command mode: fog-of-war exploration — click to march the probe and claim counties (C)"
       >
-        <Swords className="size-3.5" />
-        <span className="sr-only">Command mode</span>
+        <Swords aria-hidden="true" className="size-4 shrink-0" />
+        <span className={labelClass}>Command mode</span>
       </button>
       <button
         type="button"
         onClick={() => toggle("fisherman")}
         aria-pressed={mode === "fisherman"}
-        className={`${btn} hidden md:inline-flex`}
+        className={btn}
         title="Fisherman mode: cast a line and reel in the county's nearest housing-trajectory twins (F)"
       >
-        <Fish className="size-3.5" />
-        <span className="sr-only">Fisherman mode</span>
+        <Fish aria-hidden="true" className="size-4 shrink-0" />
+        <span className={labelClass}>Fisherman mode</span>
       </button>
     </>
   );

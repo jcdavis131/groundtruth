@@ -9,26 +9,30 @@ import DataTerms from "./DataTerms";
 import { TERRARIUM_ATTRIBUTION } from "@/lib/terrain/products";
 import { PROMISE } from "@/lib/seo/base";
 
-export default function AboutButton({ compact = false }: { compact?: boolean }) {
+export default function AboutButton({ compact = false, onOpen, finalFocus }: { compact?: boolean; onOpen?: () => void; finalFocus?: () => HTMLElement | true }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          onOpen?.();
+          setOpen(true);
+        }}
         className={
           compact
-            ? "flex w-full items-center gap-2.5 rounded px-3 py-2.5 text-left text-[13px] text-foreground/85 hover:bg-accent hover:text-primary"
+            ? "flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2.5 py-1 text-left text-[13px] leading-tight text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             : "hud-btn"
         }
         title="About, data sources and rules"
+        aria-haspopup="dialog"
         aria-label={compact ? undefined : "About, data sources and rules"}
       >
-        <Info className={compact ? "size-4 shrink-0" : "size-3.5"} />
+        <Info aria-hidden="true" className={compact ? "size-4 shrink-0" : "size-3.5"} />
         {compact && "About & data sources"}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="hud-panel max-h-[88vh] w-[min(640px,calc(100vw-24px))] overflow-y-auto rounded-none p-0 sm:max-w-[640px]">
+        <DialogContent finalFocus={finalFocus} className="hud-panel max-h-[88vh] w-[min(640px,calc(100vw-24px))] overflow-y-auto rounded-none p-0 motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none sm:max-w-[640px]">
           <DialogHeader className="border-b border-border px-5 py-4">
             <DialogTitle className="hud-display text-lg text-primary">Embedding Atlas</DialogTitle>
             <DialogDescription className="text-[11px] text-muted-foreground">
