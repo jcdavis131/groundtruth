@@ -34,6 +34,7 @@ const BASE_NOTES = [
   "Building coverage is partial. This scene uses closed building ways and omits multipolygon relations.",
   "Roads are a subset of OpenStreetMap motor roads. Access and traffic rules may be incomplete. This scene is for simulation.",
   "OpenStreetMap selects ways within the query box. Returned ways retain their full source geometry.",
+  "Road widths use explicit OpenStreetMap contributor values where available. Other roads have centerlines only.",
 ];
 const METRES_PER_LEVEL = 3;
 
@@ -59,8 +60,10 @@ export function buildSceneQuery([west, south, east, north]: SceneWindow["bbox"])
 }
 
 type Fields = Record<string, unknown>;
-type SceneGeometry = Pick<WorldScene, "fetchedAt" | "roads" | "buildings" | "notes"> & {
+type RoadMeasurements = Required<Pick<SceneRoad, "widthM" | "widthSource" | "tunnel">>;
+type SceneGeometry = Pick<WorldScene, "fetchedAt" | "buildings" | "notes"> & {
   observedAt: WorldScene["source"]["observedAt"];
+  roads: (SceneRoad & RoadMeasurements)[];
 };
 
 function record(value: unknown): Fields | null {
@@ -118,6 +121,30 @@ function roadLevel(value: unknown): number | null {
   if (typeof value !== "string" || !/^[+-]?\d{1,2}$/.test(value)) return null;
   const level = Number(value);
   return Math.abs(level) <= 10 ? level : null;
+}
+
+function parsedWidth(value: unknown): number | null {
+  if (typeof value !== "string" || value.length > 32) return null;
+  const raw = value.trim();
+  const quantity = /^(\d+(?:\.\d+)?|\.\d+)(?:\s*(m|ft|'))?$/i.exec(raw);
+  const feetAndInches = /^(\d+)'\s*(\d{1,2}(?:\.\d+)?)"$/.exec(raw);
+  let metres = NaN;
+  if (quantity) {
+    const unit = quantity[2]?.toLowerCase();
+    metres = Number(quantity[1]) * (unit === "'" || unit === "ft" ? 0.3048 : 1);
+  } else if (feetAndInches && Number(feetAndInches[2]) < 12) {
+    metres = Number(feetAndInches[1]) * 0.3048 + Number(feetAndInches[2]) * 0.0254;
+  }
+  return metres > 0 && metres <= 100 ? metres : null;
+}
+
+function roadMeasurements(tags: Fields): RoadMeasurements {
+  const rawTunnel = tags.tunnel;
+  const tunnel = rawTunnel !== undefined && (typeof rawTunnel !== "string" || !["no", "false", "0"].includes(rawTunnel.trim().toLowerCase()));
+  const carriageway = parsedWidth(tags["width:carriageway"]);
+  if (carriageway !== null) return { tunnel, widthM: carriageway, widthSource: "osm-width:carriageway" };
+  const widthM = parsedWidth(tags.width);
+  return { tunnel, widthM, widthSource: widthM === null ? "unknown" : "osm-width" };
 }
 
 function buildingHeight(tags: Fields): Pick<SceneBuilding, "heightM" | "heightSource"> {
@@ -192,7 +219,7 @@ export function parseSceneGeometry(raw: unknown, fetchedAt: number): SceneGeomet
   const observedAt = observedTime(metadata);
   if (!observedAt && body.elements.length === 0) throw malformed();
 
-  const roads: SceneRoad[] = [];
+  const roads: SceneGeometry["roads"] = [];
   const buildings: SceneBuilding[] = [];
   const seen = new Set<number>();
   const roadNodes = new Map<number, ScenePoint>();
@@ -234,7 +261,7 @@ export function parseSceneGeometry(raw: unknown, fetchedAt: number): SceneGeomet
       }
       roads.push({ id, nodeIds, coordinates, oneway, highway: tags.highway,
         bridge: typeof tags.bridge === "string" && tags.bridge !== "" && tags.bridge !== "no",
-        level: roadLevel(tags.layer) });
+        level: roadLevel(tags.layer), ...roadMeasurements(tags) });
     } else if (usableRing(nodeIds, coordinates)) {
       buildings.push({ id, rings: [coordinates], ...buildingHeight(tags) });
     } else {
@@ -314,7 +341,7 @@ async function fetchSceneGeometry(bbox: SceneWindow["bbox"]): Promise<SceneGeome
 }
 
 export async function loadWorldScene(window: SceneWindow): Promise<Enveloped<WorldScene>> {
-  const key = `world-scene:1:${window.bbox.join(",")}`;
+  const key = `world-scene:2:${window.bbox.join(",")}`;
   cacheKeys.delete(key);
   cacheKeys.add(key);
   if (cacheKeys.size > SCENE_CACHE_KEYS) {
@@ -335,7 +362,7 @@ export async function loadWorldScene(window: SceneWindow): Promise<Enveloped<Wor
 
   const { observedAt, ...geography } = geometry;
   const data: WorldScene = {
-    schema: "arxiviq.scene/1",
+    schema: "arxiviq.scene/2",
     ...window,
     ...geography,
     complete: false,

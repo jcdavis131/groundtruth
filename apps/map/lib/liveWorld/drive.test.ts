@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildDriveGraph, driveHandling, drivePose, retainDrive, spawnDrive, stepDrive, type DriveInput, type DriveState } from "./drive";
-import type { SceneRoad, WorldScene } from "./scene";
+import type { SceneRoad, SceneTerrain, WorldScene } from "./scene";
+import { unavailableTerrain } from "./terrain";
 
 const driveInput: DriveInput = { throttle: true, reverse: false, brake: false };
 const reverseInput: DriveInput = { throttle: false, reverse: true, brake: false };
@@ -44,6 +45,41 @@ describe("sourced drive graph", () => {
     const another = road("branch", [12, 14], [[0.0001, 0], [0.0001, -0.0004]]);
     expect(spawnDrive(buildDriveGraph(scene(eastward, another)))).toEqual(spawnDrive(buildDriveGraph(scene(another, eastward))));
     expect(spawnDrive(buildDriveGraph(scene()))).toBeNull();
+  });
+
+  it("drives only measured surface segments and derives negative ellipsoid height and grade from the grid", () => {
+    const surface = road("surface", [1, 2], [[-0.004, 0.001], [-0.001, 0.001]], "forward");
+    const measured = scene(
+      surface,
+      { ...surface, id: "bridge", bridge: true },
+      { ...surface, id: "tunnel", tunnel: true },
+      { ...surface, id: "stacked", level: 2 },
+      road("no-elevation", [3, 4], [[0.003, -0.001], [0.006, -0.001]], "forward"),
+    );
+    const terrain: SceneTerrain = {
+      ...unavailableTerrain(measured, 1000, "Fixture"), status: "partial", fetchedAt: 1000,
+      grid: { width: 3, height: 3, bbox: measured.bbox, elevationsM: [10, 20, 30, 10, 20, 30, 10, 20, null] },
+      geoid: { model: "GEOID18", offsetsM: [-33, -33, -33, -33], errorM: 0.03, fetchedAt: 1000, sourceUrl: "https://www.ngs.noaa.gov/web_services/geoid.shtml" },
+    };
+    const graph = buildDriveGraph({ ...measured, schema: "arxiviq.scene/2", terrain });
+    expect([...graph.edges.values()].map((edge) => edge.roadId)).toEqual(["surface"]);
+    const pose = drivePose(graph, spawnDrive(graph)!);
+    expect(pose?.ellipsoidHeightM).toBeCloseTo(-14.15);
+    expect(pose?.pitchDeg).toBeGreaterThan(0.4);
+    expect(buildDriveGraph({ ...measured, schema: "arxiviq.scene/2" }).edges.size).toBe(0);
+  });
+
+  it("withholds a road on a known sample row until it adjoins a rendered terrain face", () => {
+    const row = road("row", [1, 2], [[-0.004, 0], [-0.001, 0]], "forward");
+    const measured: WorldScene = { ...scene(row), schema: "arxiviq.scene/2" };
+    const terrain: SceneTerrain = {
+      ...unavailableTerrain(measured, 1000, "Fixture"), status: "partial", fetchedAt: 1000,
+      grid: { width: 3, height: 3, bbox: measured.bbox, elevationsM: [null, null, null, 10, 20, 30, null, null, null] },
+      geoid: { model: "GEOID18", offsetsM: [-33, -33, -33, -33], errorM: 0.03, fetchedAt: 1000, sourceUrl: "https://www.ngs.noaa.gov/web_services/geoid.shtml" },
+    };
+    expect(buildDriveGraph({ ...measured, terrain }).edges.size).toBe(0);
+    const withFace: SceneTerrain = { ...terrain, grid: { ...terrain.grid!, elevationsM: [10, 20, 30, 10, 20, 30, null, null, null] } };
+    expect(buildDriveGraph({ ...measured, terrain: withFace }).edges.size).toBe(1);
   });
 });
 

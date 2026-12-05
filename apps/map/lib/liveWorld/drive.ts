@@ -1,5 +1,6 @@
 import { projectPoint } from "./project";
-import type { ScenePoint, WorldScene } from "./scene";
+import type { ScenePoint, SceneTerrain, WorldScene } from "./scene";
+import { canDriveRoad, hasTerrainSurface, sampleTerrain } from "./terrain";
 
 export type Turn = "left" | "right";
 export type DriveInput = { throttle: boolean; reverse: boolean; brake: boolean; turn?: Turn };
@@ -15,7 +16,7 @@ export interface DriveEdge {
   headingDeg: number;
   bridge: boolean;
 }
-export type DriveGraph = { edges: ReadonlyMap<string, DriveEdge>; outgoing: ReadonlyMap<string, readonly DriveEdge[]> };
+export type DriveGraph = { edges: ReadonlyMap<string, DriveEdge>; outgoing: ReadonlyMap<string, readonly DriveEdge[]>; terrain?: SceneTerrain; limited: boolean };
 export interface DriveState {
   edgeKey: string;
   offsetM: number;
@@ -26,11 +27,12 @@ export interface DriveState {
   reversing: boolean;
   blocked: boolean;
 }
-export type DrivePose = { lon: number; lat: number; headingDeg: number; bridge: boolean };
+export type DrivePose = { lon: number; lat: number; headingDeg: number; bridge: boolean; ellipsoidHeightM: number | null; pitchDeg: number };
 
 const IDLE_SPEED = 0.01;
 const MAX_STEP_S = 0.1;
 const MAX_SPEED_MPS = 18;
+const MAX_ROAD_SAMPLES = 100_000;
 const TAU = 2 * Math.PI;
 
 function interpolate(a: DriveNode, b: DriveNode, t: number, key: string): DriveNode {
@@ -62,8 +64,63 @@ function heading(a: DriveNode, b: DriveNode) {
   return ((Math.atan2(b.east - a.east, b.north - a.north) + TAU) % TAU) * 180 / Math.PI;
 }
 
+function coordinatesAlong(from: DriveNode, to: DriveNode, t: number): ScenePoint {
+  const [lon1, lat1] = from.lonLat;
+  const [lon2, lat2] = to.lonLat;
+  return [lon1 + (lon2 - lon1) * t, lat1 + (lat2 - lat1) * t];
+}
+
+function heightAlong(terrain: SceneTerrain | undefined, from: DriveNode, to: DriveNode, t: number) {
+  return sampleTerrain(terrain, ...coordinatesAlong(from, to, t))?.ellipsoidHeightM ?? null;
+}
+
+type SamplingBudget = { remaining: number; limited: boolean };
+
+function coveredRoad(terrain: SceneTerrain | undefined, from: DriveNode, to: DriveNode, lengthM: number, budget: SamplingBudget) {
+  const grid = terrain?.grid;
+  if (!grid) return false;
+  function covered(fraction: number) {
+    if (budget.remaining <= 0) {
+      budget.limited = true;
+      return false;
+    }
+    budget.remaining--;
+    return hasTerrainSurface(terrain, ...coordinatesAlong(from, to, fraction));
+  }
+  const steps = Math.ceil(lengthM / 10);
+  for (let i = 0; i <= steps; i++) {
+    if (!covered(i / steps)) return false;
+  }
+
+  // Sampling the interior of every crossed cell also catches short corner
+  // crossings that can fall between the regularly spaced samples.
+  const crossings = [0, 1];
+  const [west, south, east, north] = grid.bbox;
+  const axes = [[west, east, grid.width], [south, north, grid.height]];
+  for (const [axis, [min, max, count]] of axes.entries()) {
+    const start = from.lonLat[axis];
+    const delta = to.lonLat[axis] - start;
+    if (delta === 0) continue;
+    const spacing = (max - min) / (count - 1);
+    const first = Math.floor((Math.min(start, start + delta) - min) / spacing) + 1;
+    const last = Math.ceil((Math.max(start, start + delta) - min) / spacing);
+    for (let i = first; i < last; i++) {
+      const t = (min + i * spacing - start) / delta;
+      if (t > 0 && t < 1) crossings.push(t);
+    }
+  }
+  crossings.sort((a, b) => a - b);
+  for (let i = 1; i < crossings.length; i++) {
+    if (!covered((crossings[i - 1] + crossings[i]) / 2)) return false;
+  }
+  return true;
+}
+
 export function buildDriveGraph(scene: WorldScene): DriveGraph {
   const region = { ...scene.origin, radiusM: scene.radiusM };
+  const measured = scene.schema === "arxiviq.scene/2";
+  const terrain = measured ? scene.terrain : undefined;
+  const budget: SamplingBudget = { remaining: MAX_ROAD_SAMPLES, limited: false };
   const nodes = new Map<number, DriveNode>();
   const edges = new Map<string, DriveEdge>();
   const outgoing = new Map<string, DriveEdge[]>();
@@ -77,6 +134,8 @@ export function buildDriveGraph(scene: WorldScene): DriveGraph {
     return next;
   };
   for (const road of [...scene.roads].sort((a, b) => compare(a.id, b.id))) {
+    if (budget.limited) break;
+    if (measured && !canDriveRoad(road)) continue;
     for (let i = 1; i < road.nodeIds.length; i += 1) {
       const a = node(road.nodeIds[i - 1], road.coordinates[i - 1]);
       const b = node(road.nodeIds[i], road.coordinates[i]);
@@ -87,6 +146,10 @@ export function buildDriveGraph(scene: WorldScene): DriveGraph {
       if (!cut) continue;
       const [from, to] = inOrder ? cut : [cut[1], cut[0]];
       const lengthM = Math.hypot(to.east - from.east, to.north - from.north);
+      if (measured && !coveredRoad(terrain, from, to, lengthM, budget)) {
+        if (budget.limited) break;
+        continue;
+      }
       function add(start: DriveNode, end: DriveNode) {
         const key = `${segment}:${start.key}>${end.key}`;
         if (edges.has(key)) return;
@@ -101,7 +164,7 @@ export function buildDriveGraph(scene: WorldScene): DriveGraph {
     }
   }
   for (const list of outgoing.values()) list.sort((a, b) => compare(a.key, b.key));
-  return { edges, outgoing };
+  return { edges, outgoing, terrain, limited: budget.limited };
 }
 
 function compare(a: string, b: string) { return a < b ? -1 : a > b ? 1 : 0; }
@@ -124,15 +187,21 @@ export function drivePose(graph: DriveGraph, state: DriveState): DrivePose | nul
   if (!edge) return null;
   const t = Math.min(1, Math.max(0, state.offsetM / edge.lengthM));
   const { lonLat: [lon, lat] } = interpolate(edge.from, edge.to, t, "");
-  return { lon, lat, headingDeg: (edge.headingDeg + (state.reversing ? 180 : 0)) % 360, bridge: edge.bridge };
+  const ellipsoidHeightM = heightAlong(graph.terrain, edge.from, edge.to, t);
+  const before = Math.max(0, t - 2 / edge.lengthM);
+  const after = Math.min(1, t + 2 / edge.lengthM);
+  const low = heightAlong(graph.terrain, edge.from, edge.to, before);
+  const high = heightAlong(graph.terrain, edge.from, edge.to, after);
+  const pitchDeg = low === null || high === null ? 0 : Math.atan2(high - low, (after - before) * edge.lengthM) * 180 / Math.PI;
+  return { lon, lat, headingDeg: (edge.headingDeg + (state.reversing ? 180 : 0)) % 360, bridge: edge.bridge, ellipsoidHeightM, pitchDeg: state.reversing ? -pitchDeg : pitchDeg };
 }
 
-export function retainDrive(state: DriveState, previous: DriveGraph, updated: DriveGraph): DriveState | null {
-  const old = previous.edges.get(state.edgeKey);
+export function retainDrive(state: DriveState, previous: DriveGraph | null, updated: DriveGraph, previousLengthM?: number): DriveState | null {
+  const oldLengthM = previousLengthM ?? previous?.edges.get(state.edgeKey)?.lengthM;
   const next = updated.edges.get(state.edgeKey);
-  if (!old || !next) return null;
-  if (old.lengthM === next.lengthM) return state;
-  return { ...state, offsetM: (state.offsetM / old.lengthM) * next.lengthM };
+  if (!oldLengthM || !next) return null;
+  if (oldLengthM === next.lengthM) return state;
+  return { ...state, offsetM: (state.offsetM / oldLengthM) * next.lengthM };
 }
 
 const WET = new Set(["rain", "drizzle", "storm", "thunder", "showers"]);

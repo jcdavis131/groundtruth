@@ -1,14 +1,16 @@
 "use client";
 
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CarFront, CircleStop, Download, LocateFixed, Map, Pause, Play, RefreshCw, RotateCcw, X, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
-import { formatLatLon } from "@/lib/globe/geo";
+import { formatLatLon, haversine } from "@/lib/globe/geo";
 import { useNow } from "@/lib/hooks/useNow";
 import { closeLiveWorld, downloadLiveWorld, frameLiveWorld, refreshLiveWorld, startLiveWorld } from "@/lib/liveWorld/actions";
 import { connectNativeWorld, nativeWorldAvailable, type NativeLinkStatus } from "@/lib/liveWorld/nativeLink";
 import { useLiveWorldSession, type DriveControl } from "@/lib/liveWorld/session";
 import { readLiveWorldWeather, useWorldModel } from "@/lib/liveWorld/store";
+import type { TerrainGrid } from "@/lib/liveWorld/terrain";
+import { pavementPlan, sceneRoads } from "@/lib/liveWorld/terrainRender";
 
 const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 // The shared mobile sheet sets an unlayered 32 px minimum on its buttons.
@@ -17,6 +19,14 @@ const button = `inline-flex ${touchTarget} items-center justify-center gap-1.5 r
 const clock = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC", hourCycle: "h23" });
 
 function moment(timestamp: number) { return `${clock.format(timestamp)} UTC`; }
+
+function gridSpacing(grid: TerrainGrid) {
+  const [west, south, east, north] = grid.bbox;
+  const lat = (south + north) / 2;
+  const eastWest = Math.round(haversine(lat, west, lat, east) / (grid.width - 1));
+  const northSouth = Math.round(haversine(south, west, north, west) / (grid.height - 1));
+  return eastWest === northSouth ? `${eastWest} m grid` : `${eastWest} × ${northSouth} m grid`;
+}
 
 function HoldButton({ control, label, icon: Icon, disabled }: { control: DriveControl; label: string; icon: LucideIcon; disabled: boolean }) {
   const active = useLiveWorldSession((state) => state.pending[control].length > 0);
@@ -67,6 +77,7 @@ function Meter() {
 function Sources() {
   const layers = useWorldModel((state) => state.frame?.layers);
   const scene = useLiveWorldSession((state) => state.scene);
+  const terrain = scene?.terrain;
   const now = useNow(10_000);
   const weather = useWorldModel(() => readLiveWorldWeather(now));
 
@@ -76,9 +87,18 @@ function Sources() {
         {weather ? <><span className="font-medium text-foreground">Weather</span> {weather.kind.replaceAll("-", " ")}{weather.temperatureC !== null && ` · ${weather.temperatureC.toFixed(0)} °C`}{weather.windSpeedMps !== null && ` · wind ${weather.windSpeedMps.toFixed(1)} m/s`}. {weather.source}, {moment(weather.observedAt)}, {weather.distanceM < 1000 ? `${Math.round(weather.distanceM)} m` : `${(weather.distanceM / 1000).toFixed(1)} km`} away. Sample changes game handling.</> : "Current weather unavailable. The vehicle uses base game handling."}
       </p>
       {scene && (
-        <p>
-          Roads and footprints © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>OpenStreetMap contributors · ODbL</a>. Read {moment(scene.fetchedAt)}. Heights from levels are estimates. Blue-gray blocks use an illustrative height where no height is available.
-        </p>
+        <details className="rounded-md border border-border px-2">
+          <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Terrain, road and building sources</summary>
+          <div className="space-y-2 pb-2">
+            <p>Roads and footprints © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>OpenStreetMap contributors · ODbL</a>. Read {moment(scene.fetchedAt)}. Widths come from contributor tags. Roads without widths use centerlines. Building heights from levels are estimates. Footprints with no height use outlines.</p>
+            <p>Driving uses bare-earth surface roads. Bridge decks, tunnels and roads on other levels are omitted.</p>
+            {terrain && <>
+              <p><a href={terrain.source.url} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>{terrain.source.name}</a>{terrain.fetchedAt !== null && ` · read ${moment(terrain.fetchedAt)}`}{terrain.status === "stale" && ` · last checked ${moment(terrain.checkedAt)}`}. {terrain.source.observedAt ? `Source date ${terrain.source.observedAt}.` : "Source acquisition dates unavailable."}</p>
+              {terrain.geoid && <p>USGS 3DEP bare-earth elevations use NAVD88. Elevations between grid samples are interpolated on terrain triangles. Placement approximates WGS84 ellipsoid height using NOAA <a href={terrain.geoid.sourceUrl} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>GEOID18</a> offsets interpolated from the four grid corners. Grid spacing describes the rendered samples. Survey accuracy and individual source resolution vary.</p>}
+              {terrain.notes.map((note, i) => <p key={i}>{note}</p>)}
+            </>}
+          </div>
+        </details>
       )}
       {layers && (
         <details className="rounded-md border border-border px-2">
@@ -144,7 +164,7 @@ export default function LiveWorldPanel() {
   const region = useLiveWorldSession((state) => state.region);
   const request = useLiveWorldSession((state) => state.request);
   const message = useLiveWorldSession((state) => state.message);
-  const ready = useLiveWorldSession((state) => !!state.graph?.edges.size);
+  const graph = useLiveWorldSession((state) => state.graph);
   const paused = useLiveWorldSession((state) => state.paused);
   const following = useLiveWorldSession((state) => state.following);
   const roadLost = useLiveWorldSession((state) => state.roadLost);
@@ -155,10 +175,15 @@ export default function LiveWorldPanel() {
   const queueTurn = useLiveWorldSession((state) => state.turn);
   const resetDrive = useLiveWorldSession((state) => state.resetDrive);
   const hasFrame = useWorldModel((state) => state.frame !== null);
+  const limited = useMemo(() => graph?.limited || Boolean(scene && graph && pavementPlan(sceneRoads(scene, graph)).limited), [scene, graph]);
   if (!open) return null;
 
   const loading = request === "loading" || request === "refreshing";
   const driveDisabled = paused || roadLost;
+  const ready = scene?.schema === "arxiviq.scene/2" && !!graph?.edges.size;
+  const terrain = scene?.terrain;
+  const roadCount = scene?.roads.length ?? 0;
+  const explicitWidths = scene?.roads.filter((road) => road.widthM != null).length ?? 0;
 
   return (
     <FadeContent className="hud-panel pointer-events-auto min-w-0">
@@ -173,9 +198,15 @@ export default function LiveWorldPanel() {
 
         <div className="space-y-3 px-3 py-2.5">
           <div role="status" className="text-xs leading-snug text-muted-foreground">
-            {request === "loading" ? "Loading roads and buildings…" : message ? (scene ? `Showing the last scene. ${message}` : message) : scene && !ready ? "No connected road segments were returned for this area." : request === "refreshing" ? "Checking for newer roads and buildings…" : !scene ? "Waiting for the scene." : `${scene.roads.length.toLocaleString()} source roads · ${scene.buildings.length.toLocaleString()} building outlines${scene.complete ? "" : " · partial coverage"}`}
+            {request === "loading" ? "Loading terrain, roads and buildings…" : message ? (scene ? `Retaining the last roads and buildings. ${message}` : message) : request === "refreshing" ? "Checking for updated terrain, roads and buildings…" : !scene ? "Waiting for the scene." : null}
+            {scene && <>
+              <p>{terrain?.grid ? `USGS 3DEP · ${gridSpacing(terrain.grid)}${terrain.status === "stale" ? " · retained terrain" : terrain.status === "partial" ? " · incomplete terrain" : ""}` : "Measured terrain unavailable."}</p>
+              <p>{explicitWidths.toLocaleString()} of {roadCount.toLocaleString()} OSM roads have widths · {scene.buildings.length.toLocaleString()} building footprints</p>
+              {limited && <p>Some road geometry was omitted in this dense scene.</p>}
+              {!ready && <p>No road segments with usable terrain in this area.</p>}
+            </>}
           </div>
-          {roadLost && <p role="status" className="text-xs text-foreground">The road under the car changed. {ready ? "Reset the car to a mapped road to continue." : "Use another view to continue."}</p>}
+          {roadLost && <p role="status" className="text-xs text-foreground">Drive paused because the current road or its elevation is unavailable. {ready ? "Reset the car to a mapped road to continue." : "Refresh the scene or use another view."}</p>}
 
           {ready && (
             <div className="space-y-2">

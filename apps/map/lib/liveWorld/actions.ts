@@ -11,9 +11,10 @@ import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { closeHere } from "@/lib/whatshere/here";
 import type { WorldRegion } from "./contract";
-import { DEFAULT_SCENE_RADIUS_M, type WorldScene } from "./scene";
+import { DEFAULT_SCENE_RADIUS_M, parseSceneWindow, type SceneTerrain, type SceneWindow, type WorldScene } from "./scene";
 import { useLiveWorldSession } from "./session";
 import { useWorldModel } from "./store";
+import { isSceneTerrain, sampleTerrain, terrainCoversWindow, unavailableTerrain } from "./terrain";
 
 const SCENE_REFRESH_MS = 30 * 60_000;
 const SCENE_TIMEOUT_MS = 55_000;
@@ -33,8 +34,24 @@ function releaseRequests() {
   areaFlight = false;
 }
 
-function sameRegion(scene: WorldScene, region: WorldRegion) {
+function sameRegion(scene: Pick<WorldScene, "origin" | "radiusM">, region: WorldRegion) {
   return Math.abs(scene.origin.lon - region.lon) < 0.0001 && Math.abs(scene.origin.lat - region.lat) < 0.0001 && scene.radiusM === region.radiusM;
+}
+
+function joinedTerrain(candidate: unknown, window: SceneWindow, previous?: SceneTerrain): SceneTerrain {
+  const checkedAt = Date.now();
+  const matches = (terrain: SceneTerrain) => terrain.radiusM === window.radiusM &&
+    terrain.origin.lon === window.origin.lon && terrain.origin.lat === window.origin.lat &&
+    (!terrain.grid || terrainCoversWindow(terrain.grid.bbox, window));
+  const terrain = isSceneTerrain(candidate) && matches(candidate) ? candidate :
+    unavailableTerrain(window, checkedAt, "The terrain request did not return this area's elevation data.");
+  if (!previous?.grid || !matches(previous)) return terrain;
+  if (terrain.status === "unavailable") {
+    const retained = "Retaining this area's previously retrieved elevations.";
+    const notes = [...new Set([...previous.notes, ...terrain.notes])].filter((note) => note !== retained).slice(-31);
+    return { ...previous, status: "stale", checkedAt: Math.max(previous.checkedAt, terrain.checkedAt), notes: [...notes, retained] };
+  }
+  return (terrain.fetchedAt ?? 0) < (previous.fetchedAt ?? 0) ? previous : terrain;
 }
 
 function reducedMotion() {
@@ -50,7 +67,8 @@ export function frameLiveWorld() {
   viewer.camera.cancelFlight();
   areaFlight = true;
   const release = () => { areaFlight = false; };
-  flyTo(state.region.lon, state.region.lat, { height: state.region.radiusM * 1.9, pitchDeg: -80, durationS: reducedMotion() ? 0 : 0.7, onComplete: release, onCancel: release });
+  const height = sampleTerrain(state.scene?.terrain, state.region.lon, state.region.lat)?.ellipsoidHeightM;
+  flyTo(state.region.lon, state.region.lat, { height: state.region.radiusM * 1.9 + (height ?? 0), pitchDeg: -80, durationS: reducedMotion() ? 0 : 0.7, onComplete: release, onCancel: release });
 }
 
 export async function refreshLiveWorld(): Promise<void> {
@@ -65,20 +83,39 @@ export async function refreshLiveWorld(): Promise<void> {
   const timeout = setTimeout(() => current.abort(), SCENE_TIMEOUT_MS);
   const params = new URLSearchParams({ lon: String(region.lon), lat: String(region.lat), radius: String(region.radiusM) });
   try {
-    const response = await fetch(`/api/world/scene?${params}`, { signal: current.signal });
-    if (!response.ok) {
-      if (request !== current) return;
-      const message = response.status === 400 ? "A scene is unavailable at this location. Move the map and start another scene." : `The road and building source did not answer (${response.status}).`;
-      session.markFailed(message);
+    const parsed = parseSceneWindow(params);
+    if (!("window" in parsed)) {
+      session.markFailed(parsed.error);
       return;
     }
-    const { data } = await response.json() as { data?: WorldScene };
+    const [sceneResult, terrainResult] = await Promise.allSettled([
+      fetch(`/api/world/scene?${params}`, { signal: current.signal }).then(async (response) => ({
+        status: response.status,
+        ok: response.ok,
+        data: response.ok ? (await response.json() as { data?: WorldScene }).data : undefined,
+      })),
+      fetch(`/api/world/terrain?${params}`, { signal: current.signal }).then(async (response) => response.ok ? (await response.json() as { data?: unknown }).data : undefined),
+    ]);
     if (request !== current) return;
-    if (!data || data.schema !== "arxiviq.scene/1" || !sameRegion(data, region) || !Array.isArray(data.roads) || !Array.isArray(data.buildings)) {
-      session.markFailed("The scene response did not match this area.");
+    const latest = useLiveWorldSession.getState();
+    const terrain = joinedTerrain(terrainResult.status === "fulfilled" ? terrainResult.value : undefined, parsed.window, latest.scene?.terrain);
+    if (sceneResult.status === "rejected") {
+      session.markFailed(current.signal.aborted ? "The road and building request timed out." : "The road and building source did not answer.", terrain);
       return;
     }
-    if (!session.acceptScene(data)) {
+    const { data, ok, status } = sceneResult.value;
+    if (!ok) {
+      const message = status === 400 ? "A scene is unavailable at this location. Move the map and start another scene." : `The road and building source did not answer (${status}).`;
+      session.markFailed(message, terrain);
+      return;
+    }
+    if (!data || (data.schema !== "arxiviq.scene/1" && data.schema !== "arxiviq.scene/2") || !data.origin || !sameRegion(data, region) || !Array.isArray(data.roads) || !Array.isArray(data.buildings)) {
+      session.markFailed("The scene response did not match this area.", terrain);
+      return;
+    }
+    const geometry = latest.scene?.schema === "arxiviq.scene/2" && data.fetchedAt < latest.scene.fetchedAt ? latest.scene : data;
+    const scene = geometry.schema === "arxiviq.scene/2" ? { ...geometry, terrain } : geometry;
+    if (!session.acceptScene(scene)) {
       // A cached older scene can arrive after a newer accepted scene. Put
       // the refresh indicator back without changing the model or play state.
       if (session.scene) useLiveWorldSession.setState({ request: session.request === "stale" ? "stale" : "ready", message: session.message });

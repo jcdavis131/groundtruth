@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useGlobe } from "@/lib/store/globe";
 import { refreshLiveWorld, startLiveWorld } from "./actions";
-import type { WorldScene } from "./scene";
+import { parseSceneWindow, type SceneTerrain, type WorldScene } from "./scene";
 import { useLiveWorldSession } from "./session";
+import { useWorldModel } from "./store";
+import { unavailableTerrain } from "./terrain";
 
 vi.mock("@/lib/globe/cesium", () => ({ getViewer: () => ({ camera: { cancelFlight() {} } }) }));
 vi.mock("@/lib/globe/camera", () => ({ flyTo: vi.fn(), stopFollowing: vi.fn() }));
@@ -13,6 +15,17 @@ const scene: WorldScene = {
   bbox: [-98.36, 29.27, -98.32, 29.29], fetchedAt: 1000,
   source: { name: "OSM", publisher: "OpenStreetMap contributors", url: "https://www.openstreetmap.org/", license: "https://www.openstreetmap.org/copyright", observedAt: null },
   roads: [{ id: "road", nodeIds: [1, 2], coordinates: [[-98.341, 29.28], [-98.339, 29.28]], highway: "residential", oneway: "both", bridge: false, level: null }], buildings: [], notes: [], complete: false,
+};
+const window = parseSceneWindow(new URLSearchParams({ lon: "-98.34", lat: "29.28", radius: "1000" }));
+if (!("window" in window)) throw new Error("Invalid test region");
+const measured: WorldScene = {
+  ...scene, ...window.window, schema: "arxiviq.scene/2",
+  roads: scene.roads.map((road) => ({ ...road, widthM: null, widthSource: "unknown", tunnel: false })),
+};
+const terrain: SceneTerrain = {
+  ...unavailableTerrain(measured, 1000, "The fixture terrain is available."), status: "ready", fetchedAt: 1000,
+  grid: { width: 2, height: 2, bbox: measured.bbox, elevationsM: [180, 181, 182, 183] },
+  geoid: { model: "GEOID18", offsetsM: [-25, -25, -25, -25], errorM: 0.1, fetchedAt: 1000, sourceUrl: "https://www.ngs.noaa.gov/web_services/geoid.shtml" },
 };
 
 function openAtFixture() {
@@ -27,7 +40,9 @@ describe("live world scene requests", () => {
   });
 
   it("requests the fixed bounded area and keeps a usable scene on refresh failure", async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: scene })).mockResolvedValueOnce(new Response(null, { status: 502 }));
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: scene })).mockResolvedValueOnce(new Response(null, { status: 502 }))
+      .mockResolvedValueOnce(new Response(null, { status: 502 })).mockResolvedValueOnce(new Response(null, { status: 502 }));
     vi.stubGlobal("fetch", fetch);
     useGlobe.getState().setClock({ timeMachine: true, offsetMs: -1000 });
     openAtFixture();
@@ -35,19 +50,54 @@ describe("live world scene requests", () => {
     expect(fetch.mock.calls[0][0]).toBe("/api/world/scene?lon=-98.34&lat=29.28&radius=1000");
     expect(useGlobe.getState().layers.weather).toBe(true);
     expect(useGlobe.getState().clock).toMatchObject({ timeMachine: false, offsetMs: 0 });
-    expect(useLiveWorldSession.getState().drive).not.toBeNull();
+    expect(useLiveWorldSession.getState().drive).toBeNull();
 
     await refreshLiveWorld();
 
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(4);
     expect(useLiveWorldSession.getState()).toMatchObject({ request: "stale", scene, message: "The road and building source did not answer (502)." });
+  });
+
+  it("joins both source responses in one exported scene and retains terrain on a failed refresh", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: measured })).mockResolvedValueOnce(Response.json({ data: terrain }))
+      .mockResolvedValueOnce(Response.json({ data: { ...measured, fetchedAt: 2000 } })).mockRejectedValueOnce(new TypeError("network"));
+    vi.stubGlobal("fetch", fetch);
+    openAtFixture();
+    await vi.waitFor(() => expect(useLiveWorldSession.getState().request).toBe("ready"));
+    expect(fetch.mock.calls[1][0]).toBe("/api/world/terrain?lon=-98.34&lat=29.28&radius=1000");
+    const first = useWorldModel.getState().frame!;
+    const { graph, drive } = useLiveWorldSession.getState();
+    expect(first.scene).toMatchObject({ schema: "arxiviq.scene/2", terrain });
+    expect(drive).not.toBeNull();
+
+    await refreshLiveWorld();
+
+    const refreshed = useWorldModel.getState().frame!;
+    expect(refreshed.revision).toBe(first.revision + 1);
+    expect(refreshed.scene?.terrain).toMatchObject({ status: "stale", fetchedAt: terrain.fetchedAt, grid: terrain.grid, geoid: terrain.geoid });
+    expect(refreshed.scene?.terrain?.checkedAt).toBeGreaterThan(terrain.checkedAt);
+    expect(useLiveWorldSession.getState().graph).toBe(graph);
+    expect(useLiveWorldSession.getState().drive).toBe(drive);
+  });
+
+  it("publishes unavailable coverage when the terrain grid belongs to a different window", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: measured }))
+      .mockResolvedValueOnce(Response.json({ data: { ...terrain, grid: { ...terrain.grid, bbox: [-120, 24, -66, 45] } } }));
+    vi.stubGlobal("fetch", fetch);
+    openAtFixture();
+    await vi.waitFor(() => expect(useLiveWorldSession.getState().request).toBe("ready"));
+    expect(useLiveWorldSession.getState()).toMatchObject({ drive: null, scene: { terrain: { status: "unavailable", grid: null } } });
+    expect(useWorldModel.getState().frame?.scene?.terrain?.status).toBe("unavailable");
   });
 
   it("aborts when closing through the session store and discards an old response", async () => {
     let resolveOld!: (response: Response) => void;
     const fetch = vi.fn()
       .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveOld = resolve; }))
-      .mockResolvedValueOnce(Response.json({ data: { ...scene, fetchedAt: 2000 } }));
+      .mockResolvedValueOnce(new Response(null, { status: 502 }))
+      .mockResolvedValueOnce(Response.json({ data: { ...scene, fetchedAt: 2000 } }))
+      .mockResolvedValueOnce(new Response(null, { status: 502 }));
     vi.stubGlobal("fetch", fetch);
     openAtFixture();
     const signal = fetch.mock.calls[0][1].signal as AbortSignal;

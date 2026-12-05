@@ -45,7 +45,7 @@ export const useWorldModel = create<WorldModel>()((set) => {
     setScene: (scene) => set((state) => {
       const frame = state.frame;
       if (!frame || frame.scene === scene) return state;
-      if (scene && (scene.schema !== "arxiviq.scene/1" || scene.radiusM !== frame.region.radiusM || epochMs(scene.fetchedAt) == null ||
+      if (scene && ((scene.schema !== "arxiviq.scene/1" && scene.schema !== "arxiviq.scene/2") || scene.radiusM !== frame.region.radiusM || epochMs(scene.fetchedAt) == null ||
           !validWorldRegion({ ...scene.origin, radiusM: scene.radiusM }) ||
           !(haversine(scene.origin.lat, scene.origin.lon, frame.region.lat, frame.region.lon) <= 1) ||
           (frame.scene != null && scene.fetchedAt < frame.scene.fetchedAt))) return state;

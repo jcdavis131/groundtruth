@@ -9,6 +9,9 @@ export interface SceneRoad {
   oneway: "forward" | "reverse" | "both";
   bridge: boolean;
   level: number | null;
+  widthM?: number | null;
+  widthSource?: "osm-width" | "osm-width:carriageway" | "unknown";
+  tunnel?: boolean;
 }
 
 export interface SceneBuilding {
@@ -19,7 +22,7 @@ export interface SceneBuilding {
 }
 
 export interface WorldScene {
-  schema: "arxiviq.scene/1";
+  schema: "arxiviq.scene/1" | "arxiviq.scene/2";
   origin: { lon: number; lat: number };
   bbox: [number, number, number, number];
   radiusM: number;
@@ -28,6 +31,39 @@ export interface WorldScene {
   roads: SceneRoad[];
   buildings: SceneBuilding[];
   complete: boolean;
+  notes: string[];
+  terrain?: SceneTerrain;
+}
+
+export interface TerrainGrid {
+  width: number;
+  height: number;
+  /** Sample centers in west, south, east, north order. */
+  bbox: [number, number, number, number];
+  /** NAVD88 metres, row-major starting with the northernmost row. */
+  elevationsM: (number | null)[];
+}
+
+export interface TerrainGeoid {
+  model: "GEOID18";
+  /** Metres in southwest, southeast, northwest, northeast order. */
+  offsetsM: [number, number, number, number];
+  errorM: number;
+  sourceUrl: string;
+  fetchedAt: number;
+}
+
+export interface SceneTerrain {
+  schema: "arxiviq.terrain/1";
+  status: "ready" | "partial" | "stale" | "unavailable";
+  origin: WorldScene["origin"];
+  radiusM: number;
+  fetchedAt: number | null;
+  checkedAt: number;
+  source: WorldScene["source"];
+  grid: TerrainGrid | null;
+  geoid: TerrainGeoid | null;
+  verticalDatum: "NAVD88";
   notes: string[];
 }
 

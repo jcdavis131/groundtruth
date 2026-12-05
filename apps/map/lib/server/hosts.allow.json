@@ -318,6 +318,11 @@
    "publisher": "U.S. Geological Survey (3DEP)",
    "keyless": true
   },
+  "geodesy.noaa.gov": {
+   "kind": "request",
+   "publisher": "NOAA National Geodetic Survey (GEOID18)",
+   "keyless": true
+  },
   "elevenlabs.io": {
    "kind": "link",
    "publisher": "ElevenLabs"

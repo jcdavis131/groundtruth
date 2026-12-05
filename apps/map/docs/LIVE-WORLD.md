@@ -26,9 +26,17 @@ The companion runs on this computer at `127.0.0.1:41781`. It accepts the arxiviq
 
 ## Geography and play
 
-The scene service reads a bounded area of OpenStreetMap. Roads connect at shared OSM node IDs and preserve the direction of one-way roads. Building coverage contains closed building ways, not every multipolygon relation. Published height, an estimate from floor count and an unknown height remain distinct. Any display height used for an unknown building is illustrative.
+The scene service reads a bounded area of OpenStreetMap. Roads connect at shared OSM node IDs and preserve the direction of one-way roads. Building coverage contains closed building ways, not every multipolygon relation. Published height, an estimate from floor count and an unknown height remain distinct. Buildings without a height stay outlines. Road widths use explicit OpenStreetMap width tags in metres; streets without widths stay centerlines. Lane counts and road classes do not become measured pavement widths.
 
 The original Breakwater campaign, city and saves are not used as real geography. An unavailable source or a place with no supported roads gives an unavailable scene, not a fictional replacement. This is a playable geographic model, not a road navigation service.
+
+## Measured ground
+
+In supported contiguous-US windows, a bounded USGS 3DEP bare-earth grid supplies terrain heights. The browser and Breakwater use the same samples for ground, road surfaces, building bases and the simulated car. Missing samples leave holes. Bridges, tunnels and roads with an unresolved elevated level have no measured deck surface and are excluded from driving.
+
+Heights retain their NAVD88 reference. Four NOAA GEOID18 corner samples supply an interpolated geoid offset for approximate placement on the WGS84 globe. This does not perform a full NAD83-to-WGS84 frame or epoch transformation. Grid spacing is sampling density, not survey accuracy; individual DEM acquisition dates and source resolution are not provided by this export. These surfaces are for visualization, not surveying or navigation.
+
+A source failure keeps previously accepted same-region terrain marked stale. Where there is no usable terrain, driving waits rather than substituting a flat ground. Width coverage is independent: a road can have a measured ground profile and still have no published pavement width.
 
 ## Updating the world
 
@@ -42,7 +50,11 @@ Successful answers, fresh empty results, incomplete coverage, old views, settlin
 
 ## Interfaces
 
-`GET /api/world/scene?lon=-85.7645&lat=38.2805&radius=1000` returns the map's usual JSON envelope. Its `data` has schema `arxiviq.scene/1`: origin, bounding box, radius, source timestamp and attribution, roads with node IDs, building rings, completeness and notes. Supported radius is 250–1,500 metres; unsupported polar and antimeridian windows are rejected. No arbitrary Overpass query, source URL, owner or name search is accepted.
+`GET /api/world/scene?lon=-85.7645&lat=38.2805&radius=1000` returns the map's usual JSON envelope. Its `data` has schema `arxiviq.scene/2`: origin, bounding box, radius, source timestamp and attribution, roads with node IDs, building rings, completeness and notes. Supported radius is 250–1,500 metres; unsupported polar and antimeridian windows are rejected. No arbitrary Overpass query, source URL, owner or name search is accepted.
+
+`GET /api/world/terrain` accepts the same region parameters and returns `arxiviq.terrain/1`. The browser attaches that terrain result to the scene in the exported frame. Grid values are north-first, row-major NAVD88 metres, with null NoData and a sample-center bounding box. GEOID18 offsets are ordered southwest, southeast, northwest, northeast.
+
+Use the measured-terrain Breakwater package for scene version 2. The updated native reader also accepts old scene version 1 frames, which do not contain measured ground. Older native packages reject version 2 rather than treating the new fields as flat ground.
 
 The browser's exported frame has schema `arxiviq.live-world/1`. It contains a fixed region, a local revision, generated time, layer states and safe regional objects, environmental input and the base scene. Its coordinate convention is WGS84 longitude/latitude with a local east/north/up metre projection. A Bevy consumer maps this to east/up/negative-north. Local revision order is not the publisher's release sequence.
 
@@ -51,3 +63,5 @@ The exchange excludes API keys, arbitrary layer payloads, click-only parcel owne
 ## Sources
 
 Roads and buildings are © OpenStreetMap contributors, available under [ODbL](https://www.openstreetmap.org/copyright). The service uses the public VK Maps Overpass instance listed in the [OSM instance directory](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances). Scene replies identify the endpoint that answered and its OSM database timestamp. Other layers retain their own publisher attribution and terms. Public service availability and actual publisher update cadence determine how current a world can be.
+
+Terrain comes from the [USGS 3DEP service](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer); geoid offsets come from [NOAA National Geodetic Survey](https://geodesy.noaa.gov/web_services/geoid.shtml). Both are US government public data. Road widths follow the [OpenStreetMap width convention](https://wiki.openstreetmap.org/wiki/Key:width), with contributor accuracy and incomplete coverage.
