@@ -39,6 +39,7 @@ export default function MobileTopBar() {
         </div>
         <h1 className="min-w-0">
           <button
+            id="professional-lens-trigger"
             type="button"
             onClick={() => setPickerOpen(true)}
             className="flex min-w-0 flex-col items-center"

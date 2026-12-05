@@ -1,84 +1,111 @@
 "use client";
-// "Who is looking?" The first thing a new visitor sees, and reachable any time
-// from the Lens button. One row per lens: who it is for, what it turns on,
-// where it lands. Choosing applies the lens; "Just explore" is the old default.
-//
-// Almanac layout: a ruled list on the sheet, no boxed cards. Water & ecology
-// leads because the atlas was first built for aquatic biologists surveying
-// rivers; the registry order is left as it is for everything else that reads it.
 
-import { CandlestickChart, Droplets, Globe2, Home, Landmark, Layers, LineChart, Ship, type LucideIcon } from "lucide-react";
+import { useRef } from "react";
+import { ArrowRight, CandlestickChart, Droplets, Globe2, Home, Landmark, Layers, LineChart, Ship, type LucideIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LAYER_BY_ID } from "@/lib/layers";
-import { PERSONAS, type Persona } from "@/lib/personas/registry";
+import FadeContent from "@/components/react-bits/FadeContent";
+import { PERSONAS, PERSONA_BY_ID, type Persona, type PersonaId } from "@/lib/personas/registry";
+import { GUIDE_BY_ID } from "@/lib/personas/guides";
 import { applyPersona, useLens } from "@/lib/personas/store";
+import { openPanels, useMobile } from "@/lib/mobile/store";
+import { isMobileViewport } from "@/lib/hooks/useIsMobile";
+import { setPanel } from "@/lib/personas/actions";
 
 const ICONS: Record<Persona["icon"], LucideIcon> = { Home, LineChart, CandlestickChart, Droplets, Ship, Landmark, Layers, Globe2 };
-
-const LEAD_ID = "water";
-const ORDERED: Persona[] = [
-  ...PERSONAS.filter((p) => p.id === LEAD_ID),
-  ...PERSONAS.filter((p) => p.id !== LEAD_ID),
-];
+const PROFESSIONALS = PERSONAS.filter((p) => p.id !== "explorer");
+const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-primary";
 
 export default function PersonaPicker() {
   const open = useLens((s) => s.pickerOpen);
   const setOpen = useLens((s) => s.setPickerOpen);
   const current = useLens((s) => s.personaId);
-  const firstRun = current == null;
+  const launched = useRef(false);
+  const title = useRef<HTMLHeadingElement>(null);
+
+  const choose = (id: PersonaId) => {
+    launched.current = id !== "explorer";
+    applyPersona(id);
+    if (id !== "explorer") useLens.getState().resumeGuide(id);
+    if (isMobileViewport()) useMobile.getState().setSheet("half");
+  };
+  const resume = () => {
+    if (!current) return;
+    launched.current = true;
+    useLens.getState().resumeGuide(current);
+    // A phone's guide lives in the panel sheet; reveal it without moving the map.
+    if (isMobileViewport()) {
+      if (openPanels().length === 0) setPanel(PERSONA_BY_ID[current].open ?? "layers", true);
+      useMobile.getState().setSheet("half");
+    }
+    setOpen(false);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={(o) => setOpen(o)}>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
-        className="hud-panel max-h-[88vh] w-[min(820px,calc(100vw-24px))] overflow-y-auto rounded-none border-t-2 border-t-foreground p-0 sm:max-w-[820px]"
-        showCloseButton={!firstRun}
+        initialFocus={title}
+        finalFocus={() => {
+          const guide = launched.current;
+          launched.current = false;
+          if (!guide) return true;
+          const target = document.getElementById("professional-guide-title");
+          target?.scrollIntoView({ block: "nearest", behavior: "auto" });
+          return target ?? document.getElementById("professional-lens-trigger") ?? true;
+        }}
+        className="hud-panel max-h-[88dvh] w-[min(640px,calc(100vw-24px))] gap-0 overflow-y-auto rounded-none border-t-2 border-t-foreground p-0 sm:max-w-[640px] motion-reduce:animate-none"
       >
-        <DialogHeader className="border-b-2 border-b-[var(--rule-firm)] px-6 pb-4 pt-5">
-          <DialogTitle className="hud-display text-[26px] font-semibold leading-none tracking-[-0.02em] text-foreground">
-            {firstRun ? "Who is looking?" : "Change lens"}
+        <DialogHeader className="border-b border-border px-5 pb-5 pt-6 sm:px-6">
+          <span className="hud-label text-muted-foreground">arxiviq · For your work</span>
+          <DialogTitle ref={title} tabIndex={-1} className="hud-display pr-5 text-[28px] font-semibold leading-tight tracking-[-0.03em] outline-none">
+            {current ? "Make the map yours." : "Your work. In context."}
           </DialogTitle>
-          <DialogDescription className="mt-2 max-w-[60ch] text-[13px] leading-snug text-muted-foreground">
-            A lens turns on the layers you need, lands you somewhere useful and opens the right panel. Every layer stays one tap away; change lens any time.
+          <DialogDescription className="max-w-[48ch] text-[13px] leading-relaxed">
+            Choose your field. Start with a real place and a short walkthrough.
           </DialogDescription>
         </DialogHeader>
-        <ul className="grid sm:grid-cols-2">
-          {ORDERED.map((p, i) => {
-            const Icon = ICONS[p.icon];
-            const active = p.id === current;
-            const lead = i === 0;
-            return (
-              <li key={p.id} className={`border-b border-border ${lead ? "sm:col-span-2" : "sm:even:border-r"}`}>
-                <button
-                  type="button"
-                  onClick={() => applyPersona(p.id)}
-                  className={`flex w-full items-start gap-4 px-6 text-left transition-[background-color] duration-150 hover:bg-accent active:bg-muted ${lead ? "py-5" : "min-h-[112px] py-4"} ${active ? "bg-accent shadow-[inset_3px_0_0_var(--primary)]" : ""}`}
-                  aria-pressed={active}
-                >
-                  <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center text-foreground">
-                    <Icon className="size-5" style={{ color: p.color }} aria-hidden="true" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className={`hud-display block font-semibold leading-tight tracking-[-0.01em] text-foreground ${lead ? "text-[20px]" : "text-[16px]"}`}>
-                      {p.title}
+        <FadeContent>
+          <ul className="grid sm:grid-cols-2">
+            {PROFESSIONALS.map((p) => {
+              const Icon = ICONS[p.icon];
+              const active = p.id === current;
+              return (
+                <li key={p.id} className="border-b border-border sm:odd:border-r">
+                  <button
+                    type="button"
+                    onClick={() => choose(p.id)}
+                    aria-pressed={active}
+                    className={`group flex min-h-[88px] w-full items-center gap-3 px-5 py-4 text-left transition-colors duration-150 hover:bg-accent active:bg-muted motion-reduce:transition-none sm:px-6 ${focusStyle} ${active ? "bg-accent shadow-[inset_3px_0_0_var(--primary)]" : ""}`}
+                  >
+                    <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="hud-display block text-[15px] font-semibold">{p.title}</span>
+                      <span className="mt-1 block text-[12px] leading-snug text-muted-foreground">{GUIDE_BY_ID[p.id].outcome}</span>
                     </span>
-                    <span className="mt-0.5 block text-[13px] text-muted-foreground">{p.who}</span>
-                    <span className={`mt-1.5 block text-[13px] leading-snug text-foreground ${lead ? "max-w-[64ch]" : ""}`}>{p.tagline}</span>
-                    <span className="mt-1.5 block text-[12px] leading-snug text-muted-foreground">
-                      Turns on {p.layers.map((l) => LAYER_BY_ID[l]?.label ?? l).join(", ")}
-                    </span>
-                    <span className="mt-0.5 block text-[12px] text-muted-foreground">Lands on {p.start.label}</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        <div className="space-y-1.5 px-6 py-4 text-[12px] leading-snug text-muted-foreground">
-          <p>
-            An embedding puts places and ideas whose text means similar things side by side. Constructs are the groupings that have no single layer of their own.
-          </p>
-          <p>
-            Lenses are starting points. Permalinks carry <code>lens=</code>; say &ldquo;I&rsquo;m a hydrologist&rdquo; or &ldquo;switch lens to trader&rdquo; to change by voice.
-          </p>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transform-none" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+            <li className="border-b border-border">
+              <button type="button" onClick={() => choose("explorer")} className={`flex min-h-[88px] w-full items-center gap-3 px-5 py-4 text-left hover:bg-accent sm:px-6 ${focusStyle}`}>
+                <Globe2 className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span>
+                  <span className="hud-display block text-[15px] font-semibold">Just explore</span>
+                  <span className="mt-1 block text-[12px] text-muted-foreground">Start with the whole planet.</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </FadeContent>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3 text-[12px] sm:px-6">
+          {current ? (
+            <button type="button" onClick={resume} className={`min-h-11 text-muted-foreground hover:text-foreground ${focusStyle}`}>
+              Resume {PERSONA_BY_ID[current].short.toLowerCase()} walkthrough
+            </button>
+          ) : <span className="py-2 text-muted-foreground">Change your field any time.</span>}
+          <button type="button" onClick={() => { setOpen(false); useLens.getState().setConnectOpen(true); }} className={`flex min-h-11 items-center gap-2 font-medium text-primary ${focusStyle}`}>
+            Use in your business <ArrowRight className="size-3.5" aria-hidden="true" />
+          </button>
         </div>
       </DialogContent>
     </Dialog>

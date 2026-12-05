@@ -1,73 +1,83 @@
 "use client";
-// Three first steps for the active lens, each a tap away. Shown once per
-// lens; the X remembers the dismissal.
-//
-// `collapsible` is the phone sheet: there the card shares one scroll with the
-// panel the visitor actually asked for, so it folds down to its header and
-// opens on tap rather than pushing that panel below the fold.
 
-import { ArrowRight, ChevronDown, ChevronUp, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
+import FadeContent from "@/components/react-bits/FadeContent";
 import { PERSONA_BY_ID } from "@/lib/personas/registry";
+import { GUIDE_BY_ID } from "@/lib/personas/guides";
 import { useLens } from "@/lib/personas/store";
-import { setPanel } from "@/lib/personas/actions";
+import { openGuidePanel } from "@/lib/personas/guideActions";
+import { isMobileViewport } from "@/lib/hooks/useIsMobile";
+import { useMobile } from "@/lib/mobile/store";
+
+const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 
 export default function StartHere({ collapsible = false }: { collapsible?: boolean } = {}) {
   const id = useLens((s) => s.personaId);
   const dismissed = useLens((s) => s.dismissedSteps);
-  const dismiss = useLens((s) => s.dismissSteps);
-  const setPickerOpen = useLens((s) => s.setPickerOpen);
-  const [open, setOpen] = useState(false);
+  const progress = useLens((s) => s.guideSteps);
+  const [expanded, setExpanded] = useState(false);
   if (!id || dismissed.includes(id)) return null;
-  const p = PERSONA_BY_ID[id];
-  const showSteps = !collapsible || open;
+  const persona = PERSONA_BY_ID[id];
+  const guide = GUIDE_BY_ID[id];
+  const index = progress[id] ?? 0;
+  const step = guide.steps[index];
+  const show = !collapsible || expanded;
+  const state = () => useLens.getState();
+  const dismiss = () => {
+    document.getElementById("professional-lens-trigger")?.focus();
+    state().dismissSteps(id);
+  };
+
+  const act = () => {
+    if ("connect" in step.action) state().setConnectOpen(true);
+    else {
+      openGuidePanel(step.action.panel);
+      if (step.action.panel !== "explore") {
+        if (collapsible) {
+          document.getElementById("professional-guide-toggle")?.focus();
+          setExpanded(false);
+        } else if (step.action.panel === "layers") document.getElementById("hud-layers")?.focus();
+        if (isMobileViewport()) useMobile.getState().setSheet("tall");
+      }
+    }
+  };
+
   return (
-    <section className="hud-panel pointer-events-auto w-full" aria-label="Start here">
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-        {collapsible ? (
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            className="hud-label flex items-center gap-1.5"
-            style={{ color: p.color }}
-            aria-expanded={open}
-          >
-            {open ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-            Start here · {p.title}
-          </button>
-        ) : (
-          <span className="hud-label" style={{ color: p.color }}>
-            Start here · {p.title}
-          </span>
-        )}
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={() => setPickerOpen(true)} className="whitespace-nowrap text-[10px] text-muted-foreground hover:text-primary">
-            change lens
-          </button>
-          <button type="button" onClick={() => dismiss(id)} className="flex size-7 items-center justify-center text-muted-foreground hover:text-foreground" aria-label="Dismiss start here">
-            <X className="size-3.5" />
-          </button>
-        </div>
+    <section className="hud-panel pointer-events-auto w-full" aria-label="Professional walkthrough">
+      <div className="flex items-center gap-2 px-3 py-1">
+        <h2 id="professional-guide-title" tabIndex={-1} className="min-w-0 flex-1 text-[12px] font-medium">
+          {collapsible ? (
+            <button id="professional-guide-toggle" type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={show} aria-controls="professional-guide-step" className={`flex min-h-11 w-full items-center gap-2 text-left ${focusStyle}`}>
+              {show ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+              {persona.title} · Quick start
+            </button>
+          ) : <span>{persona.title} · Quick start</span>}
+        </h2>
+        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground" aria-label={`Step ${index + 1} of 3`}>{index + 1} / 3</span>
+        <button type="button" onClick={dismiss} aria-label="Dismiss walkthrough" className={`flex size-9 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground ${focusStyle}`}><X className="size-3.5" /></button>
       </div>
-      {showSteps && (
-        <ol className="divide-y divide-border/60">
-          {p.steps.map((s, i) => (
-            <li key={i}>
-              <button
-                type="button"
-                onClick={() => s.panel && setPanel(s.panel, true)}
-                disabled={!s.panel}
-                className="flex w-full items-start gap-3 px-3 py-2 text-left text-[11px] leading-snug text-foreground/90 hover:bg-accent disabled:cursor-default"
-              >
-                <span className="hud-display mt-0.5 shrink-0 text-[13px] font-semibold" style={{ color: p.color }}>
-                  {i + 1}
-                </span>
-                <span className="flex-1">{s.text}</span>
-                {s.panel && <ArrowRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />}
-              </button>
-            </li>
-          ))}
-        </ol>
+      {show && (
+        <div id="professional-guide-step" className="border-t border-border px-3 pb-2 pt-3">
+          <FadeContent key={`${id}-${index}`}>
+            <div aria-live="polite" aria-atomic="true">
+              <h3 className="hud-display text-[15px] font-semibold leading-snug">{step.title}</h3>
+              <p className="mb-3 mt-1.5 text-[12px] leading-relaxed text-muted-foreground">{step.description}</p>
+            </div>
+          </FadeContent>
+          <button type="button" onClick={act} className={`flex min-h-11 w-full items-center justify-between gap-3 border border-primary/30 bg-primary/10 px-3 text-left text-[12px] font-medium text-primary transition-colors hover:bg-primary/20 motion-reduce:transition-none ${focusStyle}`}>
+            {step.action.label}<ArrowRight className="size-4 shrink-0" aria-hidden="true" />
+          </button>
+          <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+            {index > 0 ? (
+              <button type="button" onClick={() => state().setGuideStep(id, index - 1)} className={`flex min-h-10 items-center gap-1 text-muted-foreground hover:text-foreground ${focusStyle}`}><ArrowLeft className="size-3" aria-hidden="true" />Back</button>
+            ) : <button type="button" onClick={() => state().setPickerOpen(true)} className={`min-h-10 text-muted-foreground hover:text-foreground ${focusStyle}`}>Change field</button>}
+            {index < 2 ? (
+              <button type="button" onClick={() => state().setGuideStep(id, index + 1)} className={`flex min-h-10 items-center gap-1 text-muted-foreground hover:text-foreground ${focusStyle}`}>Next step<ArrowRight className="size-3" aria-hidden="true" /></button>
+            ) : <button type="button" onClick={dismiss} className={`min-h-10 text-muted-foreground hover:text-foreground ${focusStyle}`}>Finish walkthrough</button>}
+          </div>
+          {index === 2 && <button type="button" onClick={() => { document.getElementById("professional-guide-title")?.focus(); state().restartGuide(id); }} className={`flex min-h-8 items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground ${focusStyle}`}><RotateCcw className="size-3" aria-hidden="true" />Start again</button>}
+        </div>
       )}
     </section>
   );

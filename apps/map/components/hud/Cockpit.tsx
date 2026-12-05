@@ -26,6 +26,7 @@ import MobileNav from "./MobileNav";
 import MobileSheet from "./MobileSheet";
 import PersonaPicker from "./PersonaPicker";
 import StartHere from "./StartHere";
+import BusinessDialog from "@/components/professionals/BusinessDialog";
 import { useLens } from "@/lib/personas/store";
 import { useIsMobile } from "@/lib/hooks/useIsMobile";
 import { useMobile } from "@/lib/mobile/store";
@@ -242,6 +243,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
           <SearchCommand />
           <ExploreDialog />
           <PersonaPicker />
+          <BusinessDialog />
         </>
       ) : (
         <>
@@ -287,6 +289,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
           <SearchCommand />
           <ExploreDialog />
           <PersonaPicker />
+          <BusinessDialog />
           <DeskLayout />
         </>
       )}

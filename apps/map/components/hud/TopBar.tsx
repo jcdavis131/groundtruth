@@ -134,7 +134,7 @@ export default function TopBar() {
         </div>
         <div className="hud-rule" />
         <div className="flex shrink-0 items-center px-1">
-          <button type="button" onClick={() => setPickerOpen(true)} className={btn} title="Lens: who is looking (real estate, economist, trader, water, supply chain, public finance, civic, explorer)">
+          <button id="professional-lens-trigger" type="button" onClick={() => setPickerOpen(true)} className={btn} title="Choose your field or resume your walkthrough">
             <Aperture className="size-3.5" />
             {persona ? (
               <>

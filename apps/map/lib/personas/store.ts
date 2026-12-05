@@ -1,5 +1,4 @@
-// Which lens is active, whether the picker should show, and which "Start
-// here" cards were dismissed. Persisted in localStorage; `?lens=` on a
+// Lens selection and guide progress persist in localStorage. `?lens=` on a
 // permalink wins over the stored choice for that visit.
 
 import { create } from "zustand";
@@ -11,8 +10,9 @@ import { useScreener } from "@/lib/screener/store";
 import { closeAllPanels } from "@/lib/mobile/store";
 import { isMobileViewport } from "@/lib/hooks/useIsMobile";
 import { flyTo } from "@/lib/globe/camera";
-import { PERSONA_BY_ID, isPersonaId, type Persona, type PersonaId } from "./registry";
+import { PERSONA_BY_ID, type Persona, type PersonaId } from "./registry";
 import { setPanel } from "./actions";
+import { GUIDE_BY_ID } from "./guides";
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -28,14 +28,43 @@ function memoryStorage(): Storage {
   };
 }
 
+function isKnownPersonaId(value: unknown): value is PersonaId {
+  return typeof value === "string" && Object.hasOwn(PERSONA_BY_ID, value);
+}
+
+function isGuideStep(id: PersonaId, value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < GUIDE_BY_ID[id].steps.length;
+}
+
+function ownProperty(value: unknown, key: string): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, key)) return undefined;
+  return (value as Record<string, unknown>)[key];
+}
+
+function readGuideSteps(value: unknown): Partial<Record<PersonaId, number>> {
+  const steps: Partial<Record<PersonaId, number>> = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return steps;
+  for (const [id, index] of Object.entries(value)) {
+    if (isKnownPersonaId(id) && isGuideStep(id, index)) steps[id] = index;
+  }
+  return steps;
+}
+
 interface PersonaState {
   /** null until the visitor has chosen (or skipped) once. */
   personaId: PersonaId | null;
   pickerOpen: boolean;
+  connectOpen: boolean;
   /** Lens ids whose "Start here" card was dismissed. */
   dismissedSteps: PersonaId[];
+  /** Current zero-based step per lens. A lens with no entry starts at step zero. */
+  guideSteps: Partial<Record<PersonaId, number>>;
   setPickerOpen: (open: boolean) => void;
+  setConnectOpen: (open: boolean) => void;
   dismissSteps: (id: PersonaId) => void;
+  setGuideStep: (id: PersonaId, index: number) => void;
+  resumeGuide: (id: PersonaId) => void;
+  restartGuide: (id: PersonaId) => void;
   /** Record the choice without touching the globe (used by permalinks and tests). */
   setPersonaId: (id: PersonaId) => void;
 }
@@ -45,22 +74,46 @@ export const useLens = create<PersonaState>()(
     (set) => ({
       personaId: null,
       pickerOpen: false,
+      connectOpen: false,
       dismissedSteps: [],
+      guideSteps: {},
       setPickerOpen: (pickerOpen) => set({ pickerOpen }),
-      dismissSteps: (id) => set((s) => ({ dismissedSteps: s.dismissedSteps.includes(id) ? s.dismissedSteps : [...s.dismissedSteps, id] })),
-      setPersonaId: (personaId) => set({ personaId }),
+      setConnectOpen: (connectOpen) => set({ connectOpen }),
+      dismissSteps: (id) => {
+        if (!isKnownPersonaId(id)) return;
+        set((s) => s.dismissedSteps.includes(id) ? s : { dismissedSteps: [...s.dismissedSteps, id] });
+      },
+      setGuideStep: (id, index) => {
+        if (!isKnownPersonaId(id) || !isGuideStep(id, index)) return;
+        set((s) => ({ guideSteps: { ...s.guideSteps, [id]: index } }));
+      },
+      resumeGuide: (id) => {
+        if (isKnownPersonaId(id)) set((s) => ({ dismissedSteps: s.dismissedSteps.filter((dismissed) => dismissed !== id) }));
+      },
+      restartGuide: (id) => {
+        if (!isKnownPersonaId(id)) return;
+        set((s) => ({
+          dismissedSteps: s.dismissedSteps.filter((dismissed) => dismissed !== id),
+          guideSteps: { ...s.guideSteps, [id]: 0 },
+        }));
+      },
+      setPersonaId: (personaId) => {
+        if (isKnownPersonaId(personaId)) set({ personaId });
+      },
     }),
     {
       name: "gev:lens",
       // No window (server render, tests): a throwaway in-memory storage.
       storage: createJSONStorage(() => (typeof window === "undefined" ? memoryStorage() : window.localStorage)),
-      partialize: (s) => ({ personaId: s.personaId, dismissedSteps: s.dismissedSteps }),
+      partialize: (s) => ({ personaId: s.personaId, dismissedSteps: s.dismissedSteps, guideSteps: s.guideSteps }),
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<PersonaState>;
+        const personaId = ownProperty(persisted, "personaId");
+        const dismissed = ownProperty(persisted, "dismissedSteps");
         return {
           ...current,
-          personaId: isPersonaId(p.personaId) ? p.personaId : null,
-          dismissedSteps: Array.isArray(p.dismissedSteps) ? p.dismissedSteps.filter(isPersonaId) : [],
+          personaId: isKnownPersonaId(personaId) ? personaId : null,
+          dismissedSteps: Array.isArray(dismissed) ? [...new Set(dismissed.filter(isKnownPersonaId))] : [],
+          guideSteps: readGuideSteps(ownProperty(persisted, "guideSteps")),
         };
       },
     },
@@ -110,7 +163,10 @@ export function applyPersona(id: PersonaId, opts: ApplyOptions = {}): Persona {
     s.setQueryText(p.screener.query);
   }
   if (p.open) setPanel(p.open, true);
-  if (opts.fly !== false) flyTo(p.start.lon, p.start.lat, { height: p.start.height, durationS: 3 });
+  if (opts.fly !== false) {
+    const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    flyTo(p.start.lon, p.start.lat, { height: p.start.height, durationS: reducedMotion ? 0 : 3 });
+  }
   g.pushLog({ level: "info", text: `Lens: ${p.title}. ${p.tagline}` });
   return p;
 }
