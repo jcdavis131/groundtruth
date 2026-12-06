@@ -12,6 +12,7 @@ import { useGlobe } from "@/lib/store/globe";
 import { closeHere } from "@/lib/whatshere/here";
 import type { WorldRegion } from "./contract";
 import { DEFAULT_SCENE_RADIUS_M, parseSceneWindow, type SceneTerrain, type SceneWindow, type WorldScene } from "./scene";
+import { reconcileSceneParts } from "./buildingReceipt";
 import { useLiveWorldSession } from "./session";
 import { useWorldModel } from "./store";
 import { isSceneTerrain, sampleTerrain, terrainCoversWindow, unavailableTerrain } from "./terrain";
@@ -114,7 +115,7 @@ export async function refreshLiveWorld(): Promise<void> {
       return;
     }
     const retainedNewer = latest.scene?.schema === "arxiviq.scene/2" && data.fetchedAt < latest.scene.fetchedAt;
-    const geometry = retainedNewer ? latest.scene! : data;
+    const geometry = reconcileSceneParts(data, latest.scene);
     const scene = geometry.schema === "arxiviq.scene/2" ? { ...geometry, terrain } : geometry;
     if (!session.acceptScene(scene)) {
       // A cached older scene can arrive after a newer accepted scene. Put

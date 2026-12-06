@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseSceneWindow } from "./scene";
-import { SCENE_BACKUP_NOTE, SCENE_BUILDINGS_UNAVAILABLE_NOTE, SCENE_CACHED_NOTE } from "./sceneNotices";
+import { SCENE_BACKUP_NOTE, SCENE_BUILDINGS_BACKUP_NOTE, SCENE_BUILDINGS_CACHED_NOTE, SCENE_BUILDINGS_SOURCE_PREFIX, SCENE_BUILDINGS_UNAVAILABLE_NOTE, SCENE_CACHED_NOTE } from "./sceneNotices";
 
 const persistence = vi.hoisted(() => ({
   entries: new Map<string, { value: unknown; storedAt: number }>(),
   writes: 0,
   wrongSizeOrWriteFailure: false,
+  failPart: null as "roads" | "buildings" | null,
   background: [] as Promise<unknown>[],
 }));
 
@@ -15,7 +16,7 @@ vi.mock("next/cache", () => ({
       const key = JSON.stringify([keyParts, args]);
       async function store() {
         const value = await produce(...args);
-        if (persistence.wrongSizeOrWriteFailure) throw new Error("Fixture cache write failure");
+        if (persistence.wrongSizeOrWriteFailure || (value as { part: string }).part === persistence.failPart) throw new Error("Fixture cache write failure");
         persistence.entries.set(key, { value: structuredClone(value), storedAt: Date.now() });
         persistence.writes++;
         return value;
@@ -78,6 +79,7 @@ beforeEach(async () => {
   persistence.entries.clear();
   persistence.writes = 0;
   persistence.wrongSizeOrWriteFailure = false;
+  persistence.failPart = null;
   persistence.background.length = 0;
   service = await import("./sceneSource");
 });
@@ -90,6 +92,56 @@ afterEach(() => {
 });
 
 describe("live road provider failover", () => {
+  it("recovers real footprints from the other provider when VK roads succeed and VK footprints time out", async () => {
+    fetcher.mockImplementation(async (url, init) => {
+      if (!isBuilding(init)) return roadReply();
+      if (url === VK) return new Response(null, { status: 504 });
+      return buildingReply(MIRROR_DATE);
+    });
+    const result = await settle(service.loadWorldScene(area()));
+    expect(result.data.roads).toHaveLength(1);
+    expect(result.data.buildings).toHaveLength(1);
+    expect(fetcher.mock.calls.map(([url, init]) => [url, isBuilding(init)])).toEqual([[VK, false], [VK, true], [DRESEL, true]]);
+    expect(result.provenance).toMatchObject([
+      { upstreamUrl: VK, seriesId: "roads", releasedAt: ROAD_DATE },
+      { upstreamUrl: DRESEL, seriesId: "buildings", releasedAt: MIRROR_DATE },
+      { kind: "estimate", inputs: [{ upstreamRecordUrl: DRESEL, releasedAt: MIRROR_DATE }] },
+    ]);
+    expect(result.data.notes).not.toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(result.data.notes).toContain(SCENE_BUILDINGS_BACKUP_NOTE);
+    expect(result.data.notes).not.toContain(SCENE_BACKUP_NOTE);
+    expect(result.data.notes).toContain(`${SCENE_BUILDINGS_SOURCE_PREFIX}Dresel Systems; OSM database date ${MIRROR_DATE}; retrieved ${new Date(NOW + 2_000).toISOString()}.`);
+  });
+
+  it.each([429, 500, "invalid body", "transport", "stream deadline"] as const)("falls back after building failure %s", async (failure) => {
+    const cancel = vi.fn();
+    fetcher.mockImplementation(async (url, init) => {
+      if (!isBuilding(init)) return roadReply();
+      if (url === DRESEL) return buildingReply(MIRROR_DATE);
+      if (typeof failure === "number") return new Response(null, { status: failure });
+      if (failure === "transport") throw new TypeError("Fixture transport failure");
+      if (failure === "stream deadline") return new Response(new ReadableStream({ cancel }));
+      return new Response("<html>Invalid footprint payload</html>");
+    });
+    const result = await settle(service.loadWorldScene(area()));
+    expect(result.data.buildings).toHaveLength(1);
+    expect(result.provenance[1]).toMatchObject({ seriesId: "buildings", upstreamUrl: DRESEL, releasedAt: MIRROR_DATE });
+    expect(fetcher.mock.calls.map(([url, init]) => [url, isBuilding(init)])).toEqual([[VK, false], [VK, true], [DRESEL, true]]);
+    if (failure === "stream deadline") expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("tries VK footprints after Dresel roads when the VK road failure left its provider available", async () => {
+    fetcher.mockImplementation(async (url, init) => {
+      if (isBuilding(init)) return url === VK ? buildingReply() : new Response(null, { status: 504 });
+      return url === VK ? new Response("Invalid road payload") : roadReply(MIRROR_DATE);
+    });
+    const result = await settle(service.loadWorldScene(area()));
+    expect(fetcher.mock.calls.map(([url, init]) => [url, isBuilding(init)])).toEqual([[VK, false], [DRESEL, false], [DRESEL, true], [VK, true]]);
+    expect(result.data.notes).toContain(SCENE_BACKUP_NOTE);
+    expect(result.data.notes).not.toContain(SCENE_BUILDINGS_BACKUP_NOTE);
+    expect(result.provenance[1]).toMatchObject({ seriesId: "buildings", upstreamUrl: VK, releasedAt: BUILDING_DATE });
+  });
+
   it("coalesces simultaneous loads and dates the two reads independently", async () => {
     const sceneWindow = area();
     const first = service.loadWorldScene(sceneWindow);
@@ -130,7 +182,7 @@ describe("live road provider failover", () => {
     expect(result.data.buildings).toEqual([]);
     expect(result.data.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
     expect(result.provenance.map((item) => item.seriesId)).toEqual(["roads"]);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it("keeps road IDs when a separate footprint snapshot contains a conflicting way ID", async () => {
@@ -149,7 +201,7 @@ describe("live road provider failover", () => {
     expect(second.data.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
     expect(second.data.roads).toHaveLength(1);
     expect(second.data.notes).not.toContain(SCENE_BACKUP_NOTE);
-    expect(fetcher.mock.calls.map(([url, init]) => [url, isBuilding(init)])).toEqual([[VK, false], [VK, true], [VK, false]]);
+    expect(fetcher.mock.calls.map(([url, init]) => [url, isBuilding(init)])).toEqual([[VK, false], [VK, true], [DRESEL, true], [VK, false]]);
   });
 
   it("honors the shared provider cooldown when optional footprints return Retry-After", async () => {
@@ -159,9 +211,9 @@ describe("live road provider failover", () => {
     });
     const first = await settle(service.loadWorldScene(area()));
     const second = await settle(service.loadWorldScene(area(-85.85)));
-    expect(first.data.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(first.data.notes).toContain(SCENE_BUILDINGS_BACKUP_NOTE);
     expect(second.data.notes).toContain(SCENE_BACKUP_NOTE);
-    expect(fetcher.mock.calls.map(([url, init]) => [url, isBuilding(init)])).toEqual([[VK, false], [VK, true], [DRESEL, false], [DRESEL, true]]);
+    expect(fetcher.mock.calls.map(([url, init]) => [url, isBuilding(init)])).toEqual([[VK, false], [VK, true], [DRESEL, true], [DRESEL, false], [DRESEL, true]]);
   });
 
   it.each([400, 422])("retains the bounded request error when the primary rejects it with %i", async (status) => {
@@ -176,11 +228,38 @@ describe("live road provider failover", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps outside-CONUS footprints on the supported provider and preserves roads after failure", async () => {
+    fetcher.mockImplementation(async (_url, init) => isBuilding(init) ? new Response(null, { status: 504 }) : roadReply());
+    const result = await settle(service.loadWorldScene(area(2.35, 48.86)));
+    expect(result.data.roads).toHaveLength(1);
+    expect(result.data.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([VK, VK]);
+  });
+
+  it.each([400, 422])("preserves roads without blindly retrying a footprint request rejected with %i", async (status) => {
+    fetcher.mockImplementation(async (_url, init) => isBuilding(init) ? new Response(null, { status }) : roadReply());
+    const result = await settle(service.loadWorldScene(area()));
+    expect(result.data.roads).toHaveLength(1);
+    expect(result.data.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([VK, VK]);
+  });
+
   it("treats a dated empty result as an actual source response", async () => {
     fetcher.mockResolvedValueOnce(Response.json({ osm3s: { timestamp_osm_base: ROAD_DATE }, elements: [] }));
     const result = await settle(service.loadWorldScene(area()));
     expect(result.data.roads).toHaveLength(0);
     expect(result.data.source.observedAt).toBe(ROAD_DATE);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([VK, VK]);
+  });
+
+  it("records a dated empty footprint read and stops before another attempt", async () => {
+    fetcher.mockImplementation(async (_url, init) => isBuilding(init)
+      ? Response.json({ osm3s: { timestamp_osm_base: BUILDING_DATE }, elements: [] }) : roadReply());
+    const result = await settle(service.loadWorldScene(area()));
+    expect(result.data.buildings).toHaveLength(0);
+    expect(result.data.notes).toContain("No supported building footprints were returned for this window.");
+    expect(result.data.notes).not.toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(result.provenance[1]).toMatchObject({ seriesId: "buildings", releasedAt: BUILDING_DATE });
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([VK, VK]);
   });
 
@@ -196,7 +275,7 @@ describe("live road provider failover", () => {
   });
 
   it("serializes a provider's reads and cancels an optional query while it waits in queue", async () => {
-    const second = area(-85.85);
+    const second = area(2.85, 48.86);
     let active = 0;
     let peak = 0;
     fetcher.mockImplementation(async (_url, init) => {
@@ -206,7 +285,7 @@ describe("live road provider failover", () => {
       active--;
       return isBuilding(init) ? buildingReply() : roadReply();
     });
-    const first = service.loadWorldScene(area());
+    const first = service.loadWorldScene(area(2.35, 48.86));
     const slow = service.loadWorldScene(second);
     const [a, b] = await settle(Promise.all([first, slow]));
     expect(peak).toBe(1);
@@ -228,6 +307,80 @@ describe("live road provider failover", () => {
 });
 
 describe("validated retained scene geometry", () => {
+  it("retains an older durable footprint entry on a cold instance after newer roads are stored", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const sceneWindow = area();
+    const initial = await settle(service.loadWorldScene(sceneWindow));
+    const footprintReceipt = initial.provenance.find((item) => item.seriesId === "buildings");
+    const initialEntries = new Map(persistence.entries);
+    vi.resetModules();
+    service = await import("./sceneSource");
+    const later = NOW + service.SCENE_TTL_MS + 10_000;
+    vi.setSystemTime(later);
+    fetcher.mockImplementation(async (_url, init) => isBuilding(init) ? new Response(null, { status: 504 }) : roadReply(BUILDING_DATE));
+    await settle(service.loadWorldScene(sceneWindow));
+    await Promise.all(persistence.background);
+    expect(persistence.writes).toBe(3);
+    expect(persistence.entries.size).toBe(2);
+    expect([...persistence.entries].filter(([key, entry]) => entry === initialEntries.get(key))).toHaveLength(1);
+
+    vi.resetModules();
+    service = await import("./sceneSource");
+    const result = await settle(service.loadWorldScene(sceneWindow));
+    expect(result.data.fetchedAt).toBe(later);
+    expect(result.data.buildings).toEqual(initial.data.buildings);
+    expect(result.provenance.find((item) => item.seriesId === "buildings")).toEqual(footprintReceipt);
+    expect(result.data.notes).toContain(SCENE_BUILDINGS_CACHED_NOTE);
+    expect(result.data.notes).not.toContain(SCENE_CACHED_NOTE);
+    expect(result.data.notes).not.toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+  });
+
+  it("retains an older actual footprint receipt through a road refresh and expires the footprint independently", async () => {
+    const sceneWindow = area();
+    const initial = await settle(service.loadWorldScene(sceneWindow));
+    const originalBuilding = initial.provenance.find((item) => item.seriesId === "buildings");
+    vi.setSystemTime(NOW + service.SCENE_TTL_MS + 10_000);
+    fetcher.mockImplementation(async (_url, init) => isBuilding(init) ? new Response(null, { status: 504 }) : roadReply(BUILDING_DATE));
+    const retained = await settle(service.loadWorldScene(sceneWindow));
+    expect(retained.data.fetchedAt).toBeGreaterThan(initial.data.fetchedAt);
+    expect(retained.data.source.observedAt).toBe(BUILDING_DATE);
+    expect(retained.data.buildings).toEqual(initial.data.buildings);
+    expect(retained.provenance.find((item) => item.seriesId === "buildings")).toEqual(originalBuilding);
+    expect(retained.data.notes).toContain(SCENE_BUILDINGS_CACHED_NOTE);
+    expect(retained.data.notes).not.toContain(SCENE_CACHED_NOTE);
+    expect(retained.data.notes).not.toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+
+    vi.setSystemTime(NOW + service.SCENE_LAST_GOOD_MS + 10_000);
+    const older = await settle(service.loadWorldScene(sceneWindow));
+    expect(older.data.roads).toHaveLength(1);
+    expect(older.data.buildings).toEqual([]);
+    expect(older.data.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(older.data.notes).not.toContain(SCENE_BUILDINGS_CACHED_NOTE);
+    expect(older.provenance.map((item) => item.seriesId)).toEqual(["roads"]);
+  });
+
+  it("trims independently retained footprints against a newer road scene's total vertex cap", async () => {
+    const sceneWindow = area();
+    expect((await settle(service.loadWorldScene(sceneWindow))).data.buildings).toHaveLength(1);
+    vi.setSystemTime(NOW + service.SCENE_TTL_MS + 10_000);
+    const { vertices, wayVertices } = service.SCENE_LIMITS;
+    const ways = Array.from({ length: Math.ceil((vertices - 2) / wayVertices) }, (_, i) => {
+      const size = Math.min(wayVertices, vertices - 2 - i * wayVertices);
+      return {
+        type: "way", id: 301 + i, tags: { highway: "residential" },
+        nodes: Array.from({ length: size }, (_, j) => 1000 * (i + 1) + j),
+        geometry: Array.from({ length: size }, (_, j) => ({ lon: -85.77 + j / 100_000, lat: 38.28 })),
+      };
+    });
+    fetcher.mockImplementation(async (_url, init) => isBuilding(init) ? new Response(null, { status: 504 })
+      : Response.json({ osm3s: { timestamp_osm_base: ROAD_DATE }, elements: ways }));
+    const result = await settle(service.loadWorldScene(sceneWindow));
+    expect(result.data.roads.reduce((sum, road) => sum + road.coordinates.length, 0)).toBe(vertices - 2);
+    expect(result.data.buildings).toHaveLength(0);
+    expect(result.data.notes).toContain(SCENE_BUILDINGS_CACHED_NOTE);
+    expect(result.data.notes.join(" ")).toMatch(/vertex limit/);
+  });
+
   it("serves a same-window last good scene and rejects it after 24 hours", async () => {
     const sceneWindow = area();
     const initial = await settle(service.loadWorldScene(sceneWindow));
@@ -247,10 +400,12 @@ describe("validated retained scene geometry", () => {
     vi.stubEnv("VERCEL", "1");
     const sceneWindow = area();
     const initial = await settle(service.loadWorldScene(sceneWindow));
-    expect(persistence.writes).toBe(1);
-    const [persistentKey] = persistence.entries.keys();
-    expect(persistentKey).toMatch(/[a-f\d]{64}/);
-    expect(persistentKey).not.toContain(String(sceneWindow.bbox[0]));
+    expect(persistence.writes).toBe(2);
+    expect(persistence.entries.size).toBe(2);
+    for (const key of persistence.entries.keys()) {
+      expect(key).toMatch(/[a-f\d]{64}/);
+      expect(key).not.toContain(String(sceneWindow.bbox[0]));
+    }
     vi.resetModules();
     service = await import("./sceneSource");
     fetcher.mockClear();
@@ -263,7 +418,7 @@ describe("validated retained scene geometry", () => {
     await settle(expect(service.loadWorldScene(sceneWindow)).rejects.toThrow(/expired/));
     expect(persistence.background).toHaveLength(1);
     await Promise.all(persistence.background);
-    expect(persistence.writes).toBe(1);
+    expect(persistence.writes).toBe(2);
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([VK, DRESEL]);
   });
 
@@ -275,7 +430,7 @@ describe("validated retained scene geometry", () => {
     vi.resetModules();
     service = await import("./sceneSource");
     fetcher.mockClear();
-    const later = NOW + service.SCENE_LAST_GOOD_MS + 100;
+    const later = NOW + service.SCENE_LAST_GOOD_MS + 10_000;
     vi.setSystemTime(later);
     persistence.wrongSizeOrWriteFailure = true;
     const updated = await settle(service.loadWorldScene(sceneWindow));
@@ -283,7 +438,7 @@ describe("validated retained scene geometry", () => {
     expect(updated.data.fetchedAt).toBe(later);
     expect(updated.data.notes).not.toContain(SCENE_CACHED_NOTE);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(persistence.writes).toBe(1);
+    expect(persistence.writes).toBe(2);
   });
 
   it("returns late roads under the production deadline even when the optional footprint stream stalls", async () => {
@@ -312,6 +467,18 @@ describe("validated retained scene geometry", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(persistence.writes).toBe(0);
     expect(console.warn).toHaveBeenCalledWith("world.scene cache=unavailable");
+  });
+
+  it("keeps a live footprint when only its own durable write fails", async () => {
+    vi.stubEnv("VERCEL", "1");
+    persistence.failPart = "buildings";
+    const first = await settle(service.loadWorldScene(area()));
+    const second = await settle(service.loadWorldScene(area()));
+    expect(first.data.buildings).toHaveLength(1);
+    expect(second.data).toEqual(first.data);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(persistence.writes).toBe(1);
+    expect([...persistence.entries.values()].map(({ value }) => (value as { part: string }).part)).toEqual(["roads"]);
   });
 
   it("does not re-run a rejected source request as a cache infrastructure failure", async () => {
