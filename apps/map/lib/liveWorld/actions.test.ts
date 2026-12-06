@@ -5,6 +5,8 @@ import { parseSceneWindow, type SceneTerrain, type WorldScene } from "./scene";
 import { useLiveWorldSession } from "./session";
 import { useWorldModel } from "./store";
 import { unavailableTerrain } from "./terrain";
+import { buildingReceipt } from "./buildingReceipt";
+import { SCENE_BUILDINGS_BACKUP_NOTE, SCENE_BUILDINGS_CACHED_NOTE, SCENE_BUILDINGS_SOURCE_PREFIX, SCENE_BUILDINGS_UNAVAILABLE_NOTE } from "./sceneNotices";
 
 vi.mock("@/lib/globe/cesium", () => ({ getViewer: () => ({ camera: { cancelFlight() {} } }) }));
 vi.mock("@/lib/globe/camera", () => ({ flyTo: vi.fn(), stopFollowing: vi.fn() }));
@@ -89,6 +91,37 @@ describe("live world scene requests", () => {
     await vi.waitFor(() => expect(useLiveWorldSession.getState().request).toBe("ready"));
     expect(useLiveWorldSession.getState()).toMatchObject({ drive: null, scene: { terrain: { status: "unavailable", grid: null } } });
     expect(useWorldModel.getState().frame?.scene?.terrain?.status).toBe("unavailable");
+  });
+
+  it("forwards independent building recovery to the native frame without resetting the trip", async () => {
+    const base = Date.now() - 10_000;
+    const note = (at: number, provider: string) => `${SCENE_BUILDINGS_SOURCE_PREFIX}${provider}; OSM database date 2026-12-05T21:22:02Z; retrieved ${new Date(at).toISOString()}.`;
+    const initial: WorldScene = {
+      ...measured, fetchedAt: base + 5000,
+      buildings: [{ id: "osm:way:102", rings: [[[-98.34, 29.28], [-98.339, 29.28], [-98.34, 29.281], [-98.34, 29.28]]], heightM: null, heightSource: "unknown" }],
+      notes: [note(base + 1000, "Dresel Systems"), SCENE_BUILDINGS_BACKUP_NOTE],
+    };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: initial })).mockResolvedValueOnce(Response.json({ data: terrain }))
+      .mockResolvedValueOnce(Response.json({ data: { ...initial, fetchedAt: base + 8000, buildings: [], notes: [SCENE_BUILDINGS_UNAVAILABLE_NOTE] } })).mockResolvedValueOnce(Response.json({ data: terrain }))
+      .mockResolvedValueOnce(Response.json({ data: { ...initial, fetchedAt: base + 6000, buildings: initial.buildings.map((b) => ({ ...b, heightM: 18, heightSource: "published" })), notes: [note(base + 9000, "VK")] } })).mockResolvedValueOnce(Response.json({ data: terrain }));
+    vi.stubGlobal("fetch", fetch);
+    openAtFixture();
+    await vi.waitFor(() => expect(useLiveWorldSession.getState().request).toBe("ready"));
+    const { graph, drive } = useLiveWorldSession.getState();
+    await refreshLiveWorld();
+    expect(useWorldModel.getState().frame?.scene?.buildings).toEqual(initial.buildings);
+    expect(useWorldModel.getState().frame?.scene?.notes).toContain(SCENE_BUILDINGS_CACHED_NOTE);
+    expect(useLiveWorldSession.getState().scene?.fetchedAt).toBe(base + 8000);
+    await refreshLiveWorld();
+    const updated = useWorldModel.getState().frame!.scene!;
+    expect(updated.fetchedAt).toBe(base + 8000);
+    expect(updated.buildings[0]).toMatchObject({ heightM: 18, heightSource: "published" });
+    expect(buildingReceipt(updated)).toMatchObject({ provider: "VK", fetchedAt: base + 9000 });
+    expect(updated.notes).not.toContain(SCENE_BUILDINGS_CACHED_NOTE);
+    expect(updated.notes).not.toContain(SCENE_BUILDINGS_BACKUP_NOTE);
+    expect(useLiveWorldSession.getState().graph).toBe(graph);
+    expect(useLiveWorldSession.getState().drive).toEqual(drive);
   });
 
   it("keeps the stale road status when a later cache response is older than the retained scene", async () => {

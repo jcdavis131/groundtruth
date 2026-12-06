@@ -6,7 +6,7 @@ import type { Enveloped, ProvenanceInput } from "@/lib/provenance/types";
 import { polite, retryAfterMs, UpstreamError } from "@/lib/server/upstream";
 import { USER_AGENT } from "@/lib/server/ua";
 import type { SceneBuilding, ScenePoint, SceneRoad, SceneWindow, WorldScene } from "./scene";
-import { SCENE_BACKUP_NOTE, SCENE_BUILDINGS_UNAVAILABLE_NOTE, SCENE_CACHED_NOTE } from "./sceneNotices";
+import { SCENE_BACKUP_NOTE, SCENE_BUILDINGS_BACKUP_NOTE, SCENE_BUILDINGS_CACHED_NOTE, SCENE_BUILDINGS_SOURCE_PREFIX, SCENE_BUILDINGS_UNAVAILABLE_NOTE, SCENE_CACHED_NOTE } from "./sceneNotices";
 import { CONUS_TERRAIN_BOUNDS } from "./terrain";
 
 const PROVIDERS = {
@@ -79,11 +79,13 @@ type ParsedGeometry = Pick<WorldScene, "fetchedAt" | "buildings" | "notes"> & {
   observedAt: WorldScene["source"]["observedAt"];
   roads: (SceneRoad & RoadMeasurements)[];
 };
-type SceneGeometry = ParsedGeometry & {
+type GeometryPart = ParsedGeometry & {
+  part: ScenePart;
   bbox: SceneWindow["bbox"];
   provider: Provider;
-  buildingRead: Pick<ParsedGeometry, "fetchedAt" | "observedAt"> | null;
 };
+type PartRequest = Pick<GeometryPart, "part" | "bbox"> & { preferred: Provider; endsAt: number };
+type SceneParts = { roads: GeometryPart; buildings?: GeometryPart };
 
 function record(value: unknown): Fields | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Fields : null;
@@ -226,7 +228,7 @@ function timedOut(): SceneSourceError {
   return new SceneSourceError("OpenStreetMap timed out while loading this scene.", 504, true);
 }
 
-export function parseSceneGeometry(raw: unknown, fetchedAt: number, part?: ScenePart, usedVertices = 0): ParsedGeometry {
+export function parseSceneGeometry(raw: unknown, fetchedAt: number, part?: ScenePart): ParsedGeometry {
   const body = record(raw);
   if (!body) throw malformed();
   if (body.remark !== undefined) {
@@ -245,7 +247,7 @@ export function parseSceneGeometry(raw: unknown, fetchedAt: number, part?: Scene
   const roadNodes = new Map<number, ScenePoint>();
   let limited = false;
   let invalidWays = false;
-  let vertices = usedVertices;
+  let vertices = 0;
   for (const rawWay of body.elements) {
     const way = record(rawWay);
     const tags = record(way?.tags);
@@ -402,7 +404,7 @@ function providerError(error: unknown): SceneSourceError {
   return new SceneSourceError("OpenStreetMap could not load this scene.", 502, error.status >= 500 && error.status <= 599);
 }
 
-async function requestPart(provider: Provider, part: ScenePart, bbox: SceneWindow["bbox"], endsAt: number, usedVertices = 0): Promise<ParsedGeometry> {
+async function requestPart(provider: Provider, part: ScenePart, bbox: SceneWindow["bbox"], endsAt: number): Promise<ParsedGeometry> {
   const budget = part === "roads" ? ROAD_BUDGET_MS : BUILDING_BUDGET_MS;
   const deadline = Math.min(endsAt, Date.now() + budget);
   const { signal, clear } = deadlineUntil(deadline);
@@ -439,7 +441,7 @@ async function requestPart(provider: Provider, part: ScenePart, bbox: SceneWindo
         throw failure;
       }
       const raw = await readSceneJson(response, signal);
-      const geometry = parseSceneGeometry(raw, Date.now(), part, usedVertices);
+      const geometry = parseSceneGeometry(raw, Date.now(), part);
       if (Date.now() >= deadline) throw timedOut();
       return geometry;
     }, PROVIDER_BACKOFF_STATUS);
@@ -461,76 +463,71 @@ function supportsBackup([west, south, east, north]: SceneWindow["bbox"]) {
   return west >= minLon && south >= minLat && east <= maxLon && north <= maxLat;
 }
 
-async function fetchSceneGeometry(bbox: SceneWindow["bbox"], endsAt: number): Promise<SceneGeometry> {
-  let provider: Provider = "vk";
-  let roads: ParsedGeometry;
+async function fetchGeometryPart({ part, bbox, preferred, endsAt }: PartRequest): Promise<GeometryPart> {
+  let provider = preferred;
+  let response: ParsedGeometry;
   try {
-    roads = await requestPart(provider, "roads", bbox, endsAt);
+    response = await requestPart(provider, part, bbox, endsAt);
   } catch (error) {
-    if (!(error instanceof SceneSourceError) || !error.retryable || !supportsBackup(bbox) || Date.now() >= endsAt) throw error;
-    provider = "dresel";
-    roads = await requestPart(provider, "roads", bbox, endsAt);
+    const alternate = provider === "vk" ? "dresel" : "vk";
+    if (!(error instanceof SceneSourceError) || !error.retryable || Date.now() >= endsAt ||
+        (alternate === "dresel" && !supportsBackup(bbox))) throw error;
+    provider = alternate;
+    response = await requestPart(provider, part, bbox, endsAt);
   }
-  const notes = [...BASE_NOTES, ...roads.notes];
-  if (provider === "dresel") {
-    notes.push(SCENE_BACKUP_NOTE, `North America backup: Dresel Systems. Road database date ${roads.observedAt ?? "unavailable"}.`);
-  }
-
-  let buildings: ParsedGeometry | null = null;
-  const usedVertices = roads.roads.reduce((total, road) => total + road.coordinates.length, 0);
-  const buildingEndsAt = endsAt - ASSEMBLY_HEADROOM_MS;
-  if (usedVertices < SCENE_LIMITS.vertices && Date.now() < buildingEndsAt) {
-    try {
-      buildings = await requestPart(provider, "buildings", bbox, buildingEndsAt, usedVertices);
-    } catch (error) {
-      if (!(error instanceof SceneSourceError)) throw error;
-    }
-  }
-  if (buildings) notes.push(...buildings.notes);
-  else notes.push(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
-  const roadIds = new Set(roads.roads.map(({ id }) => id));
-  const footprints = buildings?.buildings.filter(({ id }) => !roadIds.has(id)) ?? [];
-  if (buildings && footprints.length < buildings.buildings.length) {
-    notes.push("Footprints with road way IDs from the separate source reads were omitted.");
-  }
-  return {
-    ...roads, bbox, provider, notes: [...new Set(notes)], buildings: footprints,
-    buildingRead: buildings && { fetchedAt: buildings.fetchedAt, observedAt: buildings.observedAt },
-  };
+  return { ...response, part, bbox, provider };
 }
 
-const localGeometry = new Map<string, SceneGeometry>();
-const loads = new Map<string, Promise<SceneGeometry>>();
-const refreshes = new Map<string, Promise<SceneGeometry>>();
+const localGeometry: Record<ScenePart, Map<string, GeometryPart>> = { roads: new Map(), buildings: new Map() };
+const loads = new Map<string, Promise<SceneParts>>();
+const refreshes = new Map<string, { region: string; read: Promise<GeometryPart> }>();
 
-function remember(key: string, data: SceneGeometry) {
-  const previous = localGeometry.get(key);
-  localGeometry.delete(key);
-  localGeometry.set(key, previous && previous.fetchedAt > data.fetchedAt ? previous : data);
-  if (localGeometry.size > SCENE_CACHE_KEYS) localGeometry.delete(localGeometry.keys().next().value!);
+function remember(key: string, data: GeometryPart) {
+  const cache = localGeometry[data.part];
+  const previous = cache.get(key);
+  const latest = previous && previous.fetchedAt > data.fetchedAt ? previous : data;
+  cache.delete(key);
+  cache.set(key, latest);
+  if (cache.size > SCENE_CACHE_KEYS) cache.delete(cache.keys().next().value!);
+  return latest;
 }
 
-function fresh(data: SceneGeometry) {
+function fresh(data: GeometryPart) {
   return Date.now() - data.fetchedAt < SCENE_TTL_MS;
 }
 
-function atCapacity(key: string) {
-  return !loads.has(key) && !refreshes.has(key) && new Set([...loads.keys(), ...refreshes.keys()]).size >= MAX_PENDING_SCENES;
+function atCapacity(region: string) {
+  if (loads.has(region)) return false;
+  const active = new Set(loads.keys());
+  for (const pending of refreshes.values()) active.add(pending.region);
+  return !active.has(region) && active.size >= MAX_PENDING_SCENES;
 }
 
-async function refreshGeometry(bbox: SceneWindow["bbox"], endsAt: number): Promise<SceneGeometry> {
-  const key = bbox.join(",");
-  const previous = localGeometry.get(key);
+async function refreshPart(request: PartRequest): Promise<GeometryPart> {
+  const { part, bbox, endsAt } = request;
+  const region = bbox.join(",");
+  const key = `${part}:${region}`;
+  const previous = localGeometry[part].get(region);
   if (previous && fresh(previous)) return previous;
-  const queued = refreshes.get(key);
-  if (queued) return queued;
-  if (atCapacity(key)) throw busy();
-  const refreshed = fetchSceneGeometry(bbox, endsAt).then((geometry) => {
-    remember(key, geometry);
-    return geometry;
-  }).finally(() => { refreshes.delete(key); });
-  refreshes.set(key, refreshed);
-  return refreshed;
+  const active = refreshes.get(key);
+  if (active) return active.read;
+  if (atCapacity(region)) throw busy();
+  const roadsRefreshing = part === "buildings" ? refreshes.get(`roads:${region}`) : undefined;
+  const read = (async () => {
+    if (roadsRefreshing) {
+      // A durable stale road read can return before its background request.
+      // Keep the optional source work behind that existing road request too.
+      const deadline = deadlineUntil(endsAt);
+      try {
+        await beforeAbort(deadline.signal, () => roadsRefreshing.read.catch(() => undefined));
+      } finally {
+        deadline.clear();
+      }
+    }
+    return remember(region, await fetchGeometryPart(request));
+  })().finally(() => { refreshes.delete(key); });
+  refreshes.set(key, { region, read });
+  return read;
 }
 
 class CacheWriteSkipped extends Error {}
@@ -543,41 +540,41 @@ class CacheProducerFailure extends Error {
   get failure() { return this.#failure; }
 }
 
-// Next can log a cache invocation key during revalidation. Use the hash of
-// the exact bbox in that key and carry request data outside it.
-const cacheContext = new AsyncLocalStorage<{ key: string; bbox: SceneWindow["bbox"]; endsAt: number }>();
-const persistentGeometry = unstable_cache(async (key: string) => {
+// Next can log a cache invocation key during revalidation. Hash the exact
+// bbox and part, and keep the deadline and provider preference out of the key.
+const cacheContext = new AsyncLocalStorage<{ key: string; request: PartRequest }>();
+const persistentPart = unstable_cache(async (key: string) => {
   const context = cacheContext.getStore();
   if (!context || context.key !== key) throw new CacheProducerFailure(new Error("Scene cache context is missing."));
-  let value: SceneGeometry;
+  let value: GeometryPart;
   try {
-    value = await refreshGeometry(context.bbox, context.endsAt);
+    value = await refreshPart(context.request);
   } catch (error) {
     if (error instanceof SceneSourceError) throw error;
     throw new CacheProducerFailure(error);
   }
   if (Buffer.byteLength(JSON.stringify(value)) > MAX_PERSISTED_BYTES) throw new CacheWriteSkipped("Scene exceeds persistent cache write limit.");
   return value;
-}, ["live-world-osm-scene-3"], { revalidate: SCENE_TTL_MS / 1000 });
+}, ["live-world-osm-part-1"], { revalidate: SCENE_TTL_MS / 1000 });
 
-async function readGeometry(bbox: SceneWindow["bbox"], endsAt: number): Promise<SceneGeometry> {
+async function readPart(request: PartRequest): Promise<GeometryPart> {
+  const { part, bbox, endsAt } = request;
   const key = bbox.join(",");
-  if (process.env.VERCEL !== "1") return refreshGeometry(bbox, endsAt);
+  if (process.env.VERCEL !== "1") return refreshPart(request);
   const deadline = deadlineUntil(endsAt);
-  const digest = createHash("sha256").update(key).digest("hex");
+  const digest = createHash("sha256").update(`${part}:${key}`).digest("hex");
   try {
-    const candidate = await beforeAbort(deadline.signal, () => cacheContext.run({ key: digest, bbox, endsAt }, () => persistentGeometry(digest)));
-    if (!candidate || (candidate.provider !== "vk" && candidate.provider !== "dresel") ||
+    const candidate = await beforeAbort(deadline.signal, () => cacheContext.run({ key: digest, request }, () => persistentPart(digest)));
+    if (!candidate || candidate.part !== part || (candidate.provider !== "vk" && candidate.provider !== "dresel") ||
         (candidate.provider === "dresel" && !supportsBackup(bbox)) ||
         !Number.isSafeInteger(candidate.fetchedAt) || candidate.fetchedAt <= 0 || candidate.fetchedAt > Date.now() ||
         !Array.isArray(candidate.bbox) || candidate.bbox.join(",") !== key ||
         !Array.isArray(candidate.roads) || candidate.roads.length > SCENE_LIMITS.roads ||
         !Array.isArray(candidate.buildings) || candidate.buildings.length > SCENE_LIMITS.buildings ||
+        (part === "roads" ? candidate.buildings.length !== 0 : candidate.roads.length !== 0) ||
+        (!candidate.roads.length && !candidate.buildings.length && candidate.observedAt === null) ||
         !Array.isArray(candidate.notes) || !candidate.notes.every((note) => typeof note === "string") ||
-        (candidate.observedAt !== null && observedTime({ timestamp_osm_base: candidate.observedAt }) === null) ||
-        (candidate.buildingRead !== null && (!candidate.buildingRead || !Number.isSafeInteger(candidate.buildingRead.fetchedAt) ||
-          candidate.buildingRead.fetchedAt < candidate.fetchedAt || candidate.buildingRead.fetchedAt > Date.now() ||
-          (candidate.buildingRead.observedAt !== null && observedTime({ timestamp_osm_base: candidate.buildingRead.observedAt }) === null)))) {
+        (candidate.observedAt !== null && observedTime({ timestamp_osm_base: candidate.observedAt }) === null)) {
       throw new Error("Invalid persistent scene entry.");
     }
     return candidate;
@@ -587,75 +584,127 @@ async function readGeometry(bbox: SceneWindow["bbox"], endsAt: number): Promise<
     // A failed write can occur after a successful source read. Recover that
     // validated value from the process cache before considering another read.
     console.warn(`world.scene cache=${error instanceof CacheWriteSkipped ? "size-limit" : "unavailable"}`);
-    return refreshGeometry(bbox, endsAt);
+    return refreshPart(request);
   } finally {
     deadline.clear();
   }
 }
 
-function withinLastGood(data: SceneGeometry | undefined): data is SceneGeometry {
+function withinLastGood(data: GeometryPart | undefined): data is GeometryPart {
   return !!data && Date.now() - data.fetchedAt < SCENE_LAST_GOOD_MS;
 }
 
-async function loadGeometry(bbox: SceneWindow["bbox"]): Promise<SceneGeometry> {
-  const key = bbox.join(",");
-  const previous = localGeometry.get(key);
+async function loadPart(request: PartRequest): Promise<GeometryPart> {
+  const { part, bbox } = request;
+  const region = bbox.join(",");
+  const cache = localGeometry[part];
+  const previous = cache.get(region);
   if (previous && fresh(previous)) {
-    remember(key, previous);
-    return previous;
+    return remember(region, previous);
   }
-  const pending = loads.get(key);
+  let geometry: GeometryPart;
+  try {
+    geometry = await readPart(request);
+  } catch (error) {
+    const retained = cache.get(region) ?? previous;
+    if (error instanceof SceneSourceError && (error.retryable || part === "buildings") && withinLastGood(retained)) return retained;
+    throw error;
+  }
+  const retained = cache.get(region);
+  if (retained && retained.fetchedAt > geometry.fetchedAt) geometry = retained;
+  if (!withinLastGood(geometry)) {
+    // Join Next's refresh rather than returning an expired durable value.
+    try {
+      geometry = await refreshPart(request);
+    } catch (error) {
+      if (error instanceof SceneSourceError && error.retryable) {
+        const expired = part === "roads" ? "Earlier road geometry" : "Earlier building footprints";
+        throw new SceneSourceError(`${expired} expired. Try again after the source refresh.`, error.status);
+      }
+      throw error;
+    }
+  }
+  return remember(region, geometry);
+}
+
+async function loadSceneParts(bbox: SceneWindow["bbox"]): Promise<SceneParts> {
+  const region = bbox.join(",");
+  const pending = loads.get(region);
   if (pending) return pending;
-  if (atCapacity(key)) {
-    if (withinLastGood(previous)) return previous;
+  if (atCapacity(region)) {
+    const roads = localGeometry.roads.get(region);
+    const buildings = localGeometry.buildings.get(region);
+    if (withinLastGood(roads)) return { roads, buildings: withinLastGood(buildings) ? buildings : undefined };
     throw busy();
   }
   const endsAt = Date.now() + SOURCE_DEADLINE_MS;
   const load = (async () => {
-    let geometry: SceneGeometry;
+    const roads = await loadPart({ part: "roads", bbox, preferred: "vk", endsAt });
     try {
-      geometry = await readGeometry(bbox, endsAt);
+      const buildings = await loadPart({ part: "buildings", bbox, preferred: roads.provider, endsAt: endsAt - ASSEMBLY_HEADROOM_MS });
+      return { roads, buildings };
     } catch (error) {
-      const retained = localGeometry.get(key) ?? previous;
-      if (error instanceof SceneSourceError && error.retryable && withinLastGood(retained)) return retained;
-      throw error;
+      if (!(error instanceof SceneSourceError)) throw error;
+      return { roads };
     }
-    const retained = localGeometry.get(key);
-    if (retained && retained.fetchedAt > geometry.fetchedAt) geometry = retained;
-    if (!withinLastGood(geometry)) {
-      // Join Next's in-flight revalidation so an expired durable value never
-      // prevents serving a newly validated scene during the current request.
-      try {
-        geometry = await refreshGeometry(bbox, endsAt);
-      } catch (error) {
-        if (error instanceof SceneSourceError && error.retryable) {
-          throw new SceneSourceError("Earlier road geometry has expired. Try again after the source refresh.", error.status);
-        }
-        throw error;
-      }
-    }
-    remember(key, geometry);
-    return localGeometry.get(key)!;
-  })().finally(() => { loads.delete(key); });
-  loads.set(key, load);
+  })().finally(() => { loads.delete(region); });
+  loads.set(region, load);
   return load;
 }
 
-function partReceipt(value: Pick<ParsedGeometry, "fetchedAt" | "observedAt">, provider: Provider): ProvenanceInput {
+function partReceipt(value: GeometryPart): ProvenanceInput {
   return {
     sourceId: SOURCE.id,
-    upstreamRecordUrl: PROVIDERS[provider],
+    upstreamRecordUrl: PROVIDERS[value.provider],
     retrievedAt: new Date(value.fetchedAt).toISOString(),
     ...(value.observedAt ? { releasedAt: value.observedAt } : {}),
   };
 }
 
+function assembleFootprints(roads: ParsedGeometry["roads"], footprints: SceneBuilding[], notes: string[]) {
+  const roadIds = new Set(roads.map(({ id }) => id));
+  let remaining = SCENE_LIMITS.vertices - roads.reduce((count, road) => count + road.coordinates.length, 0);
+  let conflict = false;
+  let limited = false;
+  const buildings = footprints.filter((footprint) => {
+    if (roadIds.has(footprint.id)) {
+      conflict = true;
+      return false;
+    }
+    const vertices = footprint.rings.reduce((count, ring) => count + ring.length, 0);
+    if (vertices > remaining) {
+      limited = true;
+      return false;
+    }
+    remaining -= vertices;
+    return true;
+  });
+  if (conflict) notes.push("Footprints with road way IDs from the separate source reads were omitted.");
+  if (limited) notes.push("The scene hit a feature or vertex limit. Some mapped ways are omitted.");
+  return buildings;
+}
+
 export async function loadWorldScene(window: SceneWindow): Promise<Enveloped<WorldScene>> {
-  const { roads, buildings, fetchedAt, observedAt, provider, buildingRead, notes } = await loadGeometry(window.bbox);
+  const parts = await loadSceneParts(window.bbox);
   const generatedAt = new Date();
-  const caveats = generatedAt.getTime() - fetchedAt >= SCENE_TTL_MS
-    ? [...notes, SCENE_CACHED_NOTE, `Road geometry originally retrieved ${new Date(fetchedAt).toISOString()}.`]
-    : notes;
+  if (!withinLastGood(parts.roads)) throw new SceneSourceError("Earlier road geometry expired. Try again after the source refresh.");
+  const buildingRead = withinLastGood(parts.buildings) ? parts.buildings : undefined;
+  const { roads, fetchedAt, observedAt, provider } = parts.roads;
+  const notes = [...BASE_NOTES, ...parts.roads.notes];
+  if (provider === "dresel") notes.push(SCENE_BACKUP_NOTE, `North America backup: Dresel Systems. Road database date ${observedAt ?? "unavailable"}.`);
+  if (generatedAt.getTime() - fetchedAt >= SCENE_TTL_MS) {
+    notes.push(SCENE_CACHED_NOTE, `Road geometry originally retrieved ${new Date(fetchedAt).toISOString()}.`);
+  }
+  if (buildingRead) {
+    const name = buildingRead.provider === "vk" ? "VK" : "Dresel Systems";
+    if (buildingRead.provider === "dresel") notes.push(SCENE_BUILDINGS_BACKUP_NOTE);
+    if (generatedAt.getTime() - buildingRead.fetchedAt >= SCENE_TTL_MS) notes.push(SCENE_BUILDINGS_CACHED_NOTE);
+    notes.push(...buildingRead.notes, `${SCENE_BUILDINGS_SOURCE_PREFIX}${name}; OSM database date ${buildingRead.observedAt ?? "unavailable"}; retrieved ${new Date(buildingRead.fetchedAt).toISOString()}.`);
+  } else {
+    notes.push(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+  }
+  const buildings = assembleFootprints(roads, buildingRead?.buildings ?? [], notes);
+  const caveats = [...new Set(notes)];
 
   const data: WorldScene = {
     schema: "arxiviq.scene/2",
@@ -664,13 +713,13 @@ export async function loadWorldScene(window: SceneWindow): Promise<Enveloped<Wor
     complete: false,
     source: { name: SOURCE.name, publisher: SOURCE.publisher, url: SOURCE.url, license: OSM_LICENSE, observedAt },
   };
-  const roadReceipt = partReceipt({ fetchedAt, observedAt }, provider);
+  const roadReceipt = partReceipt(parts.roads);
   const provenance: Enveloped<WorldScene>["provenance"] = [{
     source: SOURCE, upstreamUrl: roadReceipt.upstreamRecordUrl, retrievedAt: roadReceipt.retrievedAt,
     releasedAt: roadReceipt.releasedAt, kind: "published", seriesId: "roads",
   }];
   if (buildingRead) {
-    const receipt = partReceipt(buildingRead, provider);
+    const receipt = partReceipt(buildingRead);
     provenance.push({ source: SOURCE, upstreamUrl: receipt.upstreamRecordUrl, retrievedAt: receipt.retrievedAt,
       releasedAt: receipt.releasedAt, kind: "published", seriesId: "buildings" });
     if (data.buildings.some((building) => building.heightSource === "levels")) {

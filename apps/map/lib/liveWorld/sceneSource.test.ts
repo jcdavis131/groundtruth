@@ -132,14 +132,13 @@ describe("OSM scene geometry", () => {
     expect(roadCap.notes).toContainEqual(expect.stringContaining("feature or vertex limit"));
   });
 
-  it("charges footprint vertices against the road budget and limits notes to the requested part", () => {
+  it("validates each geometry part independently and limits notes to that part", () => {
     const building = way(1, [101, 102, 103, 101], RING, { building: "yes" });
     const roads = parseSceneGeometry(reply(), FETCHED_AT, "roads");
-    const footprints = parseSceneGeometry(reply([building]), FETCHED_AT, "buildings", SCENE_LIMITS.vertices - 2);
+    const footprints = parseSceneGeometry(reply([building]), FETCHED_AT, "buildings");
     expect(roads.notes).toEqual(["No supported road geometry was returned for this window."]);
-    expect(footprints.buildings).toEqual([]);
-    expect(footprints.notes.join(" ")).toMatch(/vertex limit/);
-    expect(footprints.notes.join(" ")).not.toMatch(/road geometry/);
+    expect(footprints.buildings).toHaveLength(1);
+    expect(footprints.notes).toEqual([]);
   });
 
   it("distinguishes an empty dated snapshot from malformed data", () => {
