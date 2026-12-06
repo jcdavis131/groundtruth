@@ -3,7 +3,7 @@ import { loadWorldScene, SceneSourceError } from "@/lib/liveWorld/sceneSource";
 import { badRequest, ok, options, withCors } from "@/lib/server/respond";
 import { jsonError } from "@/lib/server/upstream";
 
-export const maxDuration = 25;
+export const maxDuration = 50;
 export const OPTIONS = options;
 
 export async function GET(request: Request) {

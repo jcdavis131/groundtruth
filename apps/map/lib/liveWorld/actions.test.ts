@@ -91,6 +91,26 @@ describe("live world scene requests", () => {
     expect(useWorldModel.getState().frame?.scene?.terrain?.status).toBe("unavailable");
   });
 
+  it("keeps the stale road status when a later cache response is older than the retained scene", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: { ...measured, fetchedAt: 2000 } })).mockResolvedValueOnce(Response.json({ data: terrain }))
+      .mockResolvedValueOnce(new Response(null, { status: 502 })).mockResolvedValueOnce(Response.json({ data: terrain }))
+      .mockResolvedValueOnce(Response.json({ data: measured })).mockResolvedValueOnce(Response.json({ data: { ...terrain, fetchedAt: 3000, checkedAt: 3000 } }))
+      .mockResolvedValueOnce(Response.json({ data: { ...measured, fetchedAt: 4000 } })).mockResolvedValueOnce(Response.json({ data: terrain }));
+    vi.stubGlobal("fetch", fetch);
+    openAtFixture();
+    await vi.waitFor(() => expect(useLiveWorldSession.getState().request).toBe("ready"));
+    const drive = useLiveWorldSession.getState().drive;
+    await refreshLiveWorld();
+    expect(useLiveWorldSession.getState().request).toBe("stale");
+    await refreshLiveWorld();
+    expect(useLiveWorldSession.getState()).toMatchObject({ request: "stale", scene: { fetchedAt: 2000, terrain: { fetchedAt: 3000 } }, message: "The road and building source did not answer (502)." });
+    expect(useLiveWorldSession.getState().drive).toEqual(drive);
+    expect(useWorldModel.getState().frame?.scene?.notes).toContain("Geometry refresh failed; retaining the previous source scene.");
+    await refreshLiveWorld();
+    expect(useLiveWorldSession.getState()).toMatchObject({ request: "ready", message: null, scene: { fetchedAt: 4000 } });
+  });
+
   it("aborts when closing through the session store and discards an old response", async () => {
     let resolveOld!: (response: Response) => void;
     const fetch = vi.fn()

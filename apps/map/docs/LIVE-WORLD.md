@@ -30,6 +30,10 @@ The scene service reads a bounded area of OpenStreetMap. Roads connect at shared
 
 The original Breakwater campaign, city and saves are not used as real geography. An unavailable source or a place with no supported roads gives an unavailable scene, not a fictional replacement. This is a playable geographic model, not a road navigation service.
 
+Roads load independently of building footprints. If footprints cannot be retrieved, the world keeps its real road network and labels footprint coverage unavailable. A failed primary road request can use the [Dresel North America mirror](https://ovp.dresel.systems/en/) when the entire query box is within the contiguous-US terrain coverage. This backup uses daily OpenStreetMap extracts; its actual database timestamp, retrieval time and provider remain in the source receipts and scene notes sent to Breakwater. The panel identifies backup data. The operator's [privacy notice](https://ovp.dresel.systems/en/impressum.html) covers query coordinates and request metadata retained for 14 days.
+
+Validated scenes are cached for 15 minutes. The Vercel deployment also uses the framework's persistent Data Cache so a successful scene can survive a server restart or deployment. During source trouble, the API can serve a previously retrieved scene for up to 24 hours with its original retrieval date and a visible retained-data notice. A scene already open can remain in the driving session after a refresh fails; its failure status, source date and retained-geometry note remain visible, and its trip progress is preserved. A cold location still needs a responding provider. Providers have separate cooldowns; requests, queues and body sizes remain bounded. Neither a backup nor a retained scene is described as a new live measurement.
+
 ## Measured ground
 
 In supported contiguous-US windows, a bounded USGS 3DEP bare-earth grid supplies terrain heights. The browser and Breakwater use the same samples for ground, road surfaces, building bases and the simulated car. Missing samples leave holes. Bridges, tunnels and roads with an unresolved elevated level have no measured deck surface and are excluded from driving.

@@ -18,15 +18,22 @@ function reply(elements: unknown[] = []) {
 }
 
 describe("Overpass scene query", () => {
-  it("queries only bounded ways with an output reserve per feature class", () => {
-    const query = buildSceneQuery([-85.77, 38.28, -85.75, 38.30]);
-    expect(query).toContain("(38.2800000,-85.7700000,38.3000000,-85.7500000)");
-    expect(query).toContain("[timeout:18][maxsize:67108864]");
-    expect(query).toContain(`out geom ${SCENE_LIMITS.roads + 1};`);
-    expect(query).toContain(`out geom ${SCENE_LIMITS.buildings + 1};`);
-    expect(query).toContain('t["motor_vehicle"]');
-    expect(query).toContain("is_closed()");
-    expect(query).not.toMatch(/name|addr:|contact:|owner|out meta|way\(.*\);.*way\(.*\)/i);
+  it("queries roads and optional footprints separately with bounded geometry and query time", () => {
+    const box = [-85.77, 38.28, -85.75, 38.30] as const;
+    const roads = buildSceneQuery([...box], "roads");
+    const buildings = buildSceneQuery([...box], "buildings");
+    for (const query of [roads, buildings]) {
+      expect(query).toContain("(38.2800000,-85.7700000,38.3000000,-85.7500000)");
+      expect(query).not.toMatch(/name|addr:|contact:|owner|out meta/i);
+    }
+    expect(roads).toContain("[timeout:18][maxsize:67108864]");
+    expect(roads).toContain(`out geom ${SCENE_LIMITS.roads + 1};`);
+    expect(roads).toContain('t["motor_vehicle"]');
+    expect(roads).not.toContain("is_closed()");
+    expect(buildings).toContain("[timeout:7][maxsize:67108864]");
+    expect(buildings).toContain(`out geom ${SCENE_LIMITS.buildings + 1};`);
+    expect(buildings).toContain("is_closed()");
+    expect(buildings).not.toContain("highway");
   });
 });
 
@@ -123,6 +130,16 @@ describe("OSM scene geometry", () => {
     const roadCap = parseSceneGeometry(reply(many), FETCHED_AT);
     expect(roadCap.roads).toHaveLength(SCENE_LIMITS.roads);
     expect(roadCap.notes).toContainEqual(expect.stringContaining("feature or vertex limit"));
+  });
+
+  it("charges footprint vertices against the road budget and limits notes to the requested part", () => {
+    const building = way(1, [101, 102, 103, 101], RING, { building: "yes" });
+    const roads = parseSceneGeometry(reply(), FETCHED_AT, "roads");
+    const footprints = parseSceneGeometry(reply([building]), FETCHED_AT, "buildings", SCENE_LIMITS.vertices - 2);
+    expect(roads.notes).toEqual(["No supported road geometry was returned for this window."]);
+    expect(footprints.buildings).toEqual([]);
+    expect(footprints.notes.join(" ")).toMatch(/vertex limit/);
+    expect(footprints.notes.join(" ")).not.toMatch(/road geometry/);
   });
 
   it("distinguishes an empty dated snapshot from malformed data", () => {
