@@ -76,6 +76,17 @@ describe("scene part reconciliation", () => {
     expect(reconcileSceneParts(incoming, scene(), NOW)).toBe(incoming);
   });
 
+  it("drops expired footprints on an unavailable reply even when incoming roads are older", () => {
+    const previous = scene(NOW, NOW - 24 * 60 * 60_000);
+    const incoming = { ...scene(OLD), buildings: [], notes: [SCENE_BUILDINGS_UNAVAILABLE_NOTE] };
+    const result = reconcileSceneParts(incoming, previous, NOW);
+    expect(result.roads).toBe(previous.roads);
+    expect(result.fetchedAt).toBe(NOW);
+    expect(result.buildings).toEqual([]);
+    expect(result.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(buildingReceipt(result)).toBeNull();
+  });
+
   it("reapplies road ID and shared vertex limits before forwarding mixed parts", () => {
     const previous = scene();
     const incoming = { ...scene(NOW), buildings: [], notes: [SCENE_BUILDINGS_UNAVAILABLE_NOTE] };

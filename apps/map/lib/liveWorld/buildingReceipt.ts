@@ -46,7 +46,7 @@ export function reconcileSceneParts(incoming: WorldScene, previous: WorldScene |
   const missing = incoming.notes.includes(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
   const retain = Boolean(reusable && (missing || (current && old.fetchedAt > current.fetchedAt)));
   // Legacy scenes without independent receipts retain their original whole-scene ordering.
-  const footprints = retain ? previous : (current || roads === incoming ? incoming : roads);
+  const footprints = retain ? previous : (current || missing || roads === incoming ? incoming : roads);
   if (roads === footprints && !retain) return roads;
 
   const notes = [...roads.notes.filter((note) => !buildingNote(note)), ...footprints.notes.filter(buildingNote)];

@@ -161,6 +161,7 @@ describe("GET /api/world/scene", () => {
 
   it("keeps validated roads when optional building data is malformed", async () => {
     fetcher.mockImplementationOnce(async (url, init) => sourceResponse(url, init))
+      .mockResolvedValueOnce(Response.json({ elements: [] }))
       .mockResolvedValueOnce(Response.json({ elements: [] }));
     const response = await GET(request("lon=-80&lat=38.28&radius=250"));
     expect(response.status).toBe(200);
@@ -171,6 +172,20 @@ describe("GET /api/world/scene", () => {
     expect(data.notes).toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
     expect(provenance).toHaveLength(1);
     expect(provenance[0].seriesId).toBe("roads");
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns independent backup footprints alongside healthy primary roads", async () => {
+    fetcher.mockImplementationOnce(async (url, init) => sourceResponse(url, init))
+      .mockResolvedValueOnce(Response.json({ elements: [] }));
+    const response = await GET(request("lon=-79&lat=38.28&radius=250"));
+    expect(response.status).toBe(200);
+    const { data, provenance } = await response.json() as Enveloped<WorldScene>;
+    expect(data.roads).toHaveLength(1);
+    expect(data.buildings).toHaveLength(1);
+    expect(provenance[0]).toMatchObject({ seriesId: "roads", upstreamUrl: "https://maps.vk.com/osm/tools/overpass/api/interpreter" });
+    expect(provenance[1]).toMatchObject({ seriesId: "buildings", upstreamUrl: "https://ovp.dresel.systems/api-na/interpreter", releasedAt: BUILDINGS_AT });
+    expect(data.notes).not.toContain(SCENE_BUILDINGS_UNAVAILABLE_NOTE);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });
