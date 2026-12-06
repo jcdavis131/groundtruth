@@ -113,13 +113,18 @@ export async function refreshLiveWorld(): Promise<void> {
       session.markFailed("The scene response did not match this area.", terrain);
       return;
     }
-    const geometry = latest.scene?.schema === "arxiviq.scene/2" && data.fetchedAt < latest.scene.fetchedAt ? latest.scene : data;
+    const retainedNewer = latest.scene?.schema === "arxiviq.scene/2" && data.fetchedAt < latest.scene.fetchedAt;
+    const geometry = retainedNewer ? latest.scene! : data;
     const scene = geometry.schema === "arxiviq.scene/2" ? { ...geometry, terrain } : geometry;
     if (!session.acceptScene(scene)) {
       // A cached older scene can arrive after a newer accepted scene. Put
       // the refresh indicator back without changing the model or play state.
       if (session.scene) useLiveWorldSession.setState({ request: session.request === "stale" ? "stale" : "ready", message: session.message });
       else session.markFailed("The scene response could not be accepted for this area.");
+    } else if (retainedNewer && session.request === "stale") {
+      // An older cache receipt has not recovered the failed road refresh.
+      // Keep its visible status while accepting any newly available terrain.
+      useLiveWorldSession.setState({ request: "stale", message: session.message });
     }
   } catch {
     if (request !== current) return;

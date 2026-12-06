@@ -606,6 +606,12 @@
    "publisher": "OpenStreetMap contributors (Overpass API)",
    "keyless": true
   },
+  "ovp.dresel.systems": {
+   "kind": "request",
+   "publisher": "OpenStreetMap contributors (Dresel Overpass mirror)",
+   "keyless": true,
+   "note": "Bounded North America backup queries in measured-world coverage. Daily extracts, cached responses, one active query per provider process; operator fair-use and privacy terms apply."
+  },
   "permits.ops.usace.army.mil": {
    "kind": "request",
    "publisher": "U.S. Army Corps of Engineers",

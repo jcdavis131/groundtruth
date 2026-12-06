@@ -4281,7 +4281,7 @@
         ],
         "summary": "OpenStreetMap roads and building footprints for a local simulation scene",
         "operationId": "worldScene",
-        "description": "Reads OpenStreetMap via the VK Maps Overpass relay. Data is credited to OpenStreetMap contributors under ODbL 1.0. A successful source read is held in the server for 15 minutes, and the open Live world view requests a refresh every 30 minutes. The source database timestamp, server retrieval time and response assembly time are separate. The radius defines a WGS84 query box. Selected ways keep their full source geometry, which may extend beyond the box. Road coverage is limited to supported motor-road classes. Building coverage includes closed building ways and omits multipolygon relations. Feature and vertex limits may omit more ways. The response does not include names, addresses, owners or contact tags.",
+        "description": "Reads roads independently from optional building footprints through the VK Maps Overpass relay. A failed road request can use the Dresel North America mirror when the entire query box is within contiguous-US measured-terrain coverage; backup notes identify its daily extracts and actual database timestamp. Data is credited to OpenStreetMap contributors under ODbL 1.0. Successful validated geometry is cached for 15 minutes, with persistent Data Cache on Vercel and labelled retained geometry for at most 24 hours. The open Live world view requests a refresh every 30 minutes. Source database timestamps, retrieval times and response assembly time remain separate. Provider receipts identify actual request URLs for roads and footprints. Missing footprints do not prevent roads from loading and are explicitly noted. The radius defines a WGS84 query box. Selected ways keep full source geometry, which may extend beyond the box. Roads are limited to supported motor-road classes; footprints include closed building ways and omit multipolygon relations. Feature and shared vertex limits may omit more ways. Names, addresses, owners and contact tags are excluded.",
         "parameters": [
           {
             "name": "lon",
@@ -4360,7 +4360,7 @@
             }
           },
           "502": {
-            "description": "The source failed, reported an incomplete response or returned malformed data. An expired cache entry does not stand in for a failed refresh.",
+            "description": "The sources failed, reported incomplete responses or returned malformed data, and no usable retained scene is available. Validated cached geometry can be served for up to 24 hours with its original retrieval date and a retained-data notice; older entries are rejected.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4380,7 +4380,7 @@
             }
           },
           "504": {
-            "description": "Overpass reported a timeout or the server reached its 22-second scene loading deadline.",
+            "description": "Road loading timed out without a usable fallback or retained scene. Each road provider attempt is capped at 20 seconds within a 44-second overall scene budget; optional footprint failures preserve validated roads.",
             "content": {
               "application/json": {
                 "schema": {

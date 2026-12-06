@@ -8,6 +8,7 @@ import { useNow } from "@/lib/hooks/useNow";
 import { closeLiveWorld, downloadLiveWorld, frameLiveWorld, refreshLiveWorld, startLiveWorld } from "@/lib/liveWorld/actions";
 import { connectNativeWorld, nativeWorldAvailable, type NativeLinkStatus } from "@/lib/liveWorld/nativeLink";
 import { useLiveWorldSession, type DriveControl } from "@/lib/liveWorld/session";
+import { SCENE_BACKUP_NOTE, SCENE_BUILDINGS_UNAVAILABLE_NOTE, SCENE_CACHED_NOTE } from "@/lib/liveWorld/sceneNotices";
 import { readLiveWorldWeather, useWorldModel } from "@/lib/liveWorld/store";
 import type { TerrainGrid } from "@/lib/liveWorld/terrain";
 import { pavementPlan, sceneRoads } from "@/lib/liveWorld/terrainRender";
@@ -90,7 +91,8 @@ function Sources() {
         <details className="rounded-md border border-border px-2">
           <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Terrain, road and building sources</summary>
           <div className="space-y-2 pb-2">
-            <p>Roads and footprints © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>OpenStreetMap contributors · ODbL</a>. Read {moment(scene.fetchedAt)}. Widths come from contributor tags. Roads without widths use centerlines. Building heights from levels are estimates. Footprints with no height use outlines.</p>
+            <p>Geometry © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>OpenStreetMap contributors · ODbL</a>. Roads read {moment(scene.fetchedAt)}. Widths come from contributor tags. Roads without widths use centerlines. Building heights from levels are estimates. Footprints with no height use outlines.</p>
+            {scene.notes.includes(SCENE_BACKUP_NOTE) && <p>The backup is served by <a href="https://ovp.dresel.systems/en/" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>Dresel Overpass</a> from daily OpenStreetMap extracts. Its <a href="https://ovp.dresel.systems/en/impressum.html" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>privacy notice</a> describes retention of query coordinates and server request metadata for 14 days.</p>}
             <p>Driving uses bare-earth surface roads. Bridge decks, tunnels and roads on other levels are omitted.</p>
             {terrain && <>
               <p><a href={terrain.source.url} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>{terrain.source.name}</a>{terrain.fetchedAt !== null && ` · read ${moment(terrain.fetchedAt)}`}{terrain.status === "stale" && ` · last checked ${moment(terrain.checkedAt)}`}. {terrain.source.observedAt ? `Source date ${terrain.source.observedAt}.` : "Source acquisition dates unavailable."}</p>
@@ -201,7 +203,9 @@ export default function LiveWorldPanel() {
             {request === "loading" ? "Loading terrain, roads and buildings…" : message ? (scene ? `Retaining the last roads and buildings. ${message}` : message) : request === "refreshing" ? "Checking for updated terrain, roads and buildings…" : !scene ? "Waiting for the scene." : null}
             {scene && <>
               <p>{terrain?.grid ? `USGS 3DEP · ${gridSpacing(terrain.grid)}${terrain.status === "stale" ? " · retained terrain" : terrain.status === "partial" ? " · incomplete terrain" : ""}` : "Measured terrain unavailable."}</p>
-              <p>{explicitWidths.toLocaleString()} of {roadCount.toLocaleString()} OSM roads have widths · {scene.buildings.length.toLocaleString()} building footprints</p>
+              <p>{explicitWidths.toLocaleString()} of {roadCount.toLocaleString()} OSM roads have widths · {scene.notes.includes(SCENE_BUILDINGS_UNAVAILABLE_NOTE) ? "footprints unavailable" : `${scene.buildings.length.toLocaleString()} building footprints`}</p>
+              {scene.notes.includes(SCENE_BACKUP_NOTE) && <p>Using the backup map{scene.source.observedAt ? ` · OSM data ${scene.source.observedAt.slice(0, 10)}` : ""}.</p>}
+              {scene.notes.includes(SCENE_CACHED_NOTE) && <p>Retained roads · read {moment(scene.fetchedAt)}.</p>}
               {limited && <p>Some road geometry was omitted in this dense scene.</p>}
               {!ready && <p>No road segments with usable terrain in this area.</p>}
             </>}
