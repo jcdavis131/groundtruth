@@ -1,6 +1,6 @@
 # Weekly run of apps/map/scripts/live-check.mjs against production (https://www.arxiviq.com): the front door,
 # MCP initialize instructions, tools/list against EXPECTED_TOOL_NAMES, and world_context for county 01097 against
-# the committed baseline shape. Production is public and the check is keyless, so there is no secret and no
+# the locked production contract. Production is public and the check is keyless, so there is no secret and no
 # preview to reach. It is the schedule half of the status line: the run's assertion count, failures and exit
 # code are written to status.json (printed in the log and in the job summary) and the job fails when any
 # assertion does, which GitHub emails to the repository owner.
@@ -49,8 +49,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: apps/map/package-lock.json
 
-      # Plain Node, no dependencies: live-check.mjs uses only node: built-ins and fetch.
+      # Production validates the reply with the map app's locked MCP SDK.
+      - run: npm ci --ignore-scripts
+
       - name: live-check against production
         env:
           ORIGIN: https://www.arxiviq.com
@@ -58,7 +62,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set +e
-          node scripts/live-check.mjs "$ORIGIN" --baseline scripts/live-check.baseline.01097.json --ref "$REF" > "$RUNNER_TEMP/live-check.out" 2>&1
+          node scripts/live-check.mjs "$ORIGIN" --production-contract --ref "$REF" > "$RUNNER_TEMP/live-check.out" 2>&1
           code=$?
           set -e
           cat "$RUNNER_TEMP/live-check.out"
