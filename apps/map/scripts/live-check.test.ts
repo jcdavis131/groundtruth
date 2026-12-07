@@ -21,7 +21,7 @@ interface Knobs {
   worldReply?: object;
   worldSchema?: object;
   serverVersion?: string;
-  worldError?: boolean;
+  worldError?: unknown;
   rpcOverrides?: Record<string, object>;
   rpcRedirect?: string;
   requireCookie?: string;
@@ -65,7 +65,7 @@ function stub(k: Knobs = {}) {
         ok({ tools: names.map((n) => ({ name: n, inputSchema: { type: "object" }, ...((k.alwaysLoad ?? ["world_context"]).includes(n) ? { _meta: { "anthropic/alwaysLoad": true } } : {}), ...(n === "world_context" && k.worldSchema ? { outputSchema: k.worldSchema } : {}) })) });
       } else if (m.method === "tools/call") {
         const reply = k.worldReply ?? WORLD(k.worldItems ?? 3, k.worldStatus ?? "partial");
-        ok({ content: [{ type: "text", text: JSON.stringify(reply) }], structuredContent: reply, isError: k.worldError ?? false });
+        ok({ content: [{ type: "text", text: JSON.stringify(reply) }], structuredContent: reply, isError: Object.hasOwn(k, "worldError") ? k.worldError : false });
       } else res.writeHead(400).end("{}");
     });
   });
@@ -238,6 +238,12 @@ describe("live-check against a stubbed production contract", () => {
     expect((await production(truncated)).failures.join()).toContain("topic hazards is empty without a coverage explanation");
     truncated.coverageStatus.basis.push({ code: "cut_by_byte_cap", text: "reply capped at 40000 bytes" });
     expect((await production(truncated)).exitCode).toBe(0);
+    truncated.topics.water = { items: [] };
+    const tooFewDropped = await production(truncated);
+    expect(tooFewDropped.failures.join()).toContain("topic hazards is empty without a coverage explanation");
+    expect(tooFewDropped.failures.join()).toContain("topic water is empty without a coverage explanation");
+    truncated.truncated.droppedItems = 2;
+    expect((await production(truncated)).exitCode).toBe(0);
     const bare = countyReply();
     for (const name of Object.keys(bare.topics)) {
       if (name !== "identity" && name !== "freshness") bare.topics[name] = structuredClone(absent);
@@ -286,6 +292,17 @@ describe("live-check against a stubbed production contract", () => {
     expect((await production(undefined, { worldError: true })).failures.join()).toContain("isError");
     const error = { error: "unavailable", code: "internal_error", category: "server", retryable: true, remediation: "retry" };
     expect((await production(error)).failures.join()).toContain("without an error envelope");
+  });
+
+  it.each([0, null, "", "false"])("rejects non-boolean isError %j in production", async (worldError) => {
+    const result = await production(undefined, { worldError });
+    expect(result.exitCode).toBe(1);
+    expect(result.failures.join()).toContain("isError must be a boolean when present");
+  });
+
+  it("accepts an omitted isError in production and preserves preview handling of a falsy flag", async () => {
+    expect((await production(undefined, { worldError: undefined })).exitCode).toBe(0);
+    expect((await run({ worldError: 0 })).exitCode).toBe(0);
   });
 
   it.each([

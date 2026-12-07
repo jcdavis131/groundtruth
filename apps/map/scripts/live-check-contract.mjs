@@ -54,7 +54,7 @@ export function productionWorldContract({ reply, schema, serverVersion, fips }) 
 
   const coverage = [];
   const replyCodes = new Set((reply.coverageStatus?.basis ?? []).map((entry) => entry.code));
-  const explainedCap = reply.truncated?.droppedItems >= 1 && replyCodes.has("cut_by_byte_cap");
+  const unexplainedEmptyTopics = [];
   const requiredTopics = new Set(countyTopics);
   for (const name of requiredTopics) {
     if (!Object.hasOwn(reply.topics, name)) problems.push(`missing topic ${name}`);
@@ -73,13 +73,19 @@ export function productionWorldContract({ reply, schema, serverVersion, fips }) 
       if (operationalCodes.has(code)) problems.push(`topic ${name} reports ${code}`);
     }
     const explained = [...codes].some((code) => !nonAbsenceCodes.has(code));
-    if (!topic.items.length && !explained && !explainedCap) problems.push(`topic ${name} is empty without a coverage explanation`);
+    if (!topic.items.length && !explained) unexplainedEmptyTopics.push(name);
     // The identity and release calendar can both answer while all substantive sources fail.
     if (name !== "identity" && name !== "freshness" && topic.items.some(hasValue)) {
       hasSourcedData = true;
     }
   }
   if (!hasSourcedData) problems.push("no substantive sourced data outside county identity and release calendar");
+
+  const droppedItems = reply.truncated?.droppedItems;
+  const explainedCap = replyCodes.has("cut_by_byte_cap") && Number.isInteger(droppedItems) && droppedItems >= unexplainedEmptyTopics.length;
+  if (!explainedCap) {
+    for (const name of unexplainedEmptyTopics) problems.push(`topic ${name} is empty without a coverage explanation`);
+  }
 
   if (replyCodes.size) coverage.push(`reply (${[...replyCodes].join(", ")})`);
   for (const code of replyCodes) {

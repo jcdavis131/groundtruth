@@ -117,6 +117,9 @@ async function rpc(origin, headers, method, params, id, requireEnvelope = false)
 async function worldReply(origin, headers, requireEnvelope = false) {
   const r = await rpc(origin, headers, "tools/call", { name: "world_context", arguments: { fips: FIPS } }, 4, requireEnvelope);
   const res = r.json?.result;
+  if (requireEnvelope && res && Object.hasOwn(res, "isError") && typeof res.isError !== "boolean") {
+    return { error: "world_context isError must be a boolean when present" };
+  }
   if (r.status !== 200 || !res || res.isError) return { error: r.error ?? `HTTP ${r.status}${res?.isError ? ", isError: " + String(res.content?.[0]?.text).slice(0, 160) : ""}` };
   if (requireEnvelope) {
     const reply = res.structuredContent;
