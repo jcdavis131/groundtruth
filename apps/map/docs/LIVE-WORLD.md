@@ -6,7 +6,7 @@ The browser and native Breakwater consume the same regional world frame. Each ke
 
 ## Connect Breakwater
 
-Extract the entire Breakwater Windows ZIP and double-click **Breakwater.exe**. Keep the `assets` folder beside it. The app starts its local connection and opens Arxiviq in your default browser. No Python, PowerShell, command entry or provider keys are needed. Use **Open Arxiviq** in the app to reopen the map.
+Extract the Breakwater Windows ZIP and double-click **Breakwater.exe**. Its font and connection page are built in; there is no separate assets folder. The app starts its local connection and opens Arxiviq in your default browser. No Python, PowerShell, command entry or provider keys are needed. Use **Open Arxiviq** in the app to reopen the map.
 
 On arxiviq.com, enter a live world and select **Connect to Breakwater**. Leave the small connection window open. The browser reports acknowledged updates; the native HUD shows the accepted revision, layer count and connection state. Enable the map layers you need to add their observations. Their existing source schedules determine when new data arrives.
 
