@@ -149,14 +149,14 @@ function NativeLinkControls({ hasFrame }: { hasFrame: boolean }) {
       </button>
       <p role="status" className="text-xs leading-snug text-muted-foreground">{status.detail}</p>
       {status.lastAck !== null && (
-        <p className="text-xs tabular-nums text-muted-foreground">Last saved by the local receiver · revision {status.lastAck}</p>
+        <p className="text-xs tabular-nums text-muted-foreground">Shared with Breakwater · revision {status.lastAck}</p>
       )}
       <details className="rounded-md border border-border px-2 text-xs leading-relaxed text-muted-foreground">
         <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Connection setup</summary>
         <ol className="list-decimal space-y-1 pb-2 pl-4">
-          <li>From the Breakwater checkout, run <code>python tools/live_world/bridge.py</code>. If this map is at <code>http://localhost:4183</code>, add <code>--dev</code>.</li>
-          <li>Run <code>breakwater --live-world &quot;&lt;frame path&gt;&quot;</code> using the <code>frame.json</code> path printed by the companion.</li>
-          <li>Choose Connect to Breakwater and leave the receiver window open while you play.</li>
+          <li>Open <strong>Breakwater.exe</strong> from the extracted Windows app. It starts the connection and opens Arxiviq.</li>
+          <li>Choose a place and enter Live world. No Python, PowerShell or provider keys are needed.</li>
+          <li>Select Connect to Breakwater and leave the small connection window open while you play.</li>
         </ol>
       </details>
     </div>
