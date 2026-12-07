@@ -22,10 +22,22 @@ The shape comparison is strict on item counts. Live feeds can move them, and a s
 node apps/map/scripts/live-check.mjs <origin> [--cookie-jar <file>] [--bypass-header] [--baseline <file | origin>] [--ref <deployment id | head sha>]
 ```
 
-- `--baseline` is master's reply. By default it is `scripts/live-check.baseline.01097.json`, the shape recorded from `https://www.arxiviq.com` on 2026-10-20 (production serves master). To compare against master as it is now, pass `--baseline https://www.arxiviq.com`; the baseline is fetched with no credentials. Re-record with `--record-baseline <file>` after a PR that changes the reply's shape on purpose.
+- `--baseline` is master's reply. By default it is `scripts/live-check.baseline.01097.json`, the shape recorded from `https://www.arxiviq.com` on 2026-11-26 (production serves master). To compare against master as it is now, pass `--baseline https://www.arxiviq.com`. The baseline is fetched with no credentials. Re-record with `--record-baseline <file>` after a PR that changes the reply's shape on purpose.
 - `--cookie-jar` sends the cookies in a curl cookie jar for the origin's host.
 - `--bypass-header` sends `x-vercel-protection-bypass` with the value of the `VERCEL_AUTOMATION_BYPASS_SECRET` environment variable. The value is never a command-line argument and is never printed.
 - `--ref` names what this run checked (see the run id, below).
+
+## Production health check
+
+The scheduled and manually dispatched production workflow runs the same front door, MCP initialization and tool list checks. Its county assertion checks the live response against the expected server version and `world_context` output schema in `lib/mcp/server.lock.json`. It requires the Census identity for county `01097`, the eight default topics, substantive sourced data, and typed coverage for missing data. Live counts and optional coverage fields can change as publishers update their data. Query caps and publisher absences remain visible in the log. Failed, timed out, uncited, or unloaded data reported in the response fails the check.
+
+From the repository root, with the map app's locked dependencies installed:
+
+```sh
+node apps/map/scripts/live-check.mjs https://www.arxiviq.com --production-contract --ref <deployment-id-or-head-sha>
+```
+
+The workflow installs those dependencies with `npm ci --ignore-scripts` in `apps/map`. The preview comparison runs with Node alone. `--production-contract` cannot be combined with `--baseline` or `--record-baseline`.
 
 ## How the loop runs it on a protected preview
 
