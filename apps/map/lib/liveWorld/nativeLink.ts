@@ -158,7 +158,7 @@ export function startNativeLink(browser: LinkBrowser, store: WorldStore, report:
     }
     if (!attached) {
       if (now - started >= CONNECT_TIMEOUT_MS) {
-        stop("error", "The local receiver did not answer. Start the Breakwater companion and try again.");
+        stop("error", "The local receiver did not answer. Open Breakwater.exe and try connecting again.");
       } else if (now - helloAt >= HELLO_MS) {
         helloAt = now;
         send("hello");
