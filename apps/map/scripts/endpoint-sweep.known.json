@@ -1,4 +1,10 @@
 {
   "_comment": "Upstreams known to be down, so the weekly sweep reports them without failing. Remove an entry when the sweep says it is back. match is a substring of the probed URL, and must hit at least one or the run fails. since (YYYY-MM-DD) ages the entry: info under 7 days, warn at 7, a louder warn at 30, and the run fails at 90, when the layer should be replaced or dropped.",
-  "outages": []
+  "outages": [
+    {
+      "match": "gis12.cookcountyil.gov/traditional/rest/services/CookViewer3Parcels/",
+      "note": "Cook County CookViewer3Parcels answers HTTP 500, then connection failure (verified 2026-12-09). NY parcels and National Heritage Areas are not listed here: the copies this repo probes (nysgeohub.ny.gov, WAS_NHA_NPMap) answer fine; only the gods-eye-view copies are down.",
+      "since": "2026-12-05"
+    }
+  ]
 }
