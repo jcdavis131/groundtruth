@@ -40,16 +40,25 @@ let csv;
 try {
   csv = execFileSync(
     "curl",
-    ["-sSL", "--max-time", "60", "--retry", "2", FRED_URL],
+    [
+      "-sSLf",
+      "--max-time", "60",
+      "--retry", "2",
+      "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+      FRED_URL,
+    ],
     { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }
   );
 } catch (e) {
-  fail(`download failed: ${e.message}`);
+  // FRED fronted by Akamai: bot wall returns HTML "Access Denied" (403),
+  // not a format change. -f makes curl fail here instead of feeding HTML
+  // to the header check, so the log names the real cause.
+  fail(`download failed (FRED bot wall / HTTP error?): ${e.message}`);
 }
 
 const lines = csv.trim().split("\n");
 if (lines.length < 2 || !lines[0].startsWith("observation_date")) {
-  fail("unexpected CSV header — source format may have changed");
+  fail(`unexpected CSV header — first line: ${lines[0]?.slice(0, 120)}`);
 }
 
 const history = [];
