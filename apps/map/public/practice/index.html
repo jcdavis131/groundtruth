@@ -5,7 +5,8 @@
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#0b1921">
 <title>arXivIQ · Explore and play</title>
 <link rel="stylesheet" href="style.css">
-<script defer src="graph.js"></script><script defer src="motion.js"></script><script defer src="map.js"></script><script defer src="session.js"></script><script defer src="app.js"></script>
+<script defer src="graph.js"></script><script defer src="motion.js"></script><script defer src="map.js"></script><script defer src="session.js"></script><script defer src="generate.js"></script><script defer src="temporal.js"></script><script defer src="worldfx.js"></script><script defer src="world.js"></script><script defer src="render.js"></script>
+<script defer src="app.js"></script>
 </head>
 <body>
 <header>
@@ -14,11 +15,12 @@
     <b>arXiv<span>IQ</span></b>
   </a>
   <nav aria-label="Mode"><button id="explore" aria-pressed="true"><i data-icon="compass"></i>Explore</button><button id="play" aria-pressed="false"><i data-icon="play"></i>Play</button></nav>
-  <div class="bar"><button id="openScene" title="Choose a scene" aria-label="Choose a scene"><i data-icon="stack"></i><span>Scenes</span></button><button id="guide" class="icon" title="How to use the atlas" aria-label="Help and sources"><i data-icon="help"></i></button></div>
+  <div class="bar"><button id="openScene" title="Choose a scene" aria-label="Choose a scene"><i data-icon="stack"></i><span>Scenes</span></button><button id="viewMode" title="Drive in 3D">3D</button><button id="guide" class="icon" title="How to use the atlas" aria-label="Help and sources"><i data-icon="help"></i></button></div>
 </header>
 <main>
   <div id="view">
     <canvas id="map" tabindex="0" aria-label="Route map. Drag to pan, scroll to zoom, or move with arrow keys and press Enter to select the centre."></canvas>
+    <canvas id="world" aria-label="Illustrative 3D practice course" hidden></canvas>
     <div id="loader" role="status">Loading the map…</div>
     <div class="tools glass" id="tools">
       <button class="icon" id="layer" title="Map layers" aria-label="Map layers" aria-expanded="false"><i data-icon="layers"></i></button>
@@ -68,6 +70,7 @@
       <div id="progress"><div></div></div><div class="row subtle"><span id="remain"></span><span id="clean"></span></div>
     </div>
     <div class="call glass"><div id="turnIcon"></div><div><b id="callout"></b><div id="target"></div></div></div>
+    <button id="worldOptions" class="glass" hidden>3D · Settings</button>
     <div id="feedback" aria-live="polite" hidden></div>
     <div id="pedals">
       <div><button data-key="left"><i data-icon="left"></i><span>Left</span></button><button data-key="right"><i data-icon="right"></i><span>Right</span></button></div>

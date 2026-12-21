@@ -83,3 +83,21 @@ body.playing #mapFooter{bottom:1px}#toast{bottom:36px}
 @media(max-width:740px){.score .digits{top:10px}.call{top:110px}.score .icon{width:42px}}
 @media(max-height:550px){#intro{display:block;bottom:70px;padding:5px 10px;width:max-content;max-width:92%;pointer-events:none}#intro h2,#how,#best{display:none}#intro p{margin:0}.score{width:251px}.call{top:10px}.score .digits{gap:7px}#feedback{width:max-content;max-width:92%}}
 @media(max-width:520px) and (max-height:550px){.score{width:calc(100% - 18px)}.call{top:109px}}
+
+/* The 3D view is optional, with one shared HUD and one focusable canvas at a time. */
+#world{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+body:not(.playing) #viewMode,body.playing #guide{display:none}
+#viewMode{color:var(--accent)}
+#worldOptions{position:absolute;top:var(--edge);right:var(--edge);min-height:44px;color:var(--accent);font-size:.84rem;border-radius:12px}
+.immersive #intro{bottom:6%;width:max-content;max-width:90%;padding:10px 17px;border-radius:12px}
+.immersive #intro h2,.immersive #how{display:none}
+.immersive #intro p,.immersive #best{margin:0}
+#area label{display:block;flex:1;min-width:0;font-size:.9rem;margin:8px 0}
+.coords{display:flex;gap:12px}
+#area input{display:block;width:100%;background:#132834;color:white;border:1px solid #7593a3;border-radius:9px;min-height:46px;font-size:16px;padding:10px;margin-top:5px}
+#areaStatus{color:var(--sun)}
+#dialogBody small,#clipInfo{overflow-wrap:anywhere}
+@media(max-width:970px){#worldOptions{top:112px}}
+@media(max-width:740px){#worldOptions{top:auto;bottom:calc(103px + env(safe-area-inset-bottom));right:10px}.immersive #intro{bottom:calc(157px + env(safe-area-inset-bottom))}.immersive #best{display:none}}
+@media(max-height:550px){#worldOptions{bottom:82px;top:auto;right:10px}.immersive #intro{bottom:84px;padding:6px}.immersive #best{display:none}}
+@media(max-width:520px) and (max-height:550px){#worldOptions{right:6px;min-height:38px;bottom:88px;font-size:.73rem}.immersive #intro{left:9px;transform:none;bottom:89px;font-size:.75rem}}

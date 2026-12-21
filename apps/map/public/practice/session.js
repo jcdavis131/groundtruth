@@ -1,7 +1,7 @@
 // Collector for one local session. Exports are explicit and have separate schemas.
 const Playtest = (() => {
   'use strict';
-  const build = 'atlas-play-2026.12.20.2';
+  const build = 'atlas-world-2026.12.20.3';
 
   function timing() {
     return { elapsed: 0, frames: 0, stalls: 0, longest: 0 };
