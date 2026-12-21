@@ -421,7 +421,7 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
     if (!v.profile) { inputs.set(v.id, { gas: 0, brake: 0, turn: 0, handbrake: false }); continue; }
     // A player can leave their car parked across the loop to pilot a boat.
     const own = tf.vehicles[0].state, dx = own.x - v.state.x, dz = own.z - v.state.z;
-    const parked = world.waterfront && !isBoat(v.id) && Math.abs(own.speed) < 0.2 && dx * dx + dz * dz < 28 * 28;
+    const parked = world.waterfront && !isBoat(v.id) && Math.abs(own.speed) < (tf.controlled ? 1.2 : 0.2) && dx * dx + dz * dz < 28 * 28;
     // Allow extra clearance to pass a blocked waypoint without circling back.
     const reach = parked ? 13 : 9;
     let target: { x: number; z: number };
@@ -448,7 +448,7 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
     const profile = { ...v.profile, targetSpeed: isBoat(v.id) ? boatCap(v.id) : roadSpeed };
     // Tangent to a 6.2 m buffer around a parked car instead of a radial
     // repulsion that can send pilots into walls. Keep normal braking and
-    // collisions. Near a tie stay on the current side, then favour left.
+    // collisions. Near a tie favour the inside of this clockwise loop.
     if (parked) {
       profile.targetSpeed = 5.8;
       const toward = Math.atan2(dx, -dz);
@@ -457,7 +457,7 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       const tangent = Math.asin(Math.min(0.95, 6.2 / Math.max(1, Math.hypot(dx, dz))));
       if (Math.abs(offset) < tangent) {
         const side = Math.abs(offset) < 0.1 ? angleDiff(v.state.heading, toward) : offset;
-        const aim = toward + (side > 0.015 ? tangent : -tangent);
+        const aim = toward + (side > -0.015 ? tangent : -tangent);
         target = { x: v.state.x + 12 * Math.sin(aim), z: v.state.z - 12 * Math.cos(aim) };
       }
     }
