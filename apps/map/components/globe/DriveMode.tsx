@@ -206,7 +206,7 @@ export default function DriveMode() {
       controller.enableTilt = controller.enableLook = false;
 
     cam.cancelFlight();
-    const log = createRunLog(originLon, originLat, !!world);
+    const log = createRunLog(originLon, originLat, !!world, !!world?.waterfront);
     runRef.current = log;
     fleetRef.current = fleet;
     worldRef.current = world;
