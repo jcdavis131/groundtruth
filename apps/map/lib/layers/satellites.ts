@@ -192,7 +192,7 @@ export const satellitesLayer: LayerDefinition = {
     "CelesTrak orbital elements propagated with SGP4 (satellite.js). Fully time-scrubbable; select a satellite for Look4Sat-style pass predictions over your observer location.",
   color: "#E6E6FA",
   updateIntervalMs: 2 * 3600 * 1000,
-  defaultEnabled: true,
+  defaultEnabled: false, // fresh-load default off (explicit URL/lens choices still win),
   attribution: "CelesTrak · satellite.js SGP4",
   fetch: fetchSatellites,
 };

@@ -4,6 +4,7 @@
 import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import LayerHost from "@/components/globe/LayerHost";
+import DriveMode from "@/components/globe/DriveMode";
 import HudFrame from "./HudFrame";
 import TopBar from "./TopBar";
 import LayerPanel from "./LayerPanel";
@@ -234,6 +235,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       <TimeMachineTicker />
       <PerfOverlay />
       <HudFrame />
+      <DriveMode />
       {!embed && <TitleCard />}
       {embed ? (
         <EmbedBadge />

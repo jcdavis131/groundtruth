@@ -332,7 +332,7 @@ export const shipsLayer: LayerDefinition = {
   description: "AIS vessel positions. Digitraffic (Baltic Sea) without a key; AISStream worldwide with one.",
   color: "#79E6A8",
   updateIntervalMs: 20_000,
-  defaultEnabled: true,
+  defaultEnabled: false, // fresh-load default off (explicit URL/lens choices still win),
   attribution: "Digitraffic / Fintraffic (CC BY 4.0) · AISStream.io",
   fetch: fetchShips,
 };

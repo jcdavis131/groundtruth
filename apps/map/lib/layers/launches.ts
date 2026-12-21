@@ -218,7 +218,7 @@ export const launchesLayer: LayerDefinition = {
   description: "Upcoming and recent orbital launches from Launch Library 2, with a coarse estimated ascent track.",
   color: "#FF3DAE",
   updateIntervalMs: 15 * 60_000,
-  defaultEnabled: true,
+  defaultEnabled: false, // fresh-load default off (explicit URL/lens choices still win),
   attribution: "The Space Devs · Launch Library 2",
   fetch: fetchLaunches,
 };

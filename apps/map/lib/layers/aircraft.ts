@@ -285,7 +285,7 @@ export const aircraftLayer: LayerDefinition = {
     "Live ADS-B positions. adsb.lol around the view, OpenSky when zoomed out, global military-flagged feed always.",
   color: "#4DD8FF",
   updateIntervalMs: 10_000,
-  defaultEnabled: true,
+  defaultEnabled: false, // fresh-load default off (explicit URL/lens choices still win),
   viewDependent: true,
   attribution: "adsb.lol (ODbL) · OpenSky Network · ADS-B Exchange",
   fetch: fetchAircraft,
