@@ -14,3 +14,4 @@ button:hover{background:#224353}button:focus-visible,a:focus-visible,input:focus
 .note{margin-top:18px;border-top:1px solid var(--line);color:#bfd1d8}footer{margin-top:17px;color:var(--quiet);font-size:12px}
 @media(max-width:630px){main{width:calc(100% - 24px)}.bar{flex-wrap:wrap;justify-content:space-between}.checks{width:100%;margin:6px 0 0}.checks span{margin-right:auto}.tag,.eyebrow{font-size:10px}#view{left:5px;bottom:5px;font-size:9px}.intro{padding:14px 0}.bar button{padding:0 10px}#play{min-width:70px;flex:1}}
 @media(max-height:530px) and (orientation:landscape){header{position:absolute;left:1vw;z-index:2;border:0}header .eyebrow,.intro{display:none}.stage{max-height:calc(100svh - 110px);margin:auto;width:auto}.stage canvas{max-width:none}main{padding-top:6px}.bar{justify-content:center}input{height:35px}.back{background:#08141de8;padding:10px;border-radius:6px}}
+#preview{position:absolute;inset:0;pointer-events:none}#preview[hidden]{display:none}

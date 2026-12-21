@@ -23,3 +23,6 @@ Held-out comparison at 1024 x 576, sRGB, no masking or exposure adjustment.
 4085 and 4086 averaged 20.20 dB PSNR / 0.778 SSIM for the reference renderer,
 20.17 dB / 0.771 for the packed shader in Mesa OpenGL ES using sorted
 Gaussians, and 15.06 dB / 0.617 for a nearest photo. Scores vary by renderer.
+Play and drag use 297 renders from this same model at 512 × 288. Each
+step moves 1/8 of a camera interval. The 15 WebP sheets share this license.
+Stopping returns to the packed WebGL renderer at the chosen pose.

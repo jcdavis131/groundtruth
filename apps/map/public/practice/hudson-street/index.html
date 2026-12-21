@@ -18,11 +18,12 @@
     <h1>12th Ave &amp; W 50th St</h1></div><span class="tag">Static 3DGS</span></div>
   <div class="stage">
     <canvas id="street" aria-label="Learned Gaussian splats from the Hudson waterfront. Drag left or right to move along the street."></canvas>
+    <canvas id="preview" width="512" height="288" hidden aria-hidden="true"></canvas>
     <span id="view"></span>
     <div class="load"><p id="state" role="status">Loading 310,416 Gaussians · 9.93 MB</p><button hidden id="reload">Reload</button></div>
   </div>
   <fieldset id="controls" disabled aria-label="Camera playback">
-    <input type="range" id="position" min="0" max="37" step="0.01" value="22" aria-label="Camera position">
+    <input type="range" id="position" min="0" max="37" step="0.01" value="23" aria-label="Camera position">
     <div class="bar">
       <button id="home" aria-label="First camera">↤</button>
       <button id="prev" aria-label="Previous camera">‹</button>
@@ -34,7 +35,7 @@
   </fieldset>
 </section>
 <div class="note">
-  <p>Drag the scene to move along the capture path. The camera moves through a static reconstruction. Traffic is frozen and some vehicles fade.</p>
+  <p>Drag the scene to move along the capture path. Playback uses smaller renders from the same static model. Pause to see the full WebGL view. Traffic is frozen and some vehicles fade.</p>
   <details><summary>How it was measured</summary>
     <p>We trained on 36 views and saved two for testing. The compact renderer scored 20.17 dB PSNR and 0.771 SSIM on those two views in a software OpenGL ES test at 1024 × 576. Placement on the street is approximate. This small test covers one intersection.</p>
     <p><a href="./street.splat" download>Model · 9.93 MB</a> &nbsp; <a href="./street.json" download>Camera poses</a> &nbsp; <a href="./sources.txt">Provenance</a></p>

@@ -136,7 +136,7 @@ async function start(){
   let running=false,failed=false,queued=false,last=0;
   const stop=()=>{running=false;play.textContent='Play';last=0};
   function fail(){
-    failed=true;stop();$('controls').disabled=true;state.hidden=false;
+    failed=true;stop();$('preview').hidden=true;$('controls').disabled=true;state.hidden=false;
     state.textContent='Street view could not load. Please check WebGL 2 and reload, or return to the waterfront.';
     $('reload').hidden=false;
   }
@@ -157,36 +157,97 @@ async function start(){
     let value=m.poses.findIndex(p=>p.id===4085),magnify=1,pointer=null;
     slider.max=String(max);
     function schedule(){if(!queued&&!failed){queued=true;requestAnimationFrame(frame)}}
+    // 297 true renders of this model along the same interpolated path.
+    // Two sheets only. A slow GPU receives one full draw on settle, never
+    // a queue of 310k-splat draws during a drag or playback.
+    const sheet=$('preview'),ctx=sheet.getContext('2d'),pages=new Map();
+    let drag=false,quiet=0,shown=-1,shownZoom=0;
+    function acquire(id){
+      if(pages.has(id)){
+        const hit=pages.get(id);pages.delete(id);pages.set(id,hit);return hit;
+      }
+      while(pages.size>=2){
+        const victim=pages.keys().next().value;
+        const old=pages.get(victim);
+        if(old.pending){old.image.onload=old.image.onerror=null;old.image.removeAttribute('src')}
+        pages.delete(victim);
+      }
+      const image=new Image(),item={image,pending:true,ok:false};
+      pages.set(id,item);
+      image.onload=image.onerror=()=>{
+        item.pending=false;item.ok=image.naturalWidth===2048&&image.naturalHeight===1440;
+        if(running||drag)schedule();
+      };
+      image.src='./path-'+id+'.webp';
+      return item;
+    }
+    function label(v,prefix=''){
+      slider.value=String(v);
+      const a=m.poses[Math.floor(v)].id,b=m.poses[Math.ceil(v)].id;
+      const tag=a!==b?'Between '+a+' and '+b:([4085,4086].includes(a)?'Held out · ':'View · ')+a;
+      badge.textContent=prefix+tag;slider.setAttribute('aria-valuetext',tag);
+    }
     function frame(now){
       queued=false;
-      if(failed)return;
-      if(running){
-        if(last)value=Math.min(max,value+Math.min(110,now-last)*.002);
-        last=now;if(value===max)stop();
+      if(failed||document.hidden)return;
+      if(running||drag){
+        const next=running&&last?Math.min(max,value+Math.min(110,now-last)*.002):value;
+        const idx=Math.round(next*8),id=Math.floor(idx/20),local=idx%20;
+        const page=acquire(id);
+        if(page.pending){last=0;badge.textContent='Loading path preview…';return}
+        if(!page.ok||!ctx){
+          stop();
+          if(drag){badge.textContent='Release to render';return}
+        }else{
+          value=next;
+          if(shown!==idx||shownZoom!==magnify){
+            const w=512/magnify,h=288/magnify;
+            ctx.drawImage(page.image,(local%4)*512+(512-w)/2,Math.floor(local/4)*288+(288-h)/2,w,h,0,0,512,288);
+            sheet.hidden=false;shown=idx;shownZoom=magnify;
+          }
+          if(!drag)label(idx/8,'Preview · ');
+          else badge.textContent='Path preview';
+          if(running&&value<max){
+            if(id<14&&local>=8)acquire(id+1);
+            last=now;schedule();return;
+          }
+          if(drag)return;
+          stop();
+        }
       }
       const width=Math.max(320,Math.min(1024,Math.round(canvas.clientWidth*(window.devicePixelRatio||1))));
       if(canvas.width!==width){canvas.width=width;canvas.height=Math.round(width*9/16)}
       try{draw(poseAt(m.poses,value),magnify)}catch{fail();return}
-      slider.value=String(value);
-      const a=m.poses[Math.floor(value)].id,b=m.poses[Math.ceil(value)].id;
-      const tag=a!==b?'Between '+a+' and '+b:([4085,4086].includes(a)?'Held out · ':'View · ')+a;
-      badge.textContent=tag;slider.setAttribute('aria-valuetext',tag);
+      sheet.hidden=true;shown=-1;label(value);
       state.hidden=true;$('controls').disabled=false;
-      if(running)schedule();
     }
-    function seek(v){stop();value=Math.max(0,Math.min(max,v));schedule()}
-    play.onclick=()=>{if(running){stop();return}if(value>=max)value=0;running=true;play.textContent='Pause';schedule()};
+    function settle(){
+      clearTimeout(quiet);drag=false;pointer=null;stop();schedule();
+    }
+    function seek(v,preview=false){
+      stop();clearTimeout(quiet);drag=preview;
+      value=Math.max(0,Math.min(max,v));slider.value=String(value);
+      if(preview&&!pointer)quiet=setTimeout(settle,180);
+      schedule();
+    }
+    play.onclick=()=>{
+      if(running){settle();return}
+      clearTimeout(quiet);drag=false;pointer=null;
+      if(value>=max)value=0;
+      running=true;play.textContent='Pause';schedule();
+    };
     $('prev').onclick=()=>seek(Math.ceil(value)-1);
     $('next').onclick=()=>seek(Math.floor(value)+1);
     $('home').onclick=()=>seek(0);
     for(const n of [4085,4086])$('test'+n).onclick=()=>seek(m.poses.findIndex(p=>p.id===n));
-    slider.oninput=()=>seek(Number(slider.value));
+    slider.oninput=()=>seek(Number(slider.value),true);
+    slider.onchange=()=>{if(drag)settle()};
     zoom.onclick=()=>{magnify=magnify===1?1.5:1;zoom.textContent=magnify+'×';schedule()};
-    canvas.onpointerdown=e=>{if(!e.isPrimary)return;stop();canvas.setPointerCapture(e.pointerId);pointer=[e.clientX,value]};
-    canvas.onpointermove=e=>{if(pointer&&e.isPrimary)seek(pointer[1]+(e.clientX-pointer[0])*max/canvas.clientWidth)};
-    canvas.onlostpointercapture=()=>{pointer=null};
+    canvas.onpointerdown=e=>{if(!e.isPrimary)return;stop();clearTimeout(quiet);canvas.setPointerCapture(e.pointerId);pointer=[e.clientX,value]};
+    canvas.onpointermove=e=>{if(pointer&&e.isPrimary)seek(pointer[1]+(e.clientX-pointer[0])*max/canvas.clientWidth,true)};
+    canvas.onlostpointercapture=settle;
     window.addEventListener('resize',schedule);
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else schedule()});
+    document.addEventListener('visibilitychange',settle);
     schedule();
   }catch{fail()}
 }
