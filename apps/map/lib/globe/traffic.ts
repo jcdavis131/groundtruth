@@ -210,21 +210,21 @@ export interface TrafficWorld {
   origin: { lon: number; lat: number };
   waterfront?: { loop: number[]; entry: number };
 }
+// Sample the centreline at most 1.5 m apart. Even halfway between
+// samples, a 1.15 m near miss is within hypot(1.15, 0.75) < 1.4 m.
+function clearRoad(walls: WallGrid, from: { x: number; z: number }, to: GraphNode, length: number): boolean {
+  const steps = Math.max(1, Math.ceil(length / 1.5));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    if (nearestWallDistance(walls, from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t) < 1.4) return false;
+  }
+  return true;
+}
 export function buildTrafficWorld(scene: MidtownScene): TrafficWorld {
   const graph = buildRoadGraph(scene), walls = buildWallGrid(scene);
-  // Some mapped roads pass through buildings at another elevation. This
-  // simulation is planar, so only route along edges the collider can clear.
-  // At 1.5 m spacing the worst sampled clearance for a 1.15 m near miss
-  // is hypot(1.15, 0.75) < 1.4 m on a straight edge.
+  // Exclude mapped roads crossing buildings at another elevation in this planar scene.
   for (const from of graph.nodes) {
-    from.edges = from.edges.filter(({ to, w }) => {
-      const b = graph.nodes[to], steps = Math.ceil(w / 1.5);
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        if (nearestWallDistance(walls, from.x + (b.x-from.x)*t, from.z + (b.z-from.z)*t) < 1.4) return false;
-      }
-      return true;
-    });
+    from.edges = from.edges.filter(({ to, w }) => clearRoad(walls, from, graph.nodes[to], w));
   }
   return { graph, walls, channel: channelEnu(scene.origin), origin: scene.origin };
 }
@@ -431,7 +431,15 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       if (!r || r.index >= r.path.length) { assignRoute(tf, world, v); r = tf.routes.get(v.id)!; }
       while (r.index < r.path.length - 1) {
         const n = world.graph.nodes[r.path[r.index]];
-        if (Math.hypot(n.x - v.state.x, n.z - v.state.z) > (world.waterfront ? reach : v.id === 1 ? 19 : 13)) break;
+        const distance = Math.hypot(n.x - v.state.x, n.z - v.state.z);
+        if (distance > (world.waterfront ? reach : v.id === 1 ? 19 : 13)) break;
+        // Two clear edges can still form a blocked diagonal. During Learner's
+        // long lookahead, keep aiming at the corner until the shortcut clears.
+        // Allow normal advancement within 8 m so we never orbit a close node.
+        if (!world.waterfront && v.id === 1 && distance > 8) {
+          const next = world.graph.nodes[r.path[r.index + 1]];
+          if (!clearRoad(world.walls, v.state, next, Math.hypot(next.x - v.state.x, next.z - v.state.z))) break;
+        }
         r.index++;
       }
       const n = world.graph.nodes[r.path[Math.min(r.index, r.path.length - 1)]];
