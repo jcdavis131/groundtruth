@@ -75,7 +75,8 @@ const PracticeWorld = (() => {
     let bytes=0,evictions=0;
     function clear(){for(const buf of resident.values())drop(buf);resident.clear();bytes=0}
     function step(path,run){
-      const a=path.at(run.s),b=path.at(run.s+2*run.v);
+      const a=run.free?run:path.at(run.s);
+      const b=run.free?{x:a.x+2*a.v*Math.cos(a.travel),z:a.z+2*a.v*Math.sin(a.travel)}:path.at(run.s+2*run.v);
       const rank=p=>Math.min(Math.hypot(p.x-a.x,p.z-a.z),Math.hypot(p.x-b.x,p.z-b.z)+24)-p.reach;
       const near=pages.map(p=>[p,rank(p)]).filter(([,d])=>d<425).sort((x,y)=>x[1]-y[1]);
       const needed=new Set();
@@ -101,8 +102,8 @@ const PracticeWorld = (() => {
     return Math.atan2(b.z-a.z,b.x-a.x);
   }
   function camera(path,run,width,height){
-    const p=path.at(run.s);
-    p.angle=heading(path,run.s,8,10);
+    const p=run.free?{x:run.x,z:run.z,angle:run.cam}:path.at(run.s);
+    if(!run.free)p.angle=heading(path,run.s,8,10);
     const c=Math.cos(p.angle),s=Math.sin(p.angle),pitch=.165;
     const cp=Math.cos(pitch),sp=Math.sin(pitch);
     return {eye:offset(p,path.boat?-12:-10,0,path.boat?5.5:4.5),right:[-s,0,c],
@@ -110,8 +111,8 @@ const PracticeWorld = (() => {
       focal:Math.min(height*.92,width*1.14),near:.3,far:490};
   }
   function vehicle(m,path,run){
-    const p=path.at(run.s);
-    p.angle=heading(path,run.s,2,2);
+    const p=run.free?run:path.at(run.s);
+    if(!run.free)p.angle=heading(path,run.s,2,2);
     const hull=[250,124,48],glass=[36,65,89],white=[232,240,237];
     const part=(...args)=>box(m,p,...args);
     if(path.boat){
@@ -137,7 +138,7 @@ const PracticeWorld = (() => {
       for(const sign of [-1,1]){
         for(const x of [-1.44,1.44])part(x,sign*1.04,.04,.72,.17,.61,ink);
         part(-2,sign*.67,.84,.15,.08,.2,ink);
-        part(-2.345,sign*.645,.62,.04,.64,.095,[340,46,35]);
+        part(-2.345,sign*.645,.62,.04,.64,.095,run.braking?[360,108,65]:[267,37,23]);
         part(.76,sign*1.06,1,.23,.29,.13,hull);
         part(-2.3,sign*.71,.16,.12,.2,.09,glass);
       }
@@ -145,6 +146,28 @@ const PracticeWorld = (() => {
   }
   function dynamic(path,run){
     const m=[],boat=path.boat,end=Math.min(path.length,run.s+360);
+    if(run.free){
+      for(const mark of run.marks){
+        if(mark.found||Math.hypot(mark.x-run.x,mark.z-run.z)>405)continue;
+        const p={...mark,angle:run.cam};
+        const h=3+.35*Math.sin(run.ticks/24);
+        for(const side of [-1,1]){
+          box(m,p,0,side*3.8,0,.35,.35,4,mint);
+          box(m,p,0,side*3.8,4,.42,.42,.7,amber);
+        }
+        box(m,p,0,0,h,1,1,1,amber,.1);
+        box(m,p,0,0,h+1.3,.12,.12,20,mint);
+      }
+      if(boat){
+        for(const p of run.islands){
+          box(m,p,0,0,-1,60,42,7,[52,92,85],.62);
+          box(m,p,0,0,6,6,6,19,[235,215,180],.6);
+          box(m,p,0,0,25,5,5,3,amber);
+        }
+      }
+      vehicle(m,path,run);
+      return new Float32Array(m);
+    }
     // Route ribbon and roadside markers follow the same polyline as the car.
     for(let d=Math.max(0,Math.floor(run.s/4)*4-16);d<end;d+=4){
       const a=path.at(d),b=path.at(d+4);

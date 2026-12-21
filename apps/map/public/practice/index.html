@@ -5,7 +5,7 @@
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#0b1921">
 <title>arXivIQ · Explore and play</title>
 <link rel="stylesheet" href="style.css">
-<script defer src="graph.js"></script><script defer src="motion.js"></script><script defer src="map.js"></script><script defer src="session.js"></script><script defer src="generate.js"></script><script defer src="temporal.js"></script><script defer src="worldfx.js"></script><script defer src="world.js"></script><script defer src="render.js"></script>
+<script defer src="graph.js"></script><script defer src="motion.js"></script><script defer src="map.js"></script><script defer src="session.js"></script><script defer src="generate.js"></script><script defer src="temporal.js"></script><script defer src="worldfx.js"></script><script defer src="roam.js"></script><script defer src="world.js"></script><script defer src="render.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -69,10 +69,10 @@
       <div class="row digits"><div><b id="speed">0</b> km/h</div><b id="clock">0:00.0</b></div>
       <div id="progress"><div></div></div><div class="row subtle"><span id="remain"></span><span id="clean"></span></div>
     </div>
-    <div class="call glass"><div id="turnIcon"></div><div><b id="callout"></b><div id="target"></div></div></div>
+    <div class="call glass"><canvas id="radar" width="180" height="180" aria-label="Beacon radar" hidden></canvas><div id="turnIcon"></div><div><b id="callout"></b><div id="target"></div></div></div>
     <button id="worldOptions" class="glass" hidden>3D · Settings</button>
     <div id="feedback" aria-live="polite" hidden></div>
-    <div id="pedals">
+    <div id="pedals"><button id="stick" aria-label="Drag left or right to steer"><b>‹</b><i></i><b>›</b></button>
       <div><button data-key="left"><i data-icon="left"></i><span>Left</span></button><button data-key="right"><i data-icon="right"></i><span>Right</span></button></div>
       <div><button data-key="brake"><i data-icon="brake"></i><span>Brake</span></button><button data-key="gas"><i data-icon="gas"></i><span>Go</span></button></div>
     </div>

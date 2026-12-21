@@ -24,7 +24,7 @@ function makeMap(canvas,pick) {
     refresh();
   }
   function follow(){
-    const a=path.at(run.s),ahead=path.at(run.s+40),k=clamp(Math.min(W,H)/250,.85,3.65);
+    const a=run.free?run:path.at(run.s),ahead=run.free?Roam.ahead(run,20):path.at(run.s+40),k=clamp(Math.min(W,H)/250,.85,3.65);
     cam.x=(a.x+ahead.x)*.5;cam.z=(a.z+ahead.z)*.5;cam.k=k;
   }
   function panZoom(z,x=mid,y=H/2){
@@ -157,7 +157,7 @@ function makeMap(canvas,pick) {
         let f=Math.sin(z*537+x*4),u=x+f*18,v=z+f*8;ctx.beginPath();ctx.moveTo(u,v);ctx.quadraticCurveTo(u+6,v-2,u+12+5*f,v);ctx.stroke()
       }
     }
-    for(let sign of [-1,1]){
+    if(!run?.free)for(let sign of [-1,1]){
       ctx.beginPath();
       for(let j=-1100;j<=1100;j+=16)ctx.lineTo(j,-.42*j+sign*(210+Math.sin(j/87)*54+Math.cos(j/13)*6));
       ctx.lineTo(1100,sign*1800);ctx.lineTo(-1100,sign*1800);ctx.closePath();
@@ -172,7 +172,7 @@ function makeMap(canvas,pick) {
     ctx.fillStyle='#061c20';ctx.font='bold 15px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,0,.5);ctx.restore()
   }
   function vehicle(){
-    const p=path.at(run.s),[x,y]=screen(p);
+    const p=run.free?run:path.at(run.s),[x,y]=screen(p);
     ctx.save();ctx.translate(x,y);ctx.rotate(p.angle);
     const b=path.boat;
     if(b&&run.v>0){
@@ -196,6 +196,13 @@ function makeMap(canvas,pick) {
       ctx.strokeStyle='#071e32';ctx.lineWidth=8;ctx.stroke(other);
       ctx.strokeStyle='#a9c6ff';ctx.lineWidth=4;ctx.setLineDash([11,7]);ctx.stroke(other);ctx.setLineDash([]);
     }
+    if(run?.free){
+      if(path.boat)for(const island of run.islands){
+        ctx.save();ctx.translate(...screen(island));ctx.rotate(island.angle);ctx.scale(cam.k,cam.k);
+        ctx.fillStyle='#37685b';ctx.fillRect(-30,-21,60,42);ctx.restore();
+      }
+      for(const m of run.marks)if(!m.found)pin(m,'+','#ffaf70');
+    }else{
     const line=new Path2D();path.points.forEach((p,i)=>{let [x,y]=screen(p);if(i===0)line.moveTo(x,y);else line.lineTo(x,y)});
     const width=run?11:6;
     for(let [stroke,w] of [['#03222ede',width+7],['#2ceec782',width+3],['#58ffcf',width]]){
@@ -208,6 +215,7 @@ function makeMap(canvas,pick) {
       let [x,y]=screen(path.at(t.s));ctx.beginPath();ctx.arc(x,y,run?9:5,0,Math.PI*2);ctx.fillStyle=run&&i<run.next?'#536d7b':'#fff';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#065548';ctx.stroke()
     }
     if(!run)pin(path.points[0],'A','#5bf7cb');pin(path.points.at(-1),'B','#ffaf70');
+    }
     if(inspect&&!run){pin(inspect,'+','#fff')}
     if(run){
       if(run.ghost&&run.phase==='running'){
