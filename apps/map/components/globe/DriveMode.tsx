@@ -6,6 +6,7 @@
 // over a pilot in place, release it back to AI, return to your own car.
 // Exit restores the prior camera + inputs and removes every entity.
 import { useEffect, useRef, useState } from "react";
+import { hudsonClock } from "@/lib/globe/hudson-clock";
 import { createRunLog } from "@/lib/globe/run-log";
 import { makeStreetView } from "@/lib/globe/street-view";
 import { createHudson, hudsonAssets } from "@/lib/globe/hudson";
@@ -452,24 +453,30 @@ export default function DriveMode() {
     document.addEventListener("visibilitychange", onVis);
 
     let raf = 0, last = performance.now(), debt = 0, hudAt = 0, terrainAt = 0;
-    const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
-      debt += Math.min(0.1, (now - last) / 1000);
-      last = now;
+    const simulate = (now:number,steps:number) => {
       const pad = navigator.getGamepads?.().find((p) => p?.connected);
       const controls=mergeInputs(latch.current(now),gamepadToInput(pad));
       const input=hudson?.rig.flying?IDLE_INPUT:gatedHumanInput(fleet,controls);
-      let ticked = false;
-      while (debt >= 1 / 60) {
+      for (let i=0;i<steps;i++) {
         if (world) stepTraffic(fleet as TrafficFleet, world, input);
         else stepFleet(fleet, input);
         hudson?.motion(fleet);
         if(hudson?.rig.flying)hudson.rig.step(controls);
         else log.record(fleet, input, world ? (fleet as TrafficFleet).impactMask : 0);
-        debt -= 1 / 60;
-        ticked = true;
       }
-      if (ticked) latch.consumeTick();
+      latch.consumeTick();
+    };
+    const clock=world?.waterfront ? hudsonClock(simulate) : null;
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      if(clock)clock.advance();
+      else {
+        debt += Math.min(0.1, (now - last) / 1000);
+        last = now;
+        let steps=0;
+        while (debt >= 1 / 60) { debt-=1/60; steps++; }
+        if(steps)simulate(now,steps);
+      }
       // Terrain height per vehicle, throttled round-robin; flat fallback.
       if (onMap && !streetFrame(now)) setMap(false);
       if (!onMap && now - terrainAt > 90) {
@@ -516,6 +523,7 @@ export default function DriveMode() {
         viewer.resize();
         viewer.scene.requestRender();
       }
+      clock?.dispose();
       cancelAnimationFrame(raf);
       clearInputs();
       runRef.current = null;
