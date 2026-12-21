@@ -554,7 +554,7 @@ export default function DriveMode() {
         {mode === "hudson" && <div className="mt-2 space-y-1">
           <p>Tap the camera name for District to see all seven pilots. Follow the mint circuit or take a boat in Fleet. Stay between the buoys.</p>
           <p>3D combines a 2024 aerial photo with city heights and available 2017 lidar. Facades and wakes are simulated.</p>
-          <p>NYC DoITT via NOAA OCM · filtered, colored and projected · <a className="underline" href="https://creativecommons.org/licenses/by/1.0/" target="_blank" rel="noreferrer">CC BY 1.0</a> · <a className="underline" href="/practice/hudson-relief.json" target="_blank" rel="noreferrer">Lidar coverage</a></p>
+          <p>NYC DoITT via NOAA OCM · filtered, colored and projected · CC BY 1.0 · <a className="underline" href="/practice/hudson-relief.json" target="_blank" rel="noreferrer">Lidar coverage</a></p>
           <p>Gold shows a historical ferry track from April 17, 2026. The replay has no collisions. <a className="underline" href="/practice/hudson-passage.txt" target="_blank" rel="noreferrer">AIS · menhao · MIT</a></p>
           <p>© City of New York · <a className="underline" href="https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_AerialImagery.md" target="_blank" rel="noreferrer">NYC OTI</a> · cropped and projected · CC BY 4.0 · <a className="underline" href="/practice/hudson-2024.json" target="_blank" rel="noreferrer">Sources</a></p>
         </div>}
