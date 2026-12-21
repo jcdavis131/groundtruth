@@ -64,3 +64,13 @@ describe("globe pilots", () => {
     expect(harness).toContain("+ 500 + i"); // holdout offset, disjoint from train
   });
 });
+
+describe("DriveMode Cesium pose regression", () => {
+  it("never passes entity.position (a Property) to headingPitchRollQuaternion", async () => {
+    const fs = await import("node:fs");
+    const src = fs.readFileSync(new URL("../../components/globe/DriveMode.tsx", import.meta.url), "utf8");
+    expect(src).toContain("const pos = Cesium.Cartesian3.fromDegrees(lon, lat, rig.groundH + up);");
+    expect(src).not.toMatch(/headingPitchRollQuaternion\(\s*entity\.position/);
+    expect(src).toContain("viewer.terrainProvider?.availability");
+  });
+});

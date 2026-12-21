@@ -112,9 +112,10 @@ export default function DriveMode() {
       const east = s.x + Math.sin(s.heading) * fwd + Math.cos(s.heading) * right;
       const south = s.z - Math.cos(s.heading) * fwd + Math.sin(s.heading) * right;
       const [lon, lat] = enuToLonLat(originLon, originLat, east, south);
-      entity.position = Cesium.Cartesian3.fromDegrees(lon, lat, rig.groundH + up) as never;
+      const pos = Cesium.Cartesian3.fromDegrees(lon, lat, rig.groundH + up);
+      entity.position = pos as never;
       entity.orientation = Cesium.Transforms.headingPitchRollQuaternion(
-        entity.position as never, new Cesium.HeadingPitchRoll(s.heading, pitch, roll),
+        pos, new Cesium.HeadingPitchRoll(s.heading, pitch, roll),
       ) as never;
     };
     const render = () => {
@@ -179,12 +180,14 @@ export default function DriveMode() {
           const here = Cesium.Cartographic.fromDegrees(lon, lat);
           const h = viewer.scene.globe.getHeight(here);
           if (h != null) rig.groundH = h;
-          else if (!rig.sampling && viewer.terrainProvider) {
+          else if (!rig.sampling && viewer.terrainProvider?.availability) {
             rig.sampling = true;
-            Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, [here])
-              .then(([p]) => { if (p?.height != null) rig.groundH = p.height; })
-              .catch(() => undefined)
-              .finally(() => { rig.sampling = false; });
+            try {
+              Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, [here])
+                .then(([p]) => { if (p?.height != null) rig.groundH = p.height; })
+                .catch(() => undefined)
+                .finally(() => { rig.sampling = false; });
+            } catch { rig.sampling = false; }
           }
         }
       }
