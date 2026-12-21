@@ -205,7 +205,22 @@ export function stepBoat(s: DriveState, input: DriveInput, channel: Array<{ x: n
 // --- Traffic fleet ---------------------------------------------------------
 export interface TrafficWorld { graph: RoadGraph; walls: WallGrid; channel: Array<{ x: number; z: number }>; origin: { lon: number; lat: number } }
 export function buildTrafficWorld(scene: MidtownScene): TrafficWorld {
-  return { graph: buildRoadGraph(scene), walls: buildWallGrid(scene), channel: channelEnu(scene.origin), origin: scene.origin };
+  const graph = buildRoadGraph(scene), walls = buildWallGrid(scene);
+  // Some mapped roads pass through buildings at another elevation. This
+  // simulation is planar, so only route along edges the collider can clear.
+  // At 1.5 m spacing the worst sampled clearance for a 1.15 m near miss
+  // is hypot(1.15, 0.75) < 1.4 m on a straight edge.
+  for (const from of graph.nodes) {
+    from.edges = from.edges.filter(({ to, w }) => {
+      const b = graph.nodes[to], steps = Math.ceil(w / 1.5);
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        if (nearestWallDistance(walls, from.x + (b.x-from.x)*t, from.z + (b.z-from.z)*t) < 1.4) return false;
+      }
+      return true;
+    });
+  }
+  return { graph, walls, channel: channelEnu(scene.origin), origin: scene.origin };
 }
 export interface TrafficFleet extends Fleet {
   routes: Map<number, { path: number[]; index: number }>;
@@ -225,7 +240,14 @@ function randomNodeNear(fleet: Fleet, graph: RoadGraph, maxR: number): number {
   return nearestNode(graph, 0, 0);
 }
 function assignRoute(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): void {
-  const start = nearestNode(world.graph, v.state.x, v.state.z);
+  let start = nearestNode(world.graph, v.state.x, v.state.z);
+  if (!world.graph.nodes[start].edges.length) {
+    let best = Infinity;
+    world.graph.nodes.forEach((n, i) => {
+      const d = Math.hypot(n.x-v.state.x,n.z-v.state.z);
+      if (n.edges.length && d < best) { best = d; start = i; }
+    });
+  }
   for (let tries = 0; tries < 8; tries++) {
     const goal = randomNodeNear(tf, world.graph, 950);
     const path = route(world.graph, start, goal);
@@ -324,7 +346,8 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       const n = world.graph.nodes[r.path[Math.min(r.index, r.path.length - 1)]];
       target = { x: n.x, z: n.z };
       if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < 16) {
-        v.reached++; assignRoute(tf, world, v);
+        if (r.path.length > 1) v.reached++;
+        assignRoute(tf, world, v);
       }
     }
     const profile = { ...v.profile, targetSpeed: Math.min(v.profile.targetSpeed * 0.55, isBoat(v.id) ? 10 : 16) };
