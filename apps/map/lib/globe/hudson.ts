@@ -1,6 +1,6 @@
-// Same east/up/south frame and 60 Hz clock as traffic.ts. Orthographic
-// splatting of a measured height field, plus synthetic space-time splats.
-// This single-view reconstruction has no measured facade colors or captured motion.
+// Same east/up/south frame and 60 Hz clock as traffic.ts. The historical
+// AIS replay is visual only. Facades, wakes and lights are estimates.
+import { createScene } from "./hudson-scene";
 import { lonLatToEnu, type MidtownScene, type TrafficWorld } from "./traffic";
 import type { Fleet } from "./pilots";
 import { drawVehicle } from "./vehicle-art";
@@ -17,9 +17,11 @@ export function hudsonExtent(origin: MidtownScene["origin"]) {
 }
 
 export async function hudsonAssets(signal: AbortSignal) {
-  const [photo, roofs] = await Promise.all([
+  const [photo, roofs, relief] = await Promise.all([
     fetch("/practice/hudson-2024.webp", {signal}),
     fetch("/practice/hudson-buildings.json", {signal}),
+    // A delayed or missing height layer must never take out the aerial.
+    readRelief(signal).catch(()=>null),
   ]);
   if (!photo.ok || !roofs.ok) throw Error("Aerial unavailable");
   const data = roofs.ok ? await roofs.json() : null;
@@ -29,7 +31,7 @@ export async function hudsonAssets(signal: AbortSignal) {
   if (signal.aborted || image.width*10 !== image.height*14 || image.width>4096) {
     image.close(); throw Error("Unexpected aerial");
   }
-  return { image, buildings };
+  return { image, buildings, relief };
 }
 
 function surface(width: number, height: number) {
@@ -38,6 +40,50 @@ function surface(width: number, height: number) {
   const ctx=c.getContext("2d");
   if (!ctx) throw Error("Canvas unavailable");
   return ctx;
+}
+
+async function readRelief(signal:AbortSignal) {
+  const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  signal.addEventListener("abort",cancel,{once:true});
+  const timeout=setTimeout(cancel,3800);
+  try {
+    const r=await fetch("/practice/hudson-relief.png",{signal:controller.signal});
+    if(!r.ok)return null;
+    const blob=await r.blob();
+    if(blob.size>4000000)return null;
+    const bitmap=await createImageBitmap(blob,{colorSpaceConversion:"none"});
+    try {
+      if(bitmap.width!==1792||bitmap.height!==1280||signal.aborted)return null;
+      const ctx=surface(1792,1280);
+      ctx.drawImage(bitmap,0,0);
+      return ctx.getImageData(0,0,1792,1280).data;
+    } finally { bitmap.close(); }
+  } finally {
+    clearTimeout(timeout); signal.removeEventListener("abort",cancel);
+  }
+}
+
+// Red = metres above local ground. Green = observed. Never smear an
+// unknown pixel into an adjacent roof. The footprint grid stays authoritative
+// for vehicle collisions, even when a scan and a newer roof disagree.
+export function applyRelief(base:Uint8ClampedArray,scan:Uint8ClampedArray,w:number,h:number){
+  if(scan.length!==w*h*4||base.length!==scan.length)return 0;
+  const stride=w*4;
+  let used=0;
+  for(let j=1;j<h-1;j++)for(let i=1,p=4*(j*w+1);i<w-1;i++,p+=4){
+    if(scan[p+1]!==255 || scan[p]<3) continue;
+    // Reject solitary returns and avoid introducing tall pre-2024
+    // structures where the newer footprints only show road or water.
+    if(!base[p] && scan[p]>28)continue;
+    const value=scan[p];
+    let support=0;
+    for(let q=p-stride;q<=p+stride;q+=stride)
+      for(let k=q-4;k<=q+4;k+=4)if(scan[k+1]===255 && Math.abs(scan[k]-value)<=3)support++;
+    if(support<4)continue;
+    base[p]=value;base[p+3]=255;used++;
+  }
+  return used;
 }
 
 // Conditional slice of a joint space-time Gaussian. Cov(X,t) = v * sigmaT².
@@ -61,7 +107,7 @@ export function projectedSigma(sy: number, sz: number) {
 export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typeof hudsonAssets>>) {
   const { image, buildings } = assets;
   const box=hudsonExtent(world.origin), foam=stamp("222,252,255"), red=stamp("255,59,21");
-  const raster=surface(Math.round(box.width),Math.round(box.height));
+  const raster=surface(1792,1280);
   const sx=raster.canvas.width/box.width, sz=raster.canvas.height/box.height;
   raster.setTransform(sx,0,0,sz,-box.x*sx,-box.z*sz);
   for(const b of buildings) {
@@ -80,6 +126,12 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
   }
   const rw=raster.canvas.width, rh=raster.canvas.height;
   const heights=raster.getImageData(0,0,rw,rh).data;
+  // Unpremultiplying low-alpha antialiasing at a roof edge can turn
+  // an ordinary building into a 255-metre spire. Reject those samples.
+  for(let i=0;i<heights.length;i+=4)if(heights[i+3]<128)heights[i]=0;
+  const measured=assets.relief ? applyRelief(heights,assets.relief,rw,rh) : 0;
+  assets.relief=null;
+  const scene=createScene(world,box,image,heights,rw,rh,foam,red);
   // One movable cache of the projected static cloud. Rebuild only when
   // the view reaches the overlap margin. All samples stay world-locked.
   let cache: {canvas:HTMLCanvasElement; x:number; z:number; span:number} | null=null;
@@ -193,12 +245,19 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
     c.restore();
   }
   let overviewCanvas:HTMLCanvasElement|null=null;
-  function draw(canvas:HTMLCanvasElement,f:Fleet,wide:boolean) {
+  function draw(canvas:HTMLCanvasElement,f:Fleet,wide:boolean,perspective=false) {
     const c=canvas.getContext("2d"), w=canvas.clientWidth,h=canvas.clientHeight;
     if(!c||!w||!h)return false;
     const dpr=Math.min(1.5,window.devicePixelRatio||1,1720/Math.max(w,h));
     if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
       canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
+    }
+    if(perspective){
+      c.setTransform(dpr,0,0,dpr,0,0);
+      c.save();
+      try { return scene.draw(c,w,h,f,lights); }
+      catch { return false; }
+      finally { c.restore(); }
     }
     const focus=f.vehicles[f.spectate], s=focus.state, boat=focus.id>=6;
     const look=Math.min(28,Math.max(-10,s.speed*.85));
@@ -273,6 +332,7 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
       c.restore();
     }
     c.setTransform(dpr,0,0,dpr,0,0);
+    if(wide)scene.overview(c,w,h,view,scale,f.tick/60);
     if (boat && !wide && h>420) {
       const u=Math.max(0,Math.min(length,(s.x-a.x)*dx+(s.z-a.z)*dz));
       const towardNorth=dx*Math.sin(s.heading)-dz*Math.cos(s.heading)>0;
@@ -284,5 +344,5 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
     }
     return true;
   }
-  return { draw,motion,dispose:()=>{cache=null;overviewCanvas=null;image.close();} };
+  return { draw,motion,measured,hasDepth:scene.available,dispose:()=>{scene.dispose();cache=null;overviewCanvas=null;image.close();} };
 }

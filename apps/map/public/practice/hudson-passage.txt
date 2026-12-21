@@ -1,0 +1,36 @@
+Hudson River | Historical AIS passage
+menhao / ais-hudson-river, accessed 2026-12-21 UTC
+https://huggingface.co/datasets/menhao/ais-hudson-river
+https://huggingface.co/datasets/menhao/ais-hudson-river/viewer/default/train?p=1
+https://huggingface.co/datasets/menhao/ais-hudson-river/viewer/default/train?p=2
+https://huggingface.co/datasets/menhao/ais-hudson-river/viewer/default/train?p=3
+
+38 position reports from one passenger vessel, 19 m long and 8 m wide.
+2026-04-17T11:01:08.950069Z through 2026-04-17T11:02:38.723075Z.
+Retained WGS84 positions, speed and course over ground. Converted timestamps
+to elapsed seconds and omitted vessel identifiers. Positions between reports
+are estimates. Hull, wake and lighting are simulated. This recording supplies
+motion only. No video, synchronized views or live tracking. For visualization
+only. Unsuitable for navigation.
+
+Dataset license as listed by its uploader: MIT
+Attribution: menhao, ais-hudson-river
+https://opensource.org/license/mit
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

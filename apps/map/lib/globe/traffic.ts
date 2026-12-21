@@ -4,7 +4,7 @@
 // Hudson River boat patrols for Skipper/Rescue. Pure: no Cesium/DOM.
 // ENU metres rel. scene origin, x east, z south, heading rad CW north.
 import { IDLE_INPUT, initialDriveState, stepDrive, type DriveInput, type DriveState } from "./drive";
-import { angleDiff, createFleet, decide, release, type Fleet, type Vehicle } from "./pilots";
+import { angleDiff, createFleet, decide, release, takeover, type Fleet, type Vehicle } from "./pilots";
 
 export interface SceneRoad { coordinates: [number, number][]; oneway?: string; highway?: string }
 export interface SceneBuilding { rings: [number, number][][] }
@@ -419,6 +419,11 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
   for (const v of tf.vehicles) {
     if (v.id === tf.controlled) { inputs.set(v.id, human); continue; }
     if (!v.profile) { inputs.set(v.id, { gas: 0, brake: 0, turn: 0, handbrake: false }); continue; }
+    // A player can leave their car parked across the loop to pilot a boat.
+    const own = tf.vehicles[0].state, dx = own.x - v.state.x, dz = own.z - v.state.z;
+    const parked = world.waterfront && !isBoat(v.id) && Math.abs(own.speed) < 0.2 && dx * dx + dz * dz < 28 * 28;
+    // Allow extra clearance to pass a blocked waypoint without circling back.
+    const reach = parked ? 13 : 9;
     let target: { x: number; z: number };
     if (isBoat(v.id)) target = boatTarget(tf, world, v);
     else {
@@ -426,12 +431,12 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       if (!r || r.index >= r.path.length) { assignRoute(tf, world, v); r = tf.routes.get(v.id)!; }
       while (r.index < r.path.length - 1) {
         const n = world.graph.nodes[r.path[r.index]];
-        if (Math.hypot(n.x - v.state.x, n.z - v.state.z) > (world.waterfront ? 9 : v.id === 1 ? 19 : 13)) break;
+        if (Math.hypot(n.x - v.state.x, n.z - v.state.z) > (world.waterfront ? reach : v.id === 1 ? 19 : 13)) break;
         r.index++;
       }
       const n = world.graph.nodes[r.path[Math.min(r.index, r.path.length - 1)]];
       target = { x: n.x, z: n.z };
-      if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < (world.waterfront ? 9 : v.id === 1 ? 30 : 16)) {
+      if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < (world.waterfront ? reach : v.id === 1 ? 30 : 16)) {
         if (r.path.length > 1) v.reached++;
         tf.rejoin?.delete(v.id);
         assignRoute(tf, world, v);
@@ -441,7 +446,23 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
     // to stop slower responders overshooting corners and bunching up.
     const roadSpeed = world.waterfront ? 9.2 - v.profile.delayTicks * 0.054 : Math.min(v.profile.targetSpeed * 0.55, 16);
     const profile = { ...v.profile, targetSpeed: isBoat(v.id) ? boatCap(v.id) : roadSpeed };
-    let decided = decide(profile, v.state, target, tf.vehicles.filter((o) => o.id !== v.id).map((o) => o.state));
+    // Tangent to a 6.2 m buffer around a parked car instead of a radial
+    // repulsion that can send pilots into walls. Keep normal braking and
+    // collisions. Near a tie stay on the current side, then favour left.
+    if (parked) {
+      profile.targetSpeed = 5.8;
+      const toward = Math.atan2(dx, -dz);
+      const desired = Math.atan2(target.x - v.state.x, v.state.z - target.z);
+      const offset = angleDiff(desired, toward);
+      const tangent = Math.asin(Math.min(0.95, 6.2 / Math.max(1, Math.hypot(dx, dz))));
+      if (Math.abs(offset) < tangent) {
+        const side = Math.abs(offset) < 0.1 ? angleDiff(v.state.heading, toward) : offset;
+        const aim = toward + (side > 0.015 ? tangent : -tangent);
+        target = { x: v.state.x + 12 * Math.sin(aim), z: v.state.z - 12 * Math.cos(aim) };
+      }
+    }
+    const neighbours = tf.vehicles.filter(o => o.id !== v.id && (!parked || o.id !== 0)).map(o => o.state);
+    let decided = decide(profile, v.state, target, neighbours);
     decided = avoidanceInput(v, decided, tf.vehicles);
     if (v.escapeTicks > 0) {
       v.escapeTicks--;
@@ -564,4 +585,13 @@ export function releaseTraffic(tf: TrafficFleet, world: TrafficWorld): void {
     assignRoute(tf, world, tf.vehicles[id]);
     (tf.rejoin ??= new Map()).set(id, { x: 0, z: 0, tick: -120, hits: 0 });
   }
+}
+
+/** Switching pilots is also a handback. Rejoin the previous driver's
+ * route before changing control, even if the next vehicle is a boat. */
+export function switchTrafficDriver(tf: TrafficFleet, world: TrafficWorld, id: number): void {
+  if (!Number.isInteger(id) || id < 0 || id >= tf.vehicles.length) return;
+  if (tf.controlled === id) { tf.spectate = id; return; }
+  if (tf.controlled !== 0) releaseTraffic(tf, world);
+  if (id !== 0) takeover(tf, id);
 }
