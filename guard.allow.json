@@ -13,5 +13,10 @@
     "path": "apps/map/lib/permits/fixtures/permits-losangeles.json",
     "sha256": "6410157fafc2be4dcce0d3966fdd9cd605c951885d4ff9de8954e2486c9aa757",
     "reason": "publisher-sent U+FFFD in a recorded reply (LA permits row, retrieved as sent); the mojibake rule is waived for this file only; content scans still run"
+  },
+  {
+    "path": "apps/map/public/practice/hudson-street/street.splat",
+    "sha256": "16365c7d93e70cca6bd86b72230621fee8e13dc6d78f3bd254c9835255cad1e1",
+    "reason": "Opt-in trained Hudson Street 3DGS viewer model, KartaView CC BY-SA 4.0, 310416 Gaussians quantized 9.9MB, on-demand load only"
   }
 ]

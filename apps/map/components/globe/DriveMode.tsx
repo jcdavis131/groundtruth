@@ -553,6 +553,8 @@ export default function DriveMode() {
         <strong>Run tools</strong>
         <button type="button" className="mt-2 min-h-11 rounded-lg bg-cyan-900 font-semibold text-white" onClick={() => restart("hudson")}>{mode === "hudson" ? "Restart Hudson" : "Hudson waterfront"}</button>
         {mode === "hudson" && <div className="mt-2 space-y-1">
+          <a className="flex min-h-11 items-center justify-center rounded-lg border border-teal-500 px-3 font-semibold" href="/practice/hudson-street/index.html" target="_blank" rel="noopener noreferrer">Street view · trained 3DGS ↗</a>
+          <p>Opens a separate 9.93 MB static reconstruction of 12th Ave and W 50th St.</p>
           <p>Tap the camera name for District to see all seven pilots. Follow the mint circuit or take a boat in Fleet. Stay between the buoys.</p>
           <p>3D combines a 2024 aerial photo with city heights and available 2017 lidar. Facades and wakes are simulated.</p>
           <p>NYC DoITT via NOAA OCM · filtered, colored and projected · CC BY 1.0 · <a className="underline" href="/practice/hudson-relief.json" target="_blank" rel="noreferrer">Lidar coverage</a></p>
