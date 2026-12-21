@@ -1,0 +1,36 @@
+{
+  "file": "hudson-2024.webp",
+  "attribution": "City of New York / NYC OTI 2024 full true orthophotography",
+  "license": "CC BY 4.0",
+  "license_url": "https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_AerialImagery.md",
+  "source": "https://tiles.arcgis.com/tiles/yG5s3afENB5iO9fj/arcgis/rest/services/NYC_Orthos_2024/MapServer/tile/{z}/{y}/{x}",
+  "retrievedAt": "2026-12-21T17:46:59.318590+00:00",
+  "xyz": {
+    "z": 18,
+    "x": [
+      77180,
+      77193
+    ],
+    "y": [
+      98503,
+      98512
+    ]
+  },
+  "extent_wgs84": [
+    -74.0068,
+    40.7647,
+    -73.9938,
+    40.772
+  ],
+  "image": {
+    "width": 3584,
+    "height": 2560,
+    "format": "WebP quality 90",
+    "north_up": true
+  },
+  "modifications": "Mosaicked 14x10 XYZ tiles north-up, converted to WebP; no other alteration.",
+  "holes": [],
+  "sha256": "7fa02282af94c8ea0f8759e60d95f206fa7c364c0047f383e270e981849bcd61",
+  "bytes": 1329290,
+  "note": "Single-view orthophoto input; preview, not trained multi-view reconstruction."
+}
