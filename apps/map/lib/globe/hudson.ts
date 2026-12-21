@@ -154,6 +154,45 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
       }
     }
   }
+  // Read the same patrol line as the simulation. These markers are course
+  // aids, never real navigation data. North is up in both photo views.
+  const a=world.channel[0], b=world.channel[world.channel.length-1];
+  const length=Math.hypot(b.x-a.x,b.z-a.z);
+  const dx=(b.x-a.x)/length, dz=(b.z-a.z)/length;
+  function channel(c:CanvasRenderingContext2D,scale:number,wide:boolean,tick:number) {
+    c.save();
+    c.translate(a.x,a.z); c.rotate(Math.atan2(dz,dx));
+    if(wide){
+      c.lineWidth=2/scale;c.strokeStyle="#a4eeffbb";
+      c.setLineDash([6/scale,5/scale]);c.beginPath();
+      c.moveTo(0,0);c.lineTo(length,0);c.stroke();
+    } else {
+      // Glints travel with a synthetic wave. The samples have fixed world
+      // anchors and use simulation time so they stop when the game stops.
+      const time=tick/60;
+      for(let i=0;i<750;i++){
+        const phase=time+(i*1.618)%4, dt=phase%4-2;
+        if(Math.abs(dt)>1.15)continue;
+        const u=(i*137.721)%length;
+        const v=((i*45.37+13*Math.sin(i)+104)%104)-52;
+        const p=sliceAt(dt,.42,u,.11,v,.44,.08,.12);
+        c.globalAlpha=p.alpha*.32;
+        c.drawImage(foam,p.x-2.8,p.z-.28,5.6,.56);
+      }
+      c.globalAlpha=1;
+      for(let i=0;i<=16;i++) for(const bank of [-1,1]){
+        const u=length*i/16, v=bank*47;
+        c.fillStyle="#102e3f88";
+        c.beginPath(); c.ellipse(u+.4,v+.3,1.55,.72,0,0,Math.PI*2); c.fill();
+        const r=Math.max(.8,3.5/scale);
+        c.beginPath(); c.arc(u,v+.12*Math.sin(i+tick/31),r,0,Math.PI*2);
+        c.lineWidth=1.3/scale; c.strokeStyle="#f4ffff";
+        c.fillStyle=bank===1?"#ff654c":"#14c6a5"; c.fill(); c.stroke();
+      }
+    }
+    c.restore();
+  }
+  let overviewCanvas:HTMLCanvasElement|null=null;
   function draw(canvas:HTMLCanvasElement,f:Fleet,wide:boolean) {
     const c=canvas.getContext("2d"), w=canvas.clientWidth,h=canvas.clientHeight;
     if(!c||!w||!h)return false;
@@ -173,7 +212,17 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
     c.setTransform(dpr,0,0,dpr,0,0);
     c.fillStyle="#142c3b";c.fillRect(0,0,w,h);
     c.translate(w/2,h*.5); c.scale(scale,scale*tilt);c.translate(-x,-z);
-    if(wide)c.drawImage(image,box.x,box.z,box.width,box.height);
+    if(wide) {
+      // Avoid resampling the 9 MP mosaic each frame in the fleet view.
+      const px=Math.round(box.width*scale*dpr);
+      if(!overviewCanvas || overviewCanvas.width!==px) {
+        const small=surface(Math.max(1,px),Math.max(1,Math.round(box.height*scale*dpr)));
+        small.imageSmoothingQuality="high";
+        small.drawImage(image,0,0,small.canvas.width,small.canvas.height);
+        overviewCanvas=small.canvas;
+      }
+      c.drawImage(overviewCanvas,box.x,box.z,box.width,box.height);
+    }
     else {
       const span=Math.ceil(Math.max(w,h/tilt)/scale)+110;
       if(!cache || x-w/(2*scale)<cache.x+3 || x+w/(2*scale)>cache.x+cache.span-3 ||
@@ -181,6 +230,7 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
       c.drawImage(cache.canvas,0,0,cache.canvas.width,cache.canvas.width,cache.x,cache.z,cache.span,cache.span);
     }
 
+    if (boat || wide) channel(c,scale,wide,f.tick);
     if(!wide)for(const l of lights){
       if(Math.abs(x-l.x)>260||Math.abs(z-l.z)>260)continue;
       const age=f.tick/60-l.t, life=l.boat ? .85:.056;
@@ -223,7 +273,16 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
       c.restore();
     }
     c.setTransform(dpr,0,0,dpr,0,0);
+    if (boat && !wide && h>420) {
+      const u=Math.max(0,Math.min(length,(s.x-a.x)*dx+(s.z-a.z)*dz));
+      const towardNorth=dx*Math.sin(s.heading)-dz*Math.cos(s.heading)>0;
+      const remaining=Math.round(towardNorth?length-u:u);
+      const text=(towardNorth?"NE":"SW")+" turn  ·  "+remaining+" m";
+      c.fillStyle="#081924cf"; c.beginPath();c.roundRect(w/2-72,h-142,144,30,15);c.fill();
+      c.font="600 13px system-ui";c.textAlign="center";c.fillStyle="#ddfaff";
+      c.fillText(text,w/2,h-122);
+    }
     return true;
   }
-  return { draw,motion,dispose:()=>{cache=null;image.close();} };
+  return { draw,motion,dispose:()=>{cache=null;overviewCanvas=null;image.close();} };
 }

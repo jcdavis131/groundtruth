@@ -56,6 +56,13 @@ export default function DriveMode() {
     launched.current = true;
     queueMicrotask(() => { setMode("hudson"); useDrive.getState().start(); });
   }, []);
+  useEffect(() => { // retain ?play=hudson while Hudson active; Exit/mode clears it
+    const url = new URL(location.href);
+    if (active && mode === "hudson") url.searchParams.set("play", "hudson");
+    else if (url.searchParams.get("play") === "hudson") url.searchParams.delete("play");
+    else return;
+    history.replaceState(null, "", url);
+  }, [active, mode]);
   const [session, setSession] = useState(0);
   const [status, setStatus] = useState("");
   const [waiting, setWaiting] = useState(false); // Play queued before globe ready
@@ -63,6 +70,7 @@ export default function DriveMode() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const streetCanvas = useRef<HTMLCanvasElement | null>(null);
   const changeView = useRef<(() => void) | null>(null);
+  const closeView = useRef<(() => void) | null>(null);
   const [illustrated, setIllustrated] = useState(false);
   const mapRef = useRef<HTMLCanvasElement | null>(null);
   const runRef = useRef<ReturnType<typeof createRunLog> | null>(null);
@@ -314,6 +322,13 @@ export default function DriveMode() {
       cycleCamera();
       if (backToMap) setMap(true);
     };
+    closeView.current = () => {
+      if (!hudson) return;
+      waterCamera = 0;
+      if (streetFrame(performance.now()) && hudson) {
+        setWaterView("Hudson"); setMap(true);
+      }
+    };
     changeView.current = nextView;
     // The first successful frame owns the view.
     const render = () => {
@@ -429,7 +444,7 @@ export default function DriveMode() {
     if (streetFrame(performance.now())) setMap(true);
     else { setIllustrated(false); render(); }
     return () => {
-      changeView.current = null;
+      changeView.current = null; closeView.current = null;
       if (canvas) canvas.style.visibility = "hidden";
       if (onMap && !viewer.isDestroyed()) {
         viewer.useDefaultRenderLoop = wasRendering;
@@ -499,6 +514,12 @@ export default function DriveMode() {
           onClick={() => { setToolsOpen(false); setFleetOpen(o => !o); }}>Fleet</button>
         <button type="button" className="min-h-11 min-w-11" onClick={stop}>Exit</button>
       </div>
+      {waterView === "District" && illustrated && !toolsOpen && !fleetOpen && (
+        <button type="button" onClick={() => closeView.current?.()}
+          className="pointer-events-auto absolute right-2 bottom-32 min-h-11 rounded-full bg-slate-950/90 px-4 text-xs font-semibold text-white">
+          Follow {watching?.name === "You" ? "my car" : watching?.name}
+        </button>
+      )}
       {status && <div className="absolute left-1/2 top-14 max-w-[calc(100vw-1rem)] -translate-x-1/2 truncate rounded-full bg-slate-950/80 px-2 py-0.5 text-center text-[10px] whitespace-nowrap text-white">{status}</div>}
       <div className="absolute top-20 left-2 w-36 overflow-hidden rounded-xl border border-white/15 bg-slate-950/90 text-xs text-white shadow-lg">
         {!illustrated && <canvas ref={mapRef} width={300} height={300} aria-label="Local map, north up, 300 metres across" className="block aspect-square w-full [@media(max-height:500px)]:hidden" />}
@@ -516,7 +537,7 @@ export default function DriveMode() {
         <strong>Run tools</strong>
         <button type="button" className="mt-2 min-h-11 rounded-lg bg-cyan-900 font-semibold text-white" onClick={() => restart("hudson")}>{mode === "hudson" ? "Restart Hudson" : "Hudson waterfront"}</button>
         {mode === "hudson" && <div className="mt-2 space-y-1">
-          <p>Preview · North up. Tap the camera name to see all seven pilots, then Map. Follow the mint circuit or take a boat in Fleet.</p>
+          <p>Preview · North up. Tap the camera name to see all seven pilots, then Map. Follow the mint circuit or take a boat in Fleet. Use the colored buoys to stay in the game channel.</p>
           <p>2024 aerial photo and estimated roof depth. Motion is simulated. Coverage is partial.</p>
           <p>© City of New York · <a className="underline" href="https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_AerialImagery.md" target="_blank" rel="noreferrer">NYC OTI</a> · cropped and projected · CC BY 4.0 · <a className="underline" href="/practice/hudson-2024.json" target="_blank" rel="noreferrer">Sources</a></p>
         </div>}
