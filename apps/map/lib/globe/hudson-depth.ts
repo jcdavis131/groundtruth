@@ -229,6 +229,7 @@ void main() {
 }`;
 const splatVS=common+`
 layout(location=0) in vec4 kernel;
+uniform float footprint;
 out vec3 color;
 out vec3 conic;
 out float side;
@@ -244,7 +245,7 @@ void main() {
   if(any(lessThan(p,vec2(-32.)))||any(greaterThan(p,viewport+32.)))return;
   // Project diag(sx², sy², sz²) onto the image with J Sigma J^T.
   float a=-u*C/d,b=u*S/d,c=S-up*C/d,e=C+up*S/d;
-  float t=.35*k*k, v=kernel.w*kernel.w*k*k;
+  float t=.35*k*k*footprint, v=kernel.w*kernel.w*k*k*footprint;
   float xx=t*(1.+a*a)+v*b*b+.25, xy=t*a*c+v*b*e, yy=t*c*c+v*e*e+.25;
   conic=vec3(yy,-2.*xy,xx)/max(.001,xx*yy-xy*xy);
   side=clamp(5.*sqrt(max(xx,yy)),2.,64.);
@@ -271,6 +272,34 @@ void main(){
   if(q>6.25)discard;
   result=vec4(color,.985*exp(-.5*q));
 }`;
+
+// Keep native UI and the fixed traffic timestep. Adjust only the background
+// after sustained frame pressure. Ignore hidden tabs and isolated startup work.
+export function harborBudget() {
+  const levels=[
+    {pixels:1250000,stride:1},
+    {pixels:590000,stride:1},
+    {pixels:590000,stride:3},
+    {pixels:180000,stride:4},
+  ];
+  let last=-1,level=0,slow=0,fast=0;
+  return (now:number,hidden:boolean)=>{
+    const ms=last<0?0:now-last;
+    last=hidden?-1:now;
+    if(hidden || ms<=0 || ms>3000)slow=fast=0;
+    else {
+      slow=ms>46?slow+(ms>130?2:1):Math.max(0,slow-2);
+      fast=ms<23?fast+1:0;
+      if(slow>=8 && level<levels.length-1) {
+        level=ms>130?levels.length-1:level+1;
+        fast=slow=0;
+      } else if(fast>=180 && level>0) {
+        level--;fast=slow=0;
+      }
+    }
+    return levels[level];
+  };
+}
 
 export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray, w:number, h:number) {
   const canvas=document.createElement("canvas");
@@ -312,10 +341,14 @@ export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray,
     gl.enableVertexAttribArray(0);
     if(gl.getError()!==gl.NO_ERROR)throw Error("Hudson GPU allocation failed");
 
+    const choose=harborBudget();
+    const footprint=gl.getUniformLocation(splats.p,"footprint");
+    let currentStride=1;
     function render(ctx:CanvasRenderingContext2D, cam:ReturnType<typeof harborCamera>, seconds:number,
       width:number,height:number) {
       if(!gl||gl.isContextLost())return false;
-      const scale=Math.min(1.25,ctx.canvas.width/width,Math.sqrt(1250000/(width*height)));
+      const {pixels,stride}=choose(performance.now(),document.hidden);
+      const scale=Math.min(1.25,ctx.canvas.width/width,Math.sqrt(pixels/(width*height)));
       const cw=Math.max(1,Math.round(scale*width)),ch=Math.max(1,Math.round(scale*height));
       if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
       gl.viewport(0,0,cw,ch);
@@ -346,6 +379,18 @@ export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray,
           gl.drawArrays(gl.TRIANGLES,0,3);
         } else {
           gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+          // Anchor the decimated sample indices to the same global buffer
+          // even as visible ranges change. Scale projected covariance to
+          // compensate for the lower sampling density.
+          if(currentStride!==stride){
+            gl.vertexAttribPointer(0,4,gl.FLOAT,false,16*stride,0);
+            currentStride=stride;
+          }
+          gl.uniform1f(footprint,stride);
+          const drawRange=(a:number,b:number)=>{
+            const first=Math.ceil(a/stride),count=Math.ceil(b/stride)-first;
+            if(count>0)gl.drawArrays(gl.POINTS,first,count);
+          };
           // Composite translucent kernels from far to near. Skip slabs
           // behind the eye and beyond the ground's far visible edge.
           const back=(east*x-north*z)*cs-cam.eyeY*sn;
@@ -358,11 +403,11 @@ export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray,
             const pad=(d+4)*(width*.5+48)/cam.focal;
             if(r.side>axis+pad||r.side+64<axis-pad)continue;
             // Coalesce small gaps to keep the number of GPU calls down.
-            if(start!==-1&&r.start-end>2400){gl.drawArrays(gl.POINTS,start,end-start);start=-1;}
+            if(start!==-1&&r.start-end>2400){drawRange(start,end);start=-1;}
             if(start===-1)start=r.start;
             end=r.end;
           }
-          if(start>=0)gl.drawArrays(gl.POINTS,start,end-start);
+          if(start>=0)drawRange(start,end);
         }
       }
       ctx.drawImage(canvas,0,0,width,height);

@@ -9,7 +9,7 @@ require('node:module').registerHooks({
     return result;
   },
 });
-const { streamDetail, makeDepth, harborCamera } = require('../lib/globe/hudson-depth.ts');
+const { streamDetail, makeDepth, harborCamera, harborBudget } = require('../lib/globe/hudson-depth.ts');
 const box = {x:-500,z:-100,width:700,height:500};
 const queue = [], images = [], live = new Set(), calls = [];
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -40,7 +40,26 @@ const gl=new Proxy({
   getExtension:()=>({loseContext(){live.clear();}}),
 },{get:(obj,k)=>obj[k]??(()=>{})});
 
+function checkBudget(){
+  const choose=harborBudget();
+  let t=0;
+  const native=choose(0,false);
+  assert.deepEqual(native,{pixels:1250000,stride:1});
+  assert.equal(choose(t+=750,false),native);
+  for(let i=0;i<12;i++)assert.equal(choose(t+=17,false),native);
+  for(let i=0;i<10;i++)assert.equal(choose(t+=200,true),native);
+  assert.equal(choose(t+=2000,false),native);
+  for(let i=0;i<3;i++)assert.equal(choose(t+=150,false),native);
+  assert.deepEqual(choose(t+=150,false),{pixels:180000,stride:4});
+  for(let i=0;i<179;i++)assert.equal(choose(t+=16,false).pixels,180000);
+  assert.equal(choose(t+=16,false).pixels,590000);
+  for(let i=0;i<360;i++)choose(t+=16,false);
+  assert.equal(choose(t+=17,false),native);
+  for(let i=0;i<8;i++)choose(t+=50,false);
+  assert.deepEqual(choose(t+=30,false),{pixels:590000,stride:1});
+}
 async function main(){
+  checkBudget();
   const stream=streamDetail(gl,box);
   const tick=(x,z,t)=>stream.update(x+box.x,z+box.z,t);
   const pending=()=>queue.map(r=>r.url);
@@ -110,6 +129,33 @@ async function main(){
   assert.equal(live.size,0);
   assert.equal(peakRequests,2);assert.equal(active,0);
   assert(images.every(i=>i.closed===1),'bitmap leak or double close');
-  console.log({peakRequests,peakTextures,closed:images.length});
+  // Actual GL submissions must not walk off the end of a partial slab.
+  const map=new Uint8ClampedArray(100*100*4);
+  for(let i=0;i<map.length;i+=4){map[i]=8;map[i+3]=255;}
+  let stride=0,points=0,drawn=0,footprint=0;
+  gl.POINTS=0;gl.TRIANGLES=4;
+  gl.bufferData=(_,data)=>{points=data.length/4};
+  gl.vertexAttribPointer=(_a,_b,_c,_d,step)=>{stride=step/16||1};
+  gl.uniform1f=(name,x)=>{if(name==='footprint')footprint=x};
+  gl.drawArrays=(type,first,size)=>{
+    if(type!==gl.POINTS)return;
+    assert.equal(footprint,stride);
+    assert.ok(size>0 && first>=0 && (first+size-1)*stride<points);
+    drawn+=size;
+  };
+  const slow=makeDepth({width:3584},box,map,100,100);
+  const paint=()=>{
+    drawn=0;
+    assert(slow.render({canvas:{width:1000},drawImage(){}},cam,0,1000,680));
+    assert.ok(drawn>0);
+    return drawn;
+  };
+  const full=paint();
+  for(let i=0;i<4;i++){now+=200;paint()}
+  assert.equal(stride,4);assert.ok(drawn<full*.3);
+  slow.dispose();
+  await finish();
+  assert.equal(live.size,0);
+  console.log({peakRequests,peakTextures,closed:images.length,full,reduced:drawn});
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
