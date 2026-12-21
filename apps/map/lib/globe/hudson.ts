@@ -17,21 +17,41 @@ export function hudsonExtent(origin: MidtownScene["origin"]) {
 }
 
 export async function hudsonAssets(signal: AbortSignal) {
-  const [photo, roofs, relief] = await Promise.all([
-    fetch("/practice/hudson-2024.webp", {signal}),
-    fetch("/practice/hudson-buildings.json", {signal}),
-    // A delayed or missing height layer must never take out the aerial.
-    readRelief(signal).catch(()=>null),
-  ]);
-  if (!photo.ok || !roofs.ok) throw Error("Aerial unavailable");
-  const data = roofs.ok ? await roofs.json() : null;
-  const buildings: Buildings[] = Array.isArray(data?.buildings) ? data.buildings : [];
-  if (!buildings.length || !buildings.some(b => b.heightM>1)) throw Error("Missing city footprints");
-  const image = await createImageBitmap(await photo.blob());
-  if (signal.aborted || image.width*10 !== image.height*14 || image.width>4096) {
-    image.close(); throw Error("Unexpected aerial");
+  const relief = readRelief(signal).catch(() => null);
+  // Scene cancellation and a network timeout are independent. A slow
+  // decoder must not invalidate an aerial whose bytes already arrived.
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    const request = new AbortController();
+    const cancel = () => request.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(cancel, 15000);
+    try {
+      const load = async (path: string) => {
+        const r = await fetch(path, { signal: request.signal, cache: attempt ? "reload" : "default" });
+        if (!r.ok) throw Error(path + " " + r.status);
+        return r;
+      };
+      const [blob, data] = await Promise.all([
+        load("/practice/hudson-2024.webp").then(r => r.blob()),
+        load("/practice/hudson-buildings.json").then(r => r.json()),
+      ]);
+      clearTimeout(timer);
+      const buildings: Buildings[] = Array.isArray(data?.buildings) ? data.buildings : [];
+      if (!buildings.length || !buildings.some(b => b.heightM > 1)) throw Error("Missing city footprints");
+      const image = await createImageBitmap(blob);
+      if (signal.aborted || image.width * 10 !== image.height * 14 || image.width > 4096) {
+        image.close(); throw Error("Unexpected aerial");
+      }
+      return { image, buildings, relief: await relief };
+    } catch (error) {
+      if (signal.aborted || attempt) throw error;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      cancel();
+    }
   }
-  return { image, buildings, relief };
 }
 
 function surface(width: number, height: number) {
