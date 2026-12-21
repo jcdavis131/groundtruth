@@ -157,7 +157,73 @@ function loadScene(g,type){
 }
 // The planner and both views share one course and the same fixed-step run.
 const canvas=$('world'), requests=WorldRequest.create();
-let renderer,stats,clip=null,want3D=new URLSearchParams(location.search).get('view')==='3d';
+let renderer,stats,clip=null,want3D=new URLSearchParams(location.search).get('view')!=='2d';
+let free=new URLSearchParams(location.search).get('mode')!=='race';
+let finger=null,axis=0;
+const stick=$('stick'),hint=$('intro').querySelector('p'),raceHint=hint.innerHTML;
+function resetStick(){
+  finger=null;axis=0;stick.style.setProperty('--shift','0px');
+}
+function drag(e){
+  if(e.pointerId!==finger)return;
+  const box=stick.getBoundingClientRect();
+  axis=Practice.clamp((e.clientX-box.left-box.width/2)/(box.width*.34),-1,1);
+  stick.style.setProperty('--shift',axis*box.width*.31+'px');
+}
+stick.onpointerdown=e=>{
+  if(finger!==null)return;
+  e.preventDefault();finger=e.pointerId;stick.setPointerCapture(finger);drag(e);
+};
+stick.onpointermove=drag;
+stick.onlostpointercapture=stick.onpointercancel=stick.onpointerup=e=>{
+  if(e.pointerId===finger)resetStick();
+};
+function input(){
+  let pad;
+  try{pad=Array.from(navigator.getGamepads?.()||[]).find(p=>p?.mapping==='standard')}catch{}
+  const analog=Roam.controls(pad);
+  return {turn:finger!==null?axis:(Number(pressed('right'))-Number(pressed('left'))||analog.turn),
+    gas:pressed('gas')?1:analog.gas,brake:pressed('brake')?1:analog.brake,
+    slide:pressed('slide')||analog.slide};
+}
+function switchMode(next){
+  free=next;clip=null;replay();
+}
+function roamHud(){
+  const r=run;
+  $('intro').hidden=r.phase!=='ready';
+  put('clock',metres(r.s));put('speed',(r.v<0?'R ':'')+Math.round(3.6*Math.abs(r.v)));
+  put('remain','Free roam');put('clean',r.found+' / '+r.marks.length+' beacons');
+  $('progress').firstElementChild.style.width=(100*r.found/Math.max(1,r.marks.length))+'%';
+  const edge=r.bound-Math.max(Math.abs(r.x),Math.abs(r.z));
+  const hit=r.hit>r.ticks;
+  let closest=null,dist=Infinity;
+  const ctx=$('radar').getContext('2d');
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0,0,180,180);
+  ctx.save();ctx.translate(90,90);ctx.rotate(-r.angle-Math.PI/2);
+  ctx.scale(.36,.36);ctx.translate(-r.x,-r.z);
+  ctx.lineWidth=9;ctx.strokeStyle='#638291';
+  if(r.streets)ctx.stroke(r.streets);
+  ctx.strokeStyle='#ff9569';ctx.strokeRect(-r.bound,-r.bound,2*r.bound,2*r.bound);
+  if(r.boat)for(const island of r.islands){
+    ctx.save();ctx.translate(island.x,island.z);ctx.rotate(island.angle);ctx.fillStyle='#438579';ctx.fillRect(-30,-21,60,42);ctx.restore();
+  }
+  for(const m of r.marks){
+    if(m.found)continue;
+    const d=Math.hypot(m.x-r.x,m.z-r.z);
+    if(d<dist){dist=d;closest=m}
+    ctx.fillStyle='#ffb565';ctx.beginPath();ctx.arc(m.x,m.z,14,0,Math.PI*2);ctx.fill();
+  }
+  ctx.restore();
+  if(closest&&dist>215){
+    const a=Math.atan2(closest.z-r.z,closest.x-r.x)-r.angle;
+    ctx.fillStyle='#ffb565';ctx.beginPath();ctx.arc(90+76*Math.sin(a),90-76*Math.cos(a),7,0,Math.PI*2);ctx.fill();
+  }
+  ctx.fillStyle='#58ffcf';ctx.beginPath();ctx.moveTo(90,74);ctx.lineTo(101,102);ctx.lineTo(90,97);ctx.lineTo(79,102);ctx.fill();
+  put('callout',hit?'Blocked':edge<32?'Map edge':r.flash>r.ticks?'Beacon found':closest?'Beacon · '+metres(dist):'Free roam');
+  put('target',hit?'Reverse or reset in Pause':edge<32?'Turn back':closest?'Visit in any order':'Explore anywhere');
+}
 function toggle3D(on){
   renderer?.dispose();renderer=stats=null;
   if(on&&run){
@@ -242,7 +308,7 @@ function settings(){
 $('worldOptions').onclick=settings;
 function generate(){
   modal('Generate a world',
-    '<p>Build a guided drive from mapped streets.</p>'+
+    '<p>Explore a driving area built from mapped streets.</p>'+
     '<form id="area"><div class="coords">'+
     '<label>Latitude<input name="lat" type="number" step="any" min="-85" max="85" required value="38.2536"></label>'+
     '<label>Longitude<input name="lon" type="number" step="any" min="-180" max="180" required value="-85.7585"></label>'+
@@ -279,8 +345,12 @@ function choose(error){
   if(error){const p=document.createElement('p');p.textContent=error;body.append(p)}
   action('Generate a world','Choose coordinates · 250–1,500 m','pin',generate);
   if(saved)action('My atlas region',ll(saved.g.scene.origin),'pin',()=>loadScene(saved.g,saved.type));
-  action('Midtown Manhattan','Saved New York streets · Car','stack',()=>startScene('midtown'));
-  action('Harbor slalom','Fictional course · Boat','boat',()=>startScene('harbor'));
+  function selectScene(type){
+    const playing=!!run;
+    startScene(type).then(()=>{if(playing&&!dialog.open&&path)start()});
+  }
+  action('Midtown Manhattan','Saved New York streets · Car','stack',()=>selectScene('midtown'));
+  action('Harbor slalom','Fictional course · Boat','boat',()=>selectScene('harbor'));
   action('Import world snapshot','Open an arXivIQ JSON file on this device','download',()=>$('import').click());
   const p=document.createElement('p');p.innerHTML='For another place, open the <a target="_blank" rel="noopener noreferrer">full atlas</a>. Use Tools → Enter live world and export a world snapshot.';p.querySelector('a').href=$('atlas').href;body.append(p);
   if(activeRun?.ticks){const s=document.createElement('small');s.textContent='Changing scenes clears this run. You can export it from Pause first.';body.append(s)}
@@ -289,7 +359,7 @@ $('openScene').onclick=$('choose').onclick=()=>choose();
 function explain(){
   const about=graph?'<p><b>'+graph.roads.length+' surface ways · '+graph.buildings.length.toLocaleString()+' footprints.</b> Street data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors · ODbL</a>. '+(graph.isMidtown?'Saved Dec 20, 2026 in Chicago time. ':graph.receipts?'Requested on demand. ':'Imported locally. ')+(graph.isMidtown||graph.receipts&&graph.scene.terrain?'Ground elevations from <a href="https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer" target="_blank" rel="noreferrer">USGS 3DEP</a>, NAVD88. Bridge and road surfaces may differ. ':'')+'Coverage is partial. Bridges, tunnels and other levels are omitted. Road widths are illustrative. Routes follow mapped connections and one-way flags only. Use for simulation, never navigation.</p>':'<p>The harbor and buoy course are fictional. Distances are in local metres.</p>';
   modal('Explore and play',(graph?'<p><b>Explore</b> · Choose New route and tap two roads. Pins snap to mapped nodes. Swap A and B to check the return trip. A dashed route shows another option when available. The route search counts shared stretches twice to favor a different path. Switch routes to compare length, turns and ascent. Drag the map, pinch to zoom or use the arrow keys and Enter. Trace the ground profile to locate a slope.</p>':'')+
-  '<p><b>Play</b> · Follow the highlighted line automatically. Hold W or ↑ for gas, S or ↓ to brake. Queue each turn with A or D, ← or →. Press P to pause or F to flag a moment. On touchscreens, tap the flag to make a note.</p>'+
+  '<p><b>Play</b> · In free roam steer with A/D or drag the pad. Visit beacons in any order. Pause to start a timed challenge. In a challenge follow the highlighted line automatically. Hold W or ↑ for gas, S or ↓ to brake. Queue each turn with A or D, ← or →. Press P to pause or F to flag a moment. On touchscreens, tap the flag to make a note.</p>'+
   '<p>Lowest time wins. A missed direction adds 4 seconds. Entering a turn above '+(graph?'72':'90')+' km/h adds 3 seconds. Each run lasts up to 15 minutes. Finish and retry to race the orange dot from your best attempt on the current route.</p>'+about+
   '<p>Only course best times are saved in this browser. Routes include map locations. Motion files use local coordinates. Imports and runs stay on this device unless you share them.</p>');
   if(graph){
@@ -343,10 +413,10 @@ const time=s=>{const t=Math.round(s*10);return Math.floor(t/600)+':'+String(Math
 const held=new Map(),pressed=k=>Array.from(held.values()).includes(k);
 const pedals=Array.from(document.querySelectorAll('[data-key]'));
 function paintControls(){for(const b of pedals)b.classList.toggle('active',pressed(b.dataset.key)||run?.queued===b.dataset.key)}
-function release(){held.clear();paintControls()}
+function release(){previousStep=0;freeDebt=0;held.clear();resetStick();paintControls()}
 function press(id,key){
   if(!run||dialog.open)return;
-  held.set(id,key);Practice.queue(run,path,key);paintControls();hud();
+  held.set(id,key);if(!run.free)Practice.queue(run,path,key);paintControls();hud();
 }
 function lift(id){held.delete(id);paintControls()}
 for(const b of pedals){
@@ -362,6 +432,8 @@ window.onkeydown=e=>{
   if(e.code==='KeyF'){e.preventDefault();if(!e.repeat)flagRun();return}
   if(e.code==='KeyP'||e.key==='Escape'){e.preventDefault();if(!e.repeat)review();return}
   if(e.code==='Space'&&e.target.tagName==='BUTTON')return;
+  if(run.free&&e.code==='KeyR'){if(!e.repeat)replay();return}
+  if(run.free&&e.code==='Space'){e.preventDefault();press(e.code,'slide');return}
   if(keys[e.code]){e.preventDefault();if(!e.repeat)press(e.code,keys[e.code])}
 };
 window.onkeyup=e=>lift(e.code);
@@ -374,6 +446,10 @@ function mode(r){
   document.body.classList.toggle('playing',!!run);main.classList.toggle('race',!!run);
   $('explore').setAttribute('aria-pressed',String(!run));$('play').setAttribute('aria-pressed',String(!!run));
   $('tools').hidden=$('plan').hidden=!!run;$('hud').hidden=!run;$('toast').hidden=true;
+  main.classList.toggle('roaming',!!run?.free);
+  $('radar').hidden=!run?.free;
+  $('turnIcon').hidden=!!run?.free;
+  hint.innerHTML=run?.free?'WASD · hold Go + drag to steer · brake to reverse':raceHint;
   map.show(path,run,run?null:alternate);map.draw();
   toggle3D(want3D&&!!run);
   if(!run){
@@ -385,6 +461,11 @@ function mode(r){
   put('how',path.turns.length?'Queue left or right. Brake to enter at '+(path.boat?'90':'72')+' km/h or less.':'Sprint to B. Lowest time wins.');
   put('vehicle',path.boat?'BOAT  /  SLALOM':'CAR  /  SPRINT');
   put('best',ghost?'Orange dot · pace to beat '+time(ghost.score):record?'Personal best · '+time(record):'');
+  if(run.free){
+    put('vehicle',path.boat?'BOAT / FREE':'CAR / FREE');
+    put('best','');put('how','WASD or left stick + triggers');
+    $('feedback').hidden=true;$('target').style.color='';
+  }
   hud();if(!renderer)$('map').focus({preventScroll:true});
   if(['finished','limit'].includes(run.phase))review();
 }
@@ -401,6 +482,13 @@ function start(){
   const session=activeRun||Practice.start(path);
   if(!activeRun)session.timing=Playtest.timing();
   if(!activeRun&&ghost)session.ghost=ghost.points;
+  if(!activeRun&&free){
+    Roam.start(session,path,graph);delete session.ghost;
+    if(graph){
+      session.streets=new Path2D();
+      for(const road of graph.roads)road.points.forEach((p,i)=>i?session.streets.lineTo(p.x,p.z):session.streets.moveTo(p.x,p.z));
+    }
+  }
   mode(session);
 }
 function replay(){if(dialog.open)close();activeRun=run=null;start()}
@@ -410,6 +498,7 @@ $('explore').onclick=()=>{if(!path){choose();return}if(run?.phase==='ready')acti
 $('pause').onclick=()=>review();
 let shown;
 function hud(){
+  if(run.free)return roamHud();
   const g=path.turns[run.next],e=run.events.at(-1);
   $('intro').hidden=run.phase!=='ready';
   put('clock',time(Practice.score(run)));put('speed',Math.ceil(3.6*run.v));
@@ -436,7 +525,7 @@ function flagRun(){
   function update(){
     session.note=$('note').value;
     for(const b of $('tags').children)b.setAttribute('aria-pressed',String(b.textContent===session.tag));
-    put('summary',Playtest.report(session,path,source,session.tag,session.note,innerWidth,innerHeight)+'\n'+diagnostics());
+    put('summary',(session.free?['Free roam',source,session.tag,metres(session.s),session.found+' beacons',Math.round(session.timing.longest*1000)+' ms longest frame',session.note].join(' · '):Playtest.report(session,path,source,session.tag,session.note,innerWidth,innerHeight))+'\n'+diagnostics());
   }
   session.tag||='Controls';
   for(const title of ['Controls','Map','Speed','Stutter','Fun','Other']){
@@ -464,6 +553,15 @@ function flagRun(){
   });
 }
 function review(stalled=false){
+  if(run.free){
+    modal('Free roam','<p>Steer with A/D, arrows, the touch pad or a gamepad left stick. Use W or RT to accelerate and S or LT to brake and reverse. Space or X slows you into a tighter turn. R resets.</p><p>Visit orange beacons in any order. The orange square on the radar marks the edge of this area.</p>');
+    action('Resume',null,'play',close,true);
+    action('Reset vehicle','Restart at spawn · clears beacons','reset',replay);
+    action('New area','Choose a scene or generate another place','stack',()=>choose());
+    action('Timed challenge','Switch to the guided course','flag',()=>switchMode(false));
+    action('Flag a moment',null,'flag',flagRun);
+    return;
+  }
   const done=run.phase==='finished',ended=done||run.phase==='limit',score=Practice.score(run);
   const pb=done&&(!record||score<record);
   if(done&&(!ghost||score<ghost.score)){
@@ -485,13 +583,37 @@ function review(stalled=false){
     (pb?'<p>New personal best</p>':record?'<p>Best · '+time(record)+'</p>':'')+
     (run.events.length?'<details><summary>Turn by turn</summary>'+run.events.map((e,i)=>'<p>'+(i+1)+' · '+e.expected+' · '+e.kph+' km/h · '+(!e.penalty?'clean':(e.penalty===7?'missed + fast':e.penalty===3?'fast':'missed')+' +'+e.penalty+' s')+'</p>').join('')+'</details>':''));
   action(done?'Race my ghost':ended?'Try again':'Resume',null,'play',ended?replay:close,true);
+  action('Free roam','Leave the challenge and steer freely','compass',()=>switchMode(true));
   action('Flag a moment','Copy a short report for feedback','flag',flagRun);
   if(!ended&&run.ticks)action('Restart','Start this route over','reset',replay);
   action('Explore route','Keep this run until the route changes','compass',()=>{close();$('explore').click()});
   if(run.ticks)action('Export run','Local motion samples · JSON · 60 Hz','download',()=>download(Practice.recording(run,path,source),'run.json'));
 }
+// Keep input and fixed-step motion responsive while the GPU presents a slow frame.
+// Never advance a hidden or paused session or replay a suspended tab's backlog.
+let previousStep=0,freeDebt=0,driving=null;
+function driveStep(){
+  const now=performance.now();
+  if(!run?.free||dialog.open||document.hidden||!document.hasFocus()){
+    previousStep=0;freeDebt=0;return;
+  }
+  if(driving!==run){driving=run;previousStep=0;freeDebt=0}
+  const elapsed=previousStep?(now-previousStep)/1000:0;
+  previousStep=now;
+  const cmd=input();
+  if(elapsed>.25){freeDebt=0;return}
+  if(run.phase==='ready'&&!cmd.gas&&!cmd.brake)return;
+  freeDebt+=elapsed;
+  while(freeDebt>=1/60){Roam.step(run,cmd);freeDebt-=1/60}
+}
+setInterval(driveStep,1000/60);
 function frame(now){
-  if(run&&!dialog.open&&!document.hidden&&(run.phase==='running'||(run.phase==='ready'&&pressed('gas')))){
+  if(run?.free&&!dialog.open&&!document.hidden){
+    if(run.phase==='running'){
+      if(Playtest.measure(run.timing,(now-last)/1000)<0)renderer?.reduce();
+      hud();if(!renderer)map.refresh();
+    }
+  }else if(run&&!dialog.open&&!document.hidden&&(run.phase==='running'||(run.phase==='ready'&&pressed('gas')))){
     const delta=Playtest.measure(run.timing,(now-last)/1000);
     if(delta<0){
       if(renderer)renderer.reduce();
@@ -501,7 +623,12 @@ function frame(now){
     const before=run.next,gas=pressed('gas'),brake=pressed('brake');
     while(debt>=1/60){Practice.tick(run,path,gas,brake);debt-=1/60}
     if(before!==run.next)paintControls();
-    hud();if(!renderer)map.refresh();
+    if(run.free){
+    put('vehicle',path.boat?'BOAT / FREE':'CAR / FREE');
+    put('best','');put('how','WASD or left stick + triggers');
+    $('feedback').hidden=true;$('target').style.color='';
+  }
+  hud();if(!renderer)map.refresh();
     if(['finished','limit'].includes(run.phase))review();
   }
   last=now;drawWorld();requestAnimationFrame(frame);
