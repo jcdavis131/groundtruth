@@ -7,6 +7,7 @@ import os, json, hashlib, math
 import numpy as np, laspy
 from pyproj import Transformer
 from PIL import Image
+from hudson_ground import fill_ground
 W,S,E,N=-74.0093994140625,40.762861133145016,-73.99017333984375,40.77326187862263
 PW,PH=1792,1280
 SRC=os.environ.get('HUDSON_LIDAR_DIR','.')
@@ -38,12 +39,7 @@ gh,gw=PH//32,PW//32
 ground=np.full((gh,gw),np.nan)
 for (gy,gx),v in ground_cells.items():
     if 0<=gy<gh and 0<=gx<gw: ground[gy,gx]=np.median(v)
-for _ in range(200):
-    if not np.isnan(ground).any(): break
-    m=np.isnan(ground); filled=ground.copy()
-    for dy,dx in [(1,0),(-1,0),(0,1),(0,-1)]:
-        sh=np.roll(ground,(dy,dx),(0,1)); take=m&~np.isnan(sh); filled[take]=sh[take]
-    ground=filled
+ground=fill_ground(ground)
 ground_px=np.repeat(np.repeat(ground,32,0),32,1)
 valid=(cnt>=2)&(surf>-1e8)  # isolated-return filter
 h=np.clip(np.round(surf-ground_px),0,255)

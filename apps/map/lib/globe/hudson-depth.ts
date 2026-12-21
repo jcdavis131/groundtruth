@@ -18,7 +18,7 @@ export function harborCamera(target:Point, w:number, h:number, span:number) {
       xx:k*(north-r*cs*east/clipped),xz:k*(east+r*cs*north/clipped),
       zx:-k*east*(sn-up*cs/clipped),zz:k*north*(sn-up*cs/clipped)};
   }
-  return {project,eyeX,eyeY,eyeZ,focal,u,v};
+  return {project,eyeX,eyeY,eyeZ,focal,u,v,targetX:target.x,targetZ:target.z};
 }
 
 // Emit world-fixed anisotropic kernels. Pack by depth slabs so that
@@ -64,9 +64,123 @@ export function makeCloud(box:Bounds, rgba:Uint8ClampedArray,w:number,h:number) 
   return {cloud,ranges};
 }
 
+// Nine public z20 patches, each one seventh of the mosaic across and one
+// fifth down. The z18 photograph stays bound on texture unit zero.
+// Four RGBA8 mip chains occupy at most 85.4 MiB, excluding driver overhead.
+const detailUnits = [1,2,3,4];
+type Tile = {i:number; j:number; key:string};
+type Resident = Tile & {texture:WebGLTexture; unit:number; loaded:number; used:number};
+export function streamDetail(gl:WebGL2RenderingContext, box:Bounds) {
+  const tiles:Tile[]=[];
+  for(let j=2;j<=4;j++) for(let i=3;i<=5;i++) tiles.push({i,j,key:i+"-"+j});
+  const pending=new Map<string,AbortController>(), retry=new Map<string,number>();
+  const cache=new Map<string,Resident>();
+  let wanted=new Set<string>(), closed=false, frame=0;
+  let prev:{x:number;z:number;t:number}|undefined, vx=0, vz=0;
+  const tw=box.width/7, th=box.height/5;
+
+  async function load(tile:Tile) {
+    const {key}=tile, request=new AbortController();
+    pending.set(key,request);
+    let expired=false;
+    const timer=setTimeout(()=>{expired=true;request.abort();},10000);
+    let image:ImageBitmap|undefined, texture:WebGLTexture|null=null;
+    try {
+      const response=await fetch("/practice/detail/"+key+".webp",{signal:request.signal,mode:"same-origin"});
+      if(!response.ok || Number(response.headers?.get("content-length"))>8388608) throw Error("Missing detail");
+      const blob=await response.blob();
+      if(blob.size>8388608) throw Error("Oversize detail");
+      if(closed || !wanted.has(key)) return;
+      image=await createImageBitmap(blob);
+      if(closed || gl.isContextLost() || !wanted.has(key)) return;
+      if(request.signal.aborted || image.width!==2048 || image.height!==2048) throw Error("Invalid detail");
+      let unit=detailUnits.find(n=>![...cache.values()].some(v=>v.unit===n));
+      if(unit===undefined) {
+        // Only recycle a patch outside the current and predicted working set.
+        const victim=[...cache.values()].filter(v=>!wanted.has(v.key)).sort((a,b)=>a.used-b.used)[0];
+        if(!victim)return;
+        unit=victim.unit;cache.delete(victim.key);gl.deleteTexture(victim.texture);
+      }
+      texture=gl.createTexture();
+      if(!texture) throw Error("Detail texture unavailable");
+      gl.activeTexture(gl.TEXTURE0+unit);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      if(gl.getError()!==gl.NO_ERROR) throw Error("Detail upload failed");
+      cache.set(key,{...tile,texture,unit,loaded:performance.now(),used:frame});
+      texture=null;
+    } catch {
+      // A missing tile is never fatal and must not turn into a per-frame retry.
+      if(!closed && wanted.has(key) && (expired || !request.signal.aborted))retry.set(key,performance.now()+30000);
+    } finally {
+      clearTimeout(timer);pending.delete(key);image?.close();
+      if(!closed) {
+        if(texture)gl.deleteTexture(texture);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+    }
+  }
+
+  function update(targetX:number,targetZ:number,t:number) {
+    if(closed) return;
+    frame++;
+    const x=targetX-box.x,z=targetZ-box.z, now=performance.now();
+    // Simulation time freezes with the game. Reject discontinuities on a
+    // handoff or restart rather than predicting a trip across the district.
+    const dt=prev?t-prev.t:0;
+    if(prev && dt>0 && dt<=.5 && Math.hypot(x-prev.x,z-prev.z)<=80*dt) {
+      const a=1-Math.exp(-dt*6);
+      vx+=a*((x-prev.x)/dt-vx); vz+=a*((z-prev.z)/dt-vz);
+    } else if(!prev || dt!==0 || x!==prev.x || z!==prev.z) vx=vz=0;
+    prev={x,z,t};
+    const horizon=Math.min(2,100/Math.max(1,Math.hypot(vx,vz)));
+    const px=x+vx*horizon, pz=z+vz*horizon;
+    const ranked=tiles.map(tile=>{
+      const dx=(tile.i+.5)*tw, dz=(tile.j+.5)*th;
+      const contains=(a:number,b:number)=>Math.floor(a/tw)===tile.i && Math.floor(b/th)===tile.j;
+      const bias=cache.has(tile.key)||pending.has(tile.key)?18:0;
+      const score=contains(x,z)?-1000:contains(px,pz)?-999:
+        Math.hypot(dx-(x+px)/2,dz-(z+pz)/2)-bias;
+      return {tile,score};
+    }).filter(v=>v.score<310).sort((a,b)=>a.score-b.score).slice(0,detailUnits.length);
+    wanted=new Set(ranked.map(v=>v.tile.key));
+    for(const [key,req] of pending)if(!wanted.has(key))req.abort();
+    for(const {tile} of ranked){
+      const r=cache.get(tile.key);
+      if(r)r.used=frame;
+      else if(pending.size<2 && !pending.has(tile.key) && now>=(retry.get(tile.key)??0)) void load(tile);
+    }
+  }
+  function dispose(){
+    closed=true;
+    for(const req of pending.values())req.abort();
+    for(const r of cache.values())gl.deleteTexture(r.texture);
+    cache.clear();
+  }
+  return {update,dispose,cache};
+}
+
 const common = `#version 300 es
 precision highp float;
 uniform sampler2D photo;
+uniform sampler2D patch1,patch2,patch3,patch4;
+uniform vec3 cell1,cell2,cell3,cell4;
+// Blend against the full mosaic on every patch edge, including unloaded neighbors.
+vec3 detail(vec2 uv, vec3 base, float lod) {
+  vec2 grid=uv*vec2(7.,5.);
+  vec2 id=floor(grid), q=fract(grid);
+  float edge=min(min(q.x,q.y),min(1.-q.x,1.-q.y));
+  float border=smoothstep(0.,.012,edge);
+  if(all(equal(id,cell1.xy)))return mix(base,textureLod(patch1,q,lod).rgb,border*cell1.z);
+  if(all(equal(id,cell2.xy)))return mix(base,textureLod(patch2,q,lod).rgb,border*cell2.z);
+  if(all(equal(id,cell3.xy)))return mix(base,textureLod(patch3,q,lod).rgb,border*cell3.z);
+  if(all(equal(id,cell4.xy)))return mix(base,textureLod(patch4,q,lod).rgb,border*cell4.z);
+  return base;
+}
 uniform vec3 eye;
 uniform vec4 axes;
 uniform vec2 sizeM, viewport, centre;
@@ -75,6 +189,12 @@ uniform float focal, clockS;
 #define N axes.y
 #define S axes.z
 #define C axes.w
+// Fade the photograph and its 3D samples together at the real data boundary.
+vec3 coverage(vec3 rgb, vec2 uv, float d) {
+  float edge=min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
+  float mist=max(1.-smoothstep(0.,.035,edge),smoothstep(380.,1300.,d)*.55);
+  return mix(rgb,vec3(.47,.62,.70),mist);
+}
 vec3 grade(vec3 rgb) {
   float l=dot(rgb,vec3(.26,.63,.11));
   return clamp(mix(vec3(l),rgb,1.14)*1.09-.035+vec3(.012,.008,0.),0.,1.);
@@ -91,7 +211,9 @@ void main() {
   float d=eye.y/max(.04,S-ray.y*C);
   vec2 pos=eye.xz+d*(vec2(E,-N)*(C+ray.y*S)+vec2(N,E)*ray.x);
   vec2 uv=pos/sizeM;
-  vec3 rgb=grade(texture(photo,uv).rgb);
+  vec2 texel=uv*vec2(14336.,10240.);
+  float lod=log2(max(1.,max(length(dFdx(texel)),length(dFdy(texel)))));
+  vec3 rgb=grade(detail(uv,texture(photo,uv).rgb,lod));
   // Restrict moving glints to neutral, low-contrast river pixels west of the piers.
   float flatness=abs(rgb.r-rgb.b)+abs(rgb.g-rgb.b);
   float water=(1.-smoothstep(.052,.138,flatness))*(1.-smoothstep(.668,.685,uv.x-(.5-uv.y)*.385))
@@ -103,9 +225,7 @@ void main() {
   vec3 river=rgb*vec3(.38,.74,.89)+vec3(.01,.036,.058)+.025*ripple
       +vec3(.21,.25,.28)*smoothstep(.83,1.,ripple)*clamp(180./d,0.,1.);
   rgb=mix(rgb,river,water);
-  float edge=min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
-  float mist=max(1.-smoothstep(0.,.035,edge),smoothstep(380.,1300.,d)*.55);
-  result=vec4(mix(rgb,vec3(.47,.62,.70),mist),1.);
+  result=vec4(coverage(rgb,uv,d),1.);
 }`;
 const splatVS=common+`
 layout(location=0) in vec4 kernel;
@@ -131,13 +251,13 @@ void main() {
   gl_PointSize=side;
   gl_Position=vec4(p*2./viewport-1.,min(.99,d/1500.),1.);
   vec2 uv=kernel.xz/sizeM;
-  vec3 rgb=grade(textureLod(photo,uv,0.).rgb);
+  vec3 rgb=grade(detail(uv,textureLod(photo,uv,0.).rgb,1.5));
   if(kernel.w>.25){
     float windowBand=step(.29,fract(kernel.y/3.55))*step(.27,fract((kernel.x+kernel.z)*.33));
     rgb=mix(mix(vec3(.56,.58,.59),rgb,.28),vec3(.12,.23,.30),windowBand*.65);
     rgb*=.72+.28*smoothstep(0.,24.,kernel.y);
   }
-  color=mix(rgb,vec3(.47,.62,.70),.55*smoothstep(380.,1300.,d));
+  color=coverage(rgb,uv,d);
 }`;
 const splatFS=`#version 300 es
 precision highp float;
@@ -156,7 +276,8 @@ export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray,
   const canvas=document.createElement("canvas");
   const gl=canvas.getContext("webgl2",{alpha:false,antialias:false,depth:false,powerPreference:"low-power"});
   if(!gl)return null;
-  const dispose=()=>gl.getExtension("WEBGL_lose_context")?.loseContext();
+  const detail=streamDetail(gl,box);
+  const dispose=()=>{ detail.dispose();gl.getExtension("WEBGL_lose_context")?.loseContext(); };
   try {
     if(gl.getParameter(gl.MAX_TEXTURE_SIZE)<image.width)throw Error("Texture too large");
     const {cloud,ranges}=makeCloud(box,rgba,w,h);
@@ -175,7 +296,8 @@ export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray,
       return {p,eye:gl.getUniformLocation(p,"eye"),axes:gl.getUniformLocation(p,"axes"),
         size:gl.getUniformLocation(p,"sizeM"),vp:gl.getUniformLocation(p,"viewport"),
         centre:gl.getUniformLocation(p,"centre"),focal:gl.getUniformLocation(p,"focal"),
-        time:gl.getUniformLocation(p,"clockS")};
+        time:gl.getUniformLocation(p,"clockS"),
+        tiles:detailUnits.map(i=>({cell:gl.getUniformLocation(p,"cell"+i),sampler:gl.getUniformLocation(p,"patch"+i)}))};
     }
     const ground=program(groundVS,groundFS), splats=program(splatVS,splatFS);
     gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
@@ -198,6 +320,8 @@ export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray,
       if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
       gl.viewport(0,0,cw,ch);
       const x=cam.eyeX-box.x,z=cam.eyeZ-box.z;
+      detail.update(cam.targetX,cam.targetZ,seconds);
+      const now=performance.now();
       for(const o of [ground,splats]){
         gl.useProgram(o.p);
         gl.uniform3f(o.eye,x,cam.eyeY,z);
@@ -207,6 +331,16 @@ export function makeDepth(image:ImageBitmap, box:Bounds, rgba:Uint8ClampedArray,
         gl.uniform2f(o.centre,cam.u*scale,ch-cam.v*scale);
         gl.uniform1f(o.focal,cam.focal*scale);
         gl.uniform1f(o.time,seconds%4096);
+        let index=0;
+        for(const tile of detail.cache.values()){
+          const slot=o.tiles[index++];
+          gl.uniform1i(slot.sampler,tile.unit);
+          gl.uniform3f(slot.cell,tile.i,tile.j,Math.max(0,Math.min(1,(now-tile.loaded)/350)));
+        }
+        while(index<o.tiles.length) {
+          const slot=o.tiles[index++];
+          gl.uniform1i(slot.sampler,0);gl.uniform3f(slot.cell,-1,-1,0);
+        }
         if(o===ground) {
           gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
           gl.drawArrays(gl.TRIANGLES,0,3);

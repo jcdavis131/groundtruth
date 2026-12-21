@@ -12,7 +12,7 @@ import { createHudson, hudsonAssets } from "@/lib/globe/hudson";
 import { drawMiniMap } from "@/lib/globe/mini-map";
 import { getCesium, getViewer } from "@/lib/globe/cesium";
 import {
-  enuToLonLat, gamepadToInput, mergeInputs,
+  IDLE_INPUT, enuToLonLat, gamepadToInput, mergeInputs,
   type DriveInput, type DriveState,
 } from "@/lib/globe/drive";
 import { InputLatch } from "@/lib/globe/input-latch";
@@ -71,6 +71,9 @@ export default function DriveMode() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const streetCanvas = useRef<HTMLCanvasElement | null>(null);
   const changeView = useRef<(() => void) | null>(null);
+  const flight = useRef<((enable:boolean)=>void) | null>(null);
+  const magnify = useRef<((factor:number)=>number) | null>(null);
+  const [flying,setFlying]=useState(false);
   const [hasDepth,setHasDepth] = useState(false);
   const closeView = useRef<(() => void) | null>(null);
   const [illustrated, setIllustrated] = useState(false);
@@ -104,6 +107,7 @@ export default function DriveMode() {
     else release(f);
   };
   const switchTo = (fn: (f: Fleet) => void) => {
+    flight.current?.(false);
     resetCamRef.current = true;
     setFleetOpen(false); setToolsOpen(false);
     runRef.current?.split();
@@ -117,7 +121,7 @@ export default function DriveMode() {
   useEffect(() => {
     if (!active) { savedRef.current = null; return; }
     queueMicrotask(() => {
-      setStatus(""); setRun(null); setRoster([]); setOutside(false); setNearEdge(false); setWaterView(null);
+      setFlying(false); setHasDepth(false); setStatus(""); setRun(null); setRoster([]); setOutside(false); setNearEdge(false); setWaterView(null);
       setToolsOpen(false); setFleetOpen(false);
     });
     const viewer = getViewer();
@@ -301,18 +305,45 @@ export default function DriveMode() {
         }
       }
     }
+    // Snapshot only on focus/view changes. A short crossfade avoids a hard
+    // jump between the road and the river without moving either actor.
+    let lastViewKey="", transition=0;
+    let previousFrame:HTMLCanvasElement|null=null;
+    const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
     function streetFrame(now: number) {
       if (!world || !canvas || !drawStreet) return false;
       if (hudson && waterCamera < 3) {
+        if (!canvas.clientWidth || !canvas.clientHeight) return true;
         try {
-          if (waterCamera === 0 && useDepth) {
-            if (hudson.draw(canvas, fleet, false, true)) return true;
-            useDepth = false; setHasDepth(false);
-            setWaterView("Hudson");
+          const key=[waterCamera,fleet.spectate,hudson.rig.flying].join("/");
+          if(lastViewKey && lastViewKey!==key && onMap && !reduced.matches){
+            const snapshot=document.createElement("canvas");
+            snapshot.width=canvas.width;snapshot.height=canvas.height;
+            snapshot.getContext("2d")?.drawImage(canvas,0,0);
+            previousFrame=snapshot;transition=now;
           }
-          if (hudson.draw(canvas, fleet, waterCamera === 1)) return true;
+          lastViewKey=key;
+          let drawn=false;
+          if (waterCamera === 0 && useDepth) {
+            drawn=hudson.draw(canvas, fleet, false, true);
+            if(!drawn){
+              flight.current?.(false);
+              useDepth=false;setHasDepth(false);setWaterView("Hudson");
+            }
+          }
+          if(drawn || hudson.draw(canvas, fleet, waterCamera === 1)){
+            const elapsed=(now-transition)/240;
+            if(elapsed>=1 || reduced.matches)previousFrame=null;
+            const ctx=previousFrame && canvas.getContext("2d");
+            if(previousFrame && ctx){
+              const a=Math.max(0,elapsed);
+              ctx.save();ctx.resetTransform();ctx.globalAlpha=1-a*a*(3-2*a);
+              ctx.drawImage(previousFrame,0,0,canvas.width,canvas.height);ctx.restore();
+            }
+            return true;
+          }
         } catch {
-          hudson.dispose(); hudson = null; setWaterView(null);
+          flight.current?.(false);useDepth=false;setHasDepth(false);hudson.dispose(); hudson = null; setWaterView(null);
           setStatus("Hudson · illustrated fallback · © OpenStreetMap contributors");
         }
       }
@@ -321,6 +352,7 @@ export default function DriveMode() {
     }
     // C cycles the illustrated map, then the three globe camera positions.
     const nextView = () => {
+      if(hudson?.rig.flying){flight.current?.(false);return}
       if (onMap && hudson && waterCamera < 3) {
         waterCamera++;
         if (!useDepth && waterCamera === 2) waterCamera++;
@@ -344,6 +376,14 @@ export default function DriveMode() {
       if (streetFrame(performance.now()) && hudson) {
         setWaterView(useDepth ? "3D" : "Hudson"); setMap(true);
       }
+    };
+    magnify.current=(factor)=>hudson?.rig.magnify(factor)??1;
+    flight.current=(enable)=>{
+      if(!hudson || !useDepth || enable===hudson.rig.flying)return;
+      latch.clear();log.split();
+      hudson.rig.fly(enable?fleet.vehicles[fleet.spectate].state:null);
+      setFlying(enable);setToolsOpen(false);setFleetOpen(false);
+      if(enable)closeView.current?.();
     };
     changeView.current = nextView;
     // The first successful frame owns the view.
@@ -384,6 +424,12 @@ export default function DriveMode() {
     clearInputsRef.current = clearInputs;
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
       if (down && e.code === "Escape") { stop(); return; }
+      if (down && !e.ctrlKey && !e.metaKey && !e.altKey && hudson && useDepth) {
+        if(e.code==="KeyF"){if(!e.repeat)flight.current?.(!hudson.rig.flying);return}
+        if(onMap && waterCamera===0 && (e.code==="Equal" || e.code==="Minus")){
+          e.preventDefault();magnify.current?.(e.code==="Equal"?1.25:.8);return;
+        }
+      }
       if (down && e.code === "KeyC") { if (!e.repeat) nextView(); return; }
       const patch: Partial<DriveInput> | undefined =
         e.code === "KeyW" || e.code === "ArrowUp" ? { gas: 1 } :
@@ -411,13 +457,15 @@ export default function DriveMode() {
       debt += Math.min(0.1, (now - last) / 1000);
       last = now;
       const pad = navigator.getGamepads?.().find((p) => p?.connected);
-      const input = gatedHumanInput(fleet, mergeInputs(latch.current(now), gamepadToInput(pad)));
+      const controls=mergeInputs(latch.current(now),gamepadToInput(pad));
+      const input=hudson?.rig.flying?IDLE_INPUT:gatedHumanInput(fleet,controls);
       let ticked = false;
       while (debt >= 1 / 60) {
         if (world) stepTraffic(fleet as TrafficFleet, world, input);
         else stepFleet(fleet, input);
         hudson?.motion(fleet);
-        log.record(fleet, input, world ? (fleet as TrafficFleet).impactMask : 0);
+        if(hudson?.rig.flying)hudson.rig.step(controls);
+        else log.record(fleet, input, world ? (fleet as TrafficFleet).impactMask : 0);
         debt -= 1 / 60;
         ticked = true;
       }
@@ -460,6 +508,7 @@ export default function DriveMode() {
     if (streetFrame(performance.now())) setMap(true);
     else { setIllustrated(false); render(); }
     return () => {
+      flight.current=null;magnify.current=null;previousFrame=null;
       changeView.current = null; closeView.current = null;
       if (canvas) canvas.style.visibility = "hidden";
       if (onMap && !viewer.isDestroyed()) {
@@ -520,8 +569,8 @@ export default function DriveMode() {
         </div>
       )}
       <div className="pointer-events-auto absolute inset-x-2 top-2 flex items-center gap-1 rounded-2xl border border-white/15 bg-slate-950/90 px-2 text-xs font-semibold text-white shadow-lg sm:gap-3 sm:text-sm">
-        <span className="min-w-0 flex-1 truncate tabular-nums">{watching ? `${watching.name} ${watching.kmh} km/h` : "Loading…"}</span>
-        <span className="hidden text-slate-300 lg:inline">WASD · Space drift · C camera · Esc exit</span>
+        <span className="min-w-0 flex-1 truncate tabular-nums">{flying ? "Fly camera" : watching ? `${watching.name} ${watching.kmh} km/h` : "Loading…"}</span>
+        <span className="hidden text-slate-300 lg:inline">{flying ? "WASD move · +/− zoom · F return" : "WASD · Space drift · C camera · Esc exit"}</span>
         <button type="button" aria-label={`Camera: ${illustrated ? waterView ?? "map" : camera}`} className="min-h-11 min-w-11 capitalize" onClick={() => changeView.current?.()}>{illustrated ? waterView ?? "Map" : camera}</button>
         <button type="button" className="min-h-11 min-w-11" aria-expanded={toolsOpen}
           onClick={() => { setFleetOpen(false); setToolsOpen(o => !o); }}>Tools</button>
@@ -530,6 +579,12 @@ export default function DriveMode() {
           onClick={() => { setToolsOpen(false); setFleetOpen(o => !o); }}>Fleet</button>
         <button type="button" className="min-h-11 min-w-11" onClick={stop}>Exit</button>
       </div>
+      {waterView==="3D" && illustrated && !fleetOpen && !toolsOpen && (
+        <div className="pointer-events-auto absolute right-2 top-1/2 flex -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-slate-950/85 text-lg font-semibold text-white shadow-lg">
+          <button type="button" aria-label="Zoom in" className="min-h-11 min-w-11" onClick={()=>magnify.current?.(1.25)}>+</button>
+          <button type="button" aria-label="Zoom out" className="min-h-11 min-w-11" onClick={()=>magnify.current?.(.8)}>−</button>
+        </div>
+      )}
       {(waterView === "District" || waterView === "Hudson" && hasDepth) && illustrated && !toolsOpen && !fleetOpen && (
         <button type="button" onClick={() => closeView.current?.()}
           className="pointer-events-auto absolute right-2 bottom-32 min-h-11 rounded-full bg-slate-950/90 px-4 text-xs font-semibold text-white">
@@ -539,7 +594,8 @@ export default function DriveMode() {
       {status && <div className="absolute left-1/2 top-14 max-w-[calc(100vw-1rem)] -translate-x-1/2 truncate rounded-full bg-slate-950/80 px-2 py-0.5 text-center text-[10px] whitespace-nowrap text-white">{status}</div>}
       <div className="absolute top-20 left-2 w-36 overflow-hidden rounded-xl border border-white/15 bg-slate-950/90 text-xs text-white shadow-lg">
         {!illustrated && <canvas ref={mapRef} width={300} height={300} aria-label="Local map, north up, 300 metres across" className="block aspect-square w-full [@media(max-height:500px)]:hidden" />}
-        {run && <div className="p-2">
+        {flying && <button type="button" className="pointer-events-auto min-h-11 w-full px-2 text-teal-100" onClick={()=>flight.current?.(false)}>Return to vehicle</button>}
+        {run && !flying && <div className="p-2">
           <div className="flex items-center justify-between font-semibold text-teal-200">
             {run.title}{run.best && <span className="text-[10px]">PB {run.best}</span>}
           </div>
@@ -555,6 +611,8 @@ export default function DriveMode() {
         {mode === "hudson" && <div className="mt-2 space-y-1">
           <a className="flex min-h-11 items-center justify-center rounded-lg border border-teal-500 px-3 font-semibold" href="/practice/hudson-street/index.html" target="_blank" rel="noopener noreferrer">Street view · trained 3DGS ↗</a>
           <p>Opens a separate 9.93 MB static reconstruction of 12th Ave and W 50th St.</p>
+          {hasDepth && <button type="button" className="min-h-11 w-full rounded-lg bg-teal-800 font-semibold text-white" onClick={()=>flight.current?.(!flying)}>{flying?"Return to vehicle":"Fly camera · F"}</button>}
+          {hasDepth && <p>Fly over the district with WASD or the arrows. Your vehicle coasts while you explore. Use + and − to zoom. <a className="underline" href="/practice/detail/sources.json" target="_blank" rel="noreferrer">Aerial detail</a></p>}
           <p>Tap the camera name for District to see all seven pilots. Follow the mint circuit or take a boat in Fleet. Stay between the buoys.</p>
           <p>3D combines a 2024 aerial photo with city heights and available 2017 lidar. Facades and wakes are simulated.</p>
           <p>NYC DoITT via NOAA OCM · filtered, colored and projected · CC BY 1.0 · <a className="underline" href="/practice/hudson-relief.json" target="_blank" rel="noreferrer">Lidar coverage</a></p>
@@ -564,26 +622,26 @@ export default function DriveMode() {
         <p className="mt-1">Move 100 m from your start, or 25 m by boat. Hard hits reset the NYC streak. Beat your best time.</p>
         <button type="button" className="my-2 min-h-11 rounded-lg bg-teal-800 font-semibold text-white disabled:opacity-50" disabled={!run?.ready} onClick={saveRun}>Export GeoJSON</button>
         <p className="text-muted-foreground">Last 900 simulated samples, held locally. Export before changing scenes or exiting.</p>
-        <button type="button" aria-label="Reset view" className="min-h-11 font-semibold" onClick={() => { resetCamRef.current = true; setToolsOpen(false); }}>Reset view</button>
+        <button type="button" aria-label="Reset view" className="min-h-11 font-semibold" onClick={() => { resetCamRef.current = true; flight.current?.(false); magnify.current?.(0);closeView.current?.();setToolsOpen(false); }}>Reset view</button>
         <button type="button" className="min-h-11 font-semibold" onClick={() => restart(mode === "nyc" ? "free" : "nyc")}>{mode === "nyc" ? "Free here" : "NYC traffic"}</button>
         <a className="flex min-h-11 items-center justify-center font-semibold" href="/practice/index.html#play">Practice</a>
       </div>}
-      {focus.controlled !== 0 && focus.spectate === focus.controlled && (
+      {!flying && focus.controlled !== 0 && focus.spectate === focus.controlled && (
         <button type="button" className="pointer-events-auto absolute top-20 right-2 min-h-11 rounded-xl bg-slate-950/90 px-3 text-xs font-semibold text-white" onClick={() => switchTo((f) => { if (worldRef.current) releaseTraffic(f as TrafficFleet, worldRef.current); else release(f); })}>Release to AI</button>
       )}
-      {focus.spectate !== focus.controlled && roster[focus.controlled] && (
+      {!flying && focus.spectate !== focus.controlled && roster[focus.controlled] && (
         <button type="button" aria-label={`Return to ${roster[focus.controlled].name}`}
           className="pointer-events-auto absolute bottom-40 left-1/2 flex min-h-11 -translate-x-1/2 items-center rounded-full border border-border bg-accent px-4 text-sm font-bold text-accent-foreground shadow-lg sm:bottom-28"
           onClick={() => switchTo((f) => spectate(f, f.controlled))}>
           Return to {roster[focus.controlled].name}
         </button>
       )}
-      {focus.spectate === focus.controlled && nearEdge && !outside && (
+      {!flying && focus.spectate === focus.controlled && nearEdge && !outside && (
         <div role="status" className="pointer-events-none absolute left-1/2 top-36 -translate-x-1/2 rounded-full border border-amber-300/60 bg-amber-950/85 px-3 py-1 text-xs font-semibold text-amber-100">
           Near coverage edge — turn back soon
         </div>
       )}
-      {focus.spectate === focus.controlled && outside && (
+      {!flying && focus.spectate === focus.controlled && outside && (
         <div role="alert" className="pointer-events-auto absolute left-1/2 top-36 flex -translate-x-1/2 items-center gap-3 rounded-full border border-border bg-background/90 px-4 py-2 text-sm font-semibold text-foreground shadow-lg backdrop-blur">
           Outside coverage
           <button type="button" aria-label="Reset to coverage" className="min-h-11 font-bold underline"
@@ -610,13 +668,13 @@ export default function DriveMode() {
         </div>
       )}
       <div className="absolute bottom-12 left-2 flex gap-2 sm:bottom-8">
-        <button type="button" aria-label="Steer left" className={btn} {...hold({ turn: -1 })}>◀</button>
-        <button type="button" aria-label="Steer right" className={btn} {...hold({ turn: 1 })}>▶</button>
+        <button type="button" aria-label={flying?"Fly left":"Steer left"} className={btn} {...hold({ turn: -1 })}>◀</button>
+        <button type="button" aria-label={flying?"Fly right":"Steer right"} className={btn} {...hold({ turn: 1 })}>▶</button>
       </div>
       <div className="absolute bottom-12 right-2 flex gap-2 sm:bottom-8">
-        <button type="button" aria-label="Handbrake drift" className={btn} {...hold({ handbrake: true })}>Drift</button>
-        <button type="button" aria-label="Brake and reverse" className={btn} {...hold({ brake: 1 })}>Brake</button>
-        <button type="button" aria-label="Accelerate" className={btn} {...hold({ gas: 1 })}>Gas</button>
+        <button type="button" aria-label={flying?"Stop camera":"Handbrake drift"} className={btn} {...hold({ handbrake: true })}>{flying?"Stop":"Drift"}</button>
+        <button type="button" aria-label={flying?"Fly backward":"Brake and reverse"} className={btn} {...hold({ brake: 1 })}>{flying?"↓":"Brake"}</button>
+        <button type="button" aria-label={flying?"Fly forward":"Accelerate"} className={btn} {...hold({ gas: 1 })}>{flying?"↑":"Gas"}</button>
       </div>
     </div>
   );
