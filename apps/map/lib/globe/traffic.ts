@@ -157,7 +157,7 @@ export function resolveWalls(state: DriveState, grid: WallGrid, radius = 1.15): 
 // --- Hudson channel + boats ----------------------------------------------
 /** Safe channel centreline (lon/lat), west of Manhattan. */
 export const HUDSON_CHANNEL: Array<[number, number]> = [
-  [-74.008, 40.745], [-74.012, 40.752], [-74.015, 40.759], [-74.017, 40.766], [-74.019, 40.772],
+  [-74.018, 40.745], [-74.014, 40.752], [-74.010, 40.759], [-74.006, 40.766], [-74.0026, 40.772],
 ];
 export const CHANNEL_HALF_WIDTH = 55; // m lateral bound from centreline
 export function channelEnu(origin = NYC_ORIGIN): Array<{ x: number; z: number }> {
@@ -274,11 +274,18 @@ export function avoidanceInput(v: Vehicle, input: DriveInput, others: readonly V
 }
 
 function boatTarget(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): { x: number; z: number } {
-  const dir = tf.boatDir.get(v.id) ?? 1;
-  const end = dir > 0 ? world.channel[0] : world.channel[world.channel.length - 1];
-  if (Math.hypot(end.x - v.state.x, end.z - v.state.z) < 90) tf.boatDir.set(v.id, -dir);
-  const t = tf.boatDir.get(v.id) ?? 1;
-  const target = t > 0 ? world.channel[0] : world.channel[world.channel.length - 1];
+  // Waypoint tracking along the curved channel: aim at the next centreline
+  // point in the patrol direction, flip only at the ends.
+  let dir = tf.boatDir.get(v.id) ?? 1;
+  const pts = world.channel;
+  const proj = channelProject(pts, v.state.x, v.state.z);
+  let idx = dir > 0 ? proj.seg : proj.seg + 1;
+  const nearEnd = dir > 0
+    ? Math.hypot(pts[0].x - v.state.x, pts[0].z - v.state.z) < 120
+    : Math.hypot(pts[pts.length - 1].x - v.state.x, pts[pts.length - 1].z - v.state.z) < 120;
+  if (nearEnd && proj.seg === (dir > 0 ? 0 : pts.length - 2)) { dir = -dir; tf.boatDir.set(v.id, dir); idx = dir > 0 ? 0 : pts.length - 1; }
+  idx = Math.max(0, Math.min(pts.length - 1, idx));
+  const target = pts[idx];
   return { x: target.x + (v.id === 6 ? -22 : 22), z: target.z };
 }
 
@@ -341,13 +348,24 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, human: DriveI
     let dx = b.state.x - a.state.x, dz = b.state.z - a.state.z;
     let d = Math.hypot(dx, dz);
     if (d >= minD) continue;
-    if (d < 0.01) { dx = 1; dz = 0; d = 1; }
-    const nx = dx / d, nz = dz / d, push = (minD - d) / 2;
+    if (d < 0.01) { const a0 = (i * 2.4) % (Math.PI * 2); dx = Math.cos(a0); dz = Math.sin(a0); d = 0; }
+    const nx = dx / (d || 1), nz = dz / (d || 1), push = (minD - d) / 2;
     a.state = { ...a.state, x: a.state.x - nx * push, z: a.state.z - nz * push };
     b.state = { ...b.state, x: b.state.x + nx * push, z: b.state.z + nz * push };
-    const avg = (a.state.speed + b.state.speed) / 2;
-    a.state = { ...a.state, speed: avg * 0.82 };
-    b.state = { ...b.state, speed: avg * 0.82 };
+    // Signed normal impulse only when closing; tangent preserved.
+    const vel = (st: DriveState) => ({ x: Math.sin(st.travel) * st.speed, z: -Math.cos(st.travel) * st.speed });
+    const va = vel(a.state), vb = vel(b.state);
+    const vn = (vb.x - va.x) * nx + (vb.z - va.z) * nz;
+    if (vn < 0) {
+      const j = (-(1 + 0.3) * vn) / 2; // equal mass, restitution 0.3
+      const apply = (st: DriveState, vx: number, vz: number): DriveState => {
+        const sp = Math.hypot(vx, vz);
+        return { ...st, speed: sp < 0.01 ? 0 : vx * Math.sin(st.travel) - vz * Math.cos(st.travel),
+          travel: sp < 0.01 ? st.travel : Math.atan2(vx, -vz) };
+      };
+      a.state = apply(a.state, va.x - j * nx, va.z - j * nz);
+      b.state = apply(b.state, vb.x + j * nx, vb.z + j * nz);
+    }
     tf.impacts++;
     if (!isBoat(a.id)) { a.state = resolveWalls(a.state, world.walls).state; b.state = resolveWalls(b.state, world.walls).state; }
   }

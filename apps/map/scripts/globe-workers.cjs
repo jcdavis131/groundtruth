@@ -8,6 +8,39 @@ const { stripTypeScriptTypes } = require('node:module');
 
 async function main() {
   if (isMainThread) {
+    // NYC traffic mode: node scripts/globe-workers.cjs nyc [seed] [seconds]
+    // Runs the actual NYC traffic engine (traffic.ts) on midtown.json.
+    if (process.argv[2] === 'nyc') {
+      const seed = Number(process.argv[3] ?? 7), seconds = Number(process.argv[4] ?? 180);
+      assert(Number.isSafeInteger(seed) && seed >= 0 && seconds > 0 && seconds <= 3600);
+      const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'globe-nyc-'));
+      try {
+        for (const name of ['drive', 'pilots', 'traffic']) {
+          const source = fs.readFileSync(path.join(__dirname, '../lib/globe', name + '.ts'), 'utf8');
+          fs.writeFileSync(path.join(tmp, name + '.mjs'),
+            stripTypeScriptTypes(source).replaceAll('"./drive"', '"./drive.mjs"').replaceAll('"./pilots"', '"./pilots.mjs"'));
+        }
+        const traffic = await import(pathToFileURL(path.join(tmp, 'traffic.mjs')).href);
+        const scene = JSON.parse(fs.readFileSync(path.join(__dirname, '../public/practice/midtown.json'), 'utf8'));
+        const world = traffic.buildTrafficWorld(scene);
+        const fleet = traffic.createTrafficFleet(world, seed);
+        const dist = fleet.vehicles.map(() => 0), prev = fleet.vehicles.map(v => ({ x: v.state.x, z: v.state.z }));
+        let minWall = Infinity;
+        for (let t = 0; t < seconds * 60; t++) {
+          traffic.stepTraffic(fleet, world, { gas: 0, brake: 0, turn: 0, handbrake: false });
+          fleet.vehicles.forEach((v, i) => {
+            assert(Number.isFinite(v.state.x + v.state.z + v.state.speed));
+            dist[i] += Math.hypot(v.state.x - prev[i].x, v.state.z - prev[i].z);
+            prev[i] = { x: v.state.x, z: v.state.z };
+            if (v.id < 6) minWall = Math.min(minWall, traffic.nearestWallDistance(world.walls, v.state.x, v.state.z));
+          });
+        }
+        console.log(JSON.stringify({ mode: 'nyc-traffic', seed, seconds, promoted: false,
+          impacts: fleet.impacts, minWallDistanceM: Math.round(minWall * 100) / 100,
+          vehicles: fleet.vehicles.map((v, i) => ({ name: v.name, meters: Math.round(dist[i]), reached: v.reached })) }, null, 2));
+      } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+      return;
+    }
     const seed = Number(process.argv[2] ?? 7);
     assert(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffff00);
     const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'globe-'));

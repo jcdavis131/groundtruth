@@ -50,3 +50,5 @@ Limitations: no traffic signals/right-of-way, lane discipline is
 centerline following (one-way respected in routing), boats follow a
 defined safe-channel polyline rather than surveyed navigation data,
 and collision shapes are circles vs footprint segments.
+
+Hourly NYC traffic harness: `node scripts/globe-workers.cjs nyc 7 180` runs the actual traffic engine on midtown.json (report-only, promoted false); plain seed form keeps legacy pilot tuning.

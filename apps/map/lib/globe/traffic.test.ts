@@ -4,7 +4,7 @@ import { IDLE_INPUT, initialDriveState } from "./drive";
 import {
   avoidanceInput, buildRoadGraph, buildTrafficWorld, buildWallGrid,
   channelEnu, createTrafficFleet, nearestWallDistance, resolveWalls,
-  route, stepBoat, stepTraffic, CHANNEL_HALF_WIDTH, type MidtownScene,
+  route, stepBoat, stepTraffic, CHANNEL_HALF_WIDTH, HUDSON_CHANNEL, type MidtownScene,
 } from "./traffic";
 
 const scene = JSON.parse(
@@ -99,4 +99,49 @@ describe("NYC traffic", () => {
     // Either escaping now or already moving again — never stuck forever.
     expect(v.escapeTicks > 0 || Math.abs(v.state.speed) > 0).toBe(true);
   });
+});
+
+describe("Hudson channel + pair impulse regressions", () => {
+  it("channel runs NE mid-river, not into New Jersey", () => {
+    for (let i = 1; i < HUDSON_CHANNEL.length; i++) {
+      expect(HUDSON_CHANNEL[i][0]).toBeGreaterThan(HUDSON_CHANNEL[i - 1][0]); // east as lat rises
+      expect(HUDSON_CHANNEL[i][1]).toBeGreaterThan(HUDSON_CHANNEL[i - 1][1]);
+    }
+    expect(HUDSON_CHANNEL[0]).toEqual([-74.018, 40.745]);
+    expect(HUDSON_CHANNEL[HUDSON_CHANNEL.length - 1]).toEqual([-74.0026, 40.772]);
+  });
+  it("head-on pair: signed normal impulse, tangent preserved, coincident separated", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    const a = tf.vehicles[1], b = tf.vehicles[2];
+    // Head-on along x: a eastbound +10, b westbound +10 (travel pi/2 vs -pi/2)
+    a.state = { ...initialDriveState(Math.PI / 2), x: 0, z: -4000, speed: 10, travel: Math.PI / 2 };
+    b.state = { ...initialDriveState(-Math.PI / 2), x: 3, z: -4000, speed: 10, travel: -Math.PI / 2 };
+    stepTraffic(tf, world, IDLE_INPUT);
+    // Closing impulse must not average to shared forward speed: both slowed/reversed along normal
+    expect(Math.abs(a.state.speed)).toBeLessThan(10);
+    expect(Math.abs(b.state.speed)).toBeLessThan(10);
+    expect(Math.hypot(b.state.x - a.state.x, b.state.z - a.state.z)).toBeGreaterThanOrEqual(4.3);
+    // Coincident centres fully separate
+    a.state = { ...a.state, x: 0, z: -4000, speed: 0 };
+    b.state = { ...b.state, x: 0, z: -4000, speed: 0 };
+    stepTraffic(tf, world, IDLE_INPUT);
+    expect(Math.hypot(b.state.x - a.state.x, b.state.z - a.state.z)).toBeGreaterThanOrEqual(4.3);
+  });
+  it("boats each cover >1km in 5 minutes on channel", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    const dist = new Map<number, number>([[6, 0], [7, 0]]);
+    const prev = new Map(tf.vehicles.filter((v) => v.id >= 6).map((v) => [v.id, { x: v.state.x, z: v.state.z }]));
+    for (let t = 0; t < 18000; t++) {
+      stepTraffic(tf, world, IDLE_INPUT);
+      for (const v of tf.vehicles.filter((v) => v.id >= 6)) {
+        const p = prev.get(v.id)!;
+        dist.set(v.id, dist.get(v.id)! + Math.hypot(v.state.x - p.x, v.state.z - p.z));
+        prev.set(v.id, { x: v.state.x, z: v.state.z });
+      }
+    }
+    expect(dist.get(6)!).toBeGreaterThan(1000);
+    expect(dist.get(7)!).toBeGreaterThan(1000);
+  }, 60000);
 });
