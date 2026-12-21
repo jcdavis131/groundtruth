@@ -203,7 +203,13 @@ export function stepBoat(s: DriveState, input: DriveInput, channel: Array<{ x: n
 }
 
 // --- Traffic fleet ---------------------------------------------------------
-export interface TrafficWorld { graph: RoadGraph; walls: WallGrid; channel: Array<{ x: number; z: number }>; origin: { lon: number; lat: number } }
+export interface TrafficWorld {
+  graph: RoadGraph;
+  walls: WallGrid;
+  channel: Array<{ x: number; z: number }>;
+  origin: { lon: number; lat: number };
+  waterfront?: { loop: number[]; entry: number };
+}
 export function buildTrafficWorld(scene: MidtownScene): TrafficWorld {
   const graph = buildRoadGraph(scene), walls = buildWallGrid(scene);
   // Some mapped roads pass through buildings at another elevation. This
@@ -234,6 +240,57 @@ export const BOAT_IDS = [6, 7];
 export const boatLane = (id: number) => (id === 6 ? -30 : 18);
 export const boatCap = (id: number) => (id === 6 ? 8.6 : 11);
 
+/** Opt-in Hudson district. Reuse the filtered OSM graph, walls and ENU origin.
+ *  GPS anchors avoid depending on the ordering of OpenStreetMap ways. */
+export function createWaterfrontWorld(base: TrafficWorld, buildings: SceneBuilding[] = []): TrafficWorld {
+  const { graph, origin } = base;
+  const at = (lon: number, lat: number) => {
+    const p = lonLatToEnu(origin, lon, lat);
+    const id = nearestNode(graph, p.x, p.z), n = graph.nodes[id];
+    if (!n || Math.hypot(p.x - n.x, p.z - n.z) > 4 || !n.edges.length) throw Error("Waterfront road unavailable");
+    return id;
+  };
+  const corners = [at(-73.997139, 40.766122), at(-73.996681, 40.766747),
+    at(-73.994606, 40.765878), at(-73.995066, 40.765250)];
+  const loop = corners.flatMap((from, i) => {
+    const leg = route(graph, from, corners[(i + 1) % corners.length]);
+    if (leg.length < 2) throw Error("Waterfront route unavailable");
+    return leg.slice(0, -1);
+  });
+  const entry = at(-73.996431, 40.767460);
+  if (!route(graph, entry, corners[1]).length) throw Error("Waterfront entry unavailable");
+  // A 640 m patrol entirely within the last segment of the Hudson channel.
+  const [a, b] = channelEnu(origin).slice(-2);
+  const length = Math.hypot(b.x - a.x, b.z - a.z);
+  if (length < 640) throw Error("Waterfront channel unavailable");
+  const channel = [0, 160, 320, 480, 640].map(d => ({
+    x: a.x + d * (b.x - a.x) / length, z: a.z + d * (b.z - a.z) / length,
+  }));
+  const walls = buildings.length ? buildWallGrid({ origin, buildings, roads: [] }) : base.walls;
+  return { ...base, walls, channel, waterfront: { loop, entry } };
+}
+
+export function createWaterfrontFleet(world: TrafficWorld, seed = 7): TrafficFleet {
+  if (!world.waterfront) throw Error("Expected createWaterfrontWorld");
+  return createTrafficFleet(world, seed);
+}
+
+function placeWaterfrontCar(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): void {
+  const { loop, entry } = world.waterfront!;
+  // Offset the start slots, and keep respawns clear of moving cars.
+  const nodes = world.graph.nodes;
+  let i = Math.floor(Math.max(0, v.id - 1) * loop.length / 5);
+  if (v.id) for (let j = 0; j < loop.length; j++) {
+    const p = nodes[loop[i]];
+    if (tf.vehicles.every(o => v === o || Math.hypot(p.x - o.state.x, p.z - o.state.z) > 18)) break;
+    i = (i + 1) % loop.length;
+  }
+  const p = nodes[v.id ? loop[i] : entry];
+  const q = nodes[v.id ? loop[(i + 1) % loop.length] : p.edges[0].to];
+  v.state = { ...initialDriveState(Math.atan2(q.x - p.x, p.z - q.z)), x: p.x, z: p.z };
+  if (v.profile) assignRoute(tf, world, v);
+}
+
 function randomNodeNear(fleet: Fleet, graph: RoadGraph, maxR: number): number {
   for (let tries = 0; tries < 40; tries++) {
     const id = Math.floor(fleet.rng() * graph.nodes.length);
@@ -243,6 +300,12 @@ function randomNodeNear(fleet: Fleet, graph: RoadGraph, maxR: number): number {
   return nearestNode(graph, 0, 0);
 }
 function assignRoute(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): void {
+  if (world.waterfront) {
+    const { loop } = world.waterfront;
+    const i = nearestNode({ nodes: loop.map(id => world.graph.nodes[id]) }, v.state.x, v.state.z);
+    tf.routes.set(v.id, { path: [...loop.slice(i), ...loop.slice(0, i + 1)], index: 1 });
+    return;
+  }
   let start = nearestNode(world.graph, v.state.x, v.state.z);
   if (!world.graph.nodes[start].edges.length) {
     let best = Infinity;
@@ -274,16 +337,20 @@ export function createTrafficFleet(world: TrafficWorld, seed = 7): TrafficFleet 
     const t = e ? world.graph.nodes[e.to] : n;
     v.state = { ...initialDriveState(Math.atan2(t.x - n.x, -(t.z - n.z))), x: n.x, z: n.z };
   };
-  placeOnRoad(fleet.vehicles[0], 0, 0);
-  fleet.vehicles.slice(1, 6).forEach((v, i) => {
-    const angle = (i / 5) * Math.PI * 2;
-    placeOnRoad(v, Math.sin(angle) * (140 + i * 45), -Math.cos(angle) * (140 + i * 45));
-    assignRoute(fleet, world, v);
-  });
+  if (world.waterfront) fleet.vehicles.slice(0, 6).forEach(v => placeWaterfrontCar(fleet, world, v));
+  else {
+    placeOnRoad(fleet.vehicles[0], 0, 0);
+    fleet.vehicles.slice(1, 6).forEach((v, i) => {
+      const angle = (i / 5) * Math.PI * 2;
+      placeOnRoad(v, Math.sin(angle) * (140 + i * 45), -Math.cos(angle) * (140 + i * 45));
+      assignRoute(fleet, world, v);
+    });
+  }
   BOAT_IDS.forEach((id, i) => {
     const v = fleet.vehicles[id];
     const seg = world.channel[i === 0 ? 1 : 3];
-    v.state = { ...initialDriveState(i === 0 ? 0.1 : Math.PI - 0.1), x: seg.x + boatLane(id), z: seg.z, speed: i === 0 ? 3 : 6 };
+    const lane = world.waterfront ? (i === 0 ? -13 : 13) : boatLane(id);
+    v.state = { ...initialDriveState(i === 0 ? 0.1 : Math.PI - 0.1), x: seg.x + lane, z: seg.z, speed: i === 0 ? 3 : 6 };
     fleet.boatDir.set(id, i === 0 ? -1 : 1); // patrol toward opposite ends
   });
   return fleet;
@@ -325,6 +392,13 @@ function boatTarget(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): { x: num
     : Math.hypot(pts[pts.length - 1].x - v.state.x, pts[pts.length - 1].z - v.state.z) < 120;
   if (nearEnd && proj.seg === (dir > 0 ? 0 : pts.length - 2)) { dir = -dir; tf.boatDir.set(v.id, dir); idx = dir > 0 ? 0 : pts.length - 1; }
   idx = Math.max(0, Math.min(pts.length - 1, idx));
+  if (world.waterfront) {
+    // On this straight, short reach aim through the intermediate vertices.
+    // Reverse toward the inside of the channel, leaving room for each hull.
+    const end = pts[dir > 0 ? 0 : pts.length - 1];
+    const lane = (v.id === 6 ? -27 : 27) - dir * 14;
+    return { x: end.x + lane, z: end.z };
+  }
   const target = pts[idx];
   return { x: target.x + boatLane(v.id), z: target.z };
 }
@@ -336,7 +410,7 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
   const human = gatedHumanInput(tf, humanInput);
   for (const v of tf.vehicles) { // AI must never strand far out of bounds
     if (v.id !== tf.controlled && isOutsideCoverage(world, v) &&
-        Math.hypot(v.state.x, v.state.z) > COVERAGE_RADIUS_M + 300) recoverVehicle(tf, world, v);
+        (world.waterfront || Math.hypot(v.state.x, v.state.z) > COVERAGE_RADIUS_M + 300)) recoverVehicle(tf, world, v);
   }
   const inputs = new Map<number, DriveInput>();
   for (const v of tf.vehicles) {
@@ -349,17 +423,20 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       if (!r || r.index >= r.path.length) { assignRoute(tf, world, v); r = tf.routes.get(v.id)!; }
       while (r.index < r.path.length - 1) {
         const n = world.graph.nodes[r.path[r.index]];
-        if (Math.hypot(n.x - v.state.x, n.z - v.state.z) > (v.id === 1 ? 19 : 13)) break;
+        if (Math.hypot(n.x - v.state.x, n.z - v.state.z) > (world.waterfront ? 9 : v.id === 1 ? 19 : 13)) break;
         r.index++;
       }
       const n = world.graph.nodes[r.path[Math.min(r.index, r.path.length - 1)]];
       target = { x: n.x, z: n.z };
-      if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < (v.id === 1 ? 30 : 16)) {
+      if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < (world.waterfront ? 9 : v.id === 1 ? 30 : 16)) {
         if (r.path.length > 1) v.reached++;
         assignRoute(tf, world, v);
       }
     }
-    const profile = { ...v.profile, targetSpeed: isBoat(v.id) ? boatCap(v.id) : Math.min(v.profile.targetSpeed * 0.55, 16) };
+    // Short blocks require a tighter common pace. Account for command lag
+    // to stop slower responders overshooting corners and bunching up.
+    const roadSpeed = world.waterfront ? 9.2 - v.profile.delayTicks * 0.054 : Math.min(v.profile.targetSpeed * 0.55, 16);
+    const profile = { ...v.profile, targetSpeed: isBoat(v.id) ? boatCap(v.id) : roadSpeed };
     let decided = decide(profile, v.state, target, tf.vehicles.filter((o) => o.id !== v.id).map((o) => o.state));
     decided = avoidanceInput(v, decided, tf.vehicles);
     if (v.escapeTicks > 0) {
@@ -418,12 +495,20 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
 export const COVERAGE_RADIUS_M = 1100; // scene radius 1000 m + margin
 /** Cars: beyond coverage radius of origin. Boats: far off the channel. */
 export function isOutsideCoverage(world: TrafficWorld, v: Vehicle): boolean {
-  if (isBoat(v.id)) return channelProject(world.channel, v.state.x, v.state.z).d > CHANNEL_HALF_WIDTH + 150;
-  return Math.hypot(v.state.x, v.state.z) > COVERAGE_RADIUS_M;
+  return coverageFraction(world, v) > 1;
 }
 /** 0 at centre, 1 at the coverage boundary (warn from 0.8). */
 export function coverageFraction(world: TrafficWorld, v: Vehicle): number {
   if (isBoat(v.id)) return channelProject(world.channel, v.state.x, v.state.z).d / (CHANNEL_HALF_WIDTH + 150);
+  if (world.waterfront) {
+    const { x, z } = v.state;
+    let nearest = Infinity;
+    for (const id of world.waterfront.loop) {
+      const n = world.graph.nodes[id];
+      nearest = Math.min(nearest, (x - n.x) ** 2 + (z - n.z) ** 2);
+    }
+    return Math.sqrt(nearest) / 160;
+  }
   return Math.hypot(v.state.x, v.state.z) / COVERAGE_RADIUS_M;
 }
 /** Watching a vehicle you don't drive must never drive blind. */
@@ -439,6 +524,10 @@ export function recoverVehicle(tf: TrafficFleet, world: TrafficWorld, v: Vehicle
     v.state = { ...initialDriveState(heading), x: proj.px + boatLane(v.id), z: proj.pz };
     return;
   }
+  if (world.waterfront) {
+    v.stuckTicks = 0; v.escapeTicks = 0; v.queue = [];
+    return placeWaterfrontCar(tf, world, v);
+  }
   const id = nearestNode(world.graph, clamp(v.state.x, -900, 900), clamp(v.state.z, -900, 900));
   const n = world.graph.nodes[id];
   const e = n.edges[0];
@@ -452,4 +541,5 @@ export function releaseTraffic(tf: TrafficFleet, world: TrafficWorld): void {
   const id = tf.controlled;
   release(tf);
   if (id !== 0 && isOutsideCoverage(world, tf.vehicles[id])) recoverVehicle(tf, world, tf.vehicles[id]);
+  else if (world.waterfront && id > 0 && !isBoat(id)) assignRoute(tf, world, tf.vehicles[id]);
 }
