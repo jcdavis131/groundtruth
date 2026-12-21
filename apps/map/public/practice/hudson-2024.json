@@ -17,10 +17,10 @@
     ]
   },
   "extent_wgs84": [
-    -74.0068,
-    40.7647,
-    -73.9938,
-    40.772
+    -74.0093994140625,
+    40.762861133145,
+    -73.99017333984375,
+    40.773261878623
   ],
   "image": {
     "width": 3584,
@@ -32,5 +32,11 @@
   "holes": [],
   "sha256": "7fa02282af94c8ea0f8759e60d95f206fa7c364c0047f383e270e981849bcd61",
   "bytes": 1329290,
-  "note": "Single-view orthophoto input; preview, not trained multi-view reconstruction."
+  "note": "Single-view orthophoto input; preview, not trained multi-view reconstruction.",
+  "playable_bounds_wgs84": [
+    -74.0068,
+    40.7647,
+    -73.9938,
+    40.772
+  ]
 }

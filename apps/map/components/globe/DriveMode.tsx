@@ -518,7 +518,7 @@ export default function DriveMode() {
         {mode === "hudson" && <div className="mt-2 space-y-1">
           <p>Preview · North up. Tap the camera name to see all seven pilots, then Map. Follow the mint circuit or take a boat in Fleet.</p>
           <p>2024 aerial photo and estimated roof depth. Motion is simulated. Coverage is partial.</p>
-          <p>© City of New York · <a className="underline" href="https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_AerialImagery.md" target="_blank" rel="noreferrer">NYC OTI</a> · cropped and projected · <a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a> · <a className="underline" href="/practice/hudson-2024.json" target="_blank" rel="noreferrer">Sources</a></p>
+          <p>© City of New York · <a className="underline" href="https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_AerialImagery.md" target="_blank" rel="noreferrer">NYC OTI</a> · cropped and projected · CC BY 4.0 · <a className="underline" href="/practice/hudson-2024.json" target="_blank" rel="noreferrer">Sources</a></p>
         </div>}
         <p className="mt-1">Move 100 m from your start, or 25 m by boat. Hard hits reset the NYC streak. Beat your best time.</p>
         <button type="button" className="my-2 min-h-11 rounded-lg bg-teal-800 font-semibold text-white disabled:opacity-50" disabled={!run?.ready} onClick={saveRun}>Export GeoJSON</button>
