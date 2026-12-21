@@ -1,0 +1,25 @@
+Hudson 1343395, pass 2 • 12th Avenue and West 50th Street, Manhattan
+Source photography © Grab and KartaView contributors, 21 February 2019.
+https://kartaview.org/details/1343395/4080
+https://api.kartaview.org/2.0/photo/?sequenceId=1343395&itemsPerPage=150&page=28
+Source, adapted model, calibrated cameras and rendered images are shared
+under Creative Commons Attribution-ShareAlike 4.0 International.
+https://creativecommons.org/licenses/by-sa/4.0/
+No endorsement is implied.
+
+Adaptations: estimated COLMAP poses, resized and undistorted images,
+multiview depth, 7,200 optimization steps of static Gaussian splatting.
+Sequence 4061–4100. Frames 4082 and 4087 excluded. 4085 and 4086 used
+for localization and evaluation only. 36 training photos.
+Model and calibration received and independently checked 2026-12-21 UTC.
+PLY SHA256 5daf1166818bf7b51f660c68971803d44dda05462593975752801138b9f364c9
+Packed SHA256 16365c7d93e70cca6bd86b72230621fee8e13dc6d78f3bd254c9835255cad1e1
+310416 records, 32 bytes each. Little-endian xyz and linear scales (6 floats),
+baked RGB from training frusta and alpha (4 bytes), wxyz (4 bytes).
+Coordinates in COLMAP space, right/down/forward camera convention.
+The playback rate is illustrative. Geometry and color are fixed over time.
+This is a static research view. The calibration is unsuitable for navigation.
+Held-out comparison at 1024 x 576, sRGB, no masking or exposure adjustment.
+4085 and 4086 averaged 20.20 dB PSNR / 0.778 SSIM for the reference renderer,
+20.17 dB / 0.771 for the packed shader in Mesa OpenGL ES using sorted
+Gaussians, and 15.06 dB / 0.617 for a nearest photo. Scores vary by renderer.
