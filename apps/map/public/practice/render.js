@@ -63,11 +63,14 @@ function makePracticeRenderer(canvas,graph,path){
       float dist=distance(p,eye.xz);
       vec3 ground;
       if(boat){
-        float wave=sin(p.y*4.+sin(p.x*.74+seconds)*2.+seconds*2.)+sin(2.*p.x+p.y*3.-seconds);
+        float swell=sin(dot(p,vec2(.3,.51))+seconds*.85)+sin(p.x*.61-seconds);
+        float wave=sin(p.y*4.+swell*2.+seconds*2.)+sin(2.*p.x+p.y*3.-seconds+swell);
+        wave*=1.-smoothstep(45.,185.,dist);
         float glint=smoothstep(.92,1.,dot(ray.xz,sun.xz));
         ground=mix(vec3(.018,.22,.29),vec3(.07,.48,.54),.54+wave*.21);
         ground+=vec3(.94,.62,.4)*glint*max(0.,wave+.25)*.64;
-        ground+=vec3(.29,.46,.49)*smoothstep(1.55,2.,wave);
+        ground+=vec3(.24,.34,.37)*smoothstep(1.7,2.,wave);
+        ground=mix(ground,vec3(.54,.56,.64),.48*pow(1.-abs(y),5.));
       }else{
         vec2 grid=abs(fract(p*.5)-.5);
         ground=vec3(.19,.255,.295)+.025*noise(floor(p*4.))-.03*step(.475,max(grid.x,grid.y));
@@ -175,7 +178,7 @@ function makePracticeRenderer(canvas,graph,path){
     const width=Math.max(1,Math.round(w*ratio)),height=Math.max(1,Math.round(h*ratio));
     const sec=run.ticks/60;
     // Let ready and finished frames settle, then stop submitting identical work.
-    if(previous===clip&&stats?.ticks===run.ticks&&!stats.pending&&width===canvas.width&&height===canvas.height)return stats;
+    if(stats?.view===run.view&&stats?.orbit===run.orbit&&previous===clip&&stats?.ticks===run.ticks&&!stats.pending&&width===canvas.width&&height===canvas.height)return stats;
     const check=!stats||clip!==previous||width!==canvas.width||height!==canvas.height;
     if(!submitted)submitted=performance.now();
     previous=clip;
@@ -201,7 +204,7 @@ function makePracticeRenderer(canvas,graph,path){
     gl.drawArrays(gl.TRIANGLES,0,data.length/PracticeWorld.STRIDE);
     const count=clip?splats(TemporalGS.project(clip,sec%clip.duration,cam),width,height):0;
     if((check||bank.pending||stats?.bytes!==bank.bytes)&&gl.getError()!==gl.NO_ERROR)throw Error('Drawing failed');
-    stats={ticks:run.ticks,pages:bank.buffers.length,bytes:bank.bytes,evictions:bank.evictions,pending:bank.pending,count,width,height};
+    stats={view:run.view,orbit:run.orbit,ticks:run.ticks,pages:bank.buffers.length,bytes:bank.bytes,evictions:bank.evictions,pending:bank.pending,count,width,height};
     return stats;
   }
   function dispose(){
