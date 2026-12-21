@@ -1,7 +1,7 @@
 "use client";
 
 import { CatalogLink, SiteSearch } from "./FrontDoor";
-import { MapBrand } from "./MapToolsMenu";
+import { MapBrand, SiteModeChoice } from "./MapToolsMenu";
 
 export default function MobileTopBar() {
   return (
@@ -13,6 +13,7 @@ export default function MobileTopBar() {
       <div className="hud-panel map-toolbar pointer-events-auto flex h-[52px] min-w-0 items-center gap-2 px-1.5">
         <MapBrand />
         <SiteSearch className="flex-1" />
+        <SiteModeChoice compact />
       </div>
       <noscript><CatalogLink className="hud-panel pointer-events-auto mt-1 w-fit" /></noscript>
     </header>

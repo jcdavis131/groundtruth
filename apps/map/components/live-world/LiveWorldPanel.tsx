@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CarFront, CircleStop, Download, LocateFixed, Map, Pause, Play, RefreshCw, RotateCcw, X, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CarFront, CircleStop, Download, Gamepad2, LocateFixed, Map, Pause, Play, RefreshCw, RotateCcw, X, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { formatLatLon, haversine } from "@/lib/globe/geo";
@@ -21,6 +21,20 @@ const button = `inline-flex ${touchTarget} items-center justify-center gap-1.5 r
 const clock = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC", hourCycle: "h23" });
 
 function moment(timestamp: number) { return `${clock.format(timestamp)} UTC`; }
+
+export const PRACTICE_SCENE_KEY = "arxiviq.practice.scene.v1";
+export const PRACTICE_SCENE_URL = "/practice/index.html?scene=atlas";
+
+/** Stash only the ready scene itself — no layers, credentials or user data. */
+export function stashPracticeScene(scene: unknown, storage?: Pick<Storage, "setItem">): boolean {
+  if (!scene || typeof scene !== "object" || (scene as { schema?: unknown }).schema !== "arxiviq.scene/2") return false;
+  try {
+    (storage ?? window.sessionStorage).setItem(PRACTICE_SCENE_KEY, JSON.stringify(scene));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function gridSpacing(grid: TerrainGrid) {
   const [west, south, east, north] = grid.bbox;
@@ -86,39 +100,45 @@ function Sources() {
 
   return (
     <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-      <p>
-        {weather ? <><span className="font-medium text-foreground">Weather</span> {weather.kind.replaceAll("-", " ")}{weather.temperatureC !== null && ` · ${weather.temperatureC.toFixed(0)} °C`}{weather.windSpeedMps !== null && ` · wind ${weather.windSpeedMps.toFixed(1)} m/s`}. {weather.source}, {moment(weather.observedAt)}, {weather.distanceM < 1000 ? `${Math.round(weather.distanceM)} m` : `${(weather.distanceM / 1000).toFixed(1)} km`} away. Sample changes game handling.</> : "Current weather unavailable. The vehicle uses base game handling."}
-      </p>
-      {scene && (
-        <details className="rounded-md border border-border px-2">
-          <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Terrain, road and building sources</summary>
-          <div className="space-y-2 pb-2">
-            <p>Geometry © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>OpenStreetMap contributors · ODbL</a>. Roads read {moment(scene.fetchedAt)}. Widths come from contributor tags. Roads without widths use centerlines. Building heights from levels are estimates. Footprints with no height use outlines.</p>
-            {footprints && <p>Building footprints · {footprints.provider} · read {moment(footprints.fetchedAt)}. {footprints.observedAt ? `OSM database date ${footprints.observedAt}.` : "Database date unavailable."}{scene.notes.includes(SCENE_BUILDINGS_CACHED_NOTE) && " Retained while the source refreshes."}</p>}
-            {(scene.notes.includes(SCENE_BACKUP_NOTE) || scene.notes.includes(SCENE_BUILDINGS_BACKUP_NOTE)) && <p>The backup is served by <a href="https://ovp.dresel.systems/en/" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>Dresel Overpass</a> from daily OpenStreetMap extracts. Its <a href="https://ovp.dresel.systems/en/impressum.html" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>privacy notice</a> describes retention of query coordinates and server request metadata for 14 days.</p>}
-            <p>Driving uses bare-earth surface roads. Bridge decks, tunnels and roads on other levels are omitted.</p>
-            {terrain && <>
-              <p><a href={terrain.source.url} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>{terrain.source.name}</a>{terrain.fetchedAt !== null && ` · read ${moment(terrain.fetchedAt)}`}{terrain.status === "stale" && ` · last checked ${moment(terrain.checkedAt)}`}. {terrain.source.observedAt ? `Source date ${terrain.source.observedAt}.` : "Source acquisition dates unavailable."}</p>
-              {terrain.geoid && <p>USGS 3DEP bare-earth elevations use NAVD88. Elevations between grid samples are interpolated on terrain triangles. Placement approximates WGS84 ellipsoid height using NOAA <a href={terrain.geoid.sourceUrl} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>GEOID18</a> offsets interpolated from the four grid corners. Grid spacing describes the rendered samples. Survey accuracy and individual source resolution vary.</p>}
-              {terrain.notes.map((note, i) => <p key={i}>{note}</p>)}
-            </>}
-          </div>
-        </details>
-      )}
-      {layers && (
-        <details className="rounded-md border border-border px-2">
-          <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Layer receipts ({layers.length})</summary>
-          <ul className="divide-y divide-border pb-1">
-            {layers.map((layer) => (
-              <li key={layer.id} className="py-1.5">
-                <div className="flex flex-wrap justify-between gap-x-2"><span className="font-medium text-foreground">{layer.label}</span><span>{layer.status}{layer.count !== null && ` · ${layer.count}`}</span></div>
-                <p>{layer.source ?? layer.attribution}{layer.fetchedAt !== null && ` · read ${moment(layer.fetchedAt)}`}</p>
-                {layer.note && <p>{layer.note}</p>}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <p>Geometry © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>OpenStreetMap contributors · ODbL</a>{terrain?.source ? <> · terrain <a href={terrain.source.url} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>{terrain.source.name}</a></> : null}.</p>
+      <details className="rounded-md border border-border px-2">
+        <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Weather and source details</summary>
+        <div className="space-y-2 pb-2">
+          <p>
+            {weather ? <><span className="font-medium text-foreground">Weather</span> {weather.kind.replaceAll("-", " ")}{weather.temperatureC !== null && ` · ${weather.temperatureC.toFixed(0)} °C`}{weather.windSpeedMps !== null && ` · wind ${weather.windSpeedMps.toFixed(1)} m/s`}. {weather.source}, {moment(weather.observedAt)}, {weather.distanceM < 1000 ? `${Math.round(weather.distanceM)} m` : `${(weather.distanceM / 1000).toFixed(1)} km`} away. Sample changes game handling.</> : "Current weather unavailable. The vehicle uses base game handling."}
+          </p>
+          {scene && (
+            <details className="rounded-md border border-border px-2">
+              <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Terrain, road and building sources</summary>
+              <div className="space-y-2 pb-2">
+                <p>Geometry © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>OpenStreetMap contributors · ODbL</a>. Roads read {moment(scene.fetchedAt)}. Widths come from contributor tags. Roads without widths use centerlines. Building heights from levels are estimates. Footprints with no height use outlines.</p>
+                {footprints && <p>Building footprints · {footprints.provider} · read {moment(footprints.fetchedAt)}. {footprints.observedAt ? `OSM database date ${footprints.observedAt}.` : "Database date unavailable."}{scene.notes.includes(SCENE_BUILDINGS_CACHED_NOTE) && " Retained while the source refreshes."}</p>}
+                {(scene.notes.includes(SCENE_BACKUP_NOTE) || scene.notes.includes(SCENE_BUILDINGS_BACKUP_NOTE)) && <p>The backup is served by <a href="https://ovp.dresel.systems/en/" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>Dresel Overpass</a> from daily OpenStreetMap extracts. Its <a href="https://ovp.dresel.systems/en/impressum.html" target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>privacy notice</a> describes retention of query coordinates and server request metadata for 14 days.</p>}
+                <p>Driving uses bare-earth surface roads. Bridge decks, tunnels and roads on other levels are omitted.</p>
+                {terrain && <>
+                  <p><a href={terrain.source.url} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>{terrain.source.name}</a>{terrain.fetchedAt !== null && ` · read ${moment(terrain.fetchedAt)}`}{terrain.status === "stale" && ` · last checked ${moment(terrain.checkedAt)}`}. {terrain.source.observedAt ? `Source date ${terrain.source.observedAt}.` : "Source acquisition dates unavailable."}</p>
+                  {terrain.geoid && <p>USGS 3DEP bare-earth elevations use NAVD88. Elevations between grid samples are interpolated on terrain triangles. Placement approximates WGS84 ellipsoid height using NOAA <a href={terrain.geoid.sourceUrl} target="_blank" rel="noreferrer" className={`rounded-sm text-primary underline underline-offset-2 ${focus}`}>GEOID18</a> offsets interpolated from the four grid corners. Grid spacing describes the rendered samples. Survey accuracy and individual source resolution vary.</p>}
+                  {terrain.notes.map((note, i) => <p key={i}>{note}</p>)}
+                </>}
+              </div>
+            </details>
+          )}
+          {layers && (
+            <details className="rounded-md border border-border px-2">
+              <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Layer receipts ({layers.length})</summary>
+              <ul className="divide-y divide-border pb-1">
+                {layers.map((layer) => (
+                  <li key={layer.id} className="py-1.5">
+                    <div className="flex flex-wrap justify-between gap-x-2"><span className="font-medium text-foreground">{layer.label}</span><span>{layer.status}{layer.count !== null && ` · ${layer.count}`}</span></div>
+                    <p>{layer.source ?? layer.attribution}{layer.fetchedAt !== null && ` · read ${moment(layer.fetchedAt)}`}</p>
+                    {layer.note && <p>{layer.note}</p>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      </details>
     </div>
   );
 }
@@ -180,6 +200,7 @@ export default function LiveWorldPanel() {
   const queueTurn = useLiveWorldSession((state) => state.turn);
   const resetDrive = useLiveWorldSession((state) => state.resetDrive);
   const hasFrame = useWorldModel((state) => state.frame !== null);
+  const [practiceFailed, setPracticeFailed] = useState(false);
   const limited = useMemo(() => graph?.limited || Boolean(scene && graph && pavementPlan(sceneRoads(scene, graph)).limited), [scene, graph]);
   if (!open) return null;
 
@@ -205,8 +226,9 @@ export default function LiveWorldPanel() {
           <div role="status" className="text-xs leading-snug text-muted-foreground">
             {request === "loading" ? "Loading terrain, roads and buildings…" : message ? (scene ? `Retaining the last roads and buildings. ${message}` : message) : request === "refreshing" ? "Checking for updated terrain, roads and buildings…" : !scene ? "Waiting for the scene." : null}
             {scene && <>
-              <p>{terrain?.grid ? `USGS 3DEP · ${gridSpacing(terrain.grid)}${terrain.status === "stale" ? " · retained terrain" : terrain.status === "partial" ? " · incomplete terrain" : ""}` : "Measured terrain unavailable."}</p>
-              <p>{explicitWidths.toLocaleString()} of {roadCount.toLocaleString()} OSM roads have widths · {scene.notes.includes(SCENE_BUILDINGS_UNAVAILABLE_NOTE) ? "footprints unavailable" : `${scene.buildings.length.toLocaleString()} building footprints`}</p>
+              {terrain?.grid && terrain.status !== "ready" && <p>{terrain.status === "stale" ? "Retained terrain." : terrain.status === "partial" ? "Incomplete terrain." : "Measured terrain unavailable."}</p>}
+              {!terrain?.grid && <p>Measured terrain unavailable.</p>}
+              {scene.notes.includes(SCENE_BUILDINGS_UNAVAILABLE_NOTE) && <p>Building footprints unavailable.</p>}
               {scene.notes.includes(SCENE_BACKUP_NOTE) && <p>Roads from the backup map{scene.source.observedAt ? ` · OSM data ${scene.source.observedAt.slice(0, 10)}` : ""}.</p>}
               {scene.notes.includes(SCENE_BUILDINGS_BACKUP_NOTE) && <p>Footprints from the backup map.</p>}
               {scene.notes.includes(SCENE_BUILDINGS_CACHED_NOTE) && <p>Retained building footprints · source dates below.</p>}
@@ -240,9 +262,37 @@ export default function LiveWorldPanel() {
             <button type="button" disabled={loading || !hasFrame} onClick={() => { void refreshLiveWorld(); }} className={button}><RefreshCw aria-hidden="true" className="size-4" />{scene ? "Refresh scene" : "Retry"}</button>
           </div>
 
+          {ready && (
+            <div className="space-y-1.5">
+              <button type="button" className={`w-full ${button}`} onClick={() => {
+                // Practice is a static public page, not a Next route: full same-tab navigation keeps sessionStorage.
+                // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+                if (stashPracticeScene(scene)) window.location.assign(PRACTICE_SCENE_URL);
+                else setPracticeFailed(true);
+              }}>
+                <Gamepad2 aria-hidden="true" className="size-4" /> Plan or play this region
+              </button>
+              {practiceFailed && (
+                <div role="alert" className="space-y-1.5 text-xs leading-snug text-muted-foreground">
+                  <p>This browser could not hold the scene for the practice page. Export the snapshot instead, or open the default course.</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button type="button" disabled={!hasFrame} onClick={downloadLiveWorld} className={button}><Download aria-hidden="true" className="size-4" /> Snapshot (JSON)</button>
+                    <a href="/practice/index.html" className={button}><Gamepad2 aria-hidden="true" className="size-4" /> Default course</a>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <details className="rounded-md border border-border px-2 text-xs leading-relaxed text-muted-foreground">
+            <summary className={`list-item ${touchTarget} cursor-pointer py-3 font-medium text-foreground ${focus}`}>Scene details and export</summary>
+            <div className="space-y-2 pb-2">
+              {scene && <p>{terrain?.grid ? `USGS 3DEP · ${gridSpacing(terrain.grid)}` : "Measured terrain unavailable."} {explicitWidths.toLocaleString()} of {roadCount.toLocaleString()} OSM roads have widths · {scene.buildings.length.toLocaleString()} building footprints.</p>}
+              <button type="button" disabled={!hasFrame} onClick={downloadLiveWorld} className={`w-full ${button}`}><Download aria-hidden="true" className="size-4" /> World snapshot (JSON)</button>
+            </div>
+          </details>
           <Sources />
           <NativeLinkControls hasFrame={hasFrame} />
-          <button type="button" disabled={!hasFrame} onClick={downloadLiveWorld} className={`w-full ${button}`}><Download aria-hidden="true" className="size-4" /> World snapshot (JSON)</button>
         </div>
       </section>
     </FadeContent>

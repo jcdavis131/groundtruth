@@ -120,6 +120,32 @@ export function MapBrand() {
   );
 }
 
+export function SiteModeChoice({ compact = false }: { compact?: boolean }) {
+  const item = `inline-flex min-h-11 items-center justify-center gap-1 rounded-md font-medium ${focusStyle} ${compact ? "px-2 text-xs" : "px-2.5 text-[13px]"}`;
+  return (
+    <nav aria-label="Explore or play" className="flex shrink-0 items-center rounded-lg border border-border bg-background/55 p-0.5">
+      {compact ? (
+        <span className="sr-only" aria-current="page">Explore</span>
+      ) : (
+        <button type="button" aria-current="page" aria-haspopup="dialog"
+          className={`${item} bg-accent text-primary`}
+          onClick={(event) => {
+            event.currentTarget.focus();
+            setPanel("explore", true);
+          }}
+        >
+          <Compass aria-hidden="true" className="size-4 shrink-0" />
+          Explore
+        </button>
+      )}
+      <a href="/practice/index.html#play" aria-label="Play the practice course" className={`${item} min-w-11 text-foreground hover:bg-accent`}>
+        {!compact && <Gamepad2 aria-hidden="true" className="size-4 shrink-0" />}
+        Play
+      </a>
+    </nav>
+  );
+}
+
 export function MapLayersButton({ mobile }: { mobile: boolean }) {
   const open = useMobile((state) => state.layersOpen);
   return (

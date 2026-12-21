@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#0b1921">
+<title>arXivIQ · Explore and play</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="graph.js"></script><script defer src="motion.js"></script><script defer src="map.js"></script><script defer src="session.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" id="atlas" href="/" title="Open the full arXivIQ atlas" aria-label="Open arXivIQ atlas">
+    <svg width="33" height="34" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="18" cy="18" r="15"/><ellipse cx="18" cy="18" rx="7" ry="15" transform="rotate(32 18 18)"/><path d="M4 13Q16 22 31 25M8 7Q16 14 33 17M3 20Q11 26 26 31"/><circle cx="26" cy="15" r="3.9" fill="#ffac6b" stroke="#101f29"/></svg>
+    <b>arXiv<span>IQ</span></b>
+  </a>
+  <nav aria-label="Mode"><button id="explore" aria-pressed="true"><i data-icon="compass"></i>Explore</button><button id="play" aria-pressed="false"><i data-icon="play"></i>Play</button></nav>
+  <div class="bar"><button id="openScene" title="Choose a scene" aria-label="Choose a scene"><i data-icon="stack"></i><span>Scenes</span></button><button id="guide" class="icon" title="How to use the atlas" aria-label="Help and sources"><i data-icon="help"></i></button></div>
+</header>
+<main>
+  <div id="view">
+    <canvas id="map" tabindex="0" aria-label="Route map. Drag to pan, scroll to zoom, or move with arrow keys and press Enter to select the centre."></canvas>
+    <div id="loader" role="status">Loading the map…</div>
+    <div class="tools glass" id="tools">
+      <button class="icon" id="layer" title="Map layers" aria-label="Map layers" aria-expanded="false"><i data-icon="layers"></i></button>
+      <button class="icon" id="plus" title="Zoom in" aria-label="Zoom in"><i data-icon="plus"></i></button>
+      <button class="icon" id="minus" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button>
+      <button class="icon" id="fit" title="Fit route" aria-label="Fit route"><i data-icon="fit"></i></button>
+    </div>
+    <div id="layers" class="glass" hidden>
+      <label><input type="checkbox" id="walls" checked> Buildings</label>
+      <label><input type="checkbox" id="elevation" checked> Contours</label>
+      <label><input type="checkbox" id="marks" checked> Labels</label>
+      <label><input type="checkbox" id="directions"> Road directions</label>
+    </div>
+    <div id="cross" hidden>+</div>
+    <div id="prompt" role="status" class="glass" hidden></div>
+    <div id="mapFooter"><span id="scale"></span><button id="attr">Map sources</button></div>
+  </div>
+  <section id="plan" aria-label="Explore a route" class="glass">
+    <div class="eyebrow"><i data-icon="pin"></i><span id="place">New York City</span></div>
+    <h1><button id="choose"><span id="name">Midtown Manhattan</span><i data-icon="down"></i></button></h1>
+    <div id="originMeta">Saved scene · 1 km radius</div>
+    <div class="section">
+      <div class="row"><h2>Route planner</h2><button id="fresh" class="link">New route</button></div>
+      <div id="stops">
+        <button id="pickA" aria-label="Set start on map"><b>A</b><span id="aLabel"></span><i data-icon="pen"></i></button>
+        <button id="pickB" aria-label="Set finish on map"><b>B</b><span id="bLabel"></span><i data-icon="pen"></i></button>
+        <button id="swap" class="icon" aria-label="Swap start and finish" title="Recalculate in reverse"><i data-icon="swap"></i></button>
+      </div>
+      <div class="row" id="courseBar"><button id="other" class="link">Another route</button><button id="reset" class="link">Reset</button></div>
+    </div>
+    <div id="numbers">
+      <div><span>Distance</span><b id="length"></b></div>
+      <div><span id="typeCount">Turns</span><b id="turns"></b></div>
+      <div><span id="change">Ascent</span><b id="gain"></b></div>
+    </div>
+    <button class="compare" id="compare" hidden><i data-icon="swap"></i><span id="compareText"></span></button>
+    <details id="analysis" open>
+      <summary><span id="profileLabel">Ground profile</span><span id="locate"></span></summary>
+      <div id="chartWrap"><svg id="chart" viewBox="0 0 300 68" preserveAspectRatio="none" tabindex="0" role="img" aria-label="Ground elevation along the route. Use arrow keys or point to inspect."></svg></div>
+      <div id="sampling"></div>
+    </details>
+    <div class="bottom"><button class="cta" id="go"><i data-icon="play"></i><span id="goText">Drive this route</span></button><button class="icon secondary" id="save" aria-label="Export route" title="Export route"><i data-icon="download"></i></button></div>
+  </section>
+  <section id="hud" aria-label="Practice controls" hidden>
+    <div class="score glass"><div class="row"><span id="vehicle"></span><button id="flagRun" class="icon" title="Flag a moment (F)" aria-label="Flag a moment"><i data-icon="flag"></i></button><button class="icon" id="pause" aria-label="Pause"><i data-icon="pause"></i></button></div>
+      <div class="row digits"><div><b id="speed">0</b> km/h</div><b id="clock">0:00.0</b></div>
+      <div id="progress"><div></div></div><div class="row subtle"><span id="remain"></span><span id="clean"></span></div>
+    </div>
+    <div class="call glass"><div id="turnIcon"></div><div><b id="callout"></b><div id="target"></div></div></div>
+    <div id="feedback" aria-live="polite" hidden></div>
+    <div id="pedals">
+      <div><button data-key="left"><i data-icon="left"></i><span>Left</span></button><button data-key="right"><i data-icon="right"></i><span>Right</span></button></div>
+      <div><button data-key="brake"><i data-icon="brake"></i><span>Brake</span></button><button data-key="gas"><i data-icon="gas"></i><span>Go</span></button></div>
+    </div>
+    <div class="glass" id="intro"><h2 id="raceName"></h2><div id="how"></div><div id="best"></div><p>Hold <kbd>W</kbd> or <strong>Go</strong> to start</p></div>
+  </section>
+  <div id="toast" role="status" hidden></div>
+</main>
+<dialog id="dialog" aria-labelledby="title"><div class="row"><h2 id="title"></h2><button class="icon" id="close" aria-label="Close"><i data-icon="close"></i></button></div><div id="dialogBody"></div></dialog>
+<input type="file" id="import" hidden accept=".json,application/json">
+<noscript>Enable JavaScript to use this interactive route planner.</noscript>
+</body>
+</html>
