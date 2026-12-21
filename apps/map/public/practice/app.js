@@ -3,6 +3,7 @@
 const $=id=>document.getElementById(id), put=(id,s)=>{if($(id).textContent!==String(s))$(id).textContent=s};
 const main=document.querySelector('main'),dialog=$('dialog'),body=$('dialogBody');
 const shapes={
+  flag:'M5 21V4q4-3 8 0t7 0v10q-4 3-8 0t-7 0',
   compass:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M16 8l-3 5-5 3 3-5z',
   play:'M6 4l14 8-14 8z',stack:'M3 4h18v12H3zM6 20h12M4 14l5-5 5 5 3-3 4 4',
   help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 17v.3',
@@ -18,7 +19,7 @@ const shapes={
 };
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+shapes[k]+'"/></svg>';
 document.querySelectorAll('[data-icon]').forEach(i=>i.innerHTML=icon(i.dataset.icon));
-if(location.pathname.startsWith('/practice/'))$('atlas').href='/';
+
 const map=makeMap($('map'),pick);
 let graph,path,alternate,shortest,run,source,firstPath,saved,selecting,draft,toastTimer,revision=0,courseIndex=0,activeRun;
 const metres=x=>x>=1000?(x/1000).toFixed(2)+' km':Math.round(x)+' m';
@@ -148,7 +149,7 @@ function loadScene(g,type){
   put('place',!g?'Open water':g.isMidtown?'New York City':'Local world');
   put('name',!g?'Harbor slalom':g.isMidtown?'Midtown Manhattan':ll(g.scene.origin));
   put('originMeta',!g?'Fictional course · guided boat drill':(g.isMidtown?'Saved scene':'Local snapshot')+' · '+metres(g.scene.radiusM)+' radius');
-  put('attr',!g?'Fictional course · Guide':'© OpenStreetMap contributors'+(g.scene.terrain?.grid?' · USGS':''));
+  put('attr',!g?'Fictional course · Guide':'© OpenStreetMap contributors'+(g.isMidtown?' · USGS':''));
   $('layer').hidden=$('stops').hidden=$('courseBar').hidden=$('fresh').hidden=!g;
   document.querySelector('.section').hidden=!g;
   $('loader').hidden=false;renderRoute(p);$('loader').hidden=true;
@@ -167,11 +168,19 @@ function choose(error){
 }
 $('openScene').onclick=$('choose').onclick=()=>choose();
 function explain(){
-  const about=graph?'<p><b>'+graph.roads.length+' surface ways · '+graph.buildings.length.toLocaleString()+' footprints.</b> Street data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors · ODbL</a>. '+(graph.isMidtown?'Saved Dec 20, 2026 in Chicago time. ':'Imported locally. ')+(graph.scene.terrain?.grid?'Ground elevations from <a href="https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer" target="_blank" rel="noreferrer">USGS 3DEP</a>, NAVD88. Bridge and road surfaces may differ. ':'')+'Coverage is partial. Bridges, tunnels and other levels are omitted. Road widths are illustrative. Routes follow mapped connections and one-way flags only. Use for simulation, never navigation.</p>':'<p>The harbor and buoy course are fictional. Distances are in local metres.</p>';
+  const about=graph?'<p><b>'+graph.roads.length+' surface ways · '+graph.buildings.length.toLocaleString()+' footprints.</b> Street data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors · ODbL</a>. '+(graph.isMidtown?'Saved Dec 20, 2026 in Chicago time. ':'Imported locally. ')+(graph.isMidtown?'Ground elevations from <a href="https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer" target="_blank" rel="noreferrer">USGS 3DEP</a>, NAVD88. Bridge and road surfaces may differ. ':'')+'Coverage is partial. Bridges, tunnels and other levels are omitted. Road widths are illustrative. Routes follow mapped connections and one-way flags only. Use for simulation, never navigation.</p>':'<p>The harbor and buoy course are fictional. Distances are in local metres.</p>';
   modal('Explore and play',(graph?'<p><b>Explore</b> · Choose New route and tap two roads. Pins snap to mapped nodes. Swap A and B to check the return trip. A dashed route shows another option when available. The route search counts shared stretches twice to favor a different path. Switch routes to compare length, turns and ascent. Drag the map, pinch to zoom or use the arrow keys and Enter. Trace the ground profile to locate a slope.</p>':'')+
-  '<p><b>Play</b> · Follow the highlighted line automatically. Hold W or ↑ for gas, S or ↓ to brake. Queue each turn with A or D, ← or →. Press P to pause. Touch controls work too.</p>'+
+  '<p><b>Play</b> · Follow the highlighted line automatically. Hold W or ↑ for gas, S or ↓ to brake. Queue each turn with A or D, ← or →. Press P to pause or F to flag a moment. On touchscreens, tap the flag to make a note.</p>'+
   '<p>Lowest time wins. A missed direction adds 4 seconds. Entering a turn above '+(graph?'72':'90')+' km/h adds 3 seconds. Each run lasts up to 15 minutes. Finish and retry to race the orange dot from your best attempt on the current route.</p>'+about+
   '<p>Only course best times are saved in this browser. Routes include map locations. Motion files use local coordinates. Imports and runs stay on this device unless you share them.</p>');
+  if(graph){
+    for(const [label,dataset] of [['Streets',graph.scene],['Terrain',graph.scene.terrain]]){
+      if(!dataset)continue;
+      const r=Playtest.receipt(dataset),p=document.createElement('small');
+      p.textContent=label+' · '+(r.publisher||'Publisher unknown')+' · Source date '+(r.observedAt||'unknown')+' · Retrieved '+(r.retrievedAt||'unknown');
+      body.append(p);
+    }
+  }
 }
 $('guide').onclick=$('attr').onclick=explain;
 async function startScene(type,file){
@@ -208,7 +217,7 @@ function download(object,file){
 $('save').onclick=()=>{
   const meta={distanceM:path.length,turns:path.turns.length,simulationOnly:true};
   if(path.boat)download({...meta,fictional:true,axes:['east_m','south_m'],points:path.points.map(p=>[p.x,p.z])},'harbor.json');
-  else download({type:'Feature',properties:{...meta,estimatedAscentM:path.up,estimatedDescentM:path.down,source:'© OpenStreetMap contributors · ODbL · https://www.openstreetmap.org/copyright',terrain:path.up==null?null:'USGS 3DEP · NAVD88 ground estimate'},geometry:{type:'LineString',coordinates:path.points.map(p=>[p.lon,p.lat])}},'route.geojson');
+  else download(Playtest.geojson(graph.scene,path),'route.geojson');
 };
 const time=s=>{const t=Math.round(s*10);return Math.floor(t/600)+':'+String(Math.floor(t%600/10)).padStart(2,'0')+'.'+t%10};
 const held=new Map(),pressed=k=>Array.from(held.values()).includes(k);
@@ -230,6 +239,7 @@ const keys={KeyW:'gas',ArrowUp:'gas',KeyS:'brake',ArrowDown:'brake',Space:'brake
 window.onkeydown=e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||dialog.open)return;
   if(!run){if(e.key==='Escape'){selection(null);layers(false)}return}
+  if(e.code==='KeyF'){e.preventDefault();if(!e.repeat)flagRun();return}
   if(e.code==='KeyP'||e.key==='Escape'){e.preventDefault();if(!e.repeat)review();return}
   if(e.code==='Space'&&e.target.tagName==='BUTTON')return;
   if(keys[e.code]){e.preventDefault();if(!e.repeat)press(e.code,keys[e.code])}
@@ -268,19 +278,20 @@ function start(){
     try{record=Number(localStorage.getItem(courseKey))||0}catch{}
   }
   const session=activeRun||Practice.start(path);
+  if(!activeRun)session.timing=Playtest.timing();
   if(!activeRun&&ghost)session.ghost=ghost.points;
   mode(session);
 }
 function replay(){if(dialog.open)close();activeRun=run=null;start()}
 $('go').onclick=$('play').onclick=start;
-$('restart').onclick=replay;
+$('flagRun').onclick=flagRun;
 $('explore').onclick=()=>{if(!path){choose();return}if(run?.phase==='ready')activeRun=null;mode(null)};
 $('pause').onclick=()=>review();
 let shown;
 function hud(){
   const g=path.turns[run.next],e=run.events.at(-1);
   $('intro').hidden=run.phase!=='ready';
-  put('clock',time(Practice.score(run)));put('speed',Math.round(3.6*run.v));
+  put('clock',time(Practice.score(run)));put('speed',Math.ceil(3.6*run.v));
   put('remain',metres(path.length-run.s)+' left');put('clean',path.turns.length?run.good+'/'+path.turns.length+' clean':'Sprint');
   $('progress').firstElementChild.style.width=run.s/path.length*100+'%';
   const side=g?.side||'pin';
@@ -291,7 +302,47 @@ function hud(){
   $('feedback').hidden=!e||run.ticks-e.tick>115;
   if(e)put('feedback',!e.penalty?'Clean turn':(e.penalty===3?'Too fast':e.penalty===7?'Missed + fast':'Missed turn')+' · +'+e.penalty+' s');
 }
-function review(){
+function flagRun(){
+  if(!run)return;
+  modal('Flag a moment',
+    '<p>Paused at '+metres(run.s)+'. What did you notice?</p>'+
+    '<div id="tags" role="group" aria-label="Feedback category"></div>'+
+    '<label for="note">Quick note <small>Optional · avoid personal details</small></label>'+
+    '<textarea id="note" maxlength="360" placeholder="What happened? What did you expect?"></textarea>'+
+    '<details><summary>Preview report</summary><pre id="summary"></pre></details>'+
+    '<small id="status" role="status">Copy and paste into our chat. No coordinates or motion files are included.</small>');
+  const session=run;
+  function update(){
+    session.note=$('note').value;
+    for(const b of $('tags').children)b.setAttribute('aria-pressed',String(b.textContent===session.tag));
+    put('summary',Playtest.report(session,path,source,session.tag,session.note,innerWidth,innerHeight));
+  }
+  session.tag||='Controls';
+  for(const title of ['Controls','Map','Speed','Stutter','Fun','Other']){
+    const tag=document.createElement('button');
+    tag.textContent=title;tag.onclick=()=>{session.tag=title;update()};
+    $('tags').append(tag);
+  }
+  $('note').value=session.note||'';$('note').oninput=update;update();
+  action('Copy report',null,'flag',async()=>{
+    const field=$('summary'),status=$('status');
+    try{
+      await navigator.clipboard.writeText(field.textContent);
+      status.textContent='Copied. Paste it into chat when you’re ready.';
+    }catch{
+      field.parentElement.open=true;
+      const selection=window.getSelection();
+      if(selection){selection.removeAllRanges();selection.selectAllChildren(field)}
+      status.textContent='Use your device’s Copy command on the selected report.';
+    }
+  },true);
+  action(['limit','finished'].includes(session.phase)?'Back to results':'Resume',null,'play',()=>{if(['limit','finished'].includes(session.phase))review();else close()});
+  if(navigator.share)action('Share report',null,'stack',async()=>{
+    const status=$('status');
+    try{await navigator.share({text:$('summary').textContent})}catch(e){if(e.name!=='AbortError')status.textContent='Sharing is unavailable. Use Copy report instead.'}
+  });
+}
+function review(stalled=false){
   const done=run.phase==='finished',ended=done||run.phase==='limit',score=Practice.score(run);
   const pb=done&&(!record||score<record);
   if(done&&(!ghost||score<ghost.score)){
@@ -308,17 +359,23 @@ function review(){
     ghost={score,points};
   }
   if(pb){record=score;try{localStorage.setItem(courseKey,String(record))}catch{}}
-  modal(done?'Finish · '+metres(run.s):ended?'Time limit':'Paused',
-    '<div class="result">'+time(score)+'</div><p>'+time(run.ticks/60)+' driving · +'+run.penalty+' s penalties<br>'+(run.next?run.good+' of '+run.next+' clean turns · ':'')+Math.round(run.peak*3.6)+' km/h peak</p>'+
+  modal(done?'Finish · '+metres(run.s):ended?'Time limit':stalled?'Paused after a long frame':'Paused',
+    '<div class="result">'+time(score)+'</div><p>'+time(run.ticks/60)+' driving · +'+run.penalty+' s penalties<br>'+(run.next?run.good+' of '+run.next+' clean turns · ':'')+Math.ceil(run.peak*3.6)+' km/h peak</p>'+
     (pb?'<p>New personal best</p>':record?'<p>Best · '+time(record)+'</p>':'')+
-    (run.events.length?'<details><summary>Turn by turn</summary>'+run.events.map((e,i)=>'<p>'+(i+1)+' · '+e.expected+' · '+e.kph+' km/h · '+(!e.penalty?'clean':(e.choice===e.expected?'fast':'missed')+' +'+e.penalty+' s')+'</p>').join('')+'</details>':''));
+    (run.events.length?'<details><summary>Turn by turn</summary>'+run.events.map((e,i)=>'<p>'+(i+1)+' · '+e.expected+' · '+e.kph+' km/h · '+(!e.penalty?'clean':(e.penalty===7?'missed + fast':e.penalty===3?'fast':'missed')+' +'+e.penalty+' s')+'</p>').join('')+'</details>':''));
   action(done?'Race my ghost':ended?'Try again':'Resume',null,'play',ended?replay:close,true);
+  action('Flag a moment','Copy a short report for feedback','flag',flagRun);
+  if(!ended&&run.ticks)action('Restart','Start this route over','reset',replay);
   action('Explore route','Keep this run until the route changes','compass',()=>{close();$('explore').click()});
   if(run.ticks)action('Export run','Local motion samples · JSON · 60 Hz','download',()=>download(Practice.recording(run,path,source),'run.json'));
 }
 function frame(now){
   if(run&&!dialog.open&&!document.hidden&&(run.phase==='running'||(run.phase==='ready'&&pressed('gas')))){
-    debt+=Math.min(.2,Math.max(0,(now-last)/1000));
+    const delta=Playtest.measure(run.timing,(now-last)/1000);
+    if(delta<0){
+      review(true);last=now;debt=0;requestAnimationFrame(frame);return;
+    }
+    debt+=delta;
     const before=run.next,gas=pressed('gas'),brake=pressed('brake');
     while(debt>=1/60){Practice.tick(run,path,gas,brake);debt-=1/60}
     if(before!==run.next)paintControls();

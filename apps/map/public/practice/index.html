@@ -5,11 +5,11 @@
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#0b1921">
 <title>arXivIQ · Explore and play</title>
 <link rel="stylesheet" href="style.css">
-<script defer src="graph.js"></script><script defer src="motion.js"></script><script defer src="map.js"></script><script defer src="app.js"></script>
+<script defer src="graph.js"></script><script defer src="motion.js"></script><script defer src="map.js"></script><script defer src="session.js"></script><script defer src="app.js"></script>
 </head>
 <body>
 <header>
-  <a class="brand" id="atlas" href="https://www.arxiviq.com/" title="Open the full arXivIQ atlas" aria-label="Open arXivIQ atlas">
+  <a class="brand" id="atlas" href="/" title="Open the full arXivIQ atlas" aria-label="Open arXivIQ atlas">
     <svg width="33" height="34" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="18" cy="18" r="15"/><ellipse cx="18" cy="18" rx="7" ry="15" transform="rotate(32 18 18)"/><path d="M4 13Q16 22 31 25M8 7Q16 14 33 17M3 20Q11 26 26 31"/><circle cx="26" cy="15" r="3.9" fill="#ffac6b" stroke="#101f29"/></svg>
     <b>arXiv<span>IQ</span></b>
   </a>
@@ -63,7 +63,7 @@
     <div class="bottom"><button class="cta" id="go"><i data-icon="play"></i><span id="goText">Drive this route</span></button><button class="icon secondary" id="save" aria-label="Export route" title="Export route"><i data-icon="download"></i></button></div>
   </section>
   <section id="hud" aria-label="Practice controls" hidden>
-    <div class="score glass"><div class="row"><span id="vehicle"></span><button id="restart" class="icon" title="Restart" aria-label="Restart"><i data-icon="reset"></i></button><button class="icon" id="pause" aria-label="Pause"><i data-icon="pause"></i></button></div>
+    <div class="score glass"><div class="row"><span id="vehicle"></span><button id="flagRun" class="icon" title="Flag a moment (F)" aria-label="Flag a moment"><i data-icon="flag"></i></button><button class="icon" id="pause" aria-label="Pause"><i data-icon="pause"></i></button></div>
       <div class="row digits"><div><b id="speed">0</b> km/h</div><b id="clock">0:00.0</b></div>
       <div id="progress"><div></div></div><div class="row subtle"><span id="remain"></span><span id="clean"></span></div>
     </div>

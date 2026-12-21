@@ -63,7 +63,7 @@ const Practice = (() => {
       const aligned=run.queued===gate.side,controlled=run.v<=(boat?25:20);
       const penalty=(aligned?0:4)+(controlled?0:3);
       run.penalty+=penalty;if(penalty===0)run.good++;
-      run.events.push({tick:run.ticks,expected:gate.side,choice:run.queued,kph:Math.round(run.v*3.6),penalty});
+      run.events.push({tick:run.ticks,expected:gate.side,choice:run.queued,kph:Math.ceil(run.v*3.6),penalty});
       run.v*=aligned?(controlled?.96:.61):.36;
       run.queued=null;run.next++;
     }
