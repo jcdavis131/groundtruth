@@ -58,10 +58,11 @@ export default function DriveMode() {
   }, []);
   useEffect(() => { // retain ?play=hudson while Hudson active; Exit/mode clears it
     const url = new URL(location.href);
-    if (active && mode === "hudson") url.searchParams.set("play", "hudson");
-    else if (url.searchParams.get("play") === "hudson") url.searchParams.delete("play");
+    const cur = url.searchParams.get("play");
+    if (active && mode === "hudson") { if (cur === "hudson") return; url.searchParams.set("play", "hudson"); }
+    else if (cur === "hudson") url.searchParams.delete("play");
     else return;
-    history.replaceState(null, "", url);
+    history.replaceState(history.state, "", url);
   }, [active, mode]);
   const [session, setSession] = useState(0);
   const [status, setStatus] = useState("");
