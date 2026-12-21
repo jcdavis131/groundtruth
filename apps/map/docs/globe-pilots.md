@@ -9,11 +9,20 @@ window blur.
 
 ## Hill-climbing harness
 
-From `apps/map`:
+Primary globe tuning command, from `apps/map` on Node 24:
 
 ```sh
-node scripts/globe-pilots.cjs --seed 7
+node scripts/globe-workers.cjs 7
 ```
+
+Real `worker_threads` (one per pilot) running the exact live policies
+from `lib/globe/pilots.ts` + `drive.ts`, all eight vehicles, 4 m
+proximity events, JSON report with `promoted: false` — no automatic
+promotion. Repeat runs with the same seed are deterministic.
+
+Legacy: `node scripts/globe-pilots.cjs --seed 7` is the earlier
+serial-CPU mirrored approximation (Promise.all over a synced copy of
+the policy equations). Prefer globe-workers for tuning decisions.
 
 Candidate parameter perturbations are scored on train seeds, the
 train-best is re-scored on disjoint holdout seeds, and the JSON report
