@@ -9,7 +9,7 @@ type Sample = Pose & {
 };
 const r = (v: number) => Math.round(v * 1000) / 1000;
 const gap = (a: Pose, b: Pose) => Math.hypot(a.x - b.x, a.z - b.z);
-export function createRunLog(lon: number, lat: number, nyc: boolean) {
+export function createRunLog(lon: number, lat: number, nyc: boolean, waterfront = false) {
   let samples: Sample[] = [];
   let segment = 0, owner = -1, meters = 0, startTick = 0, chain = 0;
   let start: Pose | null = null, previous: Pose | null = null;
@@ -73,7 +73,10 @@ export function createRunLog(lon: number, lat: number, nyc: boolean) {
       chunks[chunks.length-1].push(s);
     }
     return { type:"FeatureCollection", schema:"arxiviq.run.v1", tickHz:60, trimmed,
+      // Keep the v1 base scene and distinguish Hudson from general NYC
+      // without guessing from overlapping coordinates or the active camera.
       scene:nyc ? "midtown" : "free", simulated:true,
+      ...(nyc && waterfront ? {district:"hudson"} : {}),
       attribution:nyc ? "© OpenStreetMap contributors, ODbL · https://www.openstreetmap.org/copyright" : undefined,
       features:chunks.map(rows => {
         const coords = rows.map(s => {
