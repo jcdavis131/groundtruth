@@ -30,3 +30,23 @@ carries `promoted: false` — nothing auto-promotes. A human reviews the
 holdout comparison before adopting any parameter change in
 `lib/globe/pilots.ts` (keep the harness mirror in sync; a test asserts
 profile params match).
+
+## NYC traffic (default Play) and free driving
+
+Play opens NYC traffic: five car pilots plus your car drive the real
+Midtown road graph and Skipper/Rescue patrol a constrained Hudson River
+channel in distinct hulls (inertia, drag, wide turns). Roads and
+building footprints come from the georeferenced practice scene
+(`public/practice/midtown.json`, anchored at lon -73.98553, lat
+40.75856): © OpenStreetMap contributors, ODbL
+(https://www.openstreetmap.org/copyright), partial coverage — closed
+building ways only, multipolygon relations omitted, road subset with
+possibly incomplete access/traffic rules, centerlines where widths are
+unknown. Building collision, vehicle-vehicle impulses, proactive
+braking, separation and stall escape run on the shared fixed tick.
+**Free here** in the drive HUD restarts the fleet free-driving at the
+current camera centre anywhere on the globe; **NYC traffic** returns.
+Limitations: no traffic signals/right-of-way, lane discipline is
+centerline following (one-way respected in routing), boats follow a
+defined safe-channel polyline rather than surveyed navigation data,
+and collision shapes are circles vs footprint segments.

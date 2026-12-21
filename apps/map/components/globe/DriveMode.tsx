@@ -12,6 +12,20 @@ import {
   type DriveInput, type DriveState,
 } from "@/lib/globe/drive";
 import { createFleet, release, spectate, stepFleet, takeover, type Fleet, type Vehicle } from "@/lib/globe/pilots";
+import {
+  buildTrafficWorld, createTrafficFleet, stepTraffic, BOAT_IDS,
+  type MidtownScene, type TrafficWorld,
+} from "@/lib/globe/traffic";
+
+// Midtown scene fetched once, same-origin (OSM contributors, ODbL).
+let midtownCache: Promise<MidtownScene> | null = null;
+function loadMidtown(): Promise<MidtownScene> {
+  midtownCache ??= fetch("/practice/midtown.json").then((r) => {
+    if (!r.ok) throw new Error(`midtown ${r.status}`);
+    return r.json() as Promise<MidtownScene>;
+  }).catch((e) => { midtownCache = null; throw e; });
+  return midtownCache;
+}
 import { useDrive } from "@/lib/store/drive";
 
 // Touch input shared with the rAF loop (module state, reset on switches).
@@ -25,6 +39,11 @@ export default function DriveMode() {
   const cycleCamera = useDrive((s) => s.cycleCamera);
   const [roster, setRoster] = useState<Array<{ name: string; color: string; kmh: number }>>([]);
   const [focus, setFocus] = useState({ spectate: 0, controlled: 0 });
+  const [mode, setMode] = useState<"nyc" | "free">("nyc"); // Play opens NYC traffic
+  const [session, setSession] = useState(0);
+  const [status, setStatus] = useState("");
+  const savedRef = useRef<{ position: ReturnType<typeof Object>; heading: number; pitch: number; roll: number } | null>(null);
+  const restart = (m: "nyc" | "free") => { clearInputsRef.current(); setMode(m); setSession((n) => n + 1); setFocus({ spectate: 0, controlled: 0 }); setRoster([]); };
   const cameraRef = useRef(camera);
   const fleetRef = useRef<Fleet | null>(null);
   const clearInputsRef = useRef<() => void>(clearTouch);
@@ -38,12 +57,16 @@ export default function DriveMode() {
   };
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) { savedRef.current = null; return; }
     const viewer = getViewer();
     if (!viewer) { stop(); return; }
     const Cesium = getCesium();
     const cam = viewer.camera;
-    const saved = { position: cam.position.clone(), heading: cam.heading, pitch: cam.pitch, roll: cam.roll };
+    const saved = (savedRef.current ?? { position: cam.position.clone(), heading: cam.heading, pitch: cam.pitch, roll: cam.roll }) as { position: typeof cam.position; heading: number; pitch: number; roll: number };
+    savedRef.current = saved as never;
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+    const setup = async (): Promise<(() => void) | null> => {
     const controller = viewer.scene.screenSpaceCameraController;
     const savedInputs = {
       rotate: controller.enableRotate, translate: controller.enableTranslate,
@@ -57,9 +80,28 @@ export default function DriveMode() {
       viewer.scene.globe.ellipsoid,
     );
     const carto = centre ? Cesium.Cartographic.fromCartesian(centre) : cam.positionCartographic;
-    const originLon = Cesium.Math.toDegrees(carto.longitude);
-    const originLat = Cesium.Math.toDegrees(carto.latitude);
-    const fleet = createFleet(7, cam.heading);
+    let originLon = Cesium.Math.toDegrees(carto.longitude);
+    let originLat = Cesium.Math.toDegrees(carto.latitude);
+    let world: TrafficWorld | null = null;
+    let fleet: Fleet;
+    if (mode === "nyc") {
+      setStatus("Loading NYC traffic…");
+      try {
+        const scene = await loadMidtown();
+        if (cancelled) return null;
+        world = buildTrafficWorld(scene);
+        originLon = scene.origin.lon; originLat = scene.origin.lat;
+        fleet = createTrafficFleet(world, 7);
+        setStatus("NYC traffic · © OpenStreetMap contributors (ODbL), partial coverage");
+      } catch {
+        if (cancelled) return null;
+        fleet = createFleet(7, cam.heading);
+        setStatus("NYC scene failed to load — free driving here");
+      }
+    } else {
+      fleet = createFleet(7, cam.heading);
+      setStatus("Free driving here");
+    }
     fleetRef.current = fleet;
 
     const dark = Cesium.Color.fromCssColorString("#1c1f24");
@@ -72,6 +114,25 @@ export default function DriveMode() {
     }
     const rigs: Rig[] = fleet.vehicles.map((vehicle) => {
       const paint = Cesium.Color.fromCssColorString(vehicle.color);
+      const isBoatRig = world !== null && BOAT_IDS.includes(vehicle.id);
+      if (isBoatRig) {
+        // Distinct hulls: Skipper sailboat, Rescue patrol boat.
+        const hull: Rig["parts"] = [
+          { entity: mk({ box: { dimensions: new Cesium.Cartesian3(3.4, 11, 1.5), material: paint } }), fwd: 0, right: 0, up: 0.8 },
+          { entity: mk({ cylinder: { length: 4.5, topRadius: 0.05, bottomRadius: 1.65, material: paint } }), fwd: 7.4, right: 0, up: 0.8, pitch: Math.PI / 2 },
+          { entity: mk({ ellipse: { semiMajorAxis: 7.5, semiMinorAxis: 2.6, material: Cesium.Color.WHITE.withAlpha(0.22), height: 0 } }), fwd: -1, right: 0, up: 0.12 },
+          { entity: mk({ box: { dimensions: new Cesium.Cartesian3(2.4, 3.2, 1.5), material: glass } }), fwd: -0.6, right: 0, up: 2.2 },
+        ];
+        if (vehicle.name === "Skipper") {
+          hull.push({ entity: mk({ cylinder: { length: 9, topRadius: 0.09, bottomRadius: 0.09, material: dark } }), fwd: 1.2, right: 0, up: 5.6 });
+          hull.push({ entity: mk({ box: { dimensions: new Cesium.Cartesian3(0.06, 3.6, 6.4), material: Cesium.Color.WHITE.withAlpha(0.92) } }), fwd: -0.4, right: 0.25, up: 5.4 });
+        } else {
+          hull.push({ entity: mk({ box: { dimensions: new Cesium.Cartesian3(2.6, 0.5, 0.4), material: Cesium.Color.fromCssColorString("#ff2a1e") } }), fwd: -0.6, right: 0, up: 3.2 });
+          hull.push({ entity: mk({ box: { dimensions: new Cesium.Cartesian3(3.5, 10.6, 0.35), material: Cesium.Color.WHITE } }), fwd: 0, right: 0, up: 1.65 });
+        }
+        const label = mk({ label: { text: vehicle.name, font: "600 13px sans-serif", fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -26), disableDepthTestDistance: 600 } });
+        return { vehicle, groundH: 0, sampling: false, parts: hull, label };
+      }
       const parts: Rig["parts"] = [
         { entity: mk({ box: { dimensions: new Cesium.Cartesian3(1.9, 4.4, 0.62), material: paint } }), fwd: 0, right: 0, up: 0.62 },
         { entity: mk({ box: { dimensions: new Cesium.Cartesian3(1.7, 2.1, 0.55), material: glass } }), fwd: -0.15, right: 0, up: 1.18 },
@@ -121,7 +182,7 @@ export default function DriveMode() {
     const render = () => {
       for (const rig of rigs) {
         const s = rig.vehicle.state;
-        const bob = Math.sin(s.wheelSpin * 2) * 0.012 * Math.min(1, Math.abs(s.speed) / 8);
+        const bob = world && BOAT_IDS.includes(rig.vehicle.id) ? Math.sin(performance.now() / 700 + rig.vehicle.id) * 0.14 : Math.sin(s.wheelSpin * 2) * 0.012 * Math.min(1, Math.abs(s.speed) / 8);
         for (const p of rig.parts) place(rig, p.entity, p.fwd, p.right, p.up + (p.up > 0.2 ? bob : 0), p.pitch, p.roll);
         place(rig, rig.label, 0, 0, 2.4);
       }
@@ -171,11 +232,12 @@ export default function DriveMode() {
       last = now;
       const pad = navigator.getGamepads?.().find((p) => p?.connected);
       const input = mergeInputs(mergeInputs(keysToInput(keys), touchInput), gamepadToInput(pad));
-      while (debt >= 1 / 60) { stepFleet(fleet, input); debt -= 1 / 60; }
+      while (debt >= 1 / 60) { if (world) stepTraffic(fleet as never, world, input); else stepFleet(fleet, input); debt -= 1 / 60; }
       // Terrain height per vehicle, throttled round-robin; flat fallback.
       if (now - terrainAt > 90) {
         terrainAt = now;
         for (const rig of rigs) {
+          if (world && BOAT_IDS.includes(rig.vehicle.id)) continue; // boats ride the Hudson at 0
           const [lon, lat] = enuToLonLat(originLon, originLat, rig.vehicle.state.x, rig.vehicle.state.z);
           const here = Cesium.Cartographic.fromDegrees(lon, lat);
           const h = viewer.scene.globe.getHeight(here);
@@ -201,6 +263,7 @@ export default function DriveMode() {
     };
     raf = requestAnimationFrame(frame);
 
+    render();
     return () => {
       cancelAnimationFrame(raf);
       clearInputs();
@@ -220,7 +283,10 @@ export default function DriveMode() {
         orientation: { heading: saved.heading, pitch: saved.pitch, roll: saved.roll },
       });
     };
-  }, [active, stop, cycleCamera]);
+    };
+    void setup().then((c) => { if (cancelled) c?.(); else cleanup = c; });
+    return () => { cancelled = true; cleanup?.(); };
+  }, [active, mode, session, stop, cycleCamera]);
 
   if (!active) {
     if (focus.spectate !== 0 || focus.controlled !== 0) setFocus({ spectate: 0, controlled: 0 });
@@ -238,6 +304,7 @@ export default function DriveMode() {
         <span className="font-semibold">{watching ? `${watching.name} ${watching.kmh} km/h` : "Driving"}</span>
         <span className="hidden text-muted-foreground lg:inline">WASD · Space drift · C camera · Esc exit</span>
         <button type="button" className="pointer-events-auto font-medium underline" onClick={cycleCamera}>Camera: {camera}</button>
+        <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => restart(mode === "nyc" ? "free" : "nyc")}>{mode === "nyc" ? "Free here" : "NYC traffic"}</button>
         {focus.controlled !== 0 && (
           <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => switchTo(release)}>Release to AI</button>
         )}
@@ -247,6 +314,7 @@ export default function DriveMode() {
         <a className="pointer-events-auto font-medium underline" href="/practice/index.html#play">Practice</a>
         <button type="button" className="pointer-events-auto font-semibold underline" onClick={stop}>Exit</button>
       </div>
+      {status && <div className="absolute left-1/2 top-[6.5rem] -translate-x-1/2 whitespace-nowrap rounded-full bg-background/60 px-2.5 py-0.5 text-[11px] text-muted-foreground backdrop-blur">{status}</div>}
       <div className="pointer-events-auto absolute right-2 top-28 w-36 rounded-xl border border-border bg-background/70 p-1.5 text-[12px] text-foreground backdrop-blur" aria-label="Pilot roster">
         {roster.map((r, i) => (
           <div key={r.name} className={`flex items-center gap-1.5 rounded px-1 py-0.5 ${focus.spectate === i ? "bg-accent" : ""}`}>

@@ -1,0 +1,102 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { IDLE_INPUT, initialDriveState } from "./drive";
+import {
+  avoidanceInput, buildRoadGraph, buildTrafficWorld, buildWallGrid,
+  channelEnu, createTrafficFleet, nearestWallDistance, resolveWalls,
+  route, stepBoat, stepTraffic, CHANNEL_HALF_WIDTH, type MidtownScene,
+} from "./traffic";
+
+const scene = JSON.parse(
+  readFileSync(new URL("../../public/practice/midtown.json", import.meta.url), "utf8"),
+) as MidtownScene;
+
+describe("NYC traffic", () => {
+  it("graph route respects oneway direction", () => {
+    const s: MidtownScene = {
+      origin: { lon: 0, lat: 0 }, buildings: [],
+      roads: [{ coordinates: [[0, 0], [0.001, 0], [0.002, 0]], oneway: "forward" }],
+    };
+    const g = buildRoadGraph(s);
+    expect(route(g, 0, 2)).toEqual([0, 1, 2]);
+    expect(route(g, 2, 0)).toEqual([]); // no wrong-way route
+  });
+
+  it("wall collision pushes out with impact impulse", () => {
+    const s: MidtownScene = {
+      origin: { lon: 0, lat: 0 }, roads: [],
+      buildings: [{ rings: [[[0.0001, -0.001], [0.0001, 0.001], [0.001, 0.001], [0.001, -0.001], [0.0001, -0.001]]] }],
+    };
+    const grid = buildWallGrid(s);
+    const state = { ...initialDriveState(Math.PI / 2), x: 10.4, z: 0, speed: 14, travel: Math.PI / 2 };
+    const { state: out, impact } = resolveWalls(state, grid);
+    expect(impact).toBeGreaterThan(5);
+    expect(nearestWallDistance(grid, out.x, out.z)).toBeGreaterThanOrEqual(1.1);
+    expect(Math.abs(out.speed)).toBeLessThan(14);
+  });
+
+  it("proactive braking for vehicle ahead; deadlock lower id yields", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    const a = tf.vehicles[1], b = tf.vehicles[2];
+    a.state = { ...initialDriveState(0), x: 0, z: 0, speed: 12 };
+    b.state = { ...initialDriveState(0), x: 0, z: -9, speed: 2 };
+    const input = avoidanceInput(a, { gas: 1, brake: 0, turn: 0, handbrake: false }, tf.vehicles);
+    expect(input.gas).toBe(0);
+    expect(input.brake).toBeGreaterThan(0.25);
+    // Head-on, both stopped: lower id reverses, higher proceeds.
+    a.state = { ...initialDriveState(0), x: 0, z: 0, speed: 0 };
+    b.state = { ...initialDriveState(Math.PI), x: 0, z: -8, speed: 0, travel: Math.PI };
+    expect(avoidanceInput(a, { gas: 1, brake: 0, turn: 0, handbrake: false }, tf.vehicles).brake).toBe(1);
+    expect(avoidanceInput(b, { gas: 1, brake: 0, turn: 0, handbrake: false }, tf.vehicles).gas).toBe(1);
+  });
+
+  it("boat channel constraint, inertia and drag", () => {
+    const channel = channelEnu();
+    let s = { ...initialDriveState(Math.PI / 2), x: channel[2].x, z: channel[2].z, speed: 0 };
+    for (let i = 0; i < 600; i++) s = stepBoat(s, { gas: 1, brake: 0, turn: 1, handbrake: false }, channel);
+    expect(s.speed).toBeLessThanOrEqual(12);
+    expect(s.speed).toBeGreaterThan(3); // inertia: reached way, drag-capped
+    // Lateral distance to centreline stays within the safe channel.
+    const d = Math.min(...channel.map((p) => Math.hypot(p.x - s.x, p.z - s.z)));
+    expect(d).toBeLessThan(CHANNEL_HALF_WIDTH + 260); // segment spacing allowance
+    let coast = { ...s, speed: 10 };
+    for (let i = 0; i < 600; i++) coast = stepBoat(coast, IDLE_INPUT, channel);
+    expect(Math.abs(coast.speed)).toBeLessThan(2); // drag stops it
+  });
+
+  it("deterministic 600-tick sim: no NaN, pilots stay out of buildings, boats on channel", () => {
+    const run = () => {
+      const world = buildTrafficWorld(scene);
+      const tf = createTrafficFleet(world, 7);
+      let minWall = Infinity;
+      for (let t = 0; t < 600; t++) {
+        stepTraffic(tf, world, IDLE_INPUT);
+        for (const v of tf.vehicles) {
+          expect(Number.isFinite(v.state.x + v.state.z + v.state.speed)).toBe(true);
+          if (v.id < 6) minWall = Math.min(minWall, nearestWallDistance(world.walls, v.state.x, v.state.z));
+        }
+      }
+      return { tf, minWall };
+    };
+    const a = run(), b = run();
+    expect(a.minWall).toBeGreaterThan(0.85); // circle radius 1.15, grid tolerance
+    expect(a.tf.vehicles.map((v) => [v.state.x.toFixed(3), v.state.z.toFixed(3)]))
+      .toEqual(b.tf.vehicles.map((v) => [v.state.x.toFixed(3), v.state.z.toFixed(3)]));
+    const moved = a.tf.vehicles.slice(1).filter((v) => Math.abs(v.state.speed) > 0.1 || v.reached > 0);
+    expect(moved.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("stall escape: blocked pilot reverses and repaths, no indefinite stall", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 3);
+    const v = tf.vehicles[1];
+    v.state = { ...v.state, speed: 0 };
+    // Pin speed each tick by zeroing after step would fight physics;
+    // instead assert escape triggers when stuck counter saturates.
+    v.stuckTicks = 101;
+    stepTraffic(tf, world, IDLE_INPUT);
+    // Either escaping now or already moving again — never stuck forever.
+    expect(v.escapeTicks > 0 || Math.abs(v.state.speed) > 0).toBe(true);
+  });
+});
