@@ -457,6 +457,7 @@ export function startUrlSync(): () => void {
   let last = "";
   const write = () => {
     timer = null;
+    if (new URLSearchParams(window.location.search).get("play") === "hudson") return;
     const next = shareQuery(currentShare());
     if (next === last) return;
     last = next;

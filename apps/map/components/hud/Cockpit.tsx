@@ -109,7 +109,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const ask = window.setTimeout(
       () => {
-        if (bare && useLens.getState().personaId == null) useLens.getState().setPickerOpen(true);
+        if (bare && !useDrive.getState().active && useLens.getState().personaId == null) useLens.getState().setPickerOpen(true);
       },
       reduced ? 0 : 1600,
     );
