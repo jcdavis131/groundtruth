@@ -20,11 +20,12 @@ function sample(...args){
   log.record({...f,tick:3,controlled:6,spectate:6},input);
   return JSON.parse(JSON.stringify(log.exportGeoJSON()));
 }
-const city=sample(true),hudson=sample(true,true),free=sample(false);
+const city=sample(true),hudson=sample(true,7),free=sample(false);
 assert.equal(city.scene,'midtown');
 assert.equal(free.scene,'free');
-assert(!('district' in city || 'district' in free || 'district' in sample(false,true)));
-assert.deepEqual(hudson,{...city,district:'hudson'});
+assert(!('district' in city || 'district' in free || 'district' in sample(false,7)));
+assert.deepEqual(hudson,{...city,district:'hudson-v1',scenarioSeed:7});
+assert.deepEqual(sample(true,0),{...city,district:'hudson-v1',scenarioSeed:0});
 assert.deepEqual(hudson.features.map(x=>x.properties.vehicle),['car','boat']);
 assert.deepEqual(hudson.features.map(x=>x.properties.ticks),[[1],[3]]);
 assert.equal(hudson.schema,'arxiviq.run.v1');

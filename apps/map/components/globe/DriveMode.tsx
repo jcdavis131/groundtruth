@@ -25,6 +25,7 @@ import {
 } from "@/lib/globe/traffic";
 
 // Midtown scene fetched once, same-origin (OSM contributors, ODbL).
+const WATERFRONT_SEED = 7;
 let midtownCache: Promise<MidtownScene> | null = null;
 function loadMidtown(): Promise<MidtownScene> {
   midtownCache ??= fetch("/practice/midtown.json").then((r) => {
@@ -83,9 +84,7 @@ export default function DriveMode() {
   const [run, setRun] = useState<ReturnType<ReturnType<typeof createRunLog>["hud"]> | null>(null);
   const worldRef = useRef<TrafficWorld | null>(null);
   const saveRun = () => {
-    const capture = runRef.current?.exportGeoJSON();
-    const data = capture && mode === "hudson" && worldRef.current?.waterfront
-      ? { ...capture, district:"hudson-v1", scenarioSeed:7 } : capture;
+    const data = runRef.current?.exportGeoJSON();
     if (!data?.features.length) return;
     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type:"application/geo+json" }));
     const a = document.createElement("a");
@@ -175,7 +174,7 @@ export default function DriveMode() {
           if (cancelled) { assets?.image.close(); return null; }
           try {
             world = createWaterfrontWorld(world, assets?.buildings);
-            fleet = createWaterfrontFleet(world, 7);
+            fleet = createWaterfrontFleet(world, WATERFRONT_SEED);
             if (assets) {
               try { hudson = createHudson(world, assets); }
               catch (error) { assets.image.close(); console.warn("Hudson renderer setup failed", error); }
@@ -207,7 +206,7 @@ export default function DriveMode() {
       controller.enableTilt = controller.enableLook = false;
 
     cam.cancelFlight();
-    const log = createRunLog(originLon, originLat, !!world, !!world?.waterfront);
+    const log = createRunLog(originLon, originLat, !!world, world?.waterfront ? WATERFRONT_SEED : undefined);
     runRef.current = log;
     fleetRef.current = fleet;
     worldRef.current = world;
