@@ -30,6 +30,9 @@ describe("the front door in the server HTML", () => {
     expect(html).toMatch(SEARCH);
     expect(html).toMatch(CATALOG);
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Explore or play"');
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain('href="/practice/index.html#play"');
   });
 
   it("the desktop header carries the h1, the search field and the catalogue link", () => {
@@ -38,6 +41,9 @@ describe("the front door in the server HTML", () => {
     expect(html).toMatch(SEARCH);
     expect(html).toMatch(CATALOG);
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Explore or play"');
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain('href="/practice/index.html#play"');
   });
 });
 
