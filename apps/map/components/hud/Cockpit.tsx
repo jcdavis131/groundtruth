@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
+import { useDrive } from "@/lib/store/drive";
 import HudFrame from "./HudFrame";
 import TopBar from "./TopBar";
 import LayerPanel from "./LayerPanel";
@@ -72,6 +73,7 @@ const CesiumGlobe = dynamic(() => import("@/components/globe/CesiumGlobe"), {
 export default function Cockpit({ initialMobile = false }: { initialMobile?: boolean } = {}) {
   const mobile = useIsMobile(initialMobile);
   const layersOpen = useMobile((s) => s.layersOpen);
+  const driveActive = useDrive((s) => s.active);
   const setLayer = useGlobe((s) => s.setLayer);
   const setSearchOpen = useGlobe((s) => s.setSearchOpen);
   const setSettingsOpen = useGlobe((s) => s.setSettingsOpen);
@@ -234,8 +236,10 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       <LiveWorldScene />
       <TimeMachineTicker />
       <PerfOverlay />
-      <HudFrame />
       <DriveMode />
+      <div aria-hidden={driveActive || undefined}
+        className={driveActive ? "pointer-events-none absolute inset-0 z-30 opacity-0" : "contents"}>
+      <HudFrame />
       {!embed && <TitleCard />}
       {embed ? (
         <EmbedBadge />
@@ -327,6 +331,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
           <DeskLayout />
         </>
       )}
+      </div>
     </main>
   );
 }
