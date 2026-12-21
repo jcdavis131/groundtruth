@@ -175,6 +175,7 @@ async function main() {
   // Play alongside the fleet, then leave our car on the circuit while boating.
   // Exercise one reproducible handoff by default or sweep 30 stop points.
   const stops = process.argv.includes('--parked') ? Array.from({ length: 30 }, (_, i) => 840 + 144 * i) : [840];
+  if (process.argv.includes('--parked')) stops.push(4140, 4689, 5130);
   for (const stop of stops) {
     const tf = createWaterfrontFleet(world), human = tf.vehicles[0], pilots = tf.vehicles.slice(1, 6);
     const approach = route(world.graph, world.waterfront.entry, loop[3]).slice(1);
