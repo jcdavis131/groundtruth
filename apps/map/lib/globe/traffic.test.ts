@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { IDLE_INPUT, initialDriveState } from "./drive";
+import { spectate, takeover } from "./pilots";
 import {
   avoidanceInput, buildRoadGraph, buildTrafficWorld, buildWallGrid,
   channelEnu, createTrafficFleet, nearestWallDistance, resolveWalls,
-  route, stepBoat, stepTraffic, CHANNEL_HALF_WIDTH, HUDSON_CHANNEL, type MidtownScene,
+  route, stepBoat, stepTraffic, gatedHumanInput, isOutsideCoverage, recoverVehicle, releaseTraffic, COVERAGE_RADIUS_M, CHANNEL_HALF_WIDTH, HUDSON_CHANNEL, type MidtownScene,
 } from "./traffic";
 
 const scene = JSON.parse(
@@ -144,4 +145,51 @@ describe("Hudson channel + pair impulse regressions", () => {
     expect(dist.get(6)!).toBeGreaterThan(1000);
     expect(dist.get(7)!).toBeGreaterThan(1000);
   }, 60000);
+});
+
+describe("spectate gating + coverage recovery", () => {
+  it("spectating another vehicle zeroes human input; return restores", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    const gas = { gas: 1, brake: 0, turn: 0.5, handbrake: false };
+    takeover(tf, 5); // Racer
+    expect(gatedHumanInput(tf, gas)).toEqual(gas);
+    spectate(tf, 6); // watch Skipper: must not drive Racer blind
+    expect(gatedHumanInput(tf, gas)).toEqual(IDLE_INPUT);
+    const before = { ...tf.vehicles[5].state };
+    for (let t = 0; t < 120; t++) stepTraffic(tf, world, gas);
+    expect(Math.abs(tf.vehicles[5].state.speed)).toBeLessThan(0.5);
+    expect(Math.hypot(tf.vehicles[5].state.x - before.x, tf.vehicles[5].state.z - before.z)).toBeLessThan(2);
+    spectate(tf, tf.controlled); // Return
+    expect(gatedHumanInput(tf, gas)).toEqual(gas);
+  });
+  it("coverage check + recovery: car to road, boat to channel, zero speed", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    const car = tf.vehicles[1];
+    car.state = { ...car.state, x: 3000, z: 0, speed: 20 };
+    expect(isOutsideCoverage(world, car)).toBe(true);
+    recoverVehicle(tf, world, car);
+    expect(isOutsideCoverage(world, car)).toBe(false);
+    expect(car.state.speed).toBe(0);
+    expect(tf.routes.get(car.id)!.path.length).toBeGreaterThan(1);
+    const boat = tf.vehicles[6];
+    boat.state = { ...boat.state, x: 5000, z: 5000, speed: 9 };
+    expect(isOutsideCoverage(world, boat)).toBe(true);
+    recoverVehicle(tf, world, boat);
+    expect(isOutsideCoverage(world, boat)).toBe(false);
+    expect(boat.state.speed).toBe(0);
+  });
+  it("release recovers OOB NPC; step guard recovers far-OOB NPC", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    takeover(tf, 5);
+    tf.vehicles[5].state = { ...tf.vehicles[5].state, x: COVERAGE_RADIUS_M + 800, z: 0, speed: 25 };
+    releaseTraffic(tf, world);
+    expect(tf.controlled).toBe(0);
+    expect(isOutsideCoverage(world, tf.vehicles[5])).toBe(false);
+    tf.vehicles[2].state = { ...tf.vehicles[2].state, x: -4000, z: 0, speed: 10 };
+    stepTraffic(tf, world, IDLE_INPUT);
+    expect(isOutsideCoverage(world, tf.vehicles[2])).toBe(false);
+  });
 });

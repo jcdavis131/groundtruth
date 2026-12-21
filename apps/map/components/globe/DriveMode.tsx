@@ -14,8 +14,9 @@ import {
 import { InputLatch } from "@/lib/globe/input-latch";
 import { createFleet, release, spectate, stepFleet, takeover, type Fleet, type Vehicle } from "@/lib/globe/pilots";
 import {
-  buildTrafficWorld, createTrafficFleet, stepTraffic, BOAT_IDS,
-  type MidtownScene, type TrafficWorld,
+  buildTrafficWorld, createTrafficFleet, gatedHumanInput, isOutsideCoverage,
+  recoverVehicle, releaseTraffic, stepTraffic, BOAT_IDS,
+  type MidtownScene, type TrafficFleet, type TrafficWorld,
 } from "@/lib/globe/traffic";
 
 // Midtown scene fetched once, same-origin (OSM contributors, ODbL).
@@ -45,6 +46,8 @@ export default function DriveMode() {
   const [status, setStatus] = useState("");
   const [waiting, setWaiting] = useState(false); // Play queued before globe ready
   const [fleetOpen, setFleetOpen] = useState(true);
+  const [outside, setOutside] = useState(false);
+  const worldRef = useRef<TrafficWorld | null>(null);
   const resetCamRef = useRef(false);
   const savedRef = useRef<{ position: ReturnType<typeof Object>; heading: number; pitch: number; roll: number } | null>(null);
   const restart = (m: "nyc" | "free") => { clearInputsRef.current(); setMode(m); setSession((n) => n + 1); setFocus({ spectate: 0, controlled: 0 }); setRoster([]); };
@@ -114,6 +117,7 @@ export default function DriveMode() {
       setStatus("Free driving here");
     }
     fleetRef.current = fleet;
+    worldRef.current = world;
 
     const dark = Cesium.Color.fromCssColorString("#1c1f24");
     const glass = Cesium.Color.fromCssColorString("#9fd4e8").withAlpha(0.85);
@@ -191,6 +195,7 @@ export default function DriveMode() {
       ) as never;
     };
     const transitionUntil = performance.now() + 1200;
+    let snapFirst = true; // first frame snaps behind vehicle, no stars-only lerp
     const render = () => {
       for (const rig of rigs) {
         const s = rig.vehicle.state;
@@ -209,7 +214,8 @@ export default function DriveMode() {
       const dest = Cesium.Cartesian3.fromDegrees(clon, clat, watched.groundH + up);
       // Bounded smooth transition (~1.2 s) on entry/switch; Reset snaps.
       const transitioning = performance.now() < transitionUntil;
-      const alpha = resetCamRef.current || mode === "hood" ? 1 : transitioning ? 0.22 : 0.14;
+      const alpha = snapFirst || resetCamRef.current || mode === "hood" ? 1 : transitioning ? 0.22 : 0.14;
+      snapFirst = false;
       resetCamRef.current = false;
       const smoothed = Cesium.Cartesian3.lerp(cam.position, dest, alpha, new Cesium.Cartesian3());
       cam.setView({
@@ -253,7 +259,7 @@ export default function DriveMode() {
       debt += Math.min(0.1, (now - last) / 1000);
       last = now;
       const pad = navigator.getGamepads?.().find((p) => p?.connected);
-      const input = mergeInputs(latch.current(now), gamepadToInput(pad));
+      const input = gatedHumanInput(fleet, mergeInputs(latch.current(now), gamepadToInput(pad)));
       let ticked = false;
       while (debt >= 1 / 60) { if (world) stepTraffic(fleet as never, world, input); else stepFleet(fleet, input); debt -= 1 / 60; ticked = true; }
       if (ticked) latch.consumeTick();
@@ -283,6 +289,7 @@ export default function DriveMode() {
         setRoster(fleet.vehicles.map((v) => ({
           name: v.name, color: v.color, kmh: Math.round(Math.abs(v.state.speed) * 3.6),
         })));
+        setOutside(world ? isOutsideCoverage(world, fleet.vehicles[fleet.controlled]) : false);
       }
     };
     raf = requestAnimationFrame(frame);
@@ -292,6 +299,7 @@ export default function DriveMode() {
       cancelAnimationFrame(raf);
       clearInputs();
       fleetRef.current = null;
+      worldRef.current = null;
       window.removeEventListener("keydown", keyDown);
       window.removeEventListener("keyup", keyUp);
       window.removeEventListener("blur", onBlur);
@@ -344,7 +352,7 @@ export default function DriveMode() {
         <button type="button" aria-label="Reset view" className="pointer-events-auto font-semibold underline" onClick={() => { resetCamRef.current = true; }}>Reset view</button>
         <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => restart(mode === "nyc" ? "free" : "nyc")}>{mode === "nyc" ? "Free here" : "NYC traffic"}</button>
         {focus.controlled !== 0 && (
-          <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => switchTo(release)}>Release to AI</button>
+          <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => switchTo((f) => { if (worldRef.current) releaseTraffic(f as TrafficFleet, worldRef.current); else release(f); })}>Release to AI</button>
         )}
         {focus.spectate !== 0 && focus.controlled === 0 && (
           <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => switchTo((f) => spectate(f, 0))}>Own car</button>
@@ -352,6 +360,22 @@ export default function DriveMode() {
         <a className="pointer-events-auto font-medium underline" href="/practice/index.html#play">Practice</a>
         <button type="button" className="pointer-events-auto font-semibold underline" onClick={stop}>Exit</button>
       </div>
+      {focus.spectate !== focus.controlled && roster[focus.controlled] && (
+        <button type="button" aria-label={`Return to ${roster[focus.controlled].name}`}
+          className="pointer-events-auto absolute bottom-40 left-1/2 flex min-h-11 -translate-x-1/2 items-center rounded-full border border-border bg-accent px-4 text-sm font-bold text-accent-foreground shadow-lg sm:bottom-28"
+          onClick={() => switchTo((f) => spectate(f, f.controlled))}>
+          Return to {roster[focus.controlled].name}
+        </button>
+      )}
+      {outside && (
+        <div role="alert" className="pointer-events-auto absolute left-1/2 top-36 flex -translate-x-1/2 items-center gap-3 rounded-full border border-border bg-background/90 px-4 py-2 text-sm font-semibold text-foreground shadow-lg backdrop-blur">
+          Outside coverage
+          <button type="button" aria-label="Reset to coverage" className="min-h-11 font-bold underline"
+            onClick={() => { const f = fleetRef.current as TrafficFleet | null; if (f && worldRef.current) recoverVehicle(f, worldRef.current, f.vehicles[f.controlled]); resetCamRef.current = true; setOutside(false); clearInputsRef.current(); }}>
+            Reset
+          </button>
+        </div>
+      )}
       {status && <div className="absolute left-1/2 top-[6.5rem] -translate-x-1/2 whitespace-nowrap rounded-full bg-background/60 px-2.5 py-0.5 text-[11px] text-muted-foreground backdrop-blur">{status}</div>}
       <div className="pointer-events-auto absolute right-2 top-28 w-44 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-background/70 p-1.5 text-[12px] text-foreground backdrop-blur" aria-label="Pilot roster">
         <button type="button" aria-expanded={fleetOpen} aria-label="Toggle Fleet roster"
