@@ -1,0 +1,29 @@
+{
+  "file": "hudson-relief.png",
+  "width": 1792,
+  "height": 1280,
+  "bounds_wgs84": [
+    -74.0093994140625,
+    40.762861133145016,
+    -73.99017333984375,
+    40.77326187862263
+  ],
+  "alignment": "hudson-2024.webp XYZ grid 14x10 z18 NW tile 77180,98503, half resolution, north-up",
+  "encoding": "R=clamped rounded height metres above local ground (32px-cell median ground class), G=255 valid/0 unknown, B=0",
+  "source": "NYC DoITT 2017 lidar via NOAA Office for Coastal Management, dataset 9306, geoid18 COPC tiles",
+  "tiles": [
+    "20170504_982217.copc.laz",
+    "20170504_982220.copc.laz",
+    "20170504_985217.copc.laz",
+    "20170504_985220.copc.laz"
+  ],
+  "acquisition": "2017-05-04 (tile date)",
+  "license": "CC BY 1.0 (NOAA STAC 9306)",
+  "attribution": "NYC DoITT / NOAA OCM",
+  "crs": "EPSG:6347 NAD83(2011)/UTM18N + NAVD88 m",
+  "processing": "classes 7/9/18 excluded, z -2..260m, max surface per pixel, >=2 returns, >25m isolated spike -> unknown",
+  "points_used": 18521065,
+  "valid_pixels": 854892,
+  "total_pixels": 2293760,
+  "holes": "G=0 where <2 returns / water / filtered; no interpolation of surface"
+}
