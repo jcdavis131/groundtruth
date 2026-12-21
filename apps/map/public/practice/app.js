@@ -40,7 +40,7 @@ function action(label,desc,key,fn,primary=false){
   if(desc){const s=document.createElement('small');s.textContent=desc;b.lastChild.append(s)}
   b.onclick=fn;body.append(b);
 }
-function close(){dialog.close();last=performance.now();debt=0}
+function close(){requests.cancel();revision++;dialog.close();last=performance.now();debt=0}
 $('close').onclick=close;
 dialog.oncancel=e=>{e.preventDefault();close()};
 function layers(open){$('layers').hidden=!open;$('layer').setAttribute('aria-expanded',String(open))}
@@ -130,7 +130,7 @@ function renderRoute(p,swap=false){
   $('compare').hidden=!alternate;
   if(alternate)put('compareText',(alternate===shortest?'Shortest':'Alternate')+' · '+metres(alternate.length)+' · '+alternate.turns.length+(alternate.turns.length===1?' turn':' turns')+(alternate.up==null?'':' · ↑ '+Math.round(alternate.up)+' m'));
   $('compare').title='Switch to the dashed route';
-  path=p;selection(null);cursor=0;
+  clip=null;path=p;selection(null);cursor=0;
   put('length',metres(p.length));put('turns',p.turns.length);
   put('typeCount',p.boat?'Gates':'Turns');put('change',p.boat?'Target':'Ascent');
   put('gain',p.boat?'90 km/h':p.up==null?'—':Math.round(p.up)+' m');
@@ -148,17 +148,136 @@ function loadScene(g,type){
   if(g&&!g.isMidtown)saved={g,type};
   put('place',!g?'Open water':g.isMidtown?'New York City':'Local world');
   put('name',!g?'Harbor slalom':g.isMidtown?'Midtown Manhattan':ll(g.scene.origin));
-  put('originMeta',!g?'Fictional course · guided boat drill':(g.isMidtown?'Saved scene':'Local snapshot')+' · '+metres(g.scene.radiusM)+' radius');
-  put('attr',!g?'Fictional course · Guide':'© OpenStreetMap contributors'+(g.isMidtown?' · USGS':''));
+  put('originMeta',!g?'Fictional course · guided boat drill':(g.isMidtown?'Saved scene':g.receipts?'Generated area':'Local snapshot')+' · '+metres(g.scene.radiusM)+' radius');
+  put('attr',!g?'Fictional course · Guide':'© OpenStreetMap contributors'+(g.isMidtown||g.receipts&&g.scene.terrain?' · USGS':''));
   $('layer').hidden=$('stops').hidden=$('courseBar').hidden=$('fresh').hidden=!g;
   document.querySelector('.section').hidden=!g;
   $('loader').hidden=false;renderRoute(p);$('loader').hidden=true;
   if(dialog.open)close();
 }
+// The planner and both views share one course and the same fixed-step run.
+const canvas=$('world'), requests=WorldRequest.create();
+let renderer,stats,clip=null,want3D=new URLSearchParams(location.search).get('view')==='3d';
+function toggle3D(on){
+  renderer?.dispose();renderer=stats=null;
+  if(on&&run){
+    try{
+      canvas.hidden=false;
+      renderer=makePracticeRenderer(canvas,graph,path);
+      stats=renderer.draw(run,clip);
+    }catch{
+      renderer?.dispose();renderer=null;want3D=false;
+      toast('3D unavailable. Continuing in the map view.');
+    }
+  }
+  canvas.hidden=!renderer;
+  $('map').inert=!!renderer;
+  main.classList.toggle('immersive',!!renderer);
+  $('viewMode').textContent=renderer?'2D':'3D';
+  $('viewMode').title=renderer?'Return to map':'Drive in 3D';
+  $('worldOptions').hidden=!renderer;
+  put('worldOptions',clip?'4D · '+clip.kind:'3D · Settings');
+  if(!renderer)map.refresh();
+  last=performance.now();debt=0;
+}
+$('viewMode').onclick=()=>{want3D=!renderer;toggle3D(want3D)};
+canvas.onwebglcontextlost=e=>{
+  e.preventDefault();
+  if(renderer){want3D=false;toggle3D(false);toast('Graphics interrupted. Continuing in 2D.')}
+};
+function drawWorld(){
+  if(!renderer){map.draw();return}
+  if(dialog.open||document.hidden)return;
+  try{stats=renderer.draw(run,clip)}
+  catch{
+    if(clip){
+      clip=null;put('worldOptions','3D · Settings');
+      toast('Effects unavailable. Keeping the course.');return;
+    }
+    want3D=false;toggle3D(false);toast('Could not draw 3D. Continuing in 2D.');
+  }
+}
+function sourceNotes(){
+  for(const text of [...(graph?.warnings||[]),...(graph?.receipts||[]).map(r=>
+    r.seriesId+' · '+r.publisher+' · Released '+(r.releasedAt||'unknown')+' · Retrieved '+r.retrievedAt)]){
+    const el=document.createElement('small');el.textContent=text;body.append(el);
+  }
+}
+function diagnostics(){
+  if(!renderer||!stats)return '2D map';
+  return 'WebGL 2 · '+stats.width+'×'+stats.height+' · '+stats.pages+' mesh pages · '+
+    Math.ceil(stats.bytes/1024)+' KiB static vertices · '+stats.evictions+' evictions · '+
+    (clip?clip.kind+' · '+stats.count+'/'+clip.count+' splats':'Geometry only');
+}
+function settings(){
+  modal('Practice world','<p id="drawing"></p><small id="renderStats"></small><p id="clipInfo"></p>'+
+    '<small id="fxStatus" role="status">Effects loop on the run clock. Source and license labels are supplied by the file.</small>');
+  put('drawing',graph?'Illustrative streets on a flat plane. Building heights and widths may be estimated. See Explore for sampled ground elevation.':'Fictional harbor on a flat water plane. Buoys mark the course.');
+  put('renderStats',diagnostics());
+  put('clipInfo',clip?clip.source+' · '+clip.license:'Try the synthetic light gates, or open an effects clip stored on this device.');
+  const status=$('fxStatus');
+  function apply(next){
+    if(!status.isConnected||!dialog.open||!renderer)return;
+    clip=next;put('worldOptions',clip?'4D · '+clip.kind:'3D · Settings');close();
+  }
+  if(clip)action('Turn off effects','Keep the generated scene','layers',()=>apply(null));
+  action('Try 4D lights','Synthetic Gaussian markers · 4 s loop','play',()=>{
+    try{apply(WorldFX.read(WorldFX.demo(graph,path),graph))}
+    catch{status.textContent='Could not generate effects for this area.'}
+  });
+  const file=document.createElement('input');
+  file.type='file';file.accept='.json,application/json';file.hidden=true;
+  file.onchange=async()=>{
+    const item=file.files[0];if(!item)return;
+    file.value='';
+    try{apply(await WorldFX.load(item,graph))}catch(e){status.textContent=e.message}
+  };
+  body.append(file);
+  action('Open local effects','JSON up to 2 MiB · no upload','stack',()=>file.click());
+  action('Save sample effects',graph?'Includes the location of this map':'Local harbor coordinates','download',()=>{
+    try{download(WorldFX.demo(graph,path),'effects.json')}catch{status.textContent='Sample unavailable.'}
+  });
+  action('Resume',null,'play',close,true);
+}
+$('worldOptions').onclick=settings;
+function generate(){
+  modal('Generate a world',
+    '<p>Build a guided drive from mapped streets.</p>'+
+    '<form id="area"><div class="coords">'+
+    '<label>Latitude<input name="lat" type="number" step="any" min="-85" max="85" required value="38.2536"></label>'+
+    '<label>Longitude<input name="lon" type="number" step="any" min="-180" max="180" required value="-85.7585"></label>'+
+    '</div><label>Radius in metres<input name="radius" type="number" min="250" max="1500" required value="500"></label>'+
+    '<small>Example · Louisville, KY. Choose a public location. Generating sends the area to arXivIQ, OpenStreetMap data providers, USGS and NOAA. The backup provider, Dresel, retains request details including coordinates for 14 days.</small>'+
+    '<p role="status" id="areaStatus"></p><button class="cta" type="submit">Generate and play</button></form>');
+  const form=$('area'),submit=form.querySelector('button'),status=$('areaStatus');
+  action('Back to scenes',null,'stack',()=>{requests.cancel();revision++;choose()});
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(submit.disabled)return;
+    const id=++revision;
+    status.textContent='Loading streets and ground samples… Close to cancel.';
+    const input=Object.fromEntries(new FormData(form));
+    for(const field of form.elements)field.disabled=true;
+    try{
+      const result=await requests.load(input);
+      if(id!==revision||!form.isConnected||!dialog.open)return;
+      const next=AtlasGraph.build(result.scene);
+      next.receipts=result.receipts;next.warnings=result.warnings;
+      loadScene(next,'atlas');
+      want3D=true;start();
+      if(next.warnings.length&&renderer)toast(next.warnings[0]+' See map sources.');
+    }catch(e){
+      if(id!==revision||!form.isConnected||!dialog.open)return;
+      status.textContent=e.message;
+      for(const field of form.elements)field.disabled=false;
+    }
+  };
+}
 function choose(error){
   layers(false);
   modal('Choose a scene','');
   if(error){const p=document.createElement('p');p.textContent=error;body.append(p)}
+  action('Generate a world','Choose coordinates · 250–1,500 m','pin',generate);
   if(saved)action('My atlas region',ll(saved.g.scene.origin),'pin',()=>loadScene(saved.g,saved.type));
   action('Midtown Manhattan','Saved New York streets · Car','stack',()=>startScene('midtown'));
   action('Harbor slalom','Fictional course · Boat','boat',()=>startScene('harbor'));
@@ -168,12 +287,13 @@ function choose(error){
 }
 $('openScene').onclick=$('choose').onclick=()=>choose();
 function explain(){
-  const about=graph?'<p><b>'+graph.roads.length+' surface ways · '+graph.buildings.length.toLocaleString()+' footprints.</b> Street data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors · ODbL</a>. '+(graph.isMidtown?'Saved Dec 20, 2026 in Chicago time. ':'Imported locally. ')+(graph.isMidtown?'Ground elevations from <a href="https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer" target="_blank" rel="noreferrer">USGS 3DEP</a>, NAVD88. Bridge and road surfaces may differ. ':'')+'Coverage is partial. Bridges, tunnels and other levels are omitted. Road widths are illustrative. Routes follow mapped connections and one-way flags only. Use for simulation, never navigation.</p>':'<p>The harbor and buoy course are fictional. Distances are in local metres.</p>';
+  const about=graph?'<p><b>'+graph.roads.length+' surface ways · '+graph.buildings.length.toLocaleString()+' footprints.</b> Street data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors · ODbL</a>. '+(graph.isMidtown?'Saved Dec 20, 2026 in Chicago time. ':graph.receipts?'Requested on demand. ':'Imported locally. ')+(graph.isMidtown||graph.receipts&&graph.scene.terrain?'Ground elevations from <a href="https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer" target="_blank" rel="noreferrer">USGS 3DEP</a>, NAVD88. Bridge and road surfaces may differ. ':'')+'Coverage is partial. Bridges, tunnels and other levels are omitted. Road widths are illustrative. Routes follow mapped connections and one-way flags only. Use for simulation, never navigation.</p>':'<p>The harbor and buoy course are fictional. Distances are in local metres.</p>';
   modal('Explore and play',(graph?'<p><b>Explore</b> · Choose New route and tap two roads. Pins snap to mapped nodes. Swap A and B to check the return trip. A dashed route shows another option when available. The route search counts shared stretches twice to favor a different path. Switch routes to compare length, turns and ascent. Drag the map, pinch to zoom or use the arrow keys and Enter. Trace the ground profile to locate a slope.</p>':'')+
   '<p><b>Play</b> · Follow the highlighted line automatically. Hold W or ↑ for gas, S or ↓ to brake. Queue each turn with A or D, ← or →. Press P to pause or F to flag a moment. On touchscreens, tap the flag to make a note.</p>'+
   '<p>Lowest time wins. A missed direction adds 4 seconds. Entering a turn above '+(graph?'72':'90')+' km/h adds 3 seconds. Each run lasts up to 15 minutes. Finish and retry to race the orange dot from your best attempt on the current route.</p>'+about+
   '<p>Only course best times are saved in this browser. Routes include map locations. Motion files use local coordinates. Imports and runs stay on this device unless you share them.</p>');
   if(graph){
+    if(graph.receipts){sourceNotes();return}
     for(const [label,dataset] of [['Streets',graph.scene],['Terrain',graph.scene.terrain]]){
       if(!dataset)continue;
       const r=Playtest.receipt(dataset),p=document.createElement('small');
@@ -184,7 +304,7 @@ function explain(){
 }
 $('guide').onclick=$('attr').onclick=explain;
 async function startScene(type,file){
-  const token=++revision;
+  requests.cancel();const token=++revision;
   try{
     let raw;
     if(type==='midtown'){
@@ -255,6 +375,7 @@ function mode(r){
   $('explore').setAttribute('aria-pressed',String(!run));$('play').setAttribute('aria-pressed',String(!!run));
   $('tools').hidden=$('plan').hidden=!!run;$('hud').hidden=!run;$('toast').hidden=true;
   map.show(path,run,run?null:alternate);map.draw();
+  toggle3D(want3D&&!!run);
   if(!run){
     if(activeRun)put('goText',activeRun.phase==='running'?'Resume run':'Review run');
     return;
@@ -264,7 +385,7 @@ function mode(r){
   put('how',path.turns.length?'Queue left or right. Brake to enter at '+(path.boat?'90':'72')+' km/h or less.':'Sprint to B. Lowest time wins.');
   put('vehicle',path.boat?'BOAT  /  SLALOM':'CAR  /  SPRINT');
   put('best',ghost?'Orange dot · pace to beat '+time(ghost.score):record?'Personal best · '+time(record):'');
-  hud();$('map').focus({preventScroll:true});
+  hud();if(!renderer)$('map').focus({preventScroll:true});
   if(['finished','limit'].includes(run.phase))review();
 }
 function start(){
@@ -315,7 +436,7 @@ function flagRun(){
   function update(){
     session.note=$('note').value;
     for(const b of $('tags').children)b.setAttribute('aria-pressed',String(b.textContent===session.tag));
-    put('summary',Playtest.report(session,path,source,session.tag,session.note,innerWidth,innerHeight));
+    put('summary',Playtest.report(session,path,source,session.tag,session.note,innerWidth,innerHeight)+'\n'+diagnostics());
   }
   session.tag||='Controls';
   for(const title of ['Controls','Map','Speed','Stutter','Fun','Other']){
@@ -373,16 +494,17 @@ function frame(now){
   if(run&&!dialog.open&&!document.hidden&&(run.phase==='running'||(run.phase==='ready'&&pressed('gas')))){
     const delta=Playtest.measure(run.timing,(now-last)/1000);
     if(delta<0){
+      if(renderer)renderer.reduce();
       review(true);last=now;debt=0;requestAnimationFrame(frame);return;
     }
     debt+=delta;
     const before=run.next,gas=pressed('gas'),brake=pressed('brake');
     while(debt>=1/60){Practice.tick(run,path,gas,brake);debt-=1/60}
     if(before!==run.next)paintControls();
-    hud();map.refresh();
+    hud();if(!renderer)map.refresh();
     if(['finished','limit'].includes(run.phase))review();
   }
-  last=now;map.draw();requestAnimationFrame(frame);
+  last=now;drawWorld();requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 const search=new URLSearchParams(location.search);
