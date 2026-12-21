@@ -75,12 +75,16 @@ export function applyRelief(base:Uint8ClampedArray,scan:Uint8ClampedArray,w:numb
     if(scan[p+1]!==255 || scan[p]<3) continue;
     // Reject solitary returns and avoid introducing tall pre-2024
     // structures where the newer footprints only show road or water.
-    if(!base[p] && scan[p]>28)continue;
+    if(!base[p] && (scan[p]>28 || scan[p]<5))continue;
     const value=scan[p];
     let support=0;
     for(let q=p-stride;q<=p+stride;q+=stride)
       for(let k=q-4;k<=q+4;k+=4)if(scan[k+1]===255 && Math.abs(scan[k]-value)<=3)support++;
     if(support<4)continue;
+    if(!base[p]) {
+      if(support<7)continue;
+      base[p+2]=255;
+    }
     base[p]=value;base[p+3]=255;used++;
   }
   return used;

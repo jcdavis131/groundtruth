@@ -48,7 +48,8 @@ async function main() {
   assert(ranges.every((r,i)=>i===0||r.depth<=ranges[i-1].depth));
   const scan = new Uint8ClampedArray(4*5*5);
   for (const i of [6,7,8,11,13,16,17,18]) scan.set([8,255,0,255],4*i);
-  assert.equal(applyRelief(grid,scan,5,5),4,'four edge cells with enough neighbours');
+  grid.fill(0, 4*6, 4*7);
+  assert.equal(applyRelief(grid,scan,5,5),0,'no new edges from sparse returns');
   assert.equal(grid[4*12],16,'keep unobserved footprint');
   scan.set([87,255,0,255],4*12);
   applyRelief(grid,scan,5,5);

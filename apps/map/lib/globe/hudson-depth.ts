@@ -43,7 +43,9 @@ export function makeCloud(box:Bounds, rgba:Uint8ClampedArray,w:number,h:number) 
     bucket(top).push(x,top,z,.19); points++;
     // The image doesn't observe facade colors. Infer sides facing this camera only.
     const low=Math.min(rgba[p-1]<128?0:rgba[p-4],rgba[p+4*w+3]<128?0:rgba[p+4*w]);
-    if(top>low+2){
+    // Outside a known footprint, suppress canopy walls and keep strong pier edges.
+    const pierEdge=top>=9 && x/box.width+(z/box.height-.5)*.385<.67 && top>=low+6;
+    if((rgba[p+2]!==255 || pierEdge) && top>low+2){
       const n=Math.min(30,Math.ceil((top-low)/2.3)), dy=(top-low)/n;
       for(let k=0;k<n;k++){
         const y=low+(k+.5)*dy;
@@ -92,14 +94,14 @@ void main() {
   vec3 rgb=grade(texture(photo,uv).rgb);
   // Restrict moving glints to neutral, low-contrast river pixels west of the piers.
   float flatness=abs(rgb.r-rgb.b)+abs(rgb.g-rgb.b);
-  float water=(1.-smoothstep(.052,.138,flatness))*(1.-smoothstep(.595,.66,uv.x-(.5-uv.y)*.34))
+  float water=(1.-smoothstep(.052,.138,flatness))*(1.-smoothstep(.668,.685,uv.x-(.5-uv.y)*.385))
         *smoothstep(.26,.34,rgb.g)*(1.-smoothstep(.52,.64,rgb.g));
   float chop=sin(dot(pos,vec2(.68,.32))+clockS*.6)+sin(dot(pos,vec2(-.22,.54))-clockS*.82);
   float wave=sin(dot(pos,vec2(.36,1.12))+clockS*1.4+2.4*chop+sin(pos.x*.29-clockS*.32));
   float swell=sin(dot(pos,vec2(.17,-.7))+clockS+sin(pos.y*.27+clockS*.3)+1.8*chop);
-  float ripple=wave*swell;
+  float ripple=wave*swell*(.8+.2*sin(pos.x*2.1+pos.y*3.8+clockS));
   vec3 river=rgb*vec3(.38,.74,.89)+vec3(.01,.036,.058)+.025*ripple
-      +vec3(.27,.36,.46)*smoothstep(.74,1.,ripple)*clamp(180./d,0.,1.);
+      +vec3(.21,.25,.28)*smoothstep(.83,1.,ripple)*clamp(180./d,0.,1.);
   rgb=mix(rgb,river,water);
   float edge=min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
   float mist=max(1.-smoothstep(0.,.035,edge),smoothstep(380.,1300.,d)*.55);
