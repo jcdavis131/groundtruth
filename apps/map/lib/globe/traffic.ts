@@ -3,8 +3,8 @@
 // contributors, ODbL, partial coverage — see docs/globe-pilots.md),
 // Hudson River boat patrols for Skipper/Rescue. Pure: no Cesium/DOM.
 // ENU metres rel. scene origin, x east, z south, heading rad CW north.
-import { initialDriveState, stepDrive, type DriveInput, type DriveState } from "./drive";
-import { angleDiff, createFleet, decide, type Fleet, type Vehicle } from "./pilots";
+import { IDLE_INPUT, initialDriveState, stepDrive, type DriveInput, type DriveState } from "./drive";
+import { angleDiff, createFleet, decide, release, type Fleet, type Vehicle } from "./pilots";
 
 export interface SceneRoad { coordinates: [number, number][]; oneway?: string; highway?: string }
 export interface SceneBuilding { rings: [number, number][][] }
@@ -290,8 +290,13 @@ function boatTarget(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): { x: num
 }
 
 /** One shared fixed tick: roads, boats, walls, mutual avoidance/impacts. */
-export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, human: DriveInput): void {
+export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: DriveInput): void {
   tf.tick++;
+  const human = gatedHumanInput(tf, humanInput);
+  for (const v of tf.vehicles) { // AI must never strand far out of bounds
+    if (v.id !== tf.controlled && isOutsideCoverage(world, v) &&
+        Math.hypot(v.state.x, v.state.z) > COVERAGE_RADIUS_M + 300) recoverVehicle(tf, world, v);
+  }
   const inputs = new Map<number, DriveInput>();
   for (const v of tf.vehicles) {
     if (v.id === tf.controlled) { inputs.set(v.id, human); continue; }
@@ -369,4 +374,39 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, human: DriveI
     tf.impacts++;
     if (!isBoat(a.id)) { a.state = resolveWalls(a.state, world.walls).state; b.state = resolveWalls(b.state, world.walls).state; }
   }
+}
+
+// --- Coverage, spectate gating, out-of-bounds recovery -------------------
+export const COVERAGE_RADIUS_M = 1100; // scene radius 1000 m + margin
+/** Cars: beyond coverage radius of origin. Boats: far off the channel. */
+export function isOutsideCoverage(world: TrafficWorld, v: Vehicle): boolean {
+  if (isBoat(v.id)) return channelProject(world.channel, v.state.x, v.state.z).d > CHANNEL_HALF_WIDTH + 150;
+  return Math.hypot(v.state.x, v.state.z) > COVERAGE_RADIUS_M;
+}
+/** Watching a vehicle you don't drive must never drive blind. */
+export function gatedHumanInput(fleet: Fleet, input: DriveInput): DriveInput {
+  return fleet.spectate === fleet.controlled ? input : IDLE_INPUT;
+}
+/** Teleport back in bounds: nearest road node / channel point, zero speed. */
+export function recoverVehicle(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): void {
+  if (isBoat(v.id)) {
+    const proj = channelProject(world.channel, v.state.x, v.state.z);
+    const a = world.channel[proj.seg], b = world.channel[Math.min(proj.seg + 1, world.channel.length - 1)];
+    const heading = Math.atan2(b.x - a.x, -(b.z - a.z));
+    v.state = { ...initialDriveState(heading), x: proj.px + (v.id === 6 ? -22 : 22), z: proj.pz };
+    return;
+  }
+  const id = nearestNode(world.graph, clamp(v.state.x, -900, 900), clamp(v.state.z, -900, 900));
+  const n = world.graph.nodes[id];
+  const e = n.edges[0];
+  const t = e ? world.graph.nodes[e.to] : n;
+  v.state = { ...initialDriveState(Math.atan2(t.x - n.x, -(t.z - n.z))), x: n.x, z: n.z };
+  v.stuckTicks = 0; v.escapeTicks = 0; v.queue = [];
+  if (v.profile) assignRoute(tf, world, v);
+}
+/** Release to AI, recovering the NPC first if it is out of bounds. */
+export function releaseTraffic(tf: TrafficFleet, world: TrafficWorld): void {
+  const id = tf.controlled;
+  release(tf);
+  if (id !== 0 && isOutsideCoverage(world, tf.vehicles[id])) recoverVehicle(tf, world, tf.vehicles[id]);
 }
