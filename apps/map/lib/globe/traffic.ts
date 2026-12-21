@@ -181,11 +181,11 @@ function channelProject(points: Array<{ x: number; z: number }>, x: number, z: n
   return best;
 }
 /** Boat physics: inertia, quadratic-ish drag, wide turns, channel clamp. */
-export function stepBoat(s: DriveState, input: DriveInput, channel: Array<{ x: number; z: number }>, dt = 1 / 60): DriveState {
-  const target = input.brake ? -4 * input.brake : input.gas * 12;
-  const accel = input.gas || input.brake ? 1.1 : 0.55; // inertia + drag coast-down
+export function stepBoat(s: DriveState, input: DriveInput, channel: Array<{ x: number; z: number }>, dt = 1 / 60, maxSpeed = 12): DriveState {
+  const target = input.brake ? -4 * input.brake : input.gas * maxSpeed;
+  const accel = (input.gas || input.brake ? 2.0 : 0.8) * (maxSpeed / 12); // inertia, hull-scaled
   let speed = s.speed + clamp(target - s.speed, -accel * dt, accel * dt);
-  speed *= 1 - 0.012 * dt * 60 * Math.min(1, Math.abs(speed) / 12); // hull drag
+  speed *= 1 - 0.007 * dt * 60 * Math.min(1, Math.abs(speed) / 12); // hull drag
   const steer = s.steer + clamp(clamp(input.turn, -1, 1) - s.steer, -1.6 * dt, 1.6 * dt);
   const heading = s.heading + steer * 0.32 * clamp(speed / 5, -1, 1) * dt; // wide turns
   const diff = angleDiff(heading, s.travel);
@@ -230,6 +230,9 @@ export interface TrafficFleet extends Fleet {
 }
 const isBoat = (id: number) => id >= 6; // Skipper, Rescue
 export const BOAT_IDS = [6, 7];
+/** Distinct hulls: Skipper sails a wide slow lane, Rescue runs tight/fast. */
+export const boatLane = (id: number) => (id === 6 ? -30 : 18);
+export const boatCap = (id: number) => (id === 6 ? 8.6 : 11);
 
 function randomNodeNear(fleet: Fleet, graph: RoadGraph, maxR: number): number {
   for (let tries = 0; tries < 40; tries++) {
@@ -248,8 +251,14 @@ function assignRoute(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): void {
       if (n.edges.length && d < best) { best = d; start = i; }
     });
   }
-  for (let tries = 0; tries < 8; tries++) {
+  for (let tries = 0; tries < 24; tries++) {
     const goal = randomNodeNear(tf, world.graph, 950);
+    // Learner gets short hops so its progress loop actually completes.
+    if (v.id === 1) {
+      const g = world.graph.nodes[goal];
+      const d = Math.hypot(g.x - v.state.x, g.z - v.state.z);
+      if (d < 120 || d > 480) continue;
+    }
     const path = route(world.graph, start, goal);
     if (path.length > 2) { tf.routes.set(v.id, { path, index: 1 }); return; }
   }
@@ -274,7 +283,7 @@ export function createTrafficFleet(world: TrafficWorld, seed = 7): TrafficFleet 
   BOAT_IDS.forEach((id, i) => {
     const v = fleet.vehicles[id];
     const seg = world.channel[i === 0 ? 1 : 3];
-    v.state = { ...initialDriveState(i === 0 ? 0.1 : Math.PI - 0.1), x: seg.x + (i === 0 ? -22 : 22), z: seg.z };
+    v.state = { ...initialDriveState(i === 0 ? 0.1 : Math.PI - 0.1), x: seg.x + boatLane(id), z: seg.z, speed: i === 0 ? 3 : 6 };
     fleet.boatDir.set(id, i === 0 ? -1 : 1); // patrol toward opposite ends
   });
   return fleet;
@@ -317,7 +326,7 @@ function boatTarget(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): { x: num
   if (nearEnd && proj.seg === (dir > 0 ? 0 : pts.length - 2)) { dir = -dir; tf.boatDir.set(v.id, dir); idx = dir > 0 ? 0 : pts.length - 1; }
   idx = Math.max(0, Math.min(pts.length - 1, idx));
   const target = pts[idx];
-  return { x: target.x + (v.id === 6 ? -22 : 22), z: target.z };
+  return { x: target.x + boatLane(v.id), z: target.z };
 }
 
 /** One shared fixed tick: roads, boats, walls, mutual avoidance/impacts. */
@@ -340,17 +349,17 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       if (!r || r.index >= r.path.length) { assignRoute(tf, world, v); r = tf.routes.get(v.id)!; }
       while (r.index < r.path.length - 1) {
         const n = world.graph.nodes[r.path[r.index]];
-        if (Math.hypot(n.x - v.state.x, n.z - v.state.z) > 13) break;
+        if (Math.hypot(n.x - v.state.x, n.z - v.state.z) > (v.id === 1 ? 19 : 13)) break;
         r.index++;
       }
       const n = world.graph.nodes[r.path[Math.min(r.index, r.path.length - 1)]];
       target = { x: n.x, z: n.z };
-      if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < 16) {
+      if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < (v.id === 1 ? 30 : 16)) {
         if (r.path.length > 1) v.reached++;
         assignRoute(tf, world, v);
       }
     }
-    const profile = { ...v.profile, targetSpeed: Math.min(v.profile.targetSpeed * 0.55, isBoat(v.id) ? 10 : 16) };
+    const profile = { ...v.profile, targetSpeed: isBoat(v.id) ? boatCap(v.id) : Math.min(v.profile.targetSpeed * 0.55, 16) };
     let decided = decide(profile, v.state, target, tf.vehicles.filter((o) => o.id !== v.id).map((o) => o.state));
     decided = avoidanceInput(v, decided, tf.vehicles);
     if (v.escapeTicks > 0) {
@@ -369,7 +378,7 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
     const steps = clamp(Math.ceil((Math.abs(v.state.speed) / 60) / 0.45), 1, 6);
     for (let i = 0; i < steps; i++) {
       v.state = isBoat(v.id)
-        ? stepBoat(v.state, input, world.channel, 1 / (60 * steps))
+        ? stepBoat(v.state, input, world.channel, 1 / (60 * steps), boatCap(v.id) * 1.12)
         : stepDrive(v.state, input, 1 / (60 * steps));
       if (!isBoat(v.id)) {
         const r = resolveWalls(v.state, world.walls);
@@ -412,6 +421,11 @@ export function isOutsideCoverage(world: TrafficWorld, v: Vehicle): boolean {
   if (isBoat(v.id)) return channelProject(world.channel, v.state.x, v.state.z).d > CHANNEL_HALF_WIDTH + 150;
   return Math.hypot(v.state.x, v.state.z) > COVERAGE_RADIUS_M;
 }
+/** 0 at centre, 1 at the coverage boundary (warn from 0.8). */
+export function coverageFraction(world: TrafficWorld, v: Vehicle): number {
+  if (isBoat(v.id)) return channelProject(world.channel, v.state.x, v.state.z).d / (CHANNEL_HALF_WIDTH + 150);
+  return Math.hypot(v.state.x, v.state.z) / COVERAGE_RADIUS_M;
+}
 /** Watching a vehicle you don't drive must never drive blind. */
 export function gatedHumanInput(fleet: Fleet, input: DriveInput): DriveInput {
   return fleet.spectate === fleet.controlled ? input : IDLE_INPUT;
@@ -422,7 +436,7 @@ export function recoverVehicle(tf: TrafficFleet, world: TrafficWorld, v: Vehicle
     const proj = channelProject(world.channel, v.state.x, v.state.z);
     const a = world.channel[proj.seg], b = world.channel[Math.min(proj.seg + 1, world.channel.length - 1)];
     const heading = Math.atan2(b.x - a.x, -(b.z - a.z));
-    v.state = { ...initialDriveState(heading), x: proj.px + (v.id === 6 ? -22 : 22), z: proj.pz };
+    v.state = { ...initialDriveState(heading), x: proj.px + boatLane(v.id), z: proj.pz };
     return;
   }
   const id = nearestNode(world.graph, clamp(v.state.x, -900, 900), clamp(v.state.z, -900, 900));
