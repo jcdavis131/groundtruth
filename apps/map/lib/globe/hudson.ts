@@ -368,5 +368,5 @@ export function createHudson(world: TrafficWorld, assets: Awaited<ReturnType<typ
     }
     return true;
   }
-  return { draw,motion,measured,hasDepth:scene.available,dispose:()=>{scene.dispose();cache=null;overviewCanvas=null;image.close();} };
+  return { rig:scene.rig,draw,motion,measured,hasDepth:scene.available,dispose:()=>{scene.dispose();cache=null;overviewCanvas=null;image.close();} };
 }
