@@ -98,7 +98,7 @@ export const earthquakesLayer: LayerDefinition = {
   description: "USGS real-time feed, every event of the past 24 hours.",
   color: "#FF6B3D",
   updateIntervalMs: 60_000,
-  defaultEnabled: true,
+  defaultEnabled: false, // fresh-load default off (explicit URL/lens choices still win),
   attribution: "USGS Earthquake Hazards Program",
   fetch: fetchEarthquakes,
 };

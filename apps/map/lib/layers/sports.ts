@@ -103,7 +103,7 @@ export const sportsLayer: LayerDefinition = {
   description: "Live scores and today's games: college football, MLB, NFL, Premier League.",
   color: "#4ADE80",
   updateIntervalMs: 60_000,
-  defaultEnabled: true,
+  defaultEnabled: false, // fresh-load default off (explicit URL/lens choices still win),
   attribution: "ESPN",
   fetch: fetchSports,
 };

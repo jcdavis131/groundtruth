@@ -454,7 +454,7 @@ export const waterLayer: LayerDefinition = {
     "Rivers and lakes with live USGS gauges (flow, stage, temperature, oxygen, conductance, pH, turbidity), NWS flood status and Texas reservoir levels.",
   color: "#3B9DFF",
   updateIntervalMs: 5 * 60_000,
-  defaultEnabled: true,
+  defaultEnabled: false, // fresh-load default off (explicit URL/lens choices still win),
   viewDependent: true,
   attribution: "USGS Water Data · NOAA NWPS · TWDB · Natural Earth",
   // Natural Earth's rivers step aside while the NHD picture is drawing streams.

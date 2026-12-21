@@ -15,6 +15,7 @@ import { PERSONA_BY_ID, type PanelId, type PersonaId } from "@/lib/personas/regi
 import { useLens } from "@/lib/personas/store";
 import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
+import { useDrive } from "@/lib/store/drive";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { closeLiveWorld, startLiveWorld } from "@/lib/liveWorld/actions";
 import { useDesk } from "@/lib/desk/store";
@@ -138,10 +139,12 @@ export function SiteModeChoice({ compact = false }: { compact?: boolean }) {
           Explore
         </button>
       )}
-      <a href="/practice/index.html#play" aria-label="Play the practice course" className={`${item} min-w-11 text-foreground hover:bg-accent`}>
+      <button type="button" aria-label="Play: drive on the globe here" title="Drive on the globe here (practice course in Tools)"
+        className={`${item} min-w-11 text-foreground hover:bg-accent`}
+        onClick={() => useDrive.getState().start()}>
         {!compact && <Gamepad2 aria-hidden="true" className="size-4 shrink-0" />}
         Play
-      </a>
+      </button>
     </nav>
   );
 }
@@ -268,6 +271,7 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                     }
                   });
                 }}>{worldOpen ? "Exit live world" : "Enter live world"}</ToolItem>
+                <a href="/practice/index.html#play" className={menuItemStyle}><Gamepad2 aria-hidden="true" className="size-4 shrink-0" />Practice course</a>
                 <ToolItem icon={Home} onClick={() => run(homeView)}>Home view</ToolItem>
                 <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>
                 <ToolItem icon={Zap} onClick={() => run(() => {
