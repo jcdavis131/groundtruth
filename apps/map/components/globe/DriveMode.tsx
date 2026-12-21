@@ -7,6 +7,7 @@
 // Exit restores the prior camera + inputs and removes every entity.
 import { useEffect, useRef, useState } from "react";
 import { createRunLog } from "@/lib/globe/run-log";
+import { makeStreetView } from "@/lib/globe/street-view";
 import { drawMiniMap } from "@/lib/globe/mini-map";
 import { getCesium, getViewer } from "@/lib/globe/cesium";
 import {
@@ -49,6 +50,9 @@ export default function DriveMode() {
   const [waiting, setWaiting] = useState(false); // Play queued before globe ready
   const [fleetOpen, setFleetOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const streetCanvas = useRef<HTMLCanvasElement | null>(null);
+  const changeView = useRef<(() => void) | null>(null);
+  const [illustrated, setIllustrated] = useState(false);
   const mapRef = useRef<HTMLCanvasElement | null>(null);
   const runRef = useRef<ReturnType<typeof createRunLog> | null>(null);
   const [run, setRun] = useState<ReturnType<ReturnType<typeof createRunLog>["hud"]> | null>(null);
@@ -111,6 +115,7 @@ export default function DriveMode() {
     const carto = centre ? Cesium.Cartographic.fromCartesian(centre) : cam.positionCartographic;
     let originLon = Cesium.Math.toDegrees(carto.longitude);
     let originLat = Cesium.Math.toDegrees(carto.latitude);
+    let drawStreet: ReturnType<typeof makeStreetView> | null = null;
     let world: TrafficWorld | null = null;
     let fleet: Fleet;
     if (mode === "nyc") {
@@ -119,12 +124,15 @@ export default function DriveMode() {
         const scene = await loadMidtown();
         if (cancelled) return null;
         world = buildTrafficWorld(scene);
+        drawStreet = makeStreetView(scene);
         originLon = scene.origin.lon; originLat = scene.origin.lat;
         fleet = createTrafficFleet(world, 7);
         setStatus("NYC traffic · © OpenStreetMap contributors (ODbL), partial coverage");
       } catch {
         if (cancelled) return null;
         fleet = createFleet(7, cam.heading);
+        world = null;
+        drawStreet = null;
         setStatus("NYC scene failed to load — free driving here");
       }
     } else {
@@ -221,6 +229,40 @@ export default function DriveMode() {
     };
     let lastView = performance.now();
     let snapFirst = true; // first frame snaps behind vehicle, no stars-only lerp
+    const canvas = streetCanvas.current;
+    const wasRendering = viewer.useDefaultRenderLoop;
+    let onMap = false;
+    function setMap(enable: boolean) {
+      if (canvas) canvas.style.visibility = enable ? "visible" : "hidden";
+      if (enable === onMap) return;
+      onMap = enable;
+      setIllustrated(enable);
+      if (viewer && !viewer.isDestroyed()) {
+        viewer.useDefaultRenderLoop = enable ? false : wasRendering;
+        if (!enable) {
+          snapFirst = true;
+          viewer.resize();
+          viewer.scene.requestRender();
+        }
+      }
+    }
+    function streetFrame(now: number) {
+      if (!world || !canvas || !drawStreet) return false;
+      try { return drawStreet(canvas, world, fleet, now); }
+      catch { drawStreet = null; return false; }
+    }
+    // C cycles the illustrated map, then the three globe camera positions.
+    const nextView = () => {
+      if (onMap) {
+        setMap(false);
+        return;
+      }
+      const backToMap = cameraRef.current === "top" && streetFrame(performance.now());
+      cycleCamera();
+      if (backToMap) setMap(true);
+    };
+    changeView.current = nextView;
+    // The first successful frame owns the view.
     const render = () => {
       for (const rig of rigs) {
         const s = rig.vehicle.state;
@@ -258,7 +300,7 @@ export default function DriveMode() {
     clearInputsRef.current = clearInputs;
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
       if (down && e.code === "Escape") { stop(); return; }
-      if (down && e.code === "KeyC") { cycleCamera(); return; }
+      if (down && e.code === "KeyC") { if (!e.repeat) nextView(); return; }
       const patch: Partial<DriveInput> | undefined =
         e.code === "KeyW" || e.code === "ArrowUp" ? { gas: 1 } :
         e.code === "KeyS" || e.code === "ArrowDown" ? { brake: 1 } :
@@ -296,7 +338,8 @@ export default function DriveMode() {
       }
       if (ticked) latch.consumeTick();
       // Terrain height per vehicle, throttled round-robin; flat fallback.
-      if (now - terrainAt > 90) {
+      if (onMap && !streetFrame(now)) setMap(false);
+      if (!onMap && now - terrainAt > 90) {
         terrainAt = now;
         for (const rig of rigs) {
           if (world && BOAT_IDS.includes(rig.vehicle.id)) continue; // boats ride the Hudson at 0
@@ -315,7 +358,7 @@ export default function DriveMode() {
           }
         }
       }
-      render();
+      if (!onMap) render();
       if (now - hudAt > 200) {
         hudAt = now;
         setRun(log.hud(fleet));
@@ -328,8 +371,16 @@ export default function DriveMode() {
     };
     raf = requestAnimationFrame(frame);
 
-    render();
+    if (streetFrame(performance.now())) setMap(true);
+    else { setIllustrated(false); render(); }
     return () => {
+      changeView.current = null;
+      if (canvas) canvas.style.visibility = "hidden";
+      if (onMap && !viewer.isDestroyed()) {
+        viewer.useDefaultRenderLoop = wasRendering;
+        viewer.resize();
+        viewer.scene.requestRender();
+      }
       cancelAnimationFrame(raf);
       clearInputs();
       runRef.current = null;
@@ -373,6 +424,8 @@ export default function DriveMode() {
   const watching = roster[focus.spectate];
   return (
     <div className="pointer-events-none absolute inset-0 z-40" aria-label="Free drive with pilots">
+      <canvas ref={streetCanvas} aria-label="Live illustrated driving map" style={{visibility:"hidden"}}
+        className="pointer-events-auto absolute inset-0 h-full w-full touch-none" />
       {waiting && !getViewer() && (
         <div className="pointer-events-auto absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-3 rounded-full border border-border bg-background/85 px-4 py-2.5 text-sm font-semibold text-foreground backdrop-blur" role="status">
           <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
@@ -383,7 +436,7 @@ export default function DriveMode() {
       <div className="pointer-events-auto absolute inset-x-2 top-2 flex items-center gap-1 rounded-2xl border border-white/15 bg-slate-950/90 px-2 text-xs font-semibold text-white shadow-lg sm:gap-3 sm:text-sm">
         <span className="min-w-0 flex-1 truncate tabular-nums">{watching ? `${watching.name} ${watching.kmh} km/h` : "Loading…"}</span>
         <span className="hidden text-slate-300 lg:inline">WASD · Space drift · C camera · Esc exit</span>
-        <button type="button" aria-label={`Camera: ${camera}`} className="min-h-11 min-w-11 capitalize" onClick={cycleCamera}>{camera}</button>
+        <button type="button" aria-label={`Camera: ${illustrated ? "map" : camera}`} className="min-h-11 min-w-11 capitalize" onClick={() => changeView.current?.()}>{illustrated ? "Map" : camera}</button>
         <button type="button" className="min-h-11 min-w-11" aria-expanded={toolsOpen}
           onClick={() => { setFleetOpen(false); setToolsOpen(o => !o); }}>Tools</button>
         <button type="button" aria-expanded={fleetOpen} aria-label="Toggle Fleet roster"
