@@ -51,3 +51,37 @@ test('stream prioritizes current position away from course',()=>{
   const stream=W.stream(pages,data=>data,()=>{});
   assert.equal(stream.step(street,r).buffers.length,1);
 });
+
+test('seven deterministic pilots only emit normalized controls',()=>{
+  const pilots=require(dir+'pilots');
+  assert.equal(pilots.profiles.length,7);
+  for(let i=0;i<7;i++){
+    const r=run(i>=5?boat:street),g=r.boat?null:city;
+    const drive=pilots.create(i,undefined,undefined,g),same=pilots.create(i,undefined,undefined,g);
+    for(let j=0;j<360;j++){
+      const o=pilots.observe(r),a=drive(o);
+      assert.deepEqual(a,same(o));
+      assert.ok(Math.abs(a.turn)<=1&&[0,1].includes(a.gas)&&[0,1].includes(a.brake));
+      R.step(r,a);
+    }
+    assert.ok(r.s>1);
+  }
+});
+test('power slide retains speed and recovers grip with bounded tire history',()=>{
+  const r=run(street);r.blocked=()=>false;
+  drive(r,130);
+  for(let i=0;i<40;i++)R.step(r,{turn:1,gas:1,slide:true,brake:0});
+  assert.ok(r.drifting&&r.v>10&&Math.abs(r.slip)>.14);
+  drive(r,120);
+  assert.ok(Math.abs(r.slip)<.01&&r.trail.length<=60);
+  assert.ok(W.dynamic(street,r).every(Number.isFinite));
+});
+test('orbit rotates the camera independently of vehicle motion',()=>{
+  const r=run();const h=r.angle;
+  const a=W.camera(boat,r,960,540);
+  r.orbit=Math.PI;
+  const b=W.camera(boat,r,960,540);
+  assert.ok(Math.hypot(a.eye[0]-b.eye[0],a.eye[2]-b.eye[2])>23);
+  r.view=2;assert.equal(W.camera(boat,r,960,540).eye[1],16);
+  assert.equal(r.angle,h);
+});

@@ -102,11 +102,21 @@ const PracticeWorld = (() => {
     return Math.atan2(b.z-a.z,b.x-a.x);
   }
   function camera(path,run,width,height){
-    const p=run.free?{x:run.x,z:run.z,angle:run.cam}:path.at(run.s);
+    const p=run.free?{x:run.x,z:run.z,angle:run.cam+run.orbit}:path.at(run.s);
     if(!run.free)p.angle=heading(path,run.s,8,10);
-    const c=Math.cos(p.angle),s=Math.sin(p.angle),pitch=.165;
+    const view=run.view||0;
+    const c=Math.cos(p.angle),s=Math.sin(p.angle),pitch=[.165,.09,.52][view];
+    let distance=[path.boat?12:10,5.8,18][view];
+    let lift=[path.boat?5.5:4.5,2.35,16][view];
+    if(run.free){
+      for(let d=2;d<distance;d+=.6){
+        if(run.blocked(p.x-c*d,p.z-s*d)){
+          distance=Math.max(2,d-.5);lift=Math.min(lift,1.25+.33*distance);break;
+        }
+      }
+    }
     const cp=Math.cos(pitch),sp=Math.sin(pitch);
-    return {eye:offset(p,path.boat?-12:-10,0,path.boat?5.5:4.5),right:[-s,0,c],
+    return {eye:offset(p,-distance,0,lift),right:[-s,0,c],
       forward:[c*cp,-sp,s*cp],up:[c*sp,cp,s*sp],width,height,cx:width/2,cy:height/2,
       focal:Math.min(height*.92,width*1.14),near:.3,far:490};
   }
@@ -124,7 +134,7 @@ const PracticeWorld = (() => {
       for(const sign of [-1,1]){
         part(-1.34,sign*.8,.7+wave,1.4,.18,.23,white);
         part(-2.2,sign*.9,.57,.18,.16,.12,sign>0?mint:[255,55,28]);
-        if(run.v>1)quad(m,offset(p,-2,sign,.02),offset(p,-2,sign*.5,.02),
+        if(!run.free&&run.v>1)quad(m,offset(p,-2,sign,.02),offset(p,-2,sign*.5,.02),
           offset(p,-9,sign*2,.02),offset(p,-9,sign*3,.02),[153,228,224]);
       }
     }else{
@@ -147,6 +157,17 @@ const PracticeWorld = (() => {
   function dynamic(path,run){
     const m=[],boat=path.boat,end=Math.min(path.length,run.s+360);
     if(run.free){
+      // Lay the wake or tire tracks along the actual rear axle trajectory.
+      for(let i=1;i<run.trail.length;i++){
+        const a=run.trail[i-1],b=run.trail[i];
+        if(!a.on||!b.on)continue;
+        const age=run.trail.length-i;
+        const r=boat?.82+age*.105:1,w=boat?.4+.09*Math.sin(i):.19;
+        for(const sign of [-1,1]){
+          const at=(v,l)=>offset(v,boat?-2.5:-1.44,sign*l,.035);
+          quad(m,at(a,r),at(a,r+w),at(b,r+w),at(b,r),boat?shade([169,240,239],1-age*.009):[24,30,39]);
+        }
+      }
       for(const mark of run.marks){
         if(mark.found||Math.hypot(mark.x-run.x,mark.z-run.z)>405)continue;
         const p={...mark,angle:run.cam};

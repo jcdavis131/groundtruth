@@ -60,7 +60,7 @@ const Roam=(()=>{
       for(let i=0;i<nodes.length&&marks.length<12;i++)add(nodes[(i*137)%nodes.length]);
     }else for(const [x,z] of [[-640,60],[-250,510],[0,0],[340,-150],[620,280],[30,-490],[-530,-390],[480,-590]])add({x,z});
     return Object.assign(r,{islands,free:true,boat:path.boat,angle:a.angle,cam:a.angle,travel:a.angle,
-      steer:0,found:0,marks,blocked,bound,hit:0,braking:false});
+      yaw:0,slip:0,trail:[],view:0,orbit:0,steer:0,found:0,marks,blocked,bound,hit:0,braking:false});
   }
   function step(r,input){
     const {gas,brake,turn,slide}=input;
@@ -69,20 +69,36 @@ const Roam=(()=>{
     const boat=r.boat;
     r.steer=approach(r.steer,clamp(turn,-1,1),(turn?4.3:6.5)/60);
     r.braking=brake>0||slide;
-    const target=slide?0:brake?-8*brake:gas*(boat?35:43);
-    const accel=slide?18:brake&&r.v>0?17:gas&&r.v<0?14:brake?5:gas?(boat?7:11):boat?3.5:2.1;
+    // Longitudinal drag, filtered yaw rate and a separate tire slip angle.
+    // Holding throttle through a slide keeps momentum. Countersteer unwinds it.
+    const drift=slide&&!boat&&r.v>5;
+    const target=brake?-8*brake:gas*(boat?35:43);
+    const drag=(boat?.004:.0026)*r.v*r.v;
+    const power=boat?7:11;
+    const accel=brake&&r.v>0?17:gas&&r.v<0?14:brake?5:
+      gas?Math.max(1,power-drag):drag+(boat?3.5:2.1);
     r.v=approach(r.v,target,accel/60);
+    if(slide)r.v=approach(r.v,0,(drift?5:12)/60);
     const speed=Math.abs(r.v);
-    const yaw=boat?1.08:slide?2.4:1.95/(1+speed*.027);
-    r.angle+=r.steer*yaw*clamp(r.v/(boat?4:6),-1,1)/60;
-    r.travel+=(r.angle-r.travel)*(boat?.086:slide?.06:.37);
-    r.cam+=(r.angle-r.cam)*.12;
+    const rate=boat?1.08:drift?2.4:1.95/(1+speed*.034);
+    const targetYaw=r.steer*rate*clamp(r.v/(boat?4:6),-1,1);
+    r.yaw+=(targetYaw-r.yaw)*(boat?.08:drift?.14:.24);
+    r.angle+=r.yaw/60;
+    const grip=boat?.09:drift?.035:.22;
+    r.slip=clamp((r.slip+r.yaw/60)*(1-grip),-.85,.85);
+    r.travel=r.angle-r.slip;
+    r.cam+=(r.angle-.45*r.slip-r.cam)*.125;
+    r.drifting=drift&&Math.abs(r.slip)>.14;
     const dx=Math.cos(r.travel)*r.v/60,dz=Math.sin(r.travel)*r.v/60;
     const x=r.x+dx,z=r.z+dz;
     if(Math.max(Math.abs(x),Math.abs(z))>r.bound||r.blocked(x,z)){
-      r.hit=r.ticks+55;r.v=0;
+      r.hit=r.ticks+55;r.v=0;r.drifting=false;r.yaw=0;
     }else{
       r.x=x;r.z=z;r.s+=speed/60;r.peak=Math.max(r.peak,speed);
+    }
+    if(r.ticks%3===0){
+      r.trail.push({x:r.x,z:r.z,angle:r.angle,on:boat?r.v>3:r.drifting});
+      if(r.trail.length>60)r.trail.shift();
     }
     for(const m of r.marks)if(!m.found&&Math.hypot(m.x-r.x,m.z-r.z)<10){
       m.found=true;r.found++;r.flash=r.ticks+90;

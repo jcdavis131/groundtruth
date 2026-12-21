@@ -186,6 +186,22 @@ function input(){
     gas:pressed('gas')?1:analog.gas,brake:pressed('brake')?1:analog.brake,
     slide:pressed('slide')||analog.slide};
 }
+let look;
+function changeView(){
+  if(!run?.free)return;
+  run.view=(run.view+1)%3;run.orbit=0;
+  toast(['Chase','Bumper chase','Overhead'][run.view]);
+}
+$('lens').onclick=changeView;
+canvas.onpointerdown=e=>{
+  if(!run?.free||look)return;
+  canvas.setPointerCapture(e.pointerId);
+  look={id:e.pointerId,x:e.clientX,angle:run.orbit};
+};
+canvas.onpointermove=e=>{
+  if(run?.free&&look?.id===e.pointerId)run.orbit=look.angle+(look.x-e.clientX)*.008;
+};
+canvas.onlostpointercapture=()=>{look=null};
 function switchMode(next){
   free=next;clip=null;replay();
 }
@@ -221,7 +237,7 @@ function roamHud(){
     ctx.fillStyle='#ffb565';ctx.beginPath();ctx.arc(90+76*Math.sin(a),90-76*Math.cos(a),7,0,Math.PI*2);ctx.fill();
   }
   ctx.fillStyle='#58ffcf';ctx.beginPath();ctx.moveTo(90,74);ctx.lineTo(101,102);ctx.lineTo(90,97);ctx.lineTo(79,102);ctx.fill();
-  put('callout',hit?'Blocked':edge<32?'Map edge':r.flash>r.ticks?'Beacon found':closest?'Beacon · '+metres(dist):'Free roam');
+  put('callout',r.drifting?'Drifting':hit?'Blocked':edge<32?'Map edge':r.flash>r.ticks?'Beacon found':closest?'Beacon · '+metres(dist):'Free roam');
   put('target',hit?'Reverse or reset in Pause':edge<32?'Turn back':closest?'Visit in any order':'Explore anywhere');
 }
 function toggle3D(on){
@@ -416,7 +432,7 @@ function paintControls(){for(const b of pedals)b.classList.toggle('active',press
 function release(){previousStep=0;freeDebt=0;held.clear();resetStick();paintControls()}
 function press(id,key){
   if(!run||dialog.open)return;
-  held.set(id,key);if(!run.free)Practice.queue(run,path,key);paintControls();hud();
+  if(run.pilot){run.pilot=null;put('vehicle',path.boat?'Boat / Free':'Car / Free')}held.set(id,key);if(!run.free)Practice.queue(run,path,key);paintControls();hud();
 }
 function lift(id){held.delete(id);paintControls()}
 for(const b of pedals){
@@ -431,7 +447,8 @@ window.onkeydown=e=>{
   if(!run){if(e.key==='Escape'){selection(null);layers(false)}return}
   if(e.code==='KeyF'){e.preventDefault();if(!e.repeat)flagRun();return}
   if(e.code==='KeyP'||e.key==='Escape'){e.preventDefault();if(!e.repeat)review();return}
-  if(e.code==='Space'&&e.target.tagName==='BUTTON')return;
+  if(!run.free&&e.code==='Space'&&e.target.tagName==='BUTTON')return;
+  if(run.free&&e.code==='KeyC'){if(!e.repeat)changeView();return}
   if(run.free&&e.code==='KeyR'){if(!e.repeat)replay();return}
   if(run.free&&e.code==='Space'){e.preventDefault();press(e.code,'slide');return}
   if(keys[e.code]){e.preventDefault();if(!e.repeat)press(e.code,keys[e.code])}
@@ -554,8 +571,18 @@ function flagRun(){
 }
 function review(stalled=false){
   if(run.free){
-    modal('Free roam','<p>Steer with A/D, arrows, the touch pad or a gamepad left stick. Use W or RT to accelerate and S or LT to brake and reverse. Space or X slows you into a tighter turn. R resets.</p><p>Visit orange beacons in any order. The orange square on the radar marks the edge of this area.</p>');
+    modal('Free roam','<p>Steer with A/D, arrows, the touch pad or a gamepad left stick. Use W or RT to accelerate and S or LT to brake and reverse. Steer and hold Space or X with throttle to drift. C cycles cameras. Drag the scene to look around. R resets.</p><p>Visit orange beacons in any order. The orange square on the radar marks the edge of this area.</p>');
     action('Resume',null,'play',close,true);
+    action('Watch a test driver','Choose a pilot · steer to take over','compass',()=>{
+      modal('Test drivers','<p>Experimental simulated players. Any driving input takes over. Each starts at spawn.</p>');
+      Pilots.profiles.forEach(([name],id)=>{
+        if((id>=5)!==path.boat)return;
+        action(name,null,'play',()=>{
+          replay();run.pilot=Pilots.create(id,undefined,undefined,graph);
+          put('vehicle','AI / '+name);
+        });
+      });
+    });
     action('Reset vehicle','Restart at spawn · clears beacons','reset',replay);
     action('New area','Choose a scene or generate another place','stack',()=>choose());
     action('Timed challenge','Switch to the guided course','flag',()=>switchMode(false));
@@ -600,7 +627,12 @@ function driveStep(){
   if(driving!==run){driving=run;previousStep=0;freeDebt=0}
   const elapsed=previousStep?(now-previousStep)/1000:0;
   previousStep=now;
-  const cmd=input();
+  let cmd=input();
+  if(run.pilot){
+    if(cmd.gas||cmd.turn||cmd.brake||cmd.slide){run.pilot=null;put('vehicle',path.boat?'Boat / Free':'Car / Free')}
+    else cmd=run.pilot(Pilots.observe(run));
+  }
+  if(!look&&run.orbit)run.orbit=Math.abs(run.orbit)<.001?0:run.orbit*.91;
   if(elapsed>.25){freeDebt=0;return}
   if(run.phase==='ready'&&!cmd.gas&&!cmd.brake)return;
   freeDebt+=elapsed;

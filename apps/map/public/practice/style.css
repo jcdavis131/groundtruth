@@ -110,3 +110,8 @@ body:not(.playing) #viewMode,body.playing #guide{display:none}
 .roaming #intro{pointer-events:none}
 @media(max-width:740px),(max-height:550px){#radar{width:53px;height:53px}.roaming .call b{font-size:.95rem}.roaming #target{font-size:.75rem}.roaming #intro p{font-size:.76rem}}
 @media(max-height:550px){.roaming #intro{display:none}.roaming #stick i{max-width:44px}}
+#lens,#pedals [data-key=slide]{display:none}
+.roaming.immersive #lens{display:flex;position:absolute;right:var(--edge);bottom:116px;min-height:44px;font-size:.83rem;color:var(--accent)}
+.roaming #pedals [data-key=slide]{display:flex;color:var(--sun)}
+@media(max-width:740px){.roaming #pedals button[data-key]{width:16vw;padding:0}.roaming #pedals #stick{width:40vw}.roaming.immersive #lens{bottom:calc(103px + env(safe-area-inset-bottom));right:134px}}
+@media(max-height:550px){.roaming.immersive #lens{bottom:82px;right:139px}.roaming #pedals #stick{width:min(38vw,178px)}}
