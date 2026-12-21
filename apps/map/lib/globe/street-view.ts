@@ -105,11 +105,18 @@ function city(c:Ctx, geometry:ReturnType<typeof layout>, x:number,z:number,r:num
 export function makeStreetView(scene:MidtownScene) {
   const geometry=layout(scene);
   let last=-1, angle=0, time=0;
-  return (canvas:HTMLCanvasElement,world:TrafficWorld,fleet:Fleet,now:number)=>{
+  // Static city layer cached to an offscreen bitmap in world space.
+  // Redrawn only when the camera leaves the cached margin, the scale
+  // bucket changes, or the canvas resizes — parked/slow frames are one
+  // drawImage plus vehicles instead of ~1,600 city draw calls.
+  let cache:HTMLCanvasElement|null=null, cacheCx=0, cacheCz=0, cacheR=0, cacheScale=0, cacheW=0, cacheH=0;
+  const stats={frames:0, cityRedraws:0};
+  const draw=(canvas:HTMLCanvasElement,world:TrafficWorld,fleet:Fleet,now:number)=>{
     const c=canvas.getContext("2d");
     if(!c) return false;
     const w=canvas.clientWidth, h=canvas.clientHeight;
     if(!w||!h) return false;
+    stats.frames++;
     const pixel=Math.min(1.5, window.devicePixelRatio||1, 1800/Math.max(w,h));
     const W=Math.round(w*pixel), H=Math.round(h*pixel);
     if(canvas.width!==W || canvas.height!==H) {canvas.width=W;canvas.height=H;}
@@ -120,22 +127,56 @@ export function makeStreetView(scene:MidtownScene) {
     last=focus.id; time=now;
     const scale=Math.max(5,Math.min(11,Math.min(w,h)/65))/(boat?1.7:1+Math.abs(speed)/65);
     const radius=Math.hypot(w*.55,h*.72)/scale+8;
+    // Look ahead toward travel so fast driving shows road, not roof behind.
+    const look=Math.max(-14,Math.min(30,speed*0.95));
+    const cx=x+Math.sin(focus.state.travel)*look, cz=z-Math.cos(focus.state.travel)*look;
     c.save(); c.setTransform(pixel,0,0,pixel,0,0);
-    c.translate(w/2,h*.62);c.scale(scale,scale);c.rotate(-angle);c.translate(-x,-z);
-    if(boat)drawRiver(c,world,x,z,fleet.tick,radius);
-    else city(c,geometry,x,z,radius);
+    c.translate(w/2,h*.62);c.scale(scale,scale);c.rotate(-angle);c.translate(-cx,-cz);
+    if(boat)drawRiver(c,world,cx,cz,fleet.tick,radius);
+    else {
+      const margin=90, R=radius+margin;
+      const stale=!cache || Math.hypot(cx-cacheCx,cz-cacheCz)>margin*0.55 ||
+        Math.abs(scale-cacheScale)/cacheScale>0.12 || W!==cacheW || H!==cacheH || R>cacheR+1;
+      if(stale){
+        cache??=document.createElement("canvas");
+        const px=Math.min(2048,Math.ceil(2*R*scale*pixel));
+        if(cache.width!==px||cache.height!==px){cache.width=px;cache.height=px;}
+        const cc=cache.getContext("2d");
+        if(cc){
+          const cs=px/(2*R);
+          cc.setTransform(cs,0,0,cs,px/2-cx*cs,px/2-cz*cs);
+          city(cc,geometry,cx,cz,R);
+          cacheCx=cx;cacheCz=cz;cacheR=R;cacheScale=scale;cacheW=W;cacheH=H;
+          stats.cityRedraws++;
+        }
+      }
+      if(cache) c.drawImage(cache,cacheCx-cacheR,cacheCz-cacheR,2*cacheR,2*cacheR);
+      else city(c,geometry,cx,cz,radius);
+    }
     for(const v of fleet.vehicles){
       const s=v.state;
-      if(Math.abs(s.x-x)>radius||Math.abs(s.z-z)>radius)continue;
+      if(Math.abs(s.x-cx)>radius+40||Math.abs(s.z-cz)>radius+40)continue;
       c.save();c.translate(s.x,s.z);c.rotate(s.heading);
       drawVehicle(c,v,v.id>=6,v===focus,fleet.tick);c.restore();
-      if(v!==focus){
-        c.save(); c.translate(s.x,s.z);c.rotate(angle);c.scale(1/scale,1/scale);
-        c.font="bold 12px system-ui";c.textAlign="center";c.fillStyle="#122033dd";
-        c.fillRect(-35,-47,70,20);c.fillStyle="#fff";c.fillText(v.name,0,-33);c.restore();
-      }
+      // Every vehicle labelled; focus gets name + speed callout.
+      c.save(); c.translate(s.x,s.z);c.rotate(angle);c.scale(1/scale,1/scale);
+      c.font="bold 12px system-ui";c.textAlign="center";
+      const label=v===focus?`${v.name} · ${Math.round(Math.abs(s.speed)*3.6)} km/h`:v.name;
+      const tw=Math.ceil(c.measureText(label).width)+16;
+      c.fillStyle=v===focus?"#0b3b4add":"#122033dd";
+      c.beginPath();c.roundRect(-tw/2,-49,tw,20,10);c.fill();
+      if(v===focus){c.strokeStyle="#7dd3fc";c.lineWidth=1.5;c.stroke();}
+      c.fillStyle="#fff";c.fillText(label,0,-35);c.restore();
     }
+    c.restore();
+    // Honest orientation aid (scene has no road names): compass + district.
+    c.save();c.setTransform(pixel,0,0,pixel,0,0);
+    c.translate(w-34,h-34);c.rotate(-angle);
+    c.fillStyle="#122033cc";c.beginPath();c.arc(0,0,17,0,Math.PI*2);c.fill();
+    c.fillStyle="#f87171";c.beginPath();c.moveTo(0,-13);c.lineTo(4,3);c.lineTo(-4,3);c.closePath();c.fill();
+    c.rotate(angle);c.fillStyle="#fff";c.font="bold 10px system-ui";c.textAlign="center";c.fillText("N",0,-19);
     c.restore();
     return true;
   };
+  return Object.assign(draw,{stats});
 }

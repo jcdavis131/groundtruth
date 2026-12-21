@@ -5,7 +5,7 @@ import { spectate, takeover } from "./pilots";
 import {
   avoidanceInput, buildRoadGraph, buildTrafficWorld, buildWallGrid,
   channelEnu, createTrafficFleet, nearestWallDistance, resolveWalls,
-  route, stepBoat, stepTraffic, gatedHumanInput, isOutsideCoverage, recoverVehicle, releaseTraffic, COVERAGE_RADIUS_M, CHANNEL_HALF_WIDTH, HUDSON_CHANNEL, type MidtownScene,
+  route, stepBoat, stepTraffic, gatedHumanInput, isOutsideCoverage, recoverVehicle, releaseTraffic, COVERAGE_RADIUS_M, CHANNEL_HALF_WIDTH, HUDSON_CHANNEL, boatCap, boatLane, coverageFraction, type MidtownScene,
 } from "./traffic";
 
 const scene = JSON.parse(
@@ -191,5 +191,40 @@ describe("spectate gating + coverage recovery", () => {
     tf.vehicles[2].state = { ...tf.vehicles[2].state, x: -4000, z: 0, speed: 10 };
     stepTraffic(tf, world, IDLE_INPUT);
     expect(isOutsideCoverage(world, tf.vehicles[2])).toBe(false);
+  });
+});
+
+describe("hill-climb batch 1 tuning", () => {
+  it("Learner completes goals within 180 s (seed 7)", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    for (let t = 0; t < 180 * 60; t++) stepTraffic(tf, world, IDLE_INPUT);
+    expect(tf.vehicles[1].reached).toBeGreaterThanOrEqual(1);
+  }, 60000);
+  it("boats have distinct lanes, caps and travel", () => {
+    expect(boatLane(6)).not.toBe(boatLane(7));
+    expect(boatCap(6)).toBeLessThan(boatCap(7));
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    const dist = [0, 0], prev = [6, 7].map((id) => ({ ...tf.vehicles[id].state }));
+    for (let t = 0; t < 180 * 60; t++) {
+      stepTraffic(tf, world, IDLE_INPUT);
+      [6, 7].forEach((id, i) => {
+        dist[i] += Math.hypot(tf.vehicles[id].state.x - prev[i].x, tf.vehicles[id].state.z - prev[i].z);
+        prev[i] = { ...tf.vehicles[id].state };
+      });
+    }
+    expect(Math.abs(dist[0] - dist[1])).toBeGreaterThan(40); // no longer metronomes
+    expect(dist[0]).toBeGreaterThan(500);
+  }, 60000);
+  it("coverageFraction warns at 80% before outside", () => {
+    const world = buildTrafficWorld(scene);
+    const tf = createTrafficFleet(world, 7);
+    const v = tf.vehicles[0];
+    v.state = { ...v.state, x: COVERAGE_RADIUS_M * 0.85, z: 0 };
+    expect(coverageFraction(world, v)).toBeGreaterThanOrEqual(0.8);
+    expect(isOutsideCoverage(world, v)).toBe(false);
+    v.state = { ...v.state, x: COVERAGE_RADIUS_M * 1.05 };
+    expect(isOutsideCoverage(world, v)).toBe(true);
   });
 });

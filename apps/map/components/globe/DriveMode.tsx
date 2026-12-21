@@ -17,7 +17,7 @@ import {
 import { InputLatch } from "@/lib/globe/input-latch";
 import { createFleet, release, spectate, stepFleet, takeover, type Fleet, type Vehicle } from "@/lib/globe/pilots";
 import {
-  buildTrafficWorld, createTrafficFleet, gatedHumanInput, isOutsideCoverage,
+  buildTrafficWorld, coverageFraction, createTrafficFleet, gatedHumanInput, isOutsideCoverage,
   recoverVehicle, releaseTraffic, stepTraffic, BOAT_IDS,
   type MidtownScene, type TrafficFleet, type TrafficWorld,
 } from "@/lib/globe/traffic";
@@ -32,6 +32,9 @@ function loadMidtown(): Promise<MidtownScene> {
   return midtownCache;
 }
 import { useDrive } from "@/lib/store/drive";
+// Built world + street layout cached module-level: mode restarts reuse
+// them instead of rebuilding (~356 ms) on every Play/restart.
+let trafficCache: { scene: MidtownScene; world: TrafficWorld; drawStreet: ReturnType<typeof makeStreetView> } | null = null;
 
 // Per-pointer input + short-tap latch shared with the rAF loop.
 const latch = new InputLatch();
@@ -66,6 +69,7 @@ export default function DriveMode() {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   };
   const [outside, setOutside] = useState(false);
+  const [nearEdge, setNearEdge] = useState(false);
   const worldRef = useRef<TrafficWorld | null>(null);
   const resetCamRef = useRef(false);
   const savedRef = useRef<{ position: ReturnType<typeof Object>; heading: number; pitch: number; roll: number } | null>(null);
@@ -123,8 +127,11 @@ export default function DriveMode() {
       try {
         const scene = await loadMidtown();
         if (cancelled) return null;
-        world = buildTrafficWorld(scene);
-        drawStreet = makeStreetView(scene);
+        if (trafficCache?.scene !== scene) {
+          trafficCache = { scene, world: buildTrafficWorld(scene), drawStreet: makeStreetView(scene) };
+        }
+        world = trafficCache.world;
+        drawStreet = trafficCache.drawStreet;
         originLon = scene.origin.lon; originLat = scene.origin.lat;
         fleet = createTrafficFleet(world, 7);
         setStatus("NYC traffic · © OpenStreetMap contributors (ODbL), partial coverage");
@@ -362,11 +369,12 @@ export default function DriveMode() {
       if (now - hudAt > 200) {
         hudAt = now;
         setRun(log.hud(fleet));
-        drawMiniMap(mapRef.current, world, fleet, log.trail());
+        if (!onMap) drawMiniMap(mapRef.current, world, fleet, log.trail());
         setRoster(fleet.vehicles.map((v) => ({
           name: v.name, color: v.color, kmh: Math.round(Math.abs(v.state.speed) * 3.6),
         })));
         setOutside(world ? isOutsideCoverage(world, fleet.vehicles[fleet.controlled]) : false);
+        setNearEdge(world ? coverageFraction(world, fleet.vehicles[fleet.controlled]) >= 0.8 : false);
       }
     };
     raf = requestAnimationFrame(frame);
@@ -444,9 +452,9 @@ export default function DriveMode() {
           onClick={() => { setToolsOpen(false); setFleetOpen(o => !o); }}>Fleet</button>
         <button type="button" className="min-h-11 min-w-11" onClick={stop}>Exit</button>
       </div>
-      {status && <div className="absolute left-1/2 top-14 max-w-full -translate-x-1/2 rounded-full bg-slate-950/80 px-2 py-0.5 text-center text-[10px] whitespace-nowrap text-white">{status}</div>}
+      {status && <div className="absolute left-1/2 top-14 max-w-[calc(100vw-1rem)] -translate-x-1/2 truncate rounded-full bg-slate-950/80 px-2 py-0.5 text-center text-[10px] whitespace-nowrap text-white">{status}</div>}
       <div className="absolute top-20 left-2 w-36 overflow-hidden rounded-xl border border-white/15 bg-slate-950/90 text-xs text-white shadow-lg">
-        <canvas ref={mapRef} width={300} height={300} aria-label="Local map, north up, 300 metres across" className="block aspect-square w-full [@media(max-height:500px)]:hidden" />
+        {!illustrated && <canvas ref={mapRef} width={300} height={300} aria-label="Local map, north up, 300 metres across" className="block aspect-square w-full [@media(max-height:500px)]:hidden" />}
         {run && <div className="p-2">
           <div className="flex items-center justify-between font-semibold text-teal-200">
             {run.title}{run.best && <span className="text-[10px]">PB {run.best}</span>}
@@ -475,6 +483,11 @@ export default function DriveMode() {
           onClick={() => switchTo((f) => spectate(f, f.controlled))}>
           Return to {roster[focus.controlled].name}
         </button>
+      )}
+      {nearEdge && !outside && (
+        <div role="status" className="pointer-events-none absolute left-1/2 top-36 -translate-x-1/2 rounded-full border border-amber-300/60 bg-amber-950/85 px-3 py-1 text-xs font-semibold text-amber-100">
+          Near coverage edge — turn back soon
+        </div>
       )}
       {outside && (
         <div role="alert" className="pointer-events-auto absolute left-1/2 top-36 flex -translate-x-1/2 items-center gap-3 rounded-full border border-border bg-background/90 px-4 py-2 text-sm font-semibold text-foreground shadow-lg backdrop-blur">
