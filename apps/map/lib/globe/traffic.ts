@@ -116,6 +116,15 @@ function segDist(s: WallSegment, x: number, z: number) {
   const px = s.ax + dx * t, pz = s.az + dz * t;
   return { d: Math.hypot(x - px, z - pz), px, pz };
 }
+// Keep the sign on speed and the direction on the forward axis. Applying
+// both a negative speed and the reflected travel angle reverses the impulse.
+function withVelocity(s: DriveState, vx: number, vz: number): DriveState {
+  const magnitude = Math.hypot(vx, vz);
+  if (magnitude < 0.01) return { ...s, speed: 0 };
+  const sign = vx * Math.sin(s.heading) - vz * Math.cos(s.heading) < 0 ? -1 : 1;
+  return { ...s, speed: sign * magnitude, travel: Math.atan2(sign * vx, -sign * vz) };
+}
+
 /**
  * Circle-vs-footprint-segments: push out along the normal, impact
  * impulse (normal velocity reflected damped, speed loss, heading
@@ -143,11 +152,10 @@ export function resolveWalls(state: DriveState, grid: WallGrid, radius = 1.15): 
         vx -= 1.45 * vn * nx; vz -= 1.45 * vn * nz; // damped reflect
         vx *= 0.72; vz *= 0.72; // impact speed loss
       }
-      const speed = Math.hypot(vx, vz);
-      const travel = speed > 0.05 ? Math.atan2(vx, -vz) : s.travel;
-      const heading = s.heading + angleDiff(travel, s.heading) * 0.35;
-      s = { ...s, x: px + nx * radius, z: pz + nz * radius, speed: speed * Math.sign(Math.cos(angleDiff(travel, s.travel)) || 1), travel, heading };
-      if (speed <= 0.05) s = { ...s, speed: 0 };
+      s = withVelocity(s, vx, vz);
+      s.x = px + nx * radius;
+      s.z = pz + nz * radius;
+      s.heading += angleDiff(s.travel, s.heading) * 0.35;
     }
     if (!hit) break;
   }
@@ -203,6 +211,7 @@ export interface TrafficFleet extends Fleet {
   routes: Map<number, { path: number[]; index: number }>;
   boatDir: Map<number, number>;
   impacts: number;
+  impactMask?: number; // per-tick participant IDs, bits 0..7
 }
 const isBoat = (id: number) => id >= 6; // Skipper, Rescue
 export const BOAT_IDS = [6, 7];
@@ -292,6 +301,7 @@ function boatTarget(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): { x: num
 /** One shared fixed tick: roads, boats, walls, mutual avoidance/impacts. */
 export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: DriveInput): void {
   tf.tick++;
+  tf.impactMask = 0;
   const human = gatedHumanInput(tf, humanInput);
   for (const v of tf.vehicles) { // AI must never strand far out of bounds
     if (v.id !== tf.controlled && isOutsideCoverage(world, v) &&
@@ -341,7 +351,7 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       if (!isBoat(v.id)) {
         const r = resolveWalls(v.state, world.walls);
         v.state = r.state;
-        if (r.impact > 2) tf.impacts++;
+        if (r.impact > 2) { tf.impacts++; tf.impactMask |= 1 << v.id; }
       }
     }
   }
@@ -363,13 +373,9 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
     const vn = (vb.x - va.x) * nx + (vb.z - va.z) * nz;
     if (vn < 0) {
       const j = (-(1 + 0.3) * vn) / 2; // equal mass, restitution 0.3
-      const apply = (st: DriveState, vx: number, vz: number): DriveState => {
-        const sp = Math.hypot(vx, vz);
-        return { ...st, speed: sp < 0.01 ? 0 : vx * Math.sin(st.travel) - vz * Math.cos(st.travel),
-          travel: sp < 0.01 ? st.travel : Math.atan2(vx, -vz) };
-      };
-      a.state = apply(a.state, va.x - j * nx, va.z - j * nz);
-      b.state = apply(b.state, vb.x + j * nx, vb.z + j * nz);
+      if (vn < -2) tf.impactMask |= (1 << a.id) | (1 << b.id);
+      a.state = withVelocity(a.state, va.x - j * nx, va.z - j * nz);
+      b.state = withVelocity(b.state, vb.x + j * nx, vb.z + j * nz);
     }
     tf.impacts++;
     if (!isBoat(a.id)) { a.state = resolveWalls(a.state, world.walls).state; b.state = resolveWalls(b.state, world.walls).state; }
