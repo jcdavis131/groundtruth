@@ -6,6 +6,8 @@
 // over a pilot in place, release it back to AI, return to your own car.
 // Exit restores the prior camera + inputs and removes every entity.
 import { useEffect, useRef, useState } from "react";
+import { createRunLog } from "@/lib/globe/run-log";
+import { drawMiniMap } from "@/lib/globe/mini-map";
 import { getCesium, getViewer } from "@/lib/globe/cesium";
 import {
   enuToLonLat, gamepadToInput, mergeInputs,
@@ -45,17 +47,33 @@ export default function DriveMode() {
   const [session, setSession] = useState(0);
   const [status, setStatus] = useState("");
   const [waiting, setWaiting] = useState(false); // Play queued before globe ready
-  const [fleetOpen, setFleetOpen] = useState(true);
+  const [fleetOpen, setFleetOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const mapRef = useRef<HTMLCanvasElement | null>(null);
+  const runRef = useRef<ReturnType<typeof createRunLog> | null>(null);
+  const [run, setRun] = useState<ReturnType<ReturnType<typeof createRunLog>["hud"]> | null>(null);
+  const saveRun = () => {
+    const data = runRef.current?.exportGeoJSON();
+    if (!data?.features.length) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type:"application/geo+json" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "arxiviq-" + data.scene + "-run.geojson";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  };
   const [outside, setOutside] = useState(false);
   const worldRef = useRef<TrafficWorld | null>(null);
   const resetCamRef = useRef(false);
   const savedRef = useRef<{ position: ReturnType<typeof Object>; heading: number; pitch: number; roll: number } | null>(null);
-  const restart = (m: "nyc" | "free") => { clearInputsRef.current(); setMode(m); setSession((n) => n + 1); setFocus({ spectate: 0, controlled: 0 }); setRoster([]); };
+  const restart = (m: "nyc" | "free") => { clearInputsRef.current(); setRun(null); setOutside(false); setToolsOpen(false); setFleetOpen(false); setMode(m); setSession((n) => n + 1); setFocus({ spectate: 0, controlled: 0 }); setRoster([]); };
   const cameraRef = useRef(camera);
   const fleetRef = useRef<Fleet | null>(null);
   const clearInputsRef = useRef<() => void>(clearTouch);
   useEffect(() => { cameraRef.current = camera; }, [camera]);
   const switchTo = (fn: (f: Fleet) => void) => {
+    resetCamRef.current = true;
+    setFleetOpen(false); setToolsOpen(false);
+    runRef.current?.split();
     if (fleetRef.current) fn(fleetRef.current);
     clearInputsRef.current(); // never carry stuck inputs across a switch
     if (fleetRef.current) {
@@ -65,6 +83,10 @@ export default function DriveMode() {
 
   useEffect(() => {
     if (!active) { savedRef.current = null; return; }
+    queueMicrotask(() => {
+      setStatus(""); setRun(null); setRoster([]); setOutside(false);
+      setToolsOpen(false); setFleetOpen(false);
+    });
     const viewer = getViewer();
     if (!viewer) {
       // Queue the Play intent with visible feedback; auto-start when ready.
@@ -82,13 +104,6 @@ export default function DriveMode() {
     let cleanup: (() => void) | null = null;
     const setup = async (): Promise<(() => void) | null> => {
     const controller = viewer.scene.screenSpaceCameraController;
-    const savedInputs = {
-      rotate: controller.enableRotate, translate: controller.enableTranslate,
-      zoom: controller.enableZoom, tilt: controller.enableTilt, look: controller.enableLook,
-    };
-    controller.enableRotate = controller.enableTranslate = controller.enableZoom =
-      controller.enableTilt = controller.enableLook = false;
-
     const centre = cam.pickEllipsoid(
       new Cesium.Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2),
       viewer.scene.globe.ellipsoid,
@@ -116,6 +131,16 @@ export default function DriveMode() {
       fleet = createFleet(7, cam.heading);
       setStatus("Free driving here");
     }
+    const savedInputs = {
+      rotate: controller.enableRotate, translate: controller.enableTranslate,
+      zoom: controller.enableZoom, tilt: controller.enableTilt, look: controller.enableLook,
+    };
+    controller.enableRotate = controller.enableTranslate = controller.enableZoom =
+      controller.enableTilt = controller.enableLook = false;
+
+    cam.cancelFlight();
+    const log = createRunLog(originLon, originLat, !!world);
+    runRef.current = log;
     fleetRef.current = fleet;
     worldRef.current = world;
 
@@ -194,7 +219,7 @@ export default function DriveMode() {
         pos, new Cesium.HeadingPitchRoll(s.heading, pitch, roll),
       ) as never;
     };
-    const transitionUntil = performance.now() + 1200;
+    let lastView = performance.now();
     let snapFirst = true; // first frame snaps behind vehicle, no stars-only lerp
     const render = () => {
       for (const rig of rigs) {
@@ -212,9 +237,10 @@ export default function DriveMode() {
       const south = s.z + Math.cos(s.heading) * back;
       const [clon, clat] = enuToLonLat(originLon, originLat, east, south);
       const dest = Cesium.Cartesian3.fromDegrees(clon, clat, watched.groundH + up);
-      // Bounded smooth transition (~1.2 s) on entry/switch; Reset snaps.
-      const transitioning = performance.now() < transitionUntil;
-      const alpha = snapFirst || resetCamRef.current || mode === "hood" ? 1 : transitioning ? 0.22 : 0.14;
+      const now = performance.now();
+      const alpha = snapFirst || resetCamRef.current || mode === "hood" ? 1 :
+        1 - Math.exp(-Math.max(1, now - lastView) / 95);
+      lastView = now;
       snapFirst = false;
       resetCamRef.current = false;
       const smoothed = Cesium.Cartesian3.lerp(cam.position, dest, alpha, new Cesium.Cartesian3());
@@ -261,7 +287,13 @@ export default function DriveMode() {
       const pad = navigator.getGamepads?.().find((p) => p?.connected);
       const input = gatedHumanInput(fleet, mergeInputs(latch.current(now), gamepadToInput(pad)));
       let ticked = false;
-      while (debt >= 1 / 60) { if (world) stepTraffic(fleet as never, world, input); else stepFleet(fleet, input); debt -= 1 / 60; ticked = true; }
+      while (debt >= 1 / 60) {
+        if (world) stepTraffic(fleet as TrafficFleet, world, input);
+        else stepFleet(fleet, input);
+        log.record(fleet, input, world ? (fleet as TrafficFleet).impactMask : 0);
+        debt -= 1 / 60;
+        ticked = true;
+      }
       if (ticked) latch.consumeTick();
       // Terrain height per vehicle, throttled round-robin; flat fallback.
       if (now - terrainAt > 90) {
@@ -286,6 +318,8 @@ export default function DriveMode() {
       render();
       if (now - hudAt > 200) {
         hudAt = now;
+        setRun(log.hud(fleet));
+        drawMiniMap(mapRef.current, world, fleet, log.trail());
         setRoster(fleet.vehicles.map((v) => ({
           name: v.name, color: v.color, kmh: Math.round(Math.abs(v.state.speed) * 3.6),
         })));
@@ -298,6 +332,7 @@ export default function DriveMode() {
     return () => {
       cancelAnimationFrame(raf);
       clearInputs();
+      runRef.current = null;
       fleetRef.current = null;
       worldRef.current = null;
       window.removeEventListener("keydown", keyDown);
@@ -317,7 +352,7 @@ export default function DriveMode() {
     };
     };
     void setup().then((c) => { if (cancelled) c?.(); else cleanup = c; });
-    return () => { cancelled = true; cleanup?.(); };
+    return () => { cancelled = true; latch.clear(); cleanup?.(); };
   }, [active, mode, session, stop, cycleCamera]);
 
   if (!active) {
@@ -334,7 +369,7 @@ export default function DriveMode() {
     onPointerUp: (e: React.PointerEvent) => latch.release(e.pointerId, performance.now()),
     onPointerCancel: (e: React.PointerEvent) => latch.release(e.pointerId, performance.now()),
   });
-  const btn = "pointer-events-auto flex min-h-14 min-w-14 items-center justify-center rounded-full border border-border bg-background/70 px-3 text-sm font-semibold text-foreground backdrop-blur select-none touch-none active:bg-accent";
+  const btn = "pointer-events-auto flex min-h-12 min-w-12 sm:min-h-14 sm:min-w-14 items-center justify-center rounded-full border border-border bg-background/70 px-3 text-sm font-semibold text-foreground backdrop-blur select-none touch-none active:bg-accent";
   const watching = roster[focus.spectate];
   return (
     <div className="pointer-events-none absolute inset-0 z-40" aria-label="Free drive with pilots">
@@ -345,21 +380,42 @@ export default function DriveMode() {
           <button type="button" className="font-semibold underline" onClick={stop}>Cancel</button>
         </div>
       )}
-      <div className="absolute left-1/2 top-16 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-background/70 px-3 py-1.5 text-[13px] text-foreground backdrop-blur">
-        <span className="font-semibold">{watching ? `${watching.name} ${watching.kmh} km/h` : "Driving"}</span>
-        <span className="hidden text-muted-foreground lg:inline">WASD · Space drift · C camera · Esc exit</span>
-        <button type="button" className="pointer-events-auto font-medium underline" onClick={cycleCamera}>Camera: {camera}</button>
-        <button type="button" aria-label="Reset view" className="pointer-events-auto font-semibold underline" onClick={() => { resetCamRef.current = true; }}>Reset view</button>
-        <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => restart(mode === "nyc" ? "free" : "nyc")}>{mode === "nyc" ? "Free here" : "NYC traffic"}</button>
-        {focus.controlled !== 0 && (
-          <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => switchTo((f) => { if (worldRef.current) releaseTraffic(f as TrafficFleet, worldRef.current); else release(f); })}>Release to AI</button>
-        )}
-        {focus.spectate !== 0 && focus.controlled === 0 && (
-          <button type="button" className="pointer-events-auto font-semibold underline" onClick={() => switchTo((f) => spectate(f, 0))}>Own car</button>
-        )}
-        <a className="pointer-events-auto font-medium underline" href="/practice/index.html#play">Practice</a>
-        <button type="button" className="pointer-events-auto font-semibold underline" onClick={stop}>Exit</button>
+      <div className="pointer-events-auto absolute inset-x-2 top-2 flex items-center gap-1 rounded-2xl border border-white/15 bg-slate-950/90 px-2 text-xs font-semibold text-white shadow-lg sm:gap-3 sm:text-sm">
+        <span className="min-w-0 flex-1 truncate tabular-nums">{watching ? `${watching.name} ${watching.kmh} km/h` : "Loading…"}</span>
+        <span className="hidden text-slate-300 lg:inline">WASD · Space drift · C camera · Esc exit</span>
+        <button type="button" aria-label={`Camera: ${camera}`} className="min-h-11 min-w-11 capitalize" onClick={cycleCamera}>{camera}</button>
+        <button type="button" className="min-h-11 min-w-11" aria-expanded={toolsOpen}
+          onClick={() => { setFleetOpen(false); setToolsOpen(o => !o); }}>Tools</button>
+        <button type="button" aria-expanded={fleetOpen} aria-label="Toggle Fleet roster"
+          className="min-h-11 min-w-11 text-teal-200"
+          onClick={() => { setToolsOpen(false); setFleetOpen(o => !o); }}>Fleet</button>
+        <button type="button" className="min-h-11 min-w-11" onClick={stop}>Exit</button>
       </div>
+      {status && <div className="absolute left-1/2 top-14 max-w-full -translate-x-1/2 rounded-full bg-slate-950/80 px-2 py-0.5 text-center text-[10px] whitespace-nowrap text-white">{status}</div>}
+      <div className="absolute top-20 left-2 w-36 overflow-hidden rounded-xl border border-white/15 bg-slate-950/90 text-xs text-white shadow-lg">
+        <canvas ref={mapRef} width={300} height={300} aria-label="Local map, north up, 300 metres across" className="block aspect-square w-full [@media(max-height:500px)]:hidden" />
+        {run && <div className="p-2">
+          <div className="flex items-center justify-between font-semibold text-teal-200">
+            {run.title}{run.best && <span className="text-[10px]">PB {run.best}</span>}
+          </div>
+          <div className="my-1 h-1 overflow-hidden rounded-full bg-white/20">
+            <div className="h-full bg-teal-300" style={{ width: (100 * run.progress) + "%" }} />
+          </div>
+          <div className="tabular-nums">{run.detail}</div>
+        </div>}
+      </div>
+      {toolsOpen && <div className="pointer-events-auto absolute top-20 right-2 z-10 grid max-h-[calc(100dvh-10rem)] w-56 overflow-y-auto rounded-xl border border-border bg-background p-3 text-xs shadow-xl">
+        <strong>Run tools</strong>
+        <p className="mt-1">Move 100 m from your start, or 25 m by boat. Hard hits reset the NYC streak. Beat your best time.</p>
+        <button type="button" className="my-2 min-h-11 rounded-lg bg-teal-800 font-semibold text-white disabled:opacity-50" disabled={!run?.ready} onClick={saveRun}>Export GeoJSON</button>
+        <p className="text-muted-foreground">Last 900 simulated samples, held locally. Export before changing scenes or exiting.</p>
+        <button type="button" aria-label="Reset view" className="min-h-11 font-semibold" onClick={() => { resetCamRef.current = true; setToolsOpen(false); }}>Reset view</button>
+        <button type="button" className="min-h-11 font-semibold" onClick={() => restart(mode === "nyc" ? "free" : "nyc")}>{mode === "nyc" ? "Free here" : "NYC traffic"}</button>
+        <a className="flex min-h-11 items-center justify-center font-semibold" href="/practice/index.html#play">Practice</a>
+      </div>}
+      {focus.controlled !== 0 && focus.spectate === focus.controlled && (
+        <button type="button" className="pointer-events-auto absolute top-20 right-2 min-h-11 rounded-xl bg-slate-950/90 px-3 text-xs font-semibold text-white" onClick={() => switchTo((f) => { if (worldRef.current) releaseTraffic(f as TrafficFleet, worldRef.current); else release(f); })}>Release to AI</button>
+      )}
       {focus.spectate !== focus.controlled && roster[focus.controlled] && (
         <button type="button" aria-label={`Return to ${roster[focus.controlled].name}`}
           className="pointer-events-auto absolute bottom-40 left-1/2 flex min-h-11 -translate-x-1/2 items-center rounded-full border border-border bg-accent px-4 text-sm font-bold text-accent-foreground shadow-lg sm:bottom-28"
@@ -371,20 +427,14 @@ export default function DriveMode() {
         <div role="alert" className="pointer-events-auto absolute left-1/2 top-36 flex -translate-x-1/2 items-center gap-3 rounded-full border border-border bg-background/90 px-4 py-2 text-sm font-semibold text-foreground shadow-lg backdrop-blur">
           Outside coverage
           <button type="button" aria-label="Reset to coverage" className="min-h-11 font-bold underline"
-            onClick={() => { const f = fleetRef.current as TrafficFleet | null; if (f && worldRef.current) recoverVehicle(f, worldRef.current, f.vehicles[f.controlled]); resetCamRef.current = true; setOutside(false); clearInputsRef.current(); }}>
+            onClick={() => { const f = fleetRef.current as TrafficFleet | null; if (f && worldRef.current) recoverVehicle(f, worldRef.current, f.vehicles[f.controlled]); runRef.current?.split(); resetCamRef.current = true; setOutside(false); clearInputsRef.current(); }}>
             Reset
           </button>
         </div>
       )}
-      {status && <div className="absolute left-1/2 top-[6.5rem] -translate-x-1/2 whitespace-nowrap rounded-full bg-background/60 px-2.5 py-0.5 text-[11px] text-muted-foreground backdrop-blur">{status}</div>}
-      <div className="pointer-events-auto absolute right-2 top-28 w-44 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-background/70 p-1.5 text-[12px] text-foreground backdrop-blur" aria-label="Pilot roster">
-        <button type="button" aria-expanded={fleetOpen} aria-label="Toggle Fleet roster"
-          className="flex min-h-11 w-full items-center justify-between px-1 font-semibold"
-          onClick={() => setFleetOpen((o) => !o)}>
-          <span>Fleet</span><span aria-hidden="true">{fleetOpen ? "▾" : "▸"}</span>
-        </button>
-        {fleetOpen && (
-          <div className="max-h-[55dvh] overflow-y-auto">
+      {fleetOpen && (
+        <div className="pointer-events-auto absolute top-20 right-2 z-10 max-h-[calc(100dvh-11rem)] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-border bg-background p-2 text-xs text-foreground shadow-xl" aria-label="Pilot roster">
+            {focus.spectate !== 0 && <button type="button" className="min-h-11 w-full text-left font-semibold" onClick={() => switchTo((f) => spectate(f, 0))}>Own car</button>}
             {roster.map((r, i) => (
               <div key={r.name} className={`flex items-center gap-1.5 rounded px-1 ${focus.spectate === i ? "bg-accent" : ""}`}>
                 <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: r.color }} />
@@ -397,14 +447,13 @@ export default function DriveMode() {
                 )}
               </div>
             ))}
-          </div>
-        )}
-      </div>
-      <div className="absolute bottom-24 left-3 flex gap-2 sm:bottom-8">
+        </div>
+      )}
+      <div className="absolute bottom-12 left-2 flex gap-2 sm:bottom-8">
         <button type="button" aria-label="Steer left" className={btn} {...hold({ turn: -1 })}>◀</button>
         <button type="button" aria-label="Steer right" className={btn} {...hold({ turn: 1 })}>▶</button>
       </div>
-      <div className="absolute bottom-24 right-3 flex gap-2 sm:bottom-8">
+      <div className="absolute bottom-12 right-2 flex gap-2 sm:bottom-8">
         <button type="button" aria-label="Handbrake drift" className={btn} {...hold({ handbrake: true })}>Drift</button>
         <button type="button" aria-label="Brake and reverse" className={btn} {...hold({ brake: 1 })}>Brake</button>
         <button type="button" aria-label="Accelerate" className={btn} {...hold({ gas: 1 })}>Gas</button>
