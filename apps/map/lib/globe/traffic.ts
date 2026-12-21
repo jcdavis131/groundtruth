@@ -231,6 +231,7 @@ export function buildTrafficWorld(scene: MidtownScene): TrafficWorld {
 export interface TrafficFleet extends Fleet {
   routes: Map<number, { path: number[]; index: number }>;
   boatDir: Map<number, number>;
+  rejoin?: Map<number, { x: number; z: number; tick: number; hits: number }>;
   impacts: number;
   impactMask?: number; // per-tick participant IDs, bits 0..7
 }
@@ -279,7 +280,9 @@ function placeWaterfrontCar(tf: TrafficFleet, world: TrafficWorld, v: Vehicle): 
   const { loop, entry } = world.waterfront!;
   // Offset the start slots, and keep respawns clear of moving cars.
   const nodes = world.graph.nodes;
-  let i = Math.floor(Math.max(0, v.id - 1) * loop.length / 5);
+  let i = tf.rejoin?.has(v.id)
+    ? nearestNode({ nodes: loop.map(id => nodes[id]) }, v.state.x, v.state.z)
+    : Math.floor(Math.max(0, v.id - 1) * loop.length / 5);
   if (v.id) for (let j = 0; j < loop.length; j++) {
     const p = nodes[loop[i]];
     if (tf.vehicles.every(o => v === o || Math.hypot(p.x - o.state.x, p.z - o.state.z) > 18)) break;
@@ -430,6 +433,7 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       target = { x: n.x, z: n.z };
       if (r.index >= r.path.length - 1 && Math.hypot(n.x - v.state.x, n.z - v.state.z) < (world.waterfront ? 9 : v.id === 1 ? 30 : 16)) {
         if (r.path.length > 1) v.reached++;
+        tf.rejoin?.delete(v.id);
         assignRoute(tf, world, v);
       }
     }
@@ -460,7 +464,20 @@ export function stepTraffic(tf: TrafficFleet, world: TrafficWorld, humanInput: D
       if (!isBoat(v.id)) {
         const r = resolveWalls(v.state, world.walls);
         v.state = r.state;
-        if (r.impact > 2) { tf.impacts++; tf.impactMask |= 1 << v.id; }
+        if (r.impact > 2) {
+          tf.impacts++; tf.impactMask |= 1 << v.id;
+          // After handoff, a wall can block the route back to the circuit.
+          // Count distinct attempts near one spot, never human collisions.
+          const watch = tf.rejoin?.get(v.id);
+          if (watch && v.id !== tf.controlled && tf.tick - watch.tick >= 120) {
+            const { x, z } = v.state;
+            if (!watch.hits || Math.hypot(watch.x - x, watch.z - z) > 8 || tf.tick - watch.tick > 480) {
+              watch.x = x; watch.z = z; watch.hits = 0;
+            }
+            watch.tick = tf.tick;
+            if (++watch.hits >= 6) { recoverVehicle(tf, world, v); break; }
+          }
+        }
       }
     }
   }
@@ -526,7 +543,9 @@ export function recoverVehicle(tf: TrafficFleet, world: TrafficWorld, v: Vehicle
   }
   if (world.waterfront) {
     v.stuckTicks = 0; v.escapeTicks = 0; v.queue = [];
-    return placeWaterfrontCar(tf, world, v);
+    placeWaterfrontCar(tf, world, v);
+    tf.rejoin?.delete(v.id);
+    return;
   }
   const id = nearestNode(world.graph, clamp(v.state.x, -900, 900), clamp(v.state.z, -900, 900));
   const n = world.graph.nodes[id];
@@ -541,5 +560,8 @@ export function releaseTraffic(tf: TrafficFleet, world: TrafficWorld): void {
   const id = tf.controlled;
   release(tf);
   if (id !== 0 && isOutsideCoverage(world, tf.vehicles[id])) recoverVehicle(tf, world, tf.vehicles[id]);
-  else if (world.waterfront && id > 0 && !isBoat(id)) assignRoute(tf, world, tf.vehicles[id]);
+  else if (world.waterfront && id > 0 && !isBoat(id)) {
+    assignRoute(tf, world, tf.vehicles[id]);
+    (tf.rejoin ??= new Map()).set(id, { x: 0, z: 0, tick: -120, hits: 0 });
+  }
 }

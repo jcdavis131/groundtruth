@@ -104,6 +104,53 @@ async function main() {
     releaseTraffic(f, world);
     assert(!isOutsideCoverage(world, v));
   }
+  // With real footprints the first release clears on its own. The second
+  // used to trap Learner against a wall for the entire 105-second run.
+  for (const trigger of [260, 510]) {
+    const retry = createWaterfrontFleet(world), learner = retry.vehicles[1];
+    for (let i = 0; i < trigger; i++) stepTraffic(retry, world, idle);
+    takeover(retry, 1);
+    for (let k = 0; k < 135; k++) stepTraffic(retry, world,
+      { ...gas, turn: k < 32 ? 0.55 : 0, handbrake: k > 75 && k < 84 });
+    const before = { ...learner.state }, laps = learner.reached;
+    releaseTraffic(retry, world);
+    assert.deepEqual(learner.state, before);
+    let jumps = 0;
+    for (let i = 0; i < 105 * 60; i++) {
+      const prev = learner.state;
+      stepTraffic(retry, world, idle);
+      if (distance(prev, learner.state) > 2) jumps++;
+    }
+    assert(learner.reached > laps, 'Learner failed to rejoin after handoff');
+    assert(jumps <= (trigger === 510 ? 1 : 0), 'unnecessary recovery');
+  }
+  // Regression: turn off the marked circuit, then give the car back to AI.
+  // Some cars used to hit the same facade until the end of the run.
+  if (process.argv.includes('--rejoin')) {
+    let trials = 0, recoveries = 0;
+    for (let id = 1; id <= 5; id++) for (const trigger of [200, 450, 900, 1450, 2800, 4100, 4900]) {
+      const tf = createWaterfrontFleet(world), v = tf.vehicles[id];
+      for (let n = 0; n < trigger; n++) stepTraffic(tf, world, idle);
+      spectate(tf, id);
+      for (let n = 0; n < 60; n++) stepTraffic(tf, world, idle);
+      takeover(tf, id);
+      for (let n = 0; n < 135; n++) {
+        stepTraffic(tf, world, { ...gas, turn: n < 32 ? 0.55 : 0, handbrake: n > 75 && n < 84 });
+      }
+      const laps = v.reached;
+      releaseTraffic(tf, world);
+      let jumps = 0;
+      for (let n = 0; n < 105 * 60; n++) {
+        const prev = v.state;
+        stepTraffic(tf, world, idle);
+        if (distance(prev, v.state) > 2) jumps++;
+      }
+      assert(v.reached > laps && jumps <= 1, v.name + ' failed to rejoin at ' + trigger);
+      recoveries += jumps;
+      trials++;
+    }
+    console.log(JSON.stringify({ trials, recoveries }));
+  }
   console.log(JSON.stringify({ mode: 'waterfront-simulation', seconds, ticks: fleet.tick,
     impacts: fleet.impacts, pilots, humanFirstSecondM: +firstSecondM.toFixed(2), handoffs: 7 }, null, 2));
 }
