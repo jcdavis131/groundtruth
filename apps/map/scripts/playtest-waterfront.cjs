@@ -5,8 +5,8 @@
 const assert = require('node:assert/strict');
 require('node:module').registerHooks({
   resolve(spec, context, next) {
-    const result = next(/^\.\/(drive|pilots|traffic|vehicle-art|hudson)$/.test(spec) ? spec + '.ts' : spec, context);
-    if (/\/lib\/globe\/(drive|pilots|traffic|vehicle-art|hudson)\.ts$/.test(result.url)) result.format = 'module-typescript';
+    const result = next(/^\.\/(drive|pilots|traffic|vehicle-art|hudson|hudson-passage|hudson-depth|hudson-scene)$/.test(spec) ? spec + '.ts' : spec, context);
+    if (/\/lib\/globe\/(drive|pilots|traffic|vehicle-art|hudson|hudson-passage|hudson-depth|hudson-scene)\.ts$/.test(result.url)) result.format = 'module-typescript';
     return result;
   },
 });
@@ -23,10 +23,40 @@ function lateral(p, line) {
 
 async function main() {
   const { IDLE_INPUT: idle, enuToLonLat } = await import('../lib/globe/drive.ts');
-  const { spectate, takeover } = await import('../lib/globe/pilots.ts');
-  const { buildTrafficWorld, createWaterfrontWorld, createWaterfrontFleet, stepTraffic, recoverVehicle,
-    isOutsideCoverage, nearestWallDistance, releaseTraffic, CHANNEL_HALF_WIDTH } = await import('../lib/globe/traffic.ts');
-  const { hudsonExtent, sliceAt, projectedSigma } = await import('../lib/globe/hudson.ts');
+  const { spectate, takeover, decide } = await import('../lib/globe/pilots.ts');
+  const { route, buildTrafficWorld, createWaterfrontWorld, createWaterfrontFleet, stepTraffic, recoverVehicle,
+    isOutsideCoverage, nearestWallDistance, releaseTraffic, switchTrafficDriver, CHANNEL_HALF_WIDTH } = await import('../lib/globe/traffic.ts');
+  const { hudsonExtent, sliceAt, projectedSigma, applyRelief } = await import('../lib/globe/hudson.ts');
+  const { harborCamera, makeCloud } = await import('../lib/globe/hudson-depth.ts');
+  for (const [w,h] of [[390,844],[1365,936],[844,390]]) {
+    const cam = harborCamera({x:0,z:0},w,h,184);
+    const p = cam.project(0,0);
+    assert(Math.abs(p.x-w*.5)<1e-6 && Math.abs(p.z-h*.61)<1e-6);
+    for (const [x,z] of [[-23,31],[7.4,-2]]) {
+      const q = cam.project(x,z), a = cam.project(x+.001,z), b = cam.project(x,z+.001);
+      for (const error of [(a.x-q.x)*1000-q.xx,(b.x-q.x)*1000-q.xz,
+        (a.z-q.z)*1000-q.zx,(b.z-q.z)*1000-q.zz]) assert(Math.abs(error)<.001);
+    }
+    assert(Object.values(cam.project(cam.eyeX,cam.eyeZ,cam.eyeY)).every(Number.isFinite));
+  }
+  const grid = new Uint8ClampedArray(4*5*5);
+  grid.set([255,0,0,1],4*6);
+  grid.set([16,0,0,255],4*12);
+  const {cloud,ranges} = makeCloud({x:0,z:0,width:5,height:5},grid,5,5);
+  assert(cloud.length>4 && cloud.every(Number.isFinite));
+  assert(Math.max(...cloud)===16,'AA edge spikes');
+  assert(ranges.every((r,i)=>i===0||r.depth<=ranges[i-1].depth));
+  const scan = new Uint8ClampedArray(4*5*5);
+  for (const i of [6,7,8,11,13,16,17,18]) scan.set([8,255,0,255],4*i);
+  grid.fill(0, 4*6, 4*7);
+  assert.equal(applyRelief(grid,scan,5,5),0,'no new edges from sparse returns');
+  assert.equal(grid[4*12],16,'keep unobserved footprint');
+  scan.set([87,255,0,255],4*12);
+  applyRelief(grid,scan,5,5);
+  assert.equal(grid[4*12],16,'isolated lidar spike');
+  scan.set([9,255,0,255],4*12);
+  applyRelief(grid,scan,5,5);
+  assert.equal(grid[4*12],9,'observed lidar cell');
   const sample = sliceAt(1,1,0,0,0,2,3,-1);
   assert.deepEqual(sample, {x:2,y:3,z:-1,alpha:Math.exp(-.5)});
   assert(Math.abs(projectedSigma(1,1)-1)<1e-6);
@@ -124,6 +154,49 @@ async function main() {
     assert(learner.reached > laps, 'Learner failed to rejoin after handoff');
     assert(jumps <= (trigger === 510 ? 1 : 0), 'unnecessary recovery');
   }
+  // Fleet → Drive without a separate Release used to strand Drifter.
+  {
+    const tf = createWaterfrontFleet(world), car = tf.vehicles[3], boat = tf.vehicles[6];
+    for (let i = 0; i < 960; i++) stepTraffic(tf, world, idle);
+    switchTrafficDriver(tf, world, car.id);
+    for (let i = 0; i < 135; i++) stepTraffic(tf, world,
+      { ...gas, turn: i < 32 ? 0.55 : 0, handbrake: i > 75 && i < 84 });
+    const laps = car.reached, before = { ...boat.state };
+    switchTrafficDriver(tf, world, boat.id);
+    assert.equal(tf.controlled, boat.id);
+    assert.equal(tf.spectate, boat.id);
+    assert.deepEqual(boat.state, before);
+    for (let i = 0; i < 105 * 60; i++) stepTraffic(tf, world, idle);
+    assert(car.reached > laps, 'Drifter failed to rejoin after direct switch to Skipper');
+    switchTrafficDriver(tf, world, 0);
+    assert.equal(tf.controlled, 0);
+    assert.equal(tf.spectate, 0);
+  }
+  // Play alongside the fleet, then leave our car on the circuit while boating.
+  // Exercise one reproducible handoff by default or sweep 30 stop points.
+  const stops = process.argv.includes('--parked') ? Array.from({ length: 30 }, (_, i) => 840 + 144 * i) : [840];
+  for (const stop of stops) {
+    const tf = createWaterfrontFleet(world), human = tf.vehicles[0], pilots = tf.vehicles.slice(1, 6);
+    const approach = route(world.graph, world.waterfront.entry, loop[3]).slice(1);
+    const path = [...approach, ...loop.slice(4), ...loop.slice(0, 4)];
+    let i = 0;
+    for (let tick = 0; tick < stop; tick++) {
+      while (distance(human.state, world.graph.nodes[path[i]]) < 8) {
+        if (++i === path.length) i = approach.length;
+      }
+      const input = decide({ targetSpeed: 8, drift: false }, human.state, world.graph.nodes[path[i]],
+        tf.vehicles.slice(1).map(v => v.state));
+      stepTraffic(tf, world, input);
+    }
+    const laps = pilots.map(v => v.reached);
+    switchTrafficDriver(tf, world, 6);
+    for (let tick = 0; tick < 150 * 60; tick++) {
+      stepTraffic(tf, world, tick < 300 ? gas : idle);
+      assert.equal(tf.impactMask & 0x3f, 0, 'Car impact after parking at tick ' + stop);
+    }
+    assert(pilots.every((v, i) => v.reached > laps[i]), 'Traffic stalled after parking at tick ' + stop);
+  }
+  console.log(JSON.stringify({parkingStops:stops.length,carRejoins:5*stops.length}));
   // Regression: turn off the marked circuit, then give the car back to AI.
   // Some cars used to hit the same facade until the end of the run.
   if (process.argv.includes('--rejoin')) {

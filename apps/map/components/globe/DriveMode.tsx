@@ -19,7 +19,7 @@ import { InputLatch } from "@/lib/globe/input-latch";
 import { createFleet, release, spectate, stepFleet, takeover, type Fleet, type Vehicle } from "@/lib/globe/pilots";
 import {
   buildTrafficWorld, createWaterfrontWorld, createWaterfrontFleet, coverageFraction, createTrafficFleet, gatedHumanInput, isOutsideCoverage,
-  recoverVehicle, releaseTraffic, stepTraffic, BOAT_IDS,
+  recoverVehicle, releaseTraffic, switchTrafficDriver, stepTraffic, BOAT_IDS,
   type MidtownScene, type TrafficFleet, type TrafficWorld,
 } from "@/lib/globe/traffic";
 
@@ -49,7 +49,7 @@ export default function DriveMode() {
   const [roster, setRoster] = useState<Array<{ name: string; color: string; kmh: number }>>([]);
   const [focus, setFocus] = useState({ spectate: 0, controlled: 0 });
   const [mode, setMode] = useState<"nyc" | "free" | "hudson">("nyc");
-  const [waterView, setWaterView] = useState<"Hudson" | "District" | null>(null);
+  const [waterView, setWaterView] = useState<"3D" | "Hudson" | "District" | null>(null);
   const launched = useRef(false);
   useEffect(() => {
     if (launched.current || new URLSearchParams(location.search).get("play") !== "hudson") return;
@@ -71,6 +71,7 @@ export default function DriveMode() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const streetCanvas = useRef<HTMLCanvasElement | null>(null);
   const changeView = useRef<(() => void) | null>(null);
+  const [hasDepth,setHasDepth] = useState(false);
   const closeView = useRef<(() => void) | null>(null);
   const [illustrated, setIllustrated] = useState(false);
   const mapRef = useRef<HTMLCanvasElement | null>(null);
@@ -97,6 +98,11 @@ export default function DriveMode() {
   const fleetRef = useRef<Fleet | null>(null);
   const clearInputsRef = useRef<() => void>(clearTouch);
   useEffect(() => { cameraRef.current = camera; }, [camera]);
+  const changeDriver = (f:Fleet,id:number) => {
+    if (worldRef.current) switchTrafficDriver(f as TrafficFleet,worldRef.current,id);
+    else if (id) takeover(f,id);
+    else release(f);
+  };
   const switchTo = (fn: (f: Fleet) => void) => {
     resetCamRef.current = true;
     setFleetOpen(false); setToolsOpen(false);
@@ -131,6 +137,7 @@ export default function DriveMode() {
     let cancelled = false;
     let hudson: ReturnType<typeof createHudson> | null = null;
     let waterCamera = 0;
+    let useDepth = false;
     let cleanup: (() => void) | null = null;
     const setup = async (): Promise<(() => void) | null> => {
     const controller = viewer.scene.screenSpaceCameraController;
@@ -168,8 +175,9 @@ export default function DriveMode() {
               catch { assets.image.close(); }
             }
           } catch (error) { assets?.image.close(); throw error; }
-          setWaterView(hudson ? "Hudson" : null);
-          setStatus(hudson ? "Hudson preview · © NYC OTI · © OpenStreetMap contributors" : "Hudson · photo unavailable · © OpenStreetMap contributors");
+          useDepth = !!hudson?.hasDepth; setHasDepth(useDepth);
+          setWaterView(hudson ? (useDepth ? "3D" : "Hudson") : null);
+          setStatus(hudson ? (hudson.measured ? "Hudson · LiDAR · © NYC DoITT / OTI · © OpenStreetMap contributors" : "Hudson preview · © NYC OTI · © OpenStreetMap contributors") : "Hudson · photo unavailable · © OpenStreetMap contributors");
         } else {
           fleet = createTrafficFleet(world, 7);
           setStatus("NYC traffic · © OpenStreetMap contributors (ODbL), partial coverage");
@@ -294,8 +302,13 @@ export default function DriveMode() {
     }
     function streetFrame(now: number) {
       if (!world || !canvas || !drawStreet) return false;
-      if (hudson && waterCamera < 2) {
+      if (hudson && waterCamera < 3) {
         try {
+          if (waterCamera === 0 && useDepth) {
+            if (hudson.draw(canvas, fleet, false, true)) return true;
+            useDepth = false; setHasDepth(false);
+            setWaterView("Hudson");
+          }
           if (hudson.draw(canvas, fleet, waterCamera === 1)) return true;
         } catch {
           hudson.dispose(); hudson = null; setWaterView(null);
@@ -307,9 +320,10 @@ export default function DriveMode() {
     }
     // C cycles the illustrated map, then the three globe camera positions.
     const nextView = () => {
-      if (onMap && hudson && waterCamera < 2) {
+      if (onMap && hudson && waterCamera < 3) {
         waterCamera++;
-        setWaterView(waterCamera === 1 ? "District" : null);
+        if (!useDepth && waterCamera === 2) waterCamera++;
+        setWaterView(waterCamera === 1 ? "District" : waterCamera === 2 ? "Hudson" : null);
         return;
       }
       if (onMap) {
@@ -317,7 +331,7 @@ export default function DriveMode() {
         return;
       }
       if (cameraRef.current === "top" && hudson) {
-        waterCamera = 0; setWaterView("Hudson");
+        waterCamera = 0; setWaterView(useDepth ? "3D" : "Hudson");
       }
       const backToMap = cameraRef.current === "top" && streetFrame(performance.now());
       cycleCamera();
@@ -327,7 +341,7 @@ export default function DriveMode() {
       if (!hudson) return;
       waterCamera = 0;
       if (streetFrame(performance.now()) && hudson) {
-        setWaterView("Hudson"); setMap(true);
+        setWaterView(useDepth ? "3D" : "Hudson"); setMap(true);
       }
     };
     changeView.current = nextView;
@@ -515,7 +529,7 @@ export default function DriveMode() {
           onClick={() => { setToolsOpen(false); setFleetOpen(o => !o); }}>Fleet</button>
         <button type="button" className="min-h-11 min-w-11" onClick={stop}>Exit</button>
       </div>
-      {waterView === "District" && illustrated && !toolsOpen && !fleetOpen && (
+      {(waterView === "District" || waterView === "Hudson" && hasDepth) && illustrated && !toolsOpen && !fleetOpen && (
         <button type="button" onClick={() => closeView.current?.()}
           className="pointer-events-auto absolute right-2 bottom-32 min-h-11 rounded-full bg-slate-950/90 px-4 text-xs font-semibold text-white">
           Follow {watching?.name === "You" ? "my car" : watching?.name}
@@ -538,8 +552,10 @@ export default function DriveMode() {
         <strong>Run tools</strong>
         <button type="button" className="mt-2 min-h-11 rounded-lg bg-cyan-900 font-semibold text-white" onClick={() => restart("hudson")}>{mode === "hudson" ? "Restart Hudson" : "Hudson waterfront"}</button>
         {mode === "hudson" && <div className="mt-2 space-y-1">
-          <p>Preview · North up. Tap the camera name to see all seven pilots, then Map. Follow the mint circuit or take a boat in Fleet. Use the colored buoys to stay in the game channel.</p>
-          <p>2024 aerial photo and estimated roof depth. Motion is simulated. Coverage is partial.</p>
+          <p>Tap the camera name for District to see all seven pilots. Follow the mint circuit or take a boat in Fleet. Stay between the buoys.</p>
+          <p>3D combines a 2024 aerial photo with city heights and available 2017 lidar. Facades and wakes are simulated.</p>
+          <p>NYC DoITT via NOAA OCM · filtered, colored and projected · CC BY 1.0 · <a className="underline" href="/practice/hudson-relief.json" target="_blank" rel="noreferrer">Lidar coverage</a></p>
+          <p>Gold shows a historical ferry track from April 17, 2026. The replay has no collisions. <a className="underline" href="/practice/hudson-passage.txt" target="_blank" rel="noreferrer">AIS · menhao · MIT</a></p>
           <p>© City of New York · <a className="underline" href="https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_AerialImagery.md" target="_blank" rel="noreferrer">NYC OTI</a> · cropped and projected · CC BY 4.0 · <a className="underline" href="/practice/hudson-2024.json" target="_blank" rel="noreferrer">Sources</a></p>
         </div>}
         <p className="mt-1">Move 100 m from your start, or 25 m by boat. Hard hits reset the NYC streak. Beat your best time.</p>
@@ -559,12 +575,12 @@ export default function DriveMode() {
           Return to {roster[focus.controlled].name}
         </button>
       )}
-      {nearEdge && !outside && (
+      {focus.spectate === focus.controlled && nearEdge && !outside && (
         <div role="status" className="pointer-events-none absolute left-1/2 top-36 -translate-x-1/2 rounded-full border border-amber-300/60 bg-amber-950/85 px-3 py-1 text-xs font-semibold text-amber-100">
           Near coverage edge — turn back soon
         </div>
       )}
-      {outside && (
+      {focus.spectate === focus.controlled && outside && (
         <div role="alert" className="pointer-events-auto absolute left-1/2 top-36 flex -translate-x-1/2 items-center gap-3 rounded-full border border-border bg-background/90 px-4 py-2 text-sm font-semibold text-foreground shadow-lg backdrop-blur">
           Outside coverage
           <button type="button" aria-label="Reset to coverage" className="min-h-11 font-bold underline"
@@ -575,7 +591,7 @@ export default function DriveMode() {
       )}
       {fleetOpen && (
         <div className="pointer-events-auto absolute top-20 right-2 z-10 max-h-[calc(100dvh-11rem)] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-border bg-background p-2 text-xs text-foreground shadow-xl" aria-label="Pilot roster">
-            {focus.spectate !== 0 && <button type="button" className="min-h-11 w-full text-left font-semibold" onClick={() => switchTo((f) => spectate(f, 0))}>Own car</button>}
+            {(focus.spectate !== 0 || focus.controlled !== 0) && <button type="button" className="min-h-11 w-full text-left font-semibold" onClick={() => switchTo((f) => changeDriver(f, 0))}>Own car</button>}
             {roster.map((r, i) => (
               <div key={r.name} className={`flex items-center gap-1.5 rounded px-1 ${focus.spectate === i ? "bg-accent" : ""}`}>
                 <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: r.color }} />
@@ -584,7 +600,7 @@ export default function DriveMode() {
                 </span>
                 <button type="button" aria-label={`Watch ${r.name}`} className="min-h-11 px-1.5 font-semibold underline" onClick={() => switchTo((f) => spectate(f, i))}>Watch</button>
                 {i !== 0 && focus.controlled !== i && (
-                  <button type="button" aria-label={`Drive ${r.name}`} className="min-h-11 px-1.5 font-semibold underline" onClick={() => switchTo((f) => takeover(f, i))}>Drive</button>
+                  <button type="button" aria-label={`Drive ${r.name}`} className="min-h-11 px-1.5 font-semibold underline" onClick={() => switchTo((f) => changeDriver(f, i))}>Drive</button>
                 )}
               </div>
             ))}
