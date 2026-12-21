@@ -163,16 +163,17 @@ export default function DriveMode() {
         drawStreet = trafficCache.drawStreet;
         originLon = scene.origin.lon; originLat = scene.origin.lat;
         if (mode === "hudson") {
-          const timer = setTimeout(() => abort.abort(), 15000);
-          const assets = await hudsonAssets(abort.signal).catch(() => null);
-          clearTimeout(timer);
+          const assets = await hudsonAssets(abort.signal).catch(error => {
+            if (!cancelled) console.warn("Hudson aerial load failed", error);
+            return null;
+          });
           if (cancelled) { assets?.image.close(); return null; }
           try {
             world = createWaterfrontWorld(world, assets?.buildings);
             fleet = createWaterfrontFleet(world, 7);
             if (assets) {
               try { hudson = createHudson(world, assets); }
-              catch { assets.image.close(); }
+              catch (error) { assets.image.close(); console.warn("Hudson renderer setup failed", error); }
             }
           } catch (error) { assets?.image.close(); throw error; }
           useDepth = !!hudson?.hasDepth; setHasDepth(useDepth);
