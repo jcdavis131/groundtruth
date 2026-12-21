@@ -89,7 +89,7 @@ export function createScene(world:TrafficWorld,box:Bounds,image:ImageBitmap,
     c.restore();
   }
   function overview(c:CanvasRenderingContext2D,width:number,height:number,view:Pos,k:number,t:number){
-    const project=(x:number,z:number)=>({x:width/2+(x-view.x)*k,z:height/2+(z-view.z)*k,k,d:1,xx:k,zz:k,xz:0,zx:0});
+    const project=(x:number,z:number)=>({x:width/2+(x-view.x)*k,z:height/2+(z-view.z)*k,k,d:Infinity,xx:k,zz:k,xz:0,zx:0});
     trail(c,passage.path,project,"#f8c475c9",[3,5]);
     ferry(c,project,t,true);
   }
