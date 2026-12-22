@@ -149,11 +149,20 @@ export function startNativeLink(browser: LinkBrowser, store: WorldStore, report:
     if (announce) report({ phase, detail, lastAck });
   }
 
+  function interruptionDetail(detail: string): string {
+    // A frame can commit before its acknowledgement is lost. Keep lastAck at
+    // the last confirmed revision and let a fresh receiver session start over.
+    if (pending?.kind === "frame") {
+      return `${detail} Revision ${pending.revision} was not acknowledged and may already have been received. Select Connect to Breakwater to share the latest snapshot in a new session.`;
+    }
+    return `${detail} Select Connect to Breakwater to resume sharing.`;
+  }
+
   function tick() {
     if (stopped) return;
     const now = browser.now();
     if (receiver.closed) {
-      stop("disconnected", "The receiver window closed.", true, false);
+      stop("disconnected", interruptionDetail("The receiver window closed."), true, false);
       return;
     }
     if (!attached) {
@@ -167,7 +176,7 @@ export function startNativeLink(browser: LinkBrowser, store: WorldStore, report:
     }
     if (pending) {
       if (now - pending.sentAt >= RESPONSE_TIMEOUT_MS) {
-        stop("error", "The local receiver stopped responding. Connect again to resume sharing.");
+        stop("error", interruptionDetail("The local receiver stopped responding."));
       }
       return;
     }
@@ -193,7 +202,7 @@ export function startNativeLink(browser: LinkBrowser, store: WorldStore, report:
     const message = readReply(event.data, challenge);
     if (!message) return;
     if (message.type === "closed") {
-      stop("disconnected", "Disconnected from the local receiver.", true, false);
+      stop("disconnected", interruptionDetail("Disconnected from the local receiver."), true, false);
       return;
     }
     if (message.type === "ready" && !attached) {
@@ -205,7 +214,13 @@ export function startNativeLink(browser: LinkBrowser, store: WorldStore, report:
     }
     if (message.type === "error" && (!attached || pending)) {
       if (message.fatal || !attached || !pending) {
-        stop("error", message.reason);
+        // An interrupted receiver may still hold its 15-second lease. Never
+        // retry an attach automatically or take over another browser's link.
+        if (!attached && message.reason === "Another browser is connected.") {
+          stop("error", `${message.reason} Disconnect the other browser first. If the previous link just closed, wait 15 seconds and select Connect to Breakwater again.`);
+        } else {
+          stop("error", attached && pending ? interruptionDetail(message.reason) : message.reason);
+        }
       } else {
         const retries = pending.kind === "heartbeat" ? ++heartbeatRetries : ++frameRetries;
         if (retries > MAX_RETRIES) {
