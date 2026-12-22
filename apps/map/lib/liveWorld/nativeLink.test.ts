@@ -31,13 +31,26 @@ function harness(origin = "https://arxiviq.com", blocked = false) {
   const hides = new Set<() => void>();
   const timers = new Set<() => void>();
   const subscriptions = new Set<(state: World) => void>();
-  const close = vi.fn(() => { receiver.closed = true; });
-  const postMessage = vi.fn<(message: unknown, origin: string) => void>();
-  const receiver = { closed: false, close, postMessage };
-  const open = vi.fn(() => blocked ? null : receiver);
+  function createReceiver() {
+    const close = vi.fn(() => { popup.closed = true; });
+    const postMessage = vi.fn<(message: unknown, origin: string) => void>();
+    const popup = { closed: false, close, postMessage };
+    return popup;
+  }
+  let receiver = createReceiver();
+  let challenge = CHALLENGE;
+  let challenges = 0;
+  const open = vi.fn(() => {
+    receiver = createReceiver();
+    return blocked ? null : receiver;
+  });
   const browser: Browser = {
     origin,
-    challenge: () => CHALLENGE,
+    challenge: () => {
+      challenges += 1;
+      challenge = challenges === 1 ? CHALLENGE : `${CHALLENGE}-${challenges}`;
+      return challenge;
+    },
     now: () => now,
     open,
     listen: (listener) => {
@@ -76,11 +89,11 @@ function harness(origin = "https://arxiviq.com", blocked = false) {
   function reply(type: string, data: Record<string, unknown> = {}, event: Partial<Event> = {}) {
     for (const listener of listeners) {
       listener({ source: receiver, origin: RECEIVER,
-        data: { channel: CHANNEL, type, challenge: CHALLENGE, ...data }, ...event });
+        data: { channel: CHANNEL, type, challenge, ...data }, ...event });
     }
   }
   function sent(type: string) {
-    return postMessage.mock.calls.map(([message]) => message as { type: string; frame?: WorldFrame })
+    return receiver.postMessage.mock.calls.map(([message]) => message as { type: string; frame?: WorldFrame })
       .filter((message) => message.type === type);
   }
   function sentFrames() {
@@ -93,7 +106,10 @@ function harness(origin = "https://arxiviq.com", blocked = false) {
     start: () => startNativeLink(browser, store, (state) => states.push(state)),
     latestStatus: () => states.at(-1),
     pageHide: () => { for (const hide of hides) hide(); },
-    open, close, update, advance, reply, sent, sentFrames, expectClosed, postMessage, receiver,
+    open, update, advance, reply, sent, sentFrames, expectClosed,
+    get close() { return receiver.close; },
+    get postMessage() { return receiver.postMessage; },
+    get receiver() { return receiver; },
   };
 }
 
@@ -217,7 +233,7 @@ describe("Breakwater native live link", () => {
     link.advance(2000);
     expect(link.sentFrames()).toEqual([1, 2, 2]);
     link.reply("error", { reason: "Temporary receiver issue.", fatal: false });
-    expect(link.latestStatus()).toMatchObject({ phase: "error", lastAck: null });
+    expect(link.latestStatus()).toMatchObject({ phase: "error", lastAck: null, detail: "Temporary receiver issue." });
     expect(link.sent("disconnect")).toHaveLength(1);
     link.expectClosed();
   });
@@ -244,7 +260,10 @@ describe("Breakwater native live link", () => {
     const conflict = harness();
     conflict.start();
     conflict.reply("error", { reason: "Another browser is connected.", fatal: true });
-    expect(conflict.latestStatus()).toMatchObject({ phase: "error", detail: "Another browser is connected." });
+    expect(conflict.latestStatus()).toMatchObject({
+      phase: "error",
+      detail: "Another browser is connected. Disconnect the other browser first. If the previous link just closed, wait 15 seconds and select Connect to Breakwater again.",
+    });
     conflict.expectClosed();
 
     const link = harness();
@@ -253,10 +272,114 @@ describe("Breakwater native live link", () => {
     link.reply("ack", { revision: 1, sequence: 1 });
     link.update({ frame: frame(2) });
     link.advance(1000);
-    link.advance(9000);
+    link.advance(8750);
+    expect(link.latestStatus()).toMatchObject({ phase: "connected", lastAck: 1 });
+    link.advance(250);
     expect(link.sentFrames()).toEqual([1, 2]);
     expect(link.latestStatus()).toMatchObject({ phase: "error", lastAck: 1, detail: expect.stringContaining("stopped responding") });
+    expect(link.latestStatus()?.detail).toContain("Revision 2 was not acknowledged");
+    expect(link.latestStatus()?.detail).toContain("may already have been received");
+    expect(link.latestStatus()?.detail).toContain("Connect to Breakwater");
+    expect(link.sent("disconnect")).toHaveLength(1);
     link.expectClosed();
+  });
+
+  it("explains a still-active session on immediate reconnect without replay or takeover", () => {
+    const link = harness();
+    link.start();
+    link.reply("ready");
+    link.advance(9000);
+    expect(link.sentFrames()).toEqual([1]);
+    link.expectClosed();
+    // Simulate a committed frame with a lost ack and unsuccessful detach.
+    link.start();
+    link.reply("error", { reason: "Another browser is connected.", fatal: true });
+    expect(link.latestStatus()?.detail).toContain("15 seconds");
+    expect(link.latestStatus()?.detail).toContain("Another browser is connected.");
+    expect(link.latestStatus()).toMatchObject({ phase: "error", lastAck: null });
+    link.expectClosed();
+    link.update({ frame: frame(2) });
+    link.advance(15_000);
+    expect(link.sentFrames()).toEqual([]);
+    expect(link.open).toHaveBeenCalledTimes(2);
+    link.start();
+    link.reply("ready");
+    expect(link.sentFrames()).toEqual([2]);
+    link.reply("ack", { revision: 2, sequence: 1 });
+    expect(link.latestStatus()).toMatchObject({ phase: "connected", lastAck: 2 });
+  });
+
+  it("reconnects from the latest frame after an uncertain delivery and ignores stale replies", () => {
+    const link = harness();
+    const stopOld = link.start();
+    link.reply("ready");
+    link.reply("ack", { revision: 1, sequence: 1 });
+    link.update({ frame: frame(2) });
+    link.advance(1000);
+    link.update({ frame: frame(3) });
+    link.advance(9000);
+    const oldReceiver = link.receiver;
+    const oldCalls = oldReceiver.postMessage.mock.calls.length;
+    expect(link.sentFrames()).toEqual([1, 2]);
+    expect(link.sent("disconnect")).toHaveLength(1);
+    expect(link.latestStatus()).toMatchObject({ phase: "error", lastAck: 1 });
+    link.expectClosed();
+
+    // The original receiver could have committed revision 2. Its late replies
+    // cannot mark a frame shared or trigger additional delivery.
+    link.reply("ack", { revision: 2, sequence: 2 });
+    link.advance(15_000);
+    link.update({ frame: frame(4) });
+    expect(oldReceiver.postMessage).toHaveBeenCalledTimes(oldCalls);
+    expect(link.latestStatus()).toMatchObject({ phase: "error", lastAck: 1 });
+    link.expectClosed();
+
+    const stopNew = link.start();
+    expect(link.open).toHaveBeenCalledTimes(2);
+    expect(link.receiver).not.toBe(oldReceiver);
+    expect(link.postMessage).toHaveBeenCalledExactlyOnceWith(
+      { channel: CHANNEL, challenge: CHALLENGE + "-2", type: "hello" }, RECEIVER,
+    );
+    link.reply("ready", {}, { source: oldReceiver });
+    link.reply("ready", { challenge: CHALLENGE });
+    expect(link.latestStatus()).toMatchObject({ phase: "connecting", lastAck: null });
+    expect(link.sentFrames()).toEqual([]);
+    link.reply("ready");
+    expect(link.sentFrames()).toEqual([4]);
+    expect(link.latestStatus()).toMatchObject({ phase: "connected", lastAck: null });
+    link.reply("ack", { revision: 4, sequence: 1 }, { source: oldReceiver });
+    link.reply("ack", { revision: 4, sequence: 1, challenge: CHALLENGE });
+    link.reply("ack", { revision: 2, sequence: 2, challenge: CHALLENGE }, { source: oldReceiver });
+    link.reply("closed", {}, { source: oldReceiver });
+    stopOld();
+    expect(link.latestStatus()).toMatchObject({ phase: "connected", lastAck: null });
+    expect(link.sentFrames()).toEqual([4]);
+    link.reply("ack", { revision: 4, sequence: 1 });
+    expect(link.latestStatus()).toMatchObject({ phase: "connected", lastAck: 4 });
+    expect(oldReceiver.postMessage).toHaveBeenCalledTimes(oldCalls);
+    stopNew();
+    expect(link.sent("disconnect")).toHaveLength(1);
+    link.expectClosed();
+  });
+
+  it("distinguishes an unconfirmed frame after a fatal reply or receiver closure from an explicit rejection", () => {
+    for (const interrupt of [
+      (link: ReturnType<typeof harness>) => link.reply("error", { reason: "The operation timed out.", fatal: true }),
+      (link: ReturnType<typeof harness>) => { link.receiver.closed = true; link.advance(250); },
+      (link: ReturnType<typeof harness>) => link.reply("closed"),
+    ]) {
+      const link = harness();
+      link.start();
+      link.reply("ready");
+      interrupt(link);
+      expect(link.latestStatus()).toMatchObject({ lastAck: null });
+      expect(link.latestStatus()?.detail).toContain("Revision 1 was not acknowledged");
+      expect(link.latestStatus()?.detail).toContain("may already have been received");
+      expect(link.latestStatus()?.detail).toContain("Connect to Breakwater");
+      link.advance(9000);
+      expect(link.sentFrames()).toEqual([1]);
+      link.expectClosed();
+    }
   });
 
   it("cleans timers and subscriptions on a stopped or changed world, unmount, pagehide or popup closure", () => {
