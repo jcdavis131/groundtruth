@@ -25,8 +25,9 @@ export default function FishermanPanel() {
             <Fish className="mr-1 inline size-3" />
             Fisherman
           </div>
-          <div className="hud-display truncate text-[15px] font-semibold leading-tight text-foreground">
-            {cast?.name ? `${cast.name}, ${cast.state}` : "No cast yet"}
+          <div className="mpc-lcd mt-1 truncate" data-state={cast?.name ? undefined : "off"}>
+            <span className="mpc-pad-num">PAD 02 · </span>
+            {cast?.name ? `${cast.name}, ${cast.state}` : "NO CAST YET"}
           </div>
           <div className="text-[9px] text-muted-foreground">
             Click the globe to cast. The hook pulls up the county&apos;s nearest housing-trajectory twins.

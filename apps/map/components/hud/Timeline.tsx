@@ -25,15 +25,16 @@ export default function Timeline({ compact = false }: { compact?: boolean } = {}
     <div data-hud-occluder className={compact ? "map-timeline pointer-events-auto w-full" : "map-timeline pointer-events-auto absolute bottom-3 left-1/2 z-30 w-[440px] max-w-[calc(100vw-24px)] -translate-x-1/2"}>
       <div className="hud-panel px-2 py-1">
         <div className="flex min-h-10 items-center gap-1">
-          <button type="button" onClick={() => goLive()} className={`hud-btn !px-2 ${live ? "text-signal" : "text-muted-foreground"}`} title="Return to live time">
+          <button type="button" onClick={() => goLive()} aria-pressed={live} className="hud-btn !px-2" title="Return to live time">
+            <span className={live ? "mpc-led" : "mpc-led"} data-tone={live ? undefined : "amber"} aria-hidden />
             <Radio className="size-3.5" /> Live
           </button>
           {!clock.timeMachine && <button type="button" onClick={() => setAnimate(!clock.animate)} className="hud-btn" aria-label={clock.animate ? "Pause clock" : "Run clock"}>
             {clock.animate ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
           </button>}
-          <span className="ml-auto text-[11px] tabular-nums text-foreground/80">
-            {clock.timeMachine ? "Historical playback" : fmtUtc(mission).slice(11)}
-            {!live && !clock.timeMachine && <span className="ml-2 text-warn">{clock.offsetMs > 0 ? "+" : "−"}{fmtOffset(Math.abs(clock.offsetMs))}</span>}
+          <span className="mpc-lcd ml-auto" data-state={live || clock.timeMachine ? undefined : "off"} aria-label={clock.timeMachine ? "Historical playback" : `Mission time ${fmtUtc(mission).slice(11)} UTC${live ? ", live" : ""}`}>
+            {clock.timeMachine ? "HIST" : fmtUtc(mission).slice(11)}
+            {!live && !clock.timeMachine && <span className="ml-2">{clock.offsetMs > 0 ? "+" : "−"}{fmtOffset(Math.abs(clock.offsetMs))}</span>}
           </span>
           <button type="button" onClick={() => setExpanded((v) => !v)} className="hud-btn ml-1" aria-expanded={expanded} aria-controls="map-time-controls" aria-label={expanded ? "Hide time controls" : "Show time controls"}>
             <span>Time</span>

@@ -22,8 +22,9 @@ export default function CommandPanel() {
             <Swords className="mr-1 inline size-3" />
             Command
           </div>
-          <div className="hud-display truncate text-[15px] font-semibold leading-tight text-foreground">
-            {conquered.length === 0 ? "No territory yet" : `${conquered.length} ${conquered.length === 1 ? "county" : "counties"} held`}
+          <div className="mpc-lcd mt-1" data-state={conquered.length === 0 ? "off" : undefined}>
+            <span className="mpc-pad-num">PAD 01 · </span>
+            {conquered.length === 0 ? "NO TERRITORY" : `${conquered.length} ${conquered.length === 1 ? "COUNTY" : "COUNTIES"} HELD`}
           </div>
           <div className="text-[9px] text-muted-foreground">Click the globe to march the probe and claim the county under it.</div>
         </div>

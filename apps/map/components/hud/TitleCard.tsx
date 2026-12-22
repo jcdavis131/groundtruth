@@ -76,7 +76,7 @@ export default function TitleCard() {
             </>
           ) : (
             <>
-              <span className={ready ? "hud-lamp" : "hud-lamp hud-lamp-off blink"} aria-hidden />
+              <span className={ready ? "hud-lamp" : "hud-lamp hud-lamp-off blink"} data-tone={ready ? undefined : "amber"} aria-hidden />
               <span>{ready ? "Globe online" : "Acquiring globe"}</span>
             </>
           )}

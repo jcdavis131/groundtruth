@@ -44,6 +44,7 @@ export default function PlayToggles({ menuItemClassName, onSelect }: { menuItemC
         className={btn}
         title="Command mode: fog-of-war exploration — click to march the probe and claim counties (C)"
       >
+        <span className="mpc-led" data-tone={mode === "command" ? undefined : "amber"} aria-hidden />
         <Swords aria-hidden="true" className="size-4 shrink-0" />
         <span className={labelClass}>Command mode</span>
       </button>
@@ -54,6 +55,7 @@ export default function PlayToggles({ menuItemClassName, onSelect }: { menuItemC
         className={btn}
         title="Fisherman mode: cast a line and reel in the county's nearest housing-trajectory twins (F)"
       >
+        <span className="mpc-led" data-tone={mode === "fisherman" ? undefined : "amber"} aria-hidden />
         <Fish aria-hidden="true" className="size-4 shrink-0" />
         <span className={labelClass}>Fisherman mode</span>
       </button>

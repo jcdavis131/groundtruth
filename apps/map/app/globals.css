@@ -1533,11 +1533,27 @@ body {
 }
 .chips-dot { width: 6px; height: 6px; border-radius: 9999px; flex-shrink: 0; }
 
-/* ---------- Sampler faceplate (MPC-inspired reskin, 2026-12-22) ----------
+/* ---------- Sampler faceplate (refined 2026-12-22) ----------
    Generic hardware language, no trademarks: warm-grey/graphite chassis,
    beveled faceplate panels with corner screws, silkscreen micro-labels,
    rubber pads with travel, amber LCD readouts, LED lamps, transport red.
-   Light = classic beige-grey chassis; .dark = graphite night machine. */
+   Light = classic beige-grey chassis; .dark = graphite night machine.
+
+   Cascade note: the base HUD primitives above are unlayered, and unlayered
+   author styles beat @layer components regardless of specificity, so a
+   layered theme would silently lose to the glass/paper rules it replaces.
+   This block therefore stays unlayered but (a) scopes every rule to
+   html:not([data-mode="desk"]) so desk/doc/print keep their own language,
+   and (b) avoids declaring properties utilities commonly override on the
+   same element (panel radius, label colour) so rounded-none / text-*
+   utilities keep working where components use them.
+
+   LED semantics, everywhere: green = online/ok, amber = waiting/degraded,
+   red = error/record only. Colour is never the only signal: every lamp in
+   the components sits beside text or carries an aria-label.
+   Contrast (WCAG, vs chassis-lo, the worst gradient stop):
+   light pad ink 9.4, LCD amber 9.2, LED green 3.28, amber 3.86,
+   red 4.20; dark pad ink 12.9, LCD 10.3, LEDs >= 4.82. */
 :root {
   --mpc-chassis-hi: #e6e1d3;
   --mpc-chassis-lo: #cfc9b8;
@@ -1546,10 +1562,12 @@ body {
   --mpc-pad-ink: #1b1915;
   --mpc-lcd-bg: #2a1f08;
   --mpc-lcd-ink: #ffb454;
-  --mpc-led-red: #d61f2c;
-  --mpc-led-amber: #e8890c;
-  --mpc-led-green: #1e9e4a;
+  --mpc-led-red: #b3121f;
+  --mpc-led-amber: #8a5200;
+  --mpc-led-green: #147a38;
   --mpc-screw: #8d8776;
+  --mpc-panel-radius: 10px;
+  --mpc-screw-inset: 6px;
 }
 .dark {
   --mpc-chassis-hi: #2c2d30;
@@ -1563,21 +1581,21 @@ body {
   --mpc-led-amber: #ffb454;
   --mpc-led-green: #4ade80;
   --mpc-screw: #55565c;
-  --radius: 6px;
 }
-/* Chassis texture: fine speckle, CSS only. */
-body {
+/* Chassis texture: fine speckle, HUD only (never desk/doc/print). */
+html:not([data-mode="desk"]) body {
   background-image:
     radial-gradient(rgba(0,0,0,0.05) 1px, transparent 1px),
     radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
   background-size: 5px 5px, 7px 7px;
   background-position: 0 0, 2px 3px;
 }
-/* Faceplate panel: bevel + corner screws (screw = radial disc + slot). */
-.hud-panel, html:not(.dark) .hud-panel {
+/* Faceplate panel: bevel + corner screws (screw = radial disc + slot).
+   Radius is not declared here: the base/map-stack rules own it (12px map
+   chrome, radius-lg dialogs) and rounded-none utilities must keep winning. */
+html:not([data-mode="desk"]) .hud-panel {
   background: linear-gradient(180deg, var(--mpc-chassis-hi), var(--mpc-chassis-lo));
   border: 1px solid var(--border);
-  border-radius: 8px;
   box-shadow:
     inset 0 1px 0 rgba(255,255,255,0.45),
     inset 0 -1px 0 rgba(0,0,0,0.18),
@@ -1585,15 +1603,19 @@ body {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.dark .hud-panel {
+html.dark:not([data-mode="desk"]) .hud-panel {
   box-shadow:
     inset 0 1px 0 rgba(255,255,255,0.09),
     inset 0 -1px 0 rgba(0,0,0,0.6),
     0 18px 48px -24px rgba(0,0,0,0.9);
 }
-.hud-panel::before, html:not(.dark) .hud-panel::before {
+/* One screw policy: every faceplate panel carries the four screws except
+   map chrome (toolbar/stack/sheet/timeline), where screws collide with
+   dense controls; those keep the plain bevel. The map-stack rule above
+   already hides ::before there and stays authoritative. */
+html:not([data-mode="desk"]) .hud-panel::before {
   display: block;
-  inset: 5px;
+  inset: var(--mpc-screw-inset);
   background:
     radial-gradient(circle at center, var(--mpc-screw) 0 3px, transparent 3.5px) left top / 8px 8px no-repeat,
     radial-gradient(circle at center, var(--mpc-screw) 0 3px, transparent 3.5px) right top / 8px 8px no-repeat,
@@ -1601,105 +1623,287 @@ body {
     radial-gradient(circle at center, var(--mpc-screw) 0 3px, transparent 3.5px) right bottom / 8px 8px no-repeat;
   opacity: 0.75;
 }
-.hud-panel-lit::after {
+/* Selection bar is amber (signal), never red: red means error/record. */
+html:not([data-mode="desk"]) .hud-panel-lit::after {
   height: 3px; top: -1px; width: 64px; margin-left: -32px;
-  background: var(--mpc-led-red); border-radius: 0 0 3px 3px;
-  box-shadow: 0 0 10px color-mix(in oklab, var(--mpc-led-red) 65%, transparent);
+  background: var(--mpc-led-amber); border-radius: 0 0 3px 3px;
+  box-shadow: 0 0 10px color-mix(in oklab, var(--mpc-led-amber) 55%, transparent);
 }
-/* Silkscreen labels. */
-.hud-label, html:not(.dark) .hud-label {
+/* Silkscreen labels: uppercase + tracking only as a label treatment.
+   Guardrails: tracking capped, size floored at 11px, long labels wrap,
+   definition-list keys stay sentence case (they are data, not silk). */
+html:not([data-mode="desk"]) .hud-label {
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.08em;
   font-weight: 700;
-  font-size: max(var(--text-caption), 10px);
+  font-size: max(var(--text-caption), 11px);
+  overflow-wrap: break-word;
 }
-.hud-display { letter-spacing: 0.02em; font-weight: 700; }
-/* Rubber-pad buttons: chunky, travel on press, LED when on. */
-.hud-btn, html:not(.dark) .hud-btn {
+html:not([data-mode="desk"]) .hud-panel dt.hud-label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+}
+html:not([data-mode="desk"]) .hud-display { letter-spacing: 0.02em; font-weight: 700; }
+/* Rubber-pad buttons: chunky, travel on press, amber wash when on.
+   Tiers: default pad / --primary transport red (one per view) /
+   --ghost flat secondary / --danger red outline (destructive, distinct
+   from primary). Full state matrix below. */
+html:not([data-mode="desk"]) .hud-btn {
   min-height: 40px;
+  min-width: 40px;
   padding: 0 12px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: linear-gradient(180deg, var(--mpc-pad-hi), var(--mpc-pad-lo));
   color: var(--mpc-pad-ink);
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   font-weight: 700;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  cursor: pointer;
   box-shadow: 0 3px 0 rgba(0,0,0,0.28), inset 0 1px 0 rgba(255,255,255,0.5);
-  transition: transform 60ms ease, box-shadow 60ms ease, color var(--dur-quick) var(--ease-slow);
+  transition: transform 60ms ease, box-shadow 60ms ease, filter 60ms ease, color var(--dur-quick) var(--ease-slow);
 }
-.hud-btn:hover { color: var(--mpc-pad-ink); filter: brightness(1.04); }
-.hud-btn:active {
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-mode="desk"]) .hud-btn:hover,
+  html:not([data-mode="desk"]) .mpc-pad:hover,
+  html:not([data-mode="desk"]) .mpc-transport:hover { filter: brightness(1.05); }
+}
+html:not([data-mode="desk"]) .hud-btn:active:not(:disabled) {
   transform: translateY(2px);
   box-shadow: 0 1px 0 rgba(0,0,0,0.28), inset 0 2px 6px rgba(0,0,0,0.22);
 }
-.hud-btn[aria-pressed="true"], .hud-btn[data-on="true"] {
+html:not([data-mode="desk"]) .hud-btn[aria-pressed="true"],
+html:not([data-mode="desk"]) .hud-btn[data-on="true"],
+html:not([data-mode="desk"]) .hud-btn[aria-expanded="true"],
+html:not([data-mode="desk"]) .hud-btn[aria-selected="true"],
+html:not([data-mode="desk"]) .hud-btn[data-state="open"],
+html:not([data-mode="desk"]) .hud-btn[data-state="active"] {
   color: var(--mpc-pad-ink);
   background: linear-gradient(180deg, color-mix(in oklab, var(--mpc-lcd-ink) 55%, var(--mpc-pad-hi)), color-mix(in oklab, var(--mpc-lcd-ink) 38%, var(--mpc-pad-lo)));
   box-shadow: 0 1px 0 rgba(0,0,0,0.28), inset 0 2px 6px rgba(0,0,0,0.2), 0 0 14px color-mix(in oklab, var(--mpc-lcd-ink) 45%, transparent);
 }
-:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-/* LED lamps. */
-.hud-lamp { width: 8px; height: 8px; background: var(--mpc-led-red);
-  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-red) 75%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4); }
-.hud-dot { width: 8px; height: 8px; }
-/* LCD readout panel + pad + transport utilities for surfaces that opt in. */
-.mpc-lcd {
+html:not([data-mode="desk"]) .hud-btn:disabled,
+html:not([data-mode="desk"]) .hud-btn[aria-disabled="true"],
+html:not([data-mode="desk"]) .mpc-pad:disabled,
+html:not([data-mode="desk"]) .mpc-transport:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: saturate(0.4);
+  transform: none;
+  box-shadow: 0 1px 0 rgba(0,0,0,0.2);
+}
+/* Busy: spinner ring + no travel; pair with aria-busy in markup. */
+html:not([data-mode="desk"]) .hud-btn[aria-busy="true"],
+html:not([data-mode="desk"]) .mpc-pad[aria-busy="true"],
+html:not([data-mode="desk"]) .mpc-transport[aria-busy="true"] {
+  cursor: progress;
+  pointer-events: none;
+}
+html:not([data-mode="desk"]) .hud-btn[aria-busy="true"]::after,
+html:not([data-mode="desk"]) .mpc-transport[aria-busy="true"]::after {
+  content: "";
+  width: 12px; height: 12px; flex-shrink: 0;
+  border-radius: 999px;
+  border: 2px solid color-mix(in oklab, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: mpc-spin 700ms linear infinite;
+}
+@keyframes mpc-spin { to { transform: rotate(360deg); } }
+html:not([data-mode="desk"]) .hud-btn--primary {
+  background: linear-gradient(180deg, #c81e2e, #8f0a1e);
+  color: #fff7ec;
+  border-color: rgba(0,0,0,0.45);
+}
+html:not([data-mode="desk"]) .hud-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+html:not([data-mode="desk"]) .hud-btn--danger {
+  background: transparent;
+  color: var(--mpc-led-red);
+  border-color: color-mix(in oklab, var(--mpc-led-red) 55%, transparent);
+  box-shadow: none;
+}
+html:not([data-mode="desk"]) :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* LED lamps: green online by default; off/waiting is amber outline. */
+html:not([data-mode="desk"]) .hud-lamp {
+  display: inline-block; border-radius: 999px;
+  width: 8px; height: 8px; background: var(--mpc-led-green);
+  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-green) 65%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4);
+}
+html:not([data-mode="desk"]) .hud-lamp[data-tone="amber"] {
+  background: var(--mpc-led-amber);
+  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-amber) 65%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4);
+}
+html:not([data-mode="desk"]) .hud-lamp[data-tone="red"] {
+  background: var(--mpc-led-red);
+  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-red) 65%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4);
+}
+html:not([data-mode="desk"]) .hud-lamp-off {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--mpc-led-amber);
+}
+html:not([data-mode="desk"]) .hud-dot { width: 8px; height: 8px; }
+/* LCD readout: mono tabular, 12px floor, dim/error states. */
+html:not([data-mode="desk"]) .mpc-lcd {
   background:
     repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0 1px, transparent 1px 3px),
     linear-gradient(180deg, color-mix(in oklab, var(--mpc-lcd-bg) 88%, #000), var(--mpc-lcd-bg));
   color: var(--mpc-lcd-ink);
   font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
   border: 1px solid rgba(0,0,0,0.65);
   border-radius: 6px;
   box-shadow: inset 0 2px 10px rgba(0,0,0,0.75), inset 0 0 24px color-mix(in oklab, var(--mpc-lcd-ink) 14%, transparent), 0 1px 0 rgba(255,255,255,0.25);
-  text-shadow: 0 0 7px color-mix(in oklab, var(--mpc-lcd-ink) 55%, transparent);
-  padding: 10px 12px;
+  text-shadow: 0 0 4px color-mix(in oklab, var(--mpc-lcd-ink) 45%, transparent);
+  padding: 6px 10px;
+  user-select: text;
 }
-.mpc-pad {
+html:not([data-mode="desk"]) .mpc-lcd[data-state="off"] {
+  color: color-mix(in oklab, var(--mpc-lcd-ink) 38%, transparent);
+  text-shadow: none;
+}
+html:not([data-mode="desk"]) .mpc-lcd[data-state="error"] { color: #ff7a6e; }
+html:not([data-mode="desk"]) .mpc-pad {
   display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
-  gap: 6px; min-height: 72px; padding: 12px; text-align: left;
+  gap: 6px; min-height: 72px; min-width: 48px; padding: 12px; text-align: left;
   border-radius: 9px; border: 1px solid var(--border);
   background: linear-gradient(180deg, var(--mpc-pad-hi), var(--mpc-pad-lo));
   color: var(--mpc-pad-ink);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  cursor: pointer;
   box-shadow: 0 5px 0 rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.55);
-  transition: transform 60ms ease, box-shadow 60ms ease;
+  transition: transform 60ms ease, box-shadow 60ms ease, filter 60ms ease;
 }
-.mpc-pad:hover { filter: brightness(1.04); }
-.mpc-pad:active, .mpc-pad[aria-pressed="true"] {
+html:not([data-mode="desk"]) .mpc-pad:active:not(:disabled),
+html:not([data-mode="desk"]) .mpc-pad[aria-pressed="true"],
+html:not([data-mode="desk"]) .mpc-pad[aria-selected="true"] {
   transform: translateY(3px);
   box-shadow: 0 2px 0 rgba(0,0,0,0.3), inset 0 3px 9px rgba(0,0,0,0.25), 0 0 16px color-mix(in oklab, var(--mpc-lcd-ink) 40%, transparent);
 }
-.mpc-pad .mpc-pad-num { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.18em; opacity: 0.65; }
-.mpc-silk { text-transform: uppercase; letter-spacing: 0.16em; font-size: 10px; font-weight: 700; color: var(--muted-foreground); }
-.mpc-led { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--mpc-led-green);
-  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-green) 70%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4); }
-.mpc-led[data-tone="red"] { background: var(--mpc-led-red); box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-red) 70%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4); }
-.mpc-led[data-tone="amber"] { background: var(--mpc-led-amber); box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-amber) 70%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4); }
-/* Transport: record-red primary action. */
-.mpc-transport {
-  min-height: 48px; padding: 0 18px; border-radius: 8px;
-  display: inline-flex; align-items: center; gap: 10px;
-  background: linear-gradient(180deg, #e02636, #a30d24); color: #fff7ec;
-  font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;
-  border: 1px solid rgba(0,0,0,0.45);
-  box-shadow: 0 4px 0 rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.4);
-  transition: transform 60ms ease, box-shadow 60ms ease;
+html:not([data-mode="desk"]) .mpc-pad .mpc-pad-num {
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; opacity: 0.85;
 }
-.mpc-transport:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,0.35), inset 0 2px 8px rgba(0,0,0,0.3); }
-/* Jog-wheel / knob range thumb. */
-.timeline-range::-webkit-slider-thumb {
+html:not([data-mode="desk"]) .mpc-silk {
+  text-transform: uppercase; letter-spacing: 0.12em; font-size: 11px; font-weight: 700;
+  color: var(--muted-foreground);
+}
+html:not([data-mode="desk"]) .mpc-led {
+  display: inline-block; width: 8px; height: 8px; border-radius: 999px;
+  background: var(--mpc-led-green);
+  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-green) 65%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4);
+}
+html:not([data-mode="desk"]) .mpc-led[data-tone="red"] {
+  background: var(--mpc-led-red);
+  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-red) 65%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4);
+}
+html:not([data-mode="desk"]) .mpc-led[data-tone="amber"] {
+  background: var(--mpc-led-amber);
+  box-shadow: 0 0 9px color-mix(in oklab, var(--mpc-led-amber) 65%, transparent), inset 0 -1px 2px rgba(0,0,0,0.4);
+}
+/* Transport: record-red primary action, 48px floor. */
+html:not([data-mode="desk"]) .mpc-transport {
+  min-height: 48px; min-width: 48px; padding: 0 18px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  background: linear-gradient(180deg, #c81e2e, #8f0a1e); color: #fff7ec;
+  font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+  border: 1px solid rgba(0,0,0,0.45);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  cursor: pointer;
+  box-shadow: 0 4px 0 rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.4);
+  transition: transform 60ms ease, box-shadow 60ms ease, filter 60ms ease;
+}
+html:not([data-mode="desk"]) .mpc-transport:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 rgba(0,0,0,0.35), inset 0 2px 8px rgba(0,0,0,0.3);
+}
+/* Jog-wheel slider: 24px knob, 48px hit area. */
+html:not([data-mode="desk"]) .timeline-range {
+  height: 48px; touch-action: manipulation;
+  -webkit-appearance: none; appearance: none; background: transparent; cursor: ew-resize;
+}
+html:not([data-mode="desk"]) .timeline-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: color-mix(in oklab, var(--mpc-pad-ink) 28%, transparent);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,0.35);
+}
+html:not([data-mode="desk"]) .timeline-range::-moz-range-track {
+  height: 4px; border-radius: 2px;
+  background: color-mix(in oklab, var(--mpc-pad-ink) 28%, transparent);
+}
+html:not([data-mode="desk"]) .timeline-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
   background: radial-gradient(circle at 35% 30%, var(--mpc-pad-hi), var(--mpc-pad-lo) 70%);
   border: 1px solid var(--border);
   box-shadow: 0 2px 5px rgba(0,0,0,0.4), inset 0 0 0 3px rgba(0,0,0,0.12);
+  cursor: grab;
 }
-.timeline-range::-moz-range-thumb {
+html:not([data-mode="desk"]) .timeline-range::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
   background: radial-gradient(circle at 35% 30%, var(--mpc-pad-hi), var(--mpc-pad-lo) 70%);
   border: 1px solid var(--border);
+  cursor: grab;
+}
+/* Touch floor: 48px targets on coarse pointers, sheet included. */
+@media (pointer: coarse) {
+  html:not([data-mode="desk"]) .hud-btn,
+  html:not([data-mode="desk"]) .mpc-pad,
+  html:not([data-mode="desk"]) .mpc-transport {
+    min-height: 48px;
+    min-width: 48px;
+  }
+  html:not([data-mode="desk"]) .mobile-sheet .hud-panel button:not(table button) {
+    min-height: 48px;
+    min-width: 48px;
+  }
+}
+/* Forced colours / print: keep borders and focus, drop texture and glow. */
+@media (forced-colors: active) {
+  html:not([data-mode="desk"]) .hud-panel,
+  html:not([data-mode="desk"]) .hud-btn,
+  html:not([data-mode="desk"]) .mpc-pad,
+  html:not([data-mode="desk"]) .mpc-transport,
+  html:not([data-mode="desk"]) .mpc-lcd {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+    text-shadow: none;
+  }
+  html:not([data-mode="desk"]) .hud-panel::before { display: none; }
+}
+@media print {
+  html:not([data-mode="desk"]) body { background-image: none; }
+  html:not([data-mode="desk"]) .hud-panel {
+    background: none;
+    box-shadow: none;
+  }
+  html:not([data-mode="desk"]) .hud-panel::before { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hud-btn, .mpc-pad, .mpc-transport { transition: none; }
-  .hud-btn:active, .mpc-pad:active, .mpc-transport:active { transform: none; }
+  html:not([data-mode="desk"]) .hud-btn,
+  html:not([data-mode="desk"]) .mpc-pad,
+  html:not([data-mode="desk"]) .mpc-transport { transition: none; }
+  html:not([data-mode="desk"]) .hud-btn:active,
+  html:not([data-mode="desk"]) .mpc-pad:active,
+  html:not([data-mode="desk"]) .mpc-transport:active { transform: none; }
+  html:not([data-mode="desk"]) .hud-btn[aria-busy="true"]::after,
+  html:not([data-mode="desk"]) .mpc-transport[aria-busy="true"]::after { animation: none; }
 }

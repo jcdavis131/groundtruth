@@ -140,7 +140,7 @@ export function SiteModeChoice({ compact = false }: { compact?: boolean }) {
         </button>
       )}
       <button type="button" aria-label="Play: drive on the globe here" title="Drive on the globe here (practice course in Tools)"
-        className={`${item} min-w-11 text-foreground hover:bg-accent`}
+        className={`${item} hud-btn--primary min-w-11`}
         onClick={() => useDrive.getState().start()}>
         {!compact && <Gamepad2 aria-hidden="true" className="size-4 shrink-0" />}
         Play
