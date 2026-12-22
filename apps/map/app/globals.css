@@ -1583,7 +1583,7 @@ body {
   --mpc-screw: #55565c;
 }
 /* Chassis texture: fine speckle, HUD only (never desk/doc/print). */
-html:not([data-mode="desk"]) body {
+html:not([data-mode="desk"]) body:not(.doc-root) {
   background-image:
     radial-gradient(rgba(0,0,0,0.05) 1px, transparent 1px),
     radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
@@ -1614,7 +1614,7 @@ html.dark:not([data-mode="desk"]) .hud-panel {
    dense controls; those keep the plain bevel. The map-stack rule above
    already hides ::before there and stays authoritative. */
 html:not([data-mode="desk"]) .hud-panel::before {
-  display: block;
+  display: none;
   inset: var(--mpc-screw-inset);
   background:
     radial-gradient(circle at center, var(--mpc-screw) 0 3px, transparent 3.5px) left top / 8px 8px no-repeat,
@@ -1622,6 +1622,12 @@ html:not([data-mode="desk"]) .hud-panel::before {
     radial-gradient(circle at center, var(--mpc-screw) 0 3px, transparent 3.5px) left bottom / 8px 8px no-repeat,
     radial-gradient(circle at center, var(--mpc-screw) 0 3px, transparent 3.5px) right bottom / 8px 8px no-repeat;
   opacity: 0.75;
+}
+html:not([data-mode="desk"]) [role="dialog"] .hud-panel::before,
+html:not([data-mode="desk"]) .hud-panel[role="dialog"]::before,
+html:not([data-mode="desk"]) .hud-panel[data-screws]::before {
+  display: block;
+  pointer-events: none;
 }
 /* Selection bar is amber (signal), never red: red means error/record. */
 html:not([data-mode="desk"]) .hud-panel-lit::after {
@@ -1714,9 +1720,11 @@ html:not([data-mode="desk"]) .mpc-transport[aria-busy="true"]::after {
 }
 @keyframes mpc-spin { to { transform: rotate(360deg); } }
 html:not([data-mode="desk"]) .hud-btn--primary {
-  background: linear-gradient(180deg, #c81e2e, #8f0a1e);
-  color: #fff7ec;
-  border-color: rgba(0,0,0,0.45);
+  /* Amber-on-graphite: red is reserved for destructive/offline only. */
+  background: linear-gradient(180deg, #3a3325, #211c11);
+  color: var(--mpc-lcd-ink);
+  border-color: rgba(0,0,0,0.55);
+  min-height: 48px;
 }
 html:not([data-mode="desk"]) .hud-btn--ghost {
   background: transparent;
@@ -1729,7 +1737,7 @@ html:not([data-mode="desk"]) .hud-btn--danger {
   border-color: color-mix(in oklab, var(--mpc-led-red) 55%, transparent);
   box-shadow: none;
 }
-html:not([data-mode="desk"]) :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+html:not([data-mode="desk"]) :focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 /* LED lamps: green online by default; off/waiting is amber outline. */
 html:not([data-mode="desk"]) .hud-lamp {
   display: inline-block; border-radius: 999px;
@@ -1814,7 +1822,7 @@ html:not([data-mode="desk"]) .mpc-led[data-tone="amber"] {
 html:not([data-mode="desk"]) .mpc-transport {
   min-height: 48px; min-width: 48px; padding: 0 18px; border-radius: 8px;
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  background: linear-gradient(180deg, #c81e2e, #8f0a1e); color: #fff7ec;
+  background: linear-gradient(180deg, #3a3325, #211c11); color: var(--mpc-lcd-ink);
   font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
   border: 1px solid rgba(0,0,0,0.45);
   user-select: none;
@@ -1907,3 +1915,6 @@ html:not([data-mode="desk"]) .timeline-range::-moz-range-thumb {
   html:not([data-mode="desk"]) .hud-btn[aria-busy="true"]::after,
   html:not([data-mode="desk"]) .mpc-transport[aria-busy="true"]::after { animation: none; }
 }
+
+/* Cesium's pink error panel duplicates the TitleCard offline state. */
+.cesium-widget-errorPanel { display: none !important; }
