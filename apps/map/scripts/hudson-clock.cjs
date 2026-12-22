@@ -15,11 +15,11 @@ const {InputLatch}=require('../lib/globe/input-latch.ts');
 const traffic=require('../lib/globe/traffic.ts');
 const base=traffic.buildTrafficWorld(require('../public/practice/midtown.json'));
 const world=traffic.createWaterfrontWorld(base,require('../public/practice/hudson-buildings.json').buildings);
-function drive(fps){
+function drive(fps,fractional=false,start=0){
   const fleet=traffic.createWaterfrontFleet(world,7);
   const latch=new InputLatch();
   latch.press('W',{gas:1});
-  let now=0,pulse,period,visibility,disposed=false;
+  let now=start,pulse,period,visibility,disposed=false;
   global.performance={now:()=>now};
   global.window={
     setInterval(fn,ms){pulse=fn;period=ms;return 18},
@@ -36,11 +36,22 @@ function drive(fps){
     for(let i=0;i<n;i++)traffic.stepTraffic(fleet,world,input);
     latch.consumeTick();
   });
-  for(now=1;now<=3700;now++){
-    if(now%period===0)pulse();
-    if(Math.floor(now*fps/1000)!==Math.floor((now-1)*fps/1000))clock.advance();
+  assert.equal(period,32);
+  // Merge the timer with exact frame times as well as the original integer
+  // millisecond schedule. A frame and a pulse can share a timestamp.
+  const events=[];
+  for(let t=period;t<=3700;t+=period)events.push([t,pulse]);
+  for(let i=1;i*1000<=3700*fps;i++){
+    const t=i*1000/fps;
+    events.push([fractional?t:Math.ceil(t),clock.advance]);
   }
-  now=3700;clock.advance();pulse();
+  for(const [t,callback] of events.sort((a,b)=>a[0]-b[0])){
+    now=start+t;
+    callback();
+  }
+  now=start+3700;clock.advance();pulse();
+  assert.equal(fleet.tick,222,`at 3700 ms, ${fps} Hz fractional=${fractional} start=${start}`);
+  now+=1;pulse();clock.advance();
   assert.equal(fleet.tick,222);
   const result=fleet.vehicles.map(v=>[v.state.x,v.state.z,v.state.speed]);
   assert.equal(result.length,8);
@@ -57,5 +68,9 @@ function drive(fps){
   return result;
 }
 const reference=drive(60);
-for(const fps of [0,1,5,30,120,144])assert.deepEqual(drive(fps),reference);
-console.log('222 ticks in 3.7 s with 0–144 render callbacks/s, matching all 8 poses, hidden pause, bounded stall and teardown');
+for(const fps of [0,1,5,30,60,120,144]){
+  assert.deepEqual(drive(fps),reference);
+  assert.deepEqual(drive(fps,true),reference);
+  assert.deepEqual(drive(fps,true,12345.687),reference);
+}
+console.log('222 ticks in 3.7 s at 0–144 Hz, integer and fractional clocks, matching all 8 poses, hidden pause, stall cap and teardown');

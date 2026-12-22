@@ -1,7 +1,7 @@
 // Map overlay for the public Hudson district. All time comes from Fleet.tick.
 // AIS is a separate historical observation, never a collision or scoring target.
 import type { Fleet } from "./pilots";
-import type { TrafficWorld } from "./traffic";
+import { route, type TrafficWorld } from "./traffic";
 import { drawVehicle } from "./vehicle-art";
 import { createPassage } from "./hudson-passage";
 import { harborCamera, makeDepth, type Bounds } from "./hudson-depth";
@@ -118,6 +118,16 @@ export function createHarborRig(box:Bounds) {
     magnify(factor:number){zoom=factor===0?1:clamp(zoom*factor,.65,1.85);return zoom}};
 }
 
+// Follow actual directed road edges from the spawn through the cross-street.
+export function approachPath(world:TrafficWorld):Pos[] {
+  const w=world.waterfront;
+  if(!w?.loop.length)return [];
+  const nodes=world.graph.nodes, start=nodes[w.entry];
+  const distance=(id:number)=>Math.hypot(nodes[id].x-start.x,nodes[id].z-start.z);
+  const join=w.loop.reduce((a,b)=>distance(a)<=distance(b)?a:b);
+  return route(world.graph,w.entry,join).map(id=>nodes[id]);
+}
+
 export function createScene(world:TrafficWorld,box:Bounds,image:ImageBitmap,
   rgba:Uint8ClampedArray,w:number,h:number,foam:HTMLCanvasElement,red:HTMLCanvasElement) {
   const rig=createHarborRig(box);
@@ -125,7 +135,7 @@ export function createScene(world:TrafficWorld,box:Bounds,image:ImageBitmap,
   const blocked=roofOccluder(box,rgba,w,h);
   const passage=createPassage(world.origin);
   const loop=world.waterfront?.loop.map(id=>world.graph.nodes[id])??[];
-  const entry=world.waterfront && world.graph.nodes[world.waterfront.entry];
+  const approach=approachPath(world),entry=approach[0];
   const first=world.channel[0],last=world.channel[world.channel.length-1];
   const length=Math.hypot(last.x-first.x,last.z-first.z);
   const ux=(last.x-first.x)/length,uz=(last.z-first.z)/length;
@@ -225,8 +235,7 @@ export function createScene(world:TrafficWorld,box:Bounds,image:ImageBitmap,
     if((!boat || rig.flying) && loop.length) {
       trail(c,[...loop,loop[0]],project,"#90ffe5cf",[8,5]);
       if(entry&&focus.id===0&&Math.hypot(s.x-entry.x,s.z-entry.z)<85) {
-        const join=loop.reduce((a,b)=>Math.hypot(b.x-entry.x,b.z-entry.z)<Math.hypot(a.x-entry.x,a.z-entry.z)?b:a);
-        trail(c,[entry,join],project,"#fff6c6",[6,7]);
+        trail(c,approach,project,"#fff6c6",[6,7]);
       }
     }
     for(const l of lights) {

@@ -9,7 +9,7 @@ require('node:module').registerHooks({
     return result;
   },
 });
-const { circuitBearing } = require('../lib/globe/hudson-scene.ts');
+const { circuitBearing, approachPath } = require('../lib/globe/hudson-scene.ts');
 const { harborCamera } = require('../lib/globe/hudson-depth.ts');
 const { buildTrafficWorld, createWaterfrontWorld, createWaterfrontFleet } = require('../lib/globe/traffic.ts');
 const axis = {xx:1,xz:0,zx:0,zz:1};
@@ -19,6 +19,17 @@ assert.equal(circuitBearing(corner, {x:-99,z:80},axis),null);
 assert.deepEqual(circuitBearing(corner,{x:-100,z:80},axis),{distance:100,angle:0});
 const world = createWaterfrontWorld(buildTrafficWorld(require('../public/practice/midtown.json')),
   require('../public/practice/hudson-buildings.json').buildings);
+const approach=approachPath(world);
+assert.deepEqual(approachPath({...world,waterfront:undefined}),[]);
+assert.equal(approach[0],world.graph.nodes[world.waterfront.entry]);
+assert(world.waterfront.loop.some(id=>world.graph.nodes[id]===approach.at(-1)));
+let approachLength=0;
+for(let i=1;i<approach.length;i++){
+  const a=approach[i-1],b=approach[i];
+  assert(a.edges.some(e=>world.graph.nodes[e.to]===b),'route must respect one-way edges');
+  approachLength+=Math.hypot(a.x-b.x,a.z-b.z);
+}
+assert(approachLength>98 && approachLength<101);
 const fleet = createWaterfrontFleet(world);
 const road = world.waterfront.loop.map(i=>world.graph.nodes[i]);
 for (const v of fleet.vehicles.slice(0,6)) assert.equal(circuitBearing(road,v.state,axis),null);
