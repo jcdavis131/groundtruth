@@ -38,8 +38,11 @@ export interface DivePath {
   length: number;
   /** The camera at 0 (where it is now, exactly) to 1 (the last view, exactly). */
   pose(t: number): CameraView;
-  /** The ground turned out to lie `ground` metres high, learnt at `t`: the rest of the way ends that much higher or lower. */
-  raise(ground: number, t: number): void;
+  /**
+   * The ground turned out to lie `ground` metres high, learnt at `t`: the rest of the way ends that much higher or lower.
+   * `atOnce` when the drawn ground itself has just moved a long way: the camera goes with it, so it is never under it.
+   */
+  raise(ground: number, t: number, atOnce?: boolean): void;
 }
 
 /** From the camera as it stands to `to`, the view that ends the dive. `ground` is the height of the ground there. */
@@ -103,8 +106,9 @@ export function divePath(from: CameraView, to: CameraView, ground: number): Dive
       const pitch = steady(t) + offFrom * (1 - smooth(t, 0, 0.55)) + offTo * smooth(t, 0.55, 1);
       return { lat, lon, height: ground + above + lift * (1 - smooth(t)) + extra(t), heading, pitch: Math.max(-90, Math.min(0, pitch)) };
     },
-    raise(to, t) {
-      raised = { was: extra(t), by: to - ground, since: t };
+    raise(to, t, atOnce = false) {
+      const by = to - ground;
+      raised = { was: atOnce ? by : extra(t), by, since: t };
     },
   };
 }

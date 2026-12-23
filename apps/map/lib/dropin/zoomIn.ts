@@ -15,7 +15,7 @@ import { usePlay } from "@/lib/play/store";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
 import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion, spotAt } from "./actions";
-import { IDLE_MS, MIN_MS, PINCH_PX, pushIn, REST, wheelPx, type Push } from "./push";
+import { GESTURE_SHARE, IDLE_MS, MIN_MS, PINCH_PX, PUSH_PX, pushIn, REST, wheelPx, type Push } from "./push";
 import { dropInOn } from "./setting";
 import { useDropIn } from "./store";
 import type { Spot } from "./url";
@@ -121,6 +121,31 @@ function zoomed(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number;
   return false;
 }
 
+/**
+ * Plus and minus zoom the map, and at its lowest height plus is one push of the wheel: the first shows the line, one
+ * more after a rest goes in. Pressed on and on, or held down, it is one gesture, as with the wheel. The keys belong to
+ * the map only while the focus is on it, on Drop in's own lines or nowhere.
+ */
+function onKey(viewer: CesiumNS.Viewer, e: KeyboardEvent): void {
+  const step = e.key === "+" || e.key === "=" ? 1 : e.key === "-" || e.key === "_" ? -1 : 0;
+  if (!step || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+  const on = e.target as HTMLElement;
+  if (on !== document.body && !on.closest?.("canvas, [data-drop-in], [data-zoom-in]")) return;
+  const { phase } = useDropIn.getState();
+  // While a spot is being picked they are the bar's (components/dropin/DropIn.tsx).
+  if (phase === "aiming" || !mapIsFree()) return;
+  e.preventDefault();
+  const { camera, scene: { canvas, screenSpaceCameraController: { minimumZoomDistance: lowest } } } = viewer;
+  const { positionCartographic: at } = camera;
+  if (zoomed(viewer, step * PUSH_PX * GESTURE_SHARE, e.timeStamp, { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }) || phase !== "idle") return;
+  const above = Math.max(1, at.height - Math.max(0, groundM(viewer, at) ?? 0));
+  camera.cancelFlight();
+  if (step < 0) {
+    if (at.height < 2e7) camera.zoomOut(above * 0.4);
+    // Tilted, a step along the view sinks by less than its length, so this never passes the floor.
+  } else if (above > lowest) camera.zoomIn(Math.min(above * 0.3, above - lowest));
+}
+
 /** Listens on the globe's canvas. Returns the way to stop. Does nothing at all when the setting is off. */
 export function watchZoom(viewer: CesiumNS.Viewer): () => void {
   if (!dropInOn()) return () => {};
@@ -142,6 +167,11 @@ export function watchZoom(viewer: CesiumNS.Viewer): () => void {
       e.stopImmediatePropagation();
     }
   };
+  // In a low window the line comes up under the hand: the wheel over it is still the map's.
+  const onLine = (e: WheelEvent) => {
+    if ((e.target as Element).closest?.("[data-zoom-in]")) onWheel(e);
+  };
+  const key = (e: KeyboardEvent) => onKey(viewer, e);
   const onDown = (e: PointerEvent) => {
     if (e.pointerType !== "touch") {
       withdraw();
@@ -176,12 +206,16 @@ export function watchZoom(viewer: CesiumNS.Viewer): () => void {
     span = 0;
   };
   canvas.addEventListener("wheel", onWheel, { capture: true, passive: false });
+  window.addEventListener("wheel", onLine, { capture: true, passive: false });
+  window.addEventListener("keydown", key);
   canvas.addEventListener("pointerdown", onDown, true);
   canvas.addEventListener("pointermove", onMove, true);
   for (const end of ["pointerup", "pointercancel"] as const) canvas.addEventListener(end, onUp, true);
   return () => {
     withdraw();
     canvas.removeEventListener("wheel", onWheel, true);
+    window.removeEventListener("wheel", onLine, true);
+    window.removeEventListener("keydown", key);
     canvas.removeEventListener("pointerdown", onDown, true);
     canvas.removeEventListener("pointermove", onMove, true);
     for (const end of ["pointerup", "pointercancel"] as const) canvas.removeEventListener(end, onUp, true);

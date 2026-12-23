@@ -83,7 +83,10 @@ describe("the drop-in controls", () => {
 
   it("says what a further zoom does, with a way to go and a way to stay", () => {
     show(useZoomIn, { offer: { spot: SPOT, push: 0.6 } });
-    expect(bar()).toMatch(/Keep zooming to drop in.*Drop in<\/button>.*Stay<\/button>.*scaleX\(0\.6\)/);
+    expect(bar()).toMatch(/Zoom in once more to drop in.*Drop in<\/button>.*Stay<\/button>.*scaleX\(0\.6\)/);
+    // The line lets the hand through to the map; its buttons do not.
+    expect(bar()).toMatch(/<section data-zoom-in[^>]*pointer-events-none/);
+    expect(bar().match(/<button[^>]*pointer-events-auto/g)).toHaveLength(2);
   });
 
   it("offers a link for others at a real place", () => {

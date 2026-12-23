@@ -9,7 +9,7 @@ vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ active: false }) } }));
 
 import { useGlobe } from "@/lib/store/globe";
-import { IDLE_MS } from "./push";
+import { GAP_MS, IDLE_MS, MIN_MS } from "./push";
 import { IDLE, useDropIn } from "./store";
 import { goIn, useZoomIn, watchZoom } from "./zoomIn";
 
@@ -17,16 +17,21 @@ const SPOT = { lat: 47.2, lon: -1.5 };
 const camera = { height: 121, latitude: 0.8, longitude: 0 };
 type Handler = (e: object) => void;
 let on: Record<string, Handler>;
+/** What is heard on the window: the keys, and the wheel over the line. */
+let wide: Record<string, Handler>;
 let stop: () => void;
+const listens = (to: () => Record<string, Handler>) => ({
+  addEventListener: (k: string, f: Handler) => { to()[k] = f; },
+  removeEventListener: (k: string) => { delete to()[k]; },
+});
+const body = { tagName: "BODY" };
 
 function start() {
   on = {};
-  const canvas = {
-    getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    addEventListener: (k: string, f: Handler) => { on[k] = f; },
-    removeEventListener: (k: string) => { delete on[k]; },
-  };
-  stop = watchZoom({ camera: { positionCartographic: camera, heading: 0 }, scene: { canvas, screenSpaceCameraController: { minimumZoomDistance: 120 } } } as never);
+  wide = {};
+  const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0 }), ...listens(() => on) };
+  const zoom = (by: number) => { camera.height -= by; };
+  stop = watchZoom({ camera: { positionCartographic: camera, heading: 0, cancelFlight: () => {}, zoomIn: zoom, zoomOut: (by: number) => zoom(-by) }, scene: { canvas, screenSpaceCameraController: { minimumZoomDistance: 120 } } } as never);
 }
 /** One gesture of the wheel. Returns whether the map was kept from the last step. */
 async function wheel(steps: number, dir = -1) {
@@ -36,7 +41,14 @@ async function wheel(steps: number, dir = -1) {
     on.wheel({ timeStamp: performance.now(), deltaY: 100 * dir, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: prevent, stopImmediatePropagation: () => {} });
     await vi.advanceTimersByTimeAsync(60);
   }
-  await vi.advanceTimersByTimeAsync(400);
+  await vi.advanceTimersByTimeAsync(GAP_MS + 100);
+  return prevent.mock.calls.length > 0;
+}
+/** One press of a key, then `rest` ms. Returns whether the page kept it from the browser. */
+async function press(key: string, rest: number, more: object = {}) {
+  const prevent = vi.fn();
+  wide.keydown({ key, timeStamp: performance.now(), target: body, preventDefault: prevent, ...more });
+  await vi.advanceTimersByTimeAsync(rest);
   return prevent.mock.calls.length > 0;
 }
 const offer = () => useZoomIn.getState().offer;
@@ -49,6 +61,8 @@ describe("zooming in past the map's floor", () => {
     camera.height = 121;
     useDropIn.setState(IDLE);
     vi.stubEnv("DROP_IN", "1");
+    vi.stubGlobal("window", listens(() => wide));
+    vi.stubGlobal("document", { body });
     start();
   });
   afterEach(() => {
@@ -56,13 +70,14 @@ describe("zooming in past the map's floor", () => {
     useGlobe.setState({ embed: false, following: false });
     vi.useRealTimers();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("listens to nothing when the setting is off", () => {
     stop();
     vi.stubEnv("DROP_IN", "");
     start();
-    expect(on).toEqual({});
+    expect([on, wide]).toEqual([{}, {}]);
   });
 
   it("asks for nothing and says nothing above the floor", async () => {
@@ -181,5 +196,77 @@ describe("zooming in past the map's floor", () => {
     await pinch([60, 120, 240, 400]);
     await pinch([60, 120, 240, 400]);
     expect(mocks.dropInAt).toHaveBeenCalledOnce();
+  });
+
+  it("a wheel turned slowly at the floor only ever shows the line", async () => {
+    for (const apart of [300, 400, 550, 700, 1000, 2000]) {
+      for (let i = 0; i < 40; i++) {
+        on.wheel({ timeStamp: performance.now(), deltaY: -100, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: () => {}, stopImmediatePropagation: () => {} });
+        await vi.advanceTimersByTimeAsync(apart);
+      }
+      expect(offer(), `${apart} ms apart`).toMatchObject({ spot: SPOT });
+      expect(mocks.dropInAt, `${apart} ms apart`).not.toHaveBeenCalled();
+      await wheel(1, 1);
+    }
+  });
+
+  it("the wheel over the line itself is still the map's, and anywhere else on the page it is not", async () => {
+    const over = async (inLine: boolean) => {
+      for (let i = 0; i < 4; i++) {
+        wide.wheel({ target: { closest: () => (inLine ? {} : null) }, timeStamp: performance.now(), deltaY: -100, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: () => {}, stopImmediatePropagation: () => {} });
+        await vi.advanceTimersByTimeAsync(60);
+      }
+      await vi.advanceTimersByTimeAsync(MIN_MS);
+    };
+    await wheel(5);
+    await over(false);
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    await over(true);
+    expect(mocks.dropInAt).toHaveBeenCalledExactlyOnceWith(SPOT);
+  });
+
+  it("plus goes down to the floor and no further, then shows the line, then goes in; minus takes it back", async () => {
+    camera.height = 5000;
+    // Pressed on and on it is one gesture, spent on the way down, like one long scroll.
+    for (let i = 0; i < 60; i++) expect(await press("+", 200)).toBe(true);
+    expect(camera.height).toBeCloseTo(120, 6);
+    expect(offer()).toBeNull();
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    await press("+", 1000);
+    expect(offer()).toMatchObject({ spot: SPOT, push: expect.closeTo(0.6, 9) });
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    await press("-", 1000);
+    expect(offer()).toBeNull();
+    expect(camera.height).toBeCloseTo(168, 6);
+    await press("=", 1000);
+    // Held down it is still the first push.
+    for (let i = 0; i < 60; i++) await press("+", 30, { repeat: i > 0 });
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    await press("+", MIN_MS);
+    expect(mocks.dropInAt).toHaveBeenCalledExactlyOnceWith(SPOT);
+  });
+
+  it("leaves the keys to whatever has the focus, to the browser and to another mode", async () => {
+    const button = { tagName: "BUTTON", closest: () => null };
+    for (const more of [{ target: button }, { ctrlKey: true }, { metaKey: true }, { defaultPrevented: true }]) expect(await press("+", 1000, more)).toBe(false);
+    expect(await press("a", 1000)).toBe(false);
+    useDropIn.setState({ ...IDLE, phase: "aiming" });
+    expect(await press("+", 1000)).toBe(false);
+    useDropIn.setState(IDLE);
+    useGlobe.setState({ following: true });
+    expect(await press("+", 1000)).toBe(false);
+    expect(offer()).toBeNull();
+    expect(camera.height).toBe(121);
+  });
+
+  it("minus on the way down cancels, as zooming out does", async () => {
+    mocks.busy = true;
+    useDropIn.setState({ ...IDLE, phase: "diving" });
+    await press("+", 10);
+    expect(mocks.cancelDropIn).not.toHaveBeenCalled();
+    await press("-", 10, { target: { tagName: "SECTION", closest: () => ({}) } });
+    expect(mocks.cancelDropIn).toHaveBeenCalledOnce();
+    expect(camera.height).toBe(121);
   });
 });

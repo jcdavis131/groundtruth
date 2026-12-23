@@ -49,7 +49,7 @@ const NYC = { lat: 40.75856, lon: -73.98553 };
 let hit: [number, number] | null = [NYC.lon, NYC.lat];
 let reduced = false;
 let clock = 0;
-let ground = 0;
+let ground: number | undefined = 0;
 const assign = vi.fn();
 const replaceState = vi.fn();
 const stop = vi.fn();
@@ -250,6 +250,31 @@ describe("dropping in", () => {
     expect(g.camera.positionWC[2]).toBeCloseTo(1900, 6);
     expect(opened().searchParams.get("h")).toBe("300");
     expect(opened().searchParams.get("gz")).toBe("1600");
+  });
+
+  // Austin and Bern: the ground's height is unknown (or a coarse guess) at first, and known at some moment of the way.
+  it.each([[160, undefined], [540, undefined], [540, 0], [540, 300], [540, 900]])("is never under ground of %s m that was first taken for %s, however late the height comes", async (real, first) => {
+    for (const from of [[NYC.lon, NYC.lat, 60_000], [NYC.lon, NYC.lat, 2500]] as P3[])
+      for (let late = 0.25; late < 9; late += 0.25) {
+        mocks.viewer = g = globe(from);
+        assign.mockClear();
+        ground = first;
+        dropInAt(NYC);
+        await draw(late, left);
+        if (left()) {
+          cancelDropIn();
+          break;
+        }
+        ground = real;
+        setView.mockClear();
+        await draw(20, left);
+        const lowest = Math.min(...setView.mock.calls.map(([v]) => v.destination[2]));
+        expect(lowest, `known after ${late} s`).toBeGreaterThanOrEqual(real + 299);
+        // The city starts on the very view the map ends with, and knows the ground the map drew.
+        expect(g.camera.positionWC[2]).toBeCloseTo(real + 300, 6);
+        expect(Math.abs(Number(opened().searchParams.get("gz")) - real)).toBeLessThanOrEqual(10);
+        cancelDropIn();
+      }
   });
 
   it("goes on down from where a low camera is, not up to 300 m first", async () => {
