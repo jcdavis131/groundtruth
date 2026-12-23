@@ -411,7 +411,7 @@ describe("GET /api/world/block", () => {
     it("does not exist while Drop in is off, and takes only its own spelling", async () => {
       expect((await get("epsg=32614&fx=310&fy=1674&stage=far")).status).toBe(400);
       expect((await get("epsg=32614&fx=310&fy=1674&bx=1")).status).toBe(400);
-      vi.stubEnv("DROP_IN", "");
+      vi.stubEnv("BREAKWATER_DROP_IN", "page");
       expect((await get(FAR)).status).toBe(404);
       expect(fetcher).not.toHaveBeenCalled();
     });
