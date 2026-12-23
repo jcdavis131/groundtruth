@@ -4,6 +4,7 @@
 
 import { ArrowDownToDot } from "lucide-react";
 import { dropInAt, startDropIn } from "@/lib/dropin/actions";
+import { canDropAt } from "@/lib/dropin/city";
 import { dropInOn } from "@/lib/dropin/setting";
 import type { Spot } from "@/lib/dropin/url";
 import { useGlobe } from "@/lib/store/globe";
@@ -20,7 +21,7 @@ export default function DropInButton({ spot, className = "", iconClassName = "si
   const ready = useGlobe((s) => s.ready);
   const selected = useGlobe((s) => s.selected != null);
   const here = useHere((s) => s.pick != null);
-  if (!dropInOn()) return null;
+  if (!dropInOn() || (spot && !canDropAt(spot))) return null;
   const known = spot != null || selected || here;
   return (
     <button

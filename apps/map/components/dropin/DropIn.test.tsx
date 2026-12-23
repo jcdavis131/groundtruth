@@ -46,6 +46,14 @@ describe("the drop-in controls", () => {
     expect(renderToStaticMarkup(<DropInButton />)).toContain("Drop in here</button>");
   });
 
+  it("offers nothing at a place the page has no streets for", () => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
+    expect(renderToStaticMarkup(<DropInButton spot={{ lat: 30.2672, lon: -97.7431 }} />)).toContain("Drop in here");
+    expect(renderToStaticMarkup(<DropInButton spot={{ lat: 51.5136, lon: -0.089 }} />)).toBe("");
+    show(useDropIn, miss(begin(IDLE, "mouse", "/")));
+    expect(bar()).toContain("Only the contiguous US");
+  });
+
   it("waits for the globe", () => {
     expect(renderToStaticMarkup(<DropInButton />)).not.toContain("disabled=");
     show(useGlobe, { ready: false });
@@ -84,7 +92,7 @@ describe("the drop-in controls", () => {
     show(useDropIn, diving);
     expect(bar()).toContain("Dropping in");
     show(useDropIn, land(diving));
-    expect(bar()).toContain("Opening the game");
+    expect(bar()).toContain("Opening the street");
     expect(bar()).toContain("Cancel");
   });
 

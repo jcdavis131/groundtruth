@@ -1,0 +1,157 @@
+//! Real streets, footprints and ground turned into a walkable city. See INTERFACES.md.
+//! Lines, outlines, ground and mapped heights are data; widths, unmapped heights, kerbs and bridge lifts are guesses.
+mod city;
+mod ground;
+mod index;
+mod mesh;
+mod parse;
+mod poly;
+mod streets;
+
+pub use city::{City, RoadHit};
+pub use ground::Grid;
+pub use mesh::{Mesh, Vertex, mesh_cell};
+pub use parse::{estimate_height, parse_cell, road_kind};
+pub use poly::{ring_area, triangulate};
+
+/// Metres between the draped ground and the road surface drawn on it.
+pub const ROAD_LIFT: f32 = 0.06;
+pub const KERB_HEIGHT: f32 = 0.14;
+pub const PAVEMENT_WIDTH: f32 = 2.2;
+const ROW: f64 = 0.009;
+
+/// Local metres around the drop point. `z0` is unset while it is 0 or NaN; the first cell with terrain sets it.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub lat0: f64,
+    pub lon0: f64,
+    pub z0: f32,
+}
+impl Frame {
+    pub fn new(lat0: f64, lon0: f64) -> Self {
+        Self { lat0, lon0, z0: 0.0 }
+    }
+    /// Metres per degree of longitude and latitude at the origin.
+    fn metres(&self) -> [f64; 2] {
+        const A: f64 = 6_378_137.0;
+        const E2: f64 = 0.006_694_379_990_141_316;
+        let (sin, cos) = self.lat0.to_radians().sin_cos();
+        let w = 1.0 - E2 * sin * sin;
+        [(A / w.sqrt() * cos).to_radians(), (A * (1.0 - E2) / (w * w.sqrt())).to_radians()]
+    }
+    pub fn to_local(&self, lon: f64, lat: f64) -> [f64; 2] {
+        let k = self.metres();
+        [(lon - self.lon0) * k[0], (lat - self.lat0) * k[1]]
+    }
+    /// Longitude and latitude of a local point.
+    pub fn to_geo(&self, p: [f64; 2]) -> [f64; 2] {
+        let k = self.metres();
+        [self.lon0 + p[0] / k[0], self.lat0 + p[1] / k[1]]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct CellKey {
+    pub cx: i32,
+    pub cy: i32,
+}
+impl CellKey {
+    fn lon_step(cy: i32) -> f64 {
+        (ROW / ((cy as f64 + 0.5) * ROW).to_radians().cos() * 1e4).round() / 1e4
+    }
+    pub fn at(lat: f64, lon: f64) -> Self {
+        let cy = (lat / ROW).floor() as i32;
+        Self { cx: (lon / Self::lon_step(cy)).floor() as i32, cy }
+    }
+    /// Latitude and longitude of the middle.
+    pub fn centre(self) -> [f64; 2] {
+        [(self.cy as f64 + 0.5) * ROW, (self.cx as f64 + 0.5) * Self::lon_step(self.cy)]
+    }
+    /// West, south, east, north in degrees.
+    pub fn bounds(self) -> [f64; 4] {
+        let step = Self::lon_step(self.cy);
+        [self.cx as f64 * step, self.cy as f64 * ROW, (self.cx + 1) as f64 * step, (self.cy + 1) as f64 * ROW]
+    }
+}
+
+/// A stretch of street between two crossings, or up to the cell border.
+/// Points run in the direction of travel, so `oneway` is 1 or 0. `points` z is the ground under the
+/// road, or the deck of a bridge; the drawn surface is `ROAD_LIFT` higher.
+#[derive(Clone, Debug)]
+pub struct Road {
+    pub points: Vec<[f32; 3]>,
+    /// OSM node id; negative for points added at a border or along a long segment. Both cells give a border point the same id.
+    pub nodes: Vec<i64>,
+    pub half_width: f32,
+    pub width_known: bool,
+    /// 0 motorway, 1 primary/trunk, 2 secondary/tertiary, 3 residential/unclassified, 4 service/other.
+    pub class: u8,
+    pub oneway: i8,
+    pub bridge: bool,
+    pub tunnel: bool,
+    pub level: i8,
+}
+
+#[derive(Clone, Debug)]
+pub struct Building {
+    pub id: u64,
+    /// Outer ring counter-clockwise, holes clockwise, not closed.
+    pub rings: Vec<Vec<[f32; 2]>>,
+    /// Lowest ground at the outline.
+    pub base: f32,
+    pub height: f32,
+    pub height_known: bool,
+    pub seed: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Cell {
+    pub key: CellKey,
+    pub roads: Vec<Road>,
+    pub buildings: Vec<Building>,
+    /// None where there is no terrain: the ground is then flat at 0.
+    pub grid: Option<Grid>,
+    pub notes: Vec<String>,
+    pub observed: Option<String>,
+    pub known_heights: u32,
+    pub area: Area,
+}
+impl Cell {
+    /// A flat cell with nothing on it.
+    pub fn empty(frame: &Frame, key: CellKey) -> Self {
+        let area = Area::new(frame, key);
+        Self { key, roads: Vec::new(), buildings: Vec::new(), grid: None, notes: Vec::new(), observed: None, known_heights: 0, area }
+    }
+    /// Ground height, held at the border value outside the cell.
+    pub fn ground(&self, x: f32, y: f32) -> f32 {
+        self.grid.as_ref().map_or(0.0, |g| g.height(x, y))
+    }
+}
+
+/// The cell's box in local metres, and the uncut streets in and just around it that the mesh is built from.
+#[derive(Clone, Debug)]
+pub struct Area {
+    /// West, south, east, north.
+    pub bounds: [f32; 4],
+    pub(crate) exact: [f64; 4],
+    pub(crate) ways: Vec<streets::Way>,
+    /// For each of the cell's roads: its way and where on it the road starts, metres.
+    pub(crate) origin: Vec<(u32, f64)>,
+}
+impl Area {
+    pub fn new(frame: &Frame, key: CellKey) -> Self {
+        let [w, s, e, n] = key.bounds();
+        let (a, b) = (frame.to_local(w, s), frame.to_local(e, n));
+        Self { bounds: [a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32], exact: [a[0], a[1], b[0], b[1]], ways: Vec::new(), origin: Vec::new() }
+    }
+}
+
+pub(crate) fn hash(parts: &[u64]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &p in parts {
+        h = (h ^ p).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h ^= h >> 29;
+    }
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^ (h >> 32)
+}

@@ -1,0 +1,16 @@
+[package]
+name = "uni-drop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The browser module: cells, sky, player and traffic behind a plain C interface"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+uni-frames.workspace = true
+uni-bodies.workspace = true
+uni-city.workspace = true
+uni-play.workspace = true
+uni-life.workspace = true

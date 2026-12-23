@@ -11,9 +11,9 @@ import { breakwaterOrigin, breakwaterRewrites } from "./lib/dropin/setting";
 const SPZ_STUB = "./lib/vendor/spz-loader-stub.ts";
 
 const nextConfig: NextConfig = {
-  // "Drop in" (lib/dropin/setting.ts): BREAKWATER_ORIGIN serves the game at /breakwater. The
-  // browser gets a yes or nothing, never the origin.
-  env: { BREAKWATER_DROP_IN: breakwaterOrigin(process.env.BREAKWATER_ORIGIN) ? "1" : "" },
+  // "Drop in" (lib/dropin/setting.ts) opens public/drop, or the game at /breakwater when
+  // BREAKWATER_ORIGIN serves one. The browser is told which, never the origin.
+  env: { BREAKWATER_DROP_IN: breakwaterOrigin(process.env.BREAKWATER_ORIGIN) ? "1" : "page" },
   async rewrites() {
     return breakwaterRewrites(process.env.BREAKWATER_ORIGIN);
   },

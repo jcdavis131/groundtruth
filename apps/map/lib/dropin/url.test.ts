@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseShare, shareQuery } from "@/lib/globe/share";
 import { dropInUrl, safeReturnPath, validSpot } from "./url";
 
@@ -7,11 +7,15 @@ const VIEW = { h: 300, hd: 45, p: -55 };
 const query = (url: string | null) => new URL(url!, "https://map.example").searchParams;
 
 describe("dropInUrl", () => {
-  it("opens the game with the permalink's own parameter names", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("opens the page this app serves, or the game where the build has one, with the permalink's own parameter names", () => {
     const back = "/?lat=40.7&lon=-74&h=60000&layers=water,quakes&t=2026-09-02T18:00:00Z";
     const url = dropInUrl(SPOT, VIEW, back)!;
-    expect(url).toBe(`/breakwater/?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=${encodeURIComponent(back)}`);
+    expect(url).toBe(`/drop/index.html?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=${encodeURIComponent(back)}`);
     expect(query(url).get("from")).toBe(back);
+    vi.stubEnv("BREAKWATER_DROP_IN", "1");
+    expect(dropInUrl(SPOT, VIEW, back)).toBe(url.replace("/drop/index.html", "/breakwater/"));
     // The map reads the same names the same way.
     expect(parseShare(new URL(url, "https://map.example").search)).toMatchObject({ ...SPOT, ...VIEW });
   });
