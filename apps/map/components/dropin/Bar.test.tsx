@@ -125,7 +125,7 @@ describe("the drop-in controls of a build with the city page", () => {
     show(useDropIn, begin(IDLE, "keys", "/"));
     expect(bar()).toMatch(/<section[^>]*aria-describedby="drop-in-status"/);
     expect(bar()).toMatch(/<button[^>]*aria-describedby="drop-in-status"[^>]*>Drop in here/);
-    expect(bar()).toMatch(/<div id="drop-in-status" role="status">.*Where to\?.*Arrow keys move the map/);
+    expect(bar()).toMatch(/<div id="drop-in-status" role="status"[^>]*>.*Where to\?.*Arrow keys move the map/);
   });
 
   it("says when a click missed the globe, and what it is doing on the way", () => {
