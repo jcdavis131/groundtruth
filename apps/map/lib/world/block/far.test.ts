@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { boxAround, fromUtm, type FarGroupId } from "./grid";
 import { buildFarQuery, cutFar, readFarReply, TALL_M, type FarThing } from "./far";
 import { MapError } from "./osm";
+import { shoresOf } from "./shore";
+import { decksOf } from "./span";
 
 const G: FarGroupId = { epsg: 32618, gx: 146, gy: 1126 };
 const X0 = G.gx * 4000, Y0 = G.gy * 4000;
@@ -23,8 +25,19 @@ describe("buildFarQuery", () => {
     for (const s of ["natural=coastline", "natural=water", "is_in(", "foreach"]) expect(q).toContain(s);
     for (const s of ["natural=tree", "amenity", "landuse", "node["]) expect(q).not.toContain(s);
     const tall = new RegExp(/\[height~"([^"]+)"\]/.exec(q)![1]);
-    for (const h of ["30", "381", "443.2", " 45 m", "100 ft"]) expect(tall.test(h), h).toBe(true);
-    for (const h of ["3", "12.5", "29", "8 m"]) expect(tall.test(h), h).toBe(false);
+    for (const h of ["28", "29.5", "30", "381", "443.2", " 45 m", "100 ft"]) expect(tall.test(h), h).toBe(true);
+    for (const h of ["3", "12.5", "27", "2.8", "8 m"]) expect(tall.test(h), h).toBe(false);
+    // Eight floors of an office reach 28 m, eight of homes do not: tallM is a promise.
+    const eight = /wr\[building~"([^"]+)"\]\["building:levels"~"([^"]+)"\]/.exec(q)!;
+    expect(["office", "hotel", "yes", "apartments"].map((b) => new RegExp(eight[1]).test(b))).toEqual([true, true, false, false]);
+    expect(["8", " 8", "8;9", "7", "80"].map((l) => new RegExp(eight[2]).test(l))).toEqual([true, true, true, false, false]);
+  });
+  it("does not take a bridge for a street on land", () => {
+    expect(buildFarQuery(boxAround(G.epsg, X0, Y0, 4000))).toMatch(/way\[highway~"[^"]+"\]\[!bridge\]\[!tunnel\]\([^)]+\);out ids 1;/);
+    const pylon = way(1, { "bridge:support": "pylon", height: "83" }, ring(10, 10, 9));
+    const bridge = way(2, { highway: "primary", bridge: "yes" }, [p(0, 0), p(900, 0)]);
+    expect(readFarReply(reply([pylon, bridge]))).toMatchObject({ witness: true, land: false });
+    for (const e of [STREET, way(3, { building: "yes", height: "50" }, ring(10, 10, 50)), way(4, { natural: "coastline" }, [p(0, 0), p(900, 0)]), way(5, { natural: "water" }, ring(10, 10, 500))]) expect(readFarReply(reply([e]))).toMatchObject({ witness: true, land: true });
   });
 });
 
@@ -91,8 +104,25 @@ describe("cutFar", () => {
     expect(s.dropped).toBe(60 - walls.length);
     expect(s.below).toBe(39 + s.dropped);
   });
+  it("holds the fullest square there is", () => {
+    // Midtown Manhattan has 2,771 outlines in one square; theirs are longer than these.
+    const l = Array.from({ length: 3_000 }, (_, i) => way(1000 + i, { building: "office", height: "60", "building:material": "limestone", "building:levels": "15", start_date: "1928" }, ring((i % 60) * 32, Math.floor(i / 60) * 38, 20)));
+    const [s] = cut(l).squares;
+    expect([s.things.length, s.dropped]).toEqual([3_000, 0]);
+  });
   it("leaves out what is under the ground or no building at all", () => {
     expect(cut([way(1, { building: "yes", height: "50", location: "underground" }, ring(10, 10, 50)), way(2, { "bridge:support": "pier", height: "4" }, ring(10, 10, 50)), way(3, { building: "yes", height: "50" }, ring(10, 10, 50).slice(0, 3))]).squares[0].things).toEqual([]);
-    expect(ids(cut([way(1, { "bridge:support": "pylon", height: "83" }, ring(10, 10, 9)), way(2, { man_made: "chimney", height: "110" }, ring(90, 10, 9))]).squares[0].things)).toEqual(["w2", "w1"]);
+    expect(ids(cut([way(2, { man_made: "chimney", height: "110" }, ring(90, 10, 9))]).squares[0].things)).toEqual(["w2"]);
+  });
+  it("draws a bridge's pylon only with the bridge", () => {
+    const pylon = way(1, { "bridge:support": "pylon", height: "83" }, ring(1000, 990, 9));
+    const deck = (y: number) => way(2, { highway: "primary", bridge: "yes", layer: "1", name: "Long Bridge" }, [p(500, y), p(1500, y)]);
+    const river = way(3, { natural: "water" }, ring(800, -500, 500, 4000));
+    const things = (list: unknown[]) => { const { elements } = readFarReply(reply([STREET, ...list])); return cutFar(elements, G, undefined, decksOf(elements, G, shoresOf(elements, G, { x: -150, y: -150, size: 4300 }, true).at)).squares[0].things; };
+    expect(ids(things([pylon, river]))).toEqual([]);
+    expect(ids(things([pylon, deck(1200), river]))).toEqual(["w2"]); // another bridge's
+    const [tower, span] = things([pylon, deck(1000), river]);
+    expect([tower.id, span.id]).toEqual(["w1", "w2"]);
+    expect(span).toEqual({ id: "w2", tags: { highway: "primary", bridge: "yes", layer: "1" }, path: [5000, 10000, 10000, 0], wet: [[expect.closeTo(300, -1.4), expect.closeTo(800, -1.4), 0]] });
   });
 });

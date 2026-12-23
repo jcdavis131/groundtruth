@@ -6,7 +6,8 @@
 // with all of its parts can the page know which of them replace the outline.
 
 import { FAR_GROUP, FAR_M, toUtm, type Box, type FarGroupId } from "./grid";
-import { degrees, GREAT, greatQuery, MapError, readMapReply, type MapElement, type MapReply } from "./osm";
+import { degrees, GREAT, greatQuery, MapError, readMapReply, widened, type MapElement, type MapReply } from "./osm";
+import type { Decks, FarDeck } from "./span";
 
 const QUERY_SECONDS = 25;
 const QUERY_MEMORY = 128 * 1024 * 1024;
@@ -14,13 +15,16 @@ const QUERY_MEMORY = 128 * 1024 * 1024;
 export const TALL_M = 28;
 /** A building over the edge of a group is asked for with its parts this far beyond it. */
 export const FAR_EDGE_M = 150;
-/** The most one square may weigh as text. */
-export const MAX_FAR_BYTES = 280_000;
+/** The most one square may weigh as text, a fifth of that packed. The fullest one measured, west of Grand Central in Manhattan, has 545,000. */
+export const MAX_FAR_BYTES = 900_000;
 
-const HIGH = '[height~"^ *([3-9][0-9]|[1-9][0-9][0-9])"]';
+const HIGH = '[height~"^ *(2[89]|[3-9][0-9]|[1-9][0-9][0-9])"]';
+/** Uses with higher floors: eight of them reach TALL_M, of others nine. */
+const OFFICES = "^(office|commercial|retail|hotel|public|government|hospital)$";
 const WANTED = [
   `wr[building][building!~"^(no|demolished|razed|proposed)$"]${HIGH}`,
   'wr[building][building!~"^(no|demolished|razed|proposed)$"]["building:levels"~"^ *(9|[1-9][0-9]|1[0-9][0-9])([^0-9]|$)"]',
+  `wr[building~"${OFFICES}"]["building:levels"~"^ *8([^0-9]|$)"]`,
   'wr["building:part"]["building:part"!="no"]',
   `wr[man_made~"^(tower|mast|chimney|communications_tower|lighthouse|water_tower|silo|storage_tank|obelisk|cooling_tower)$"]${HIGH}`,
   `wr["bridge:support"]${HIGH}`,
@@ -29,13 +33,25 @@ const WANTED = [
 /** Shores: the horizon shows water as water. A pond is too small to be seen as one. */
 const SHORES = ["way[natural=coastline]", "way[natural=water]#(if:length()>600)", "way[waterway=dock]#(if:length()>600)", `rel[natural=water]#(if:count_members()<${GREAT})`];
 
-/** One street goes first: a map that knows a street here and no tower is believed at once. */
+/**
+ * What a bridge hangs on can lie far beyond the group, and a chain that is cut would seem to end there. A foot bridge
+ * is seen from afar only if it is long.
+ */
+const SPANS_M = 1_500;
+const SPANS = [
+  'way[highway~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|busway)(_link)?$"][bridge][bridge!=no]',
+  'way[railway~"^(rail|light_rail|subway|tram|monorail)$"][bridge][bridge!=no]',
+  'way[highway~"^(footway|cycleway|pedestrian|path)$"][bridge][bridge!=no]#(if:length()>150)',
+];
+
+/** One street goes first: a map that knows a street here and no tower is believed at once. A bridge can cross open water. */
 export function buildFarQuery(box: Box): string {
   const at = degrees(box);
-  return `[out:json][timeout:${QUERY_SECONDS}][maxsize:${QUERY_MEMORY}];way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential)$"]${at};out ids 1;(${[...WANTED, ...SHORES].map((q) => (q.includes("#") ? `${q.replace("#", at)};` : `${q}${at};`)).join("")});out geom qt;${greatQuery(box)}`;
+  const each = (list: string[], where: string) => list.map((q) => (q.includes("#") ? `${q.replace("#", where)};` : `${q}${where};`)).join("");
+  return `[out:json][timeout:${QUERY_SECONDS}][maxsize:${QUERY_MEMORY}];way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential)$"][!bridge][!tunnel]${at};out ids 1;(${each([...WANTED, ...SHORES], at)}${each(SPANS, degrees(widened(box, SPANS_M)))});out geom qt;${greatQuery(box)}`;
 }
 
-export interface FarReply extends MapReply { /** The map knows this place, so "nothing high" is an answer. */ witness: boolean }
+export interface FarReply extends MapReply { /** The map knows this place, so "nothing high" is an answer. */ witness: boolean; /** It knows a shore, or something that stands on land: so what is not water is dry. */ land: boolean }
 
 /** A whole, dated answer, or a MapError. `box`: what was asked for. */
 export function readFarReply(raw: unknown, box?: Box): FarReply {
@@ -43,7 +59,7 @@ export function readFarReply(raw: unknown, box?: Box): FarReply {
   const bare = (e: unknown) => (e as { type?: unknown } | null)?.type === "way" && !("geometry" in (e as object));
   if (!Array.isArray(list)) throw new MapError("The map service sent an undated or empty answer.");
   const { observedAt, elements, unsaid } = readMapReply({ ...(raw as object), elements: list.filter((e) => !bare(e)) }, box);
-  return { observedAt, elements, unsaid, witness: elements.length > 0 || list.some(bare) };
+  return { observedAt, elements, unsaid, witness: elements.length > 0 || list.some(bare), land: list.some(bare) || elements.some(({ tags: t }) => t.building || t["building:part"] || t.natural || t.waterway) };
 }
 
 /** What the look and the height of a tower come from. No names: they are not drawn, and a home's can be a person's. */
@@ -57,7 +73,7 @@ const TAGS = [
  * next one from the point before. `line`: a closed outline without its last point. `outer`, `inner`: the lines of a
  * relation, which its reader has to join.
  */
-export interface FarThing { id: string; tags: Record<string, string>; line?: number[]; outer?: number[][]; inner?: number[][] }
+export interface FarThing { id: string; tags: Record<string, string>; line?: number[]; outer?: number[][]; inner?: number[][]; path?: FarDeck["path"]; wet?: FarDeck["wet"] }
 export interface FarSquare {
   things: FarThing[];
   /** Buildings left out because the square was too full, and how high the highest of them is, in metres. */
@@ -75,7 +91,7 @@ function reach(t: Record<string, string>): number {
   if (height !== null && height > 1 && height < 900) return height;
   const floors = /^\s*\d+(\.\d+)?\s*$/.test(t["building:levels"] ?? "") ? Number(t["building:levels"]) : 0;
   if (!floors || floors >= 200) return 0;
-  return floors * (/^(office|commercial|retail|hotel|public|government|hospital)$/.test(t.building ?? "") ? 3.9 : 3.2) + (floors > 10 ? 4 : 0.6);
+  return floors * (new RegExp(OFFICES).test(t.building ?? "") ? 3.9 : 3.2) + (floors > 10 ? 4 : 0.6);
 }
 
 /** The lines of a relation that make its outline. "part" and "label" are other things that belong to it. */
@@ -96,8 +112,8 @@ function holds(lines: Flat[][], [x, y]: Flat): boolean {
   return inside;
 }
 
-/** The four squares of a group, south-west, south-east, north-west, north-east. */
-export function cutFar(elements: MapElement[], g: FarGroupId, maxBytes = MAX_FAR_BYTES): { squares: FarSquare[] } {
+/** The four squares of a group, south-west, south-east, north-west, north-east. `decks`: its bridges; what holds up any other one stays out. */
+export function cutFar(elements: MapElement[], g: FarGroupId, maxBytes = MAX_FAR_BYTES, decks?: Decks): { squares: FarSquare[] } {
   const side = FAR_GROUP * FAR_M;
   const [x0, y0] = [g.gx * side, g.gy * side];
   const shapes = elements.flatMap((e): Shape[] => {
@@ -110,6 +126,7 @@ export function cutFar(elements: MapElement[], g: FarGroupId, maxBytes = MAX_FAR
     const [xs, ys] = [all.map((q) => q[0]), all.map((q) => q[1])];
     const [w, s, o, n] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     const m2 = e.type === "way" ? Math.abs(twiceArea(lines[0])) / 2 : (o - w) * (n - s);
+    if (t["bridge:support"] && !decks?.stands([(w + o) / 2, (s + n) / 2], Math.hypot(o - w, n - s) / 2)) return [];
     return m2 < 2 ? [] : [{ e, lines, mid: [(w + o) / 2, (s + n) / 2], m2, high: reach(t), part: !t.building && !!t["building:part"] }];
   });
   // A building and its parts stay together, in the square of the building's middle.
@@ -136,7 +153,7 @@ export function cutFar(elements: MapElement[], g: FarGroupId, maxBytes = MAX_FAR
   }
   units.sort((a, b) => b.high - a.high || b.own.m2 - a.own.m2 || a.own.e.id - b.own.e.id);
 
-  const squares = Array.from({ length: FAR_GROUP ** 2 }, (): FarSquare & { left: number } => ({ things: [], dropped: 0, below: 0, left: maxBytes - 2 }));
+  const squares = Array.from({ length: FAR_GROUP ** 2 }, (_, q): FarSquare & { left: number } => ({ things: [], dropped: 0, below: 0, left: maxBytes - 2 - (decks ? Buffer.byteLength(JSON.stringify(decks.squares[q])) : 0) }));
   for (const u of units) {
     const [i, j] = u.own.mid.map((v) => Math.floor(v / FAR_M));
     if (i < 0 || j < 0 || i >= FAR_GROUP || j >= FAR_GROUP) continue;
@@ -166,5 +183,5 @@ export function cutFar(elements: MapElement[], g: FarGroupId, maxBytes = MAX_FAR
     square.left -= bytes;
     square.things.push(...things);
   }
-  return { squares: squares.map(({ left: _, ...s }) => s) };
+  return { squares: squares.map(({ left: _, ...s }, q) => ({ ...s, things: [...s.things, ...(decks?.squares[q] ?? [])] })) };
 }
