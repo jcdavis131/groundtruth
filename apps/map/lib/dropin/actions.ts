@@ -1,6 +1,7 @@
 "use client";
-// Drop in: what the button, the click, the keys and the landing do. The states are in ./store,
-// the link in ./url, the setting in ./setting.
+// Drop in: what the button, the click, the keys and the landing do. The states are in ./store, the
+// way of the camera in ./path, the links in ./url, what is fetched meanwhile in ./warm, the Back
+// button in ./back, the setting in ./setting.
 
 import type * as CesiumNS from "cesium";
 import { featurePoint } from "@/lib/aoi/geometry";
@@ -19,16 +20,24 @@ import { useMobile } from "@/lib/mobile/store";
 import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
+import { armBack, disarmBack } from "./back";
+import { divePath, Fall, LAST_FALL, type CameraView } from "./path";
 import { dropInOn } from "./setting";
-import { aimWith, begin, cancel, choose, IDLE, land, miss, useDropIn, type Aim } from "./store";
-import { dropInUrl, validSpot, type Spot } from "./url";
+import { aimWith, begin, cancel, choose, fail, hold, IDLE, land, miss, useDropIn, type Aim } from "./store";
+import { dropInUrl, linkSpot, overview, readDropLink, validSpot, type Arrival, type Spot } from "./url";
+import { afterHover, warmBlocks, warmCode, warmHover } from "./warm";
 
 /** Where the dive ends: this high above the spot, looking down at it. */
 export const DIVE_HEIGHT_M = 300;
 const DIVE_PITCH_DEG = -55;
-const DIVE_S = 2.6;
+/** Below this the last view is fixed: the ground is known well enough, and the city page can start on it. */
+const FIX_BELOW_M = 3000;
+/** A city that takes longer than this is waited for on its own page, which can say what is missing. */
+const PATIENCE_S = 9;
+/** Pointing at a spot from higher up says little about where someone will land. */
+const HOVER_BELOW_M = 8000;
 
-function reducedMotion(): boolean {
+export function reducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
@@ -61,7 +70,7 @@ function toSpot(at: CesiumNS.Cartesian3): Spot | null {
 }
 
 /** The ground under a point of the canvas, or null beside the globe. */
-function spotAt(position: { x: number; y: number }): Spot | null {
+export function spotAt(position: { x: number; y: number }): Spot | null {
   const viewer = getViewer();
   if (!viewer) return null;
   const { camera, scene } = viewer;
@@ -74,8 +83,8 @@ function spotAt(position: { x: number; y: number }): Spot | null {
 }
 
 /** Height of the ground (or of the 3D tiles that stand for it), as far as it has loaded. */
-function groundM({ scene }: CesiumNS.Viewer, spot: Spot): number | undefined {
-  const at = getCesium().Cartographic.fromDegrees(spot.lon, spot.lat);
+export function groundM({ scene }: CesiumNS.Viewer, spot: Spot | CesiumNS.Cartographic): number | undefined {
+  const at = "lon" in spot ? getCesium().Cartographic.fromDegrees(spot.lon, spot.lat) : spot;
   if (scene.globe.show) return scene.globe.getHeight(at);
   return scene.sampleHeightSupported ? scene.sampleHeight(at) : undefined;
 }
@@ -109,21 +118,47 @@ export function startDropIn(aim: Aim): void {
   const back = backPath();
   parkOthers();
   useDropIn.setState((s) => begin(s, aim, back));
+  armBack(back, leaveByBack);
+  void warmCode();
 }
 
 function backPath(): string {
   return `/${shareQuery(currentShare())}`;
 }
 
-/** Dive to a spot and open the game there. A bad spot changes nothing. */
-export function dropInAt(spot: Spot | null): void {
+/** Dive to a spot and open the city there, looking along `headingDeg` if given. A bad spot changes nothing. */
+export function dropInAt(spot: Spot | null, headingDeg?: number): void {
   if (!dropInOn() || !getViewer()) return;
   const before = useDropIn.getState();
   const next = choose(before, spot, before.phase === "idle" ? backPath() : before.back);
   if (next === before) return;
   if (next.phase === "diving" && before.phase === "idle") parkOthers();
   useDropIn.setState(next);
-  if (next.phase === "diving") dive(next.spot!);
+  if (next.phase !== "diving") return;
+  armBack(next.back, leaveByBack);
+  dive(next.spot!, headingDeg);
+}
+
+/** A shared link opens in space and drops in by itself. True when it took the opening move. */
+export function openShared(search: string): boolean {
+  const spot = dropInOn() && getViewer() ? readDropLink(search) : null;
+  if (!spot || dropInBusy()) return false;
+  // Back from the city leads to the map right above it.
+  const back = overview(spot, spot.hd);
+  useDropIn.setState(choose(IDLE, { lat: spot.lat, lon: spot.lon }, back));
+  armBack(back, leaveByBack);
+  dive(spot, spot.hd, 1.2);
+  return true;
+}
+
+/** The pointer moved over the globe, or the map under the target: the square there may be wanted next. */
+export function aimMoved(position?: { x: number; y: number }): void {
+  const viewer = getViewer();
+  if (!viewer || phase() !== "aiming") return;
+  const { camera, scene: { canvas } } = viewer;
+  if (camera.positionCartographic.height > HOVER_BELOW_M) return;
+  const at = position ?? { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+  warmHover(() => (phase() === "aiming" ? spotAt(new (getCesium().Cartesian2)(at.x, at.y)) : null));
 }
 
 /** The button under the centre target. */
@@ -173,7 +208,7 @@ const BEARING = { up: 0, right: 90, down: 180, left: 270 };
 export function nudge(key: "up" | "down" | "left" | "right" | "in" | "out"): void {
   const viewer = getViewer();
   if (!viewer || phase() !== "aiming") return;
-  useDropIn.setState((s) => ({ ...aimWith(s, "keys"), missed: false }));
+  useDropIn.setState((s) => ({ ...aimWith(s, "keys"), trouble: null }));
   viewer.camera.cancelFlight();
   const { camera } = viewer;
   const height = Math.max(100, camera.positionCartographic.height);
@@ -196,68 +231,262 @@ export function nudge(key: "up" | "down" | "left" | "right" | "in" | "out"): voi
   });
 }
 
-/** Camera position for a dive: DIVE_HEIGHT_M above the ground, backed off so the spot is in the middle. */
-export function divePose(spot: Spot, headingDeg: number, ground: number | undefined) {
-  const back = DIVE_HEIGHT_M / Math.tan((-DIVE_PITCH_DEG * Math.PI) / 180);
-  const [lon, lat] = destination(spot.lat, spot.lon, (headingDeg + 180) % 360, back);
-  return { lon, lat: Math.max(-89.9, Math.min(89.9, lat)), height: Math.max(0, ground ?? 0) + DIVE_HEIGHT_M, back };
+/** The view a dive ends with: `h` metres above the ground, backed off so that the spot is in the middle. */
+export function diveEnd(spot: Spot, headingDeg: number, ground: number, h = DIVE_HEIGHT_M): CameraView {
+  const [lon, lat] = destination(spot.lat, spot.lon, (headingDeg + 180) % 360, h / Math.tan((-DIVE_PITCH_DEG * Math.PI) / 180));
+  return { lon, lat: Math.max(-89.9, Math.min(89.9, lat)), height: ground + h, heading: headingDeg, pitch: DIVE_PITCH_DEG };
 }
 
-let dives = 0;
+/** Everything a dive holds on to, given back in one place however it ends. */
+let current: { end: () => void } | null = null;
 
-function dive(spot: Spot) {
+function endDive() {
+  current?.end();
+  current = null;
+  afterHover();
+}
+
+function dive(asked: Spot, headingDeg?: number, after = 0) {
+  endDive();
   const viewer = getViewer()!;
   const C = getCesium();
-  const id = ++dives;
-  const mine = (then: () => void) => () => {
-    if (id === dives) then();
+  const { camera, scene } = viewer;
+  const spot = linkSpot(asked);
+  const at = camera.positionCartographic;
+  const from: CameraView = {
+    lat: C.Math.toDegrees(at.latitude),
+    lon: C.Math.toDegrees(at.longitude),
+    height: at.height,
+    heading: C.Math.toDegrees(camera.heading),
+    pitch: Math.max(-90, Math.min(0, C.Math.toDegrees(camera.pitch))),
   };
-  const hd = C.Math.toDegrees(viewer.camera.heading);
-  const pose = divePose(spot, hd, groundM(viewer, spot));
-  viewer.camera.flyTo({
-    destination: C.Cartesian3.fromDegrees(pose.lon, pose.lat, pose.height),
-    orientation: { heading: C.Math.toRadians(hd), pitch: C.Math.toRadians(DIVE_PITCH_DEG), roll: 0 },
-    duration: reducedMotion() ? 0 : DIVE_S,
-    easingFunction: C.EasingFunction.QUADRATIC_IN_OUT,
-    complete: mine(() => {
+  const heading = (((headingDeg ?? from.heading) % 360) + 360) % 360;
+  const ground = Math.max(0, groundM(viewer, spot) ?? 0);
+  // Someone who is lower already goes on down from there, never up again.
+  const h = Math.min(DIVE_HEIGHT_M, Math.max(60, (from.height - ground) * 0.8));
+  const path = divePath(from, diveEnd(spot, heading, ground, h), ground);
+  const fall = new Fall(path);
+  const jump = reducedMotion();
+  if (jump) fall.t = 1;
+
+  const stop = new AbortController();
+  const mine = { end };
+  current = mine;
+  let ready = false;
+  let gone = false;
+  let page: boolean | null = null;
+  let url: string | null = null;
+  let waited = 0;
+  let last = performance.now();
+  let stood: CesiumNS.Cartesian3 | null = null;
+  void warmBlocks(spot, stop.signal).then((ok) => {
+    ready = ok;
+    // Without its square the city page still opens: it can say what is missing, and ask again.
+    gone = !ok;
+  });
+  void warmCode().then((ok) => { page = ok; });
+
+  const inputs = scene.screenSpaceCameraController;
+  const free = inputs.enableInputs;
+  inputs.enableInputs = false;
+  camera.cancelFlight();
+  const offs = [scene.preUpdate.addEventListener(move), scene.postRender.addEventListener(look)];
+
+  function end() {
+    stop.abort();
+    for (const off of offs) off();
+    inputs.enableInputs = free;
+    prepare(null);
+  }
+
+  /** Before each picture: the camera goes on. */
+  function move() {
+    const now = performance.now();
+    const dt = Math.max(0, now - last) / 1000;
+    last = now;
+    // Someone else moved it since: they have it.
+    if (stood && C.Cartesian3.distance(stood, camera.positionWC) > 0.5) {
+      cancelDropIn();
+      return;
+    }
+    if (after > 0) after -= Math.min(dt, 0.1);
+    else if (!jump) fall.step(dt, page !== false && (ready || gone || waited > PATIENCE_S));
+    const waiting = jump ? !ready && !gone : fall.holding;
+    if (waiting) waited += Math.min(dt, 1);
+    useDropIn.setState((s) => hold(s, waiting && waited > 0.6));
+    const v = path.pose(fall.t);
+    camera.setView({
+      destination: C.Cartesian3.fromDegrees(v.lon, v.lat, v.height),
+      orientation: { heading: C.Math.toRadians(v.heading), pitch: C.Math.toRadians(v.pitch), roll: 0 },
+    });
+    stood = C.Cartesian3.clone(camera.positionWC, stood ?? undefined);
+  }
+
+  /** After each picture: its colours can be read now, and only now. */
+  function look() {
+    if (!url && path.pose(fall.t).height - ground < FIX_BELOW_M) {
+      const g = Math.max(0, groundM(viewer, spot) ?? ground);
+      path.raise(g, fall.t);
+      url = dropInUrl(spot, handover(viewer, spot, diveEnd(spot, heading, g, h), g), useDropIn.getState().back);
+      prepare(url);
+    }
+    if (page === false) {
+      // Nothing to go to: say so on the map, and let the visitor pick again.
+      endDive();
+      useDropIn.setState(fail);
+    } else if (url && fall.landed && (!jump || ready || gone || waited > PATIENCE_S)) {
       const state = land(useDropIn.getState());
       if (state.phase !== "leaving") return;
-      const url = dropInUrl(state.spot, { h: DIVE_HEIGHT_M, hd, p: DIVE_PITCH_DEG }, state.back);
-      useDropIn.setState(url ? state : IDLE);
-      if (url) leave(url, state.back);
-    }),
-    // Another flight took the camera.
-    cancel: mine(() => useDropIn.setState(cancel())),
-  });
+      useDropIn.setState(state);
+      for (const off of offs) off();
+      void leave(url, state.back, () => current === mine);
+    }
+  }
 }
 
-function leave(url: string, back: string) {
+/** The last view measured from the spot, and how bright the picture is. */
+function handover(viewer: CesiumNS.Viewer, spot: Spot, v: CameraView, ground: number): Arrival {
+  const C = getCesium();
+  const lat = C.Math.toRadians(spot.lat);
+  // Metres per degree on WGS84, exact to millimetres over the few hundred there are.
+  const north = 111_132.954 - 559.822 * Math.cos(2 * lat) + 1.175 * Math.cos(4 * lat);
+  const east = 111_412.84 * Math.cos(lat) - 93.5 * Math.cos(3 * lat);
+  return {
+    h: v.height - ground,
+    hd: v.heading,
+    p: v.pitch,
+    ce: ((((v.lon - spot.lon) % 360) + 540) % 360 - 180) * east,
+    cn: (v.lat - spot.lat) * north,
+    fv: C.Math.toDegrees((viewer.camera.frustum as CesiumNS.PerspectiveFrustum).fovy ?? NaN),
+    gz: ground,
+    ex: meanColour(viewer),
+    ve: reducedMotion() ? undefined : LAST_FALL,
+  };
+}
+
+/** The picture's average colour, rrggbb. Nothing is read while Google's tiles are on: their terms forbid keeping anything. */
+function meanColour({ scene }: CesiumNS.Viewer): string | undefined {
+  if (!scene.globe.show) return undefined;
   try {
-    // The browser's Back button returns to the view the visitor left, not to the end of the dive.
-    window.history.replaceState(window.history.state, "", back);
+    const small = document.createElement("canvas");
+    small.width = small.height = 16;
+    const g = small.getContext("2d", { willReadFrequently: true })!;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(scene.canvas, 0, 0, 16, 16);
+    const px = g.getImageData(0, 0, 16, 16).data;
+    const sum = [0, 0, 0];
+    for (let i = 0; i < px.length; i++) if (i % 4 < 3) sum[i % 4] += px[i];
+    return sum.map((v) => Math.round(v / 256).toString(16).padStart(2, "0")).join("");
   } catch {
-    /* some embedders forbid it */
+    return undefined;
   }
-  // A full page load: the game is another app, not a route of this one.
+}
+
+const RULES = "drop-in-ahead";
+
+/**
+ * Lets the browser open the city page out of sight while the camera is still falling (speculation
+ * rules), so that at the end it only has to be shown. Browsers without them have its files by then
+ * (./warm). With null, whatever was opened that way is thrown away.
+ */
+function prepare(url: string | null) {
+  if (typeof document === "undefined") return;
+  document.getElementById(RULES)?.remove();
+  if (!url || !HTMLScriptElement.supports?.("speculationrules")) return;
+  const rules = document.createElement("script");
+  rules.id = RULES;
+  rules.type = "speculationrules";
+  rules.textContent = JSON.stringify({ prerender: [{ urls: [url], eagerness: "immediate" }] });
+  document.head.append(rules);
+}
+
+/**
+ * Lets the browser hold this picture until the city has drawn its first, and fade between the two
+ * (cross-document view transitions). Added only now, so no other link on the site changes. Where a
+ * browser lacks it the city simply appears, on the same colour.
+ */
+function fadeBetweenPages() {
+  if (typeof document === "undefined" || document.getElementById("drop-in-fade")) return;
+  const style = document.createElement("style");
+  style.id = "drop-in-fade";
+  style.textContent = "@view-transition { navigation: auto }";
+  document.head.append(style);
+}
+
+async function leave(url: string, back: string, wanted: () => boolean) {
+  // Back from the city returns to the view the visitor left, in one step.
+  await disarmBack();
+  if (!wanted() || phase() !== "leaving") return;
+  setAddress(back);
+  fadeBetweenPages();
+  // A full page load: the city is its own document, without the map behind it.
   window.location.assign(url);
 }
 
-/** Escape and the Cancel button. Safe in any state. */
+function setAddress(path: string) {
+  try {
+    window.history.replaceState(window.history.state, "", path);
+  } catch {
+    /* some embedders forbid it */
+  }
+}
+
+/** Escape and the Cancel button. Safe in any state. The camera stays where it is. */
 export function cancelDropIn(): void {
   const was = phase();
   if (was === "idle") return;
-  dives++;
+  stopDropIn(was);
+  void disarmBack().then(() => { if (phase() === "idle") setAddress(backPath()); });
+}
+
+/** The browser's Back button: the same, and the step it took was ours. */
+function leaveByBack() {
+  const was = phase();
+  if (was !== "idle") stopDropIn(was);
+}
+
+function stopDropIn(was: ReturnType<typeof phase>) {
+  endDive();
   useDropIn.setState(cancel());
-  if (was === "diving") getViewer()?.camera.cancelFlight();
   if (was === "leaving") window.stop();
 }
 
-/** The browser brought this page back from its cache: put the map where the address bar says it is. */
+/** The city leaves the camera it came back up to here, for this tab only. */
+export const RETURN_KEY = "drop-in-return";
+
+/** Stands the camera where the city's own rise ended. False when the visitor did not come from there. */
+export function takeReturnView(): boolean {
+  const viewer = getViewer();
+  let raw: string | null = null;
+  try {
+    raw = window.sessionStorage.getItem(RETURN_KEY);
+    window.sessionStorage.removeItem(RETURN_KEY);
+  } catch {
+    /* no storage, no return view */
+  }
+  if (!raw || !viewer || !dropInOn()) return false;
+  try {
+    const v = JSON.parse(raw) as { lat: number; lon: number; h: number; hd: number; p: number };
+    if (!validSpot(v) || ![v.h, v.hd, v.p].every(Number.isFinite) || v.h < 0 || v.h > 1e5) return false;
+    const C = getCesium();
+    stopFollowing();
+    viewer.camera.setView({
+      destination: C.Cartesian3.fromDegrees(v.lon, v.lat, v.h),
+      orientation: { heading: C.Math.toRadians(v.hd), pitch: C.Math.toRadians(Math.max(-90, Math.min(0, v.p))), roll: 0 },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The browser brought this page back from its cache: put the map where the city or the address bar says it is. */
 export function restoreDropIn(): void {
   const { phase: was, back } = useDropIn.getState();
   if (was === "idle") return;
-  dives++;
+  endDive();
   useDropIn.setState(cancel());
+  if (takeReturnView()) return;
   const s = parseShare(back.slice(1));
   if (s.lat != null && s.lon != null) flyTo(s.lon, s.lat, { height: s.h, pitchDeg: s.p, headingDeg: s.hd ?? 0, durationS: 0 });
 }

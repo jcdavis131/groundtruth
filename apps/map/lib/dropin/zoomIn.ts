@@ -1,0 +1,189 @@
+"use client";
+// Zooming in as the way into the city: at the lowest height the map allows, a further deliberate
+// zoom starts on the place in the background, says so in one quiet line and, if the visitor keeps
+// going, falls on into the city there. ./push.ts decides what is deliberate.
+
+import type * as CesiumNS from "cesium";
+import { create } from "zustand";
+import { useDesk } from "@/lib/desk/store";
+import { useAscend } from "@/lib/fabric/strataClient";
+import { useStrata } from "@/lib/fabric/strataStore";
+import { useFieldTrip } from "@/lib/fieldtrip/store";
+import { useLiveWorldSession } from "@/lib/liveWorld/session";
+import { useTeleport } from "@/lib/live/teleportStore";
+import { usePlay } from "@/lib/play/store";
+import { useDrive } from "@/lib/store/drive";
+import { useGlobe } from "@/lib/store/globe";
+import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion, spotAt } from "./actions";
+import { IDLE_MS, MIN_MS, PINCH_PX, pushIn, REST, wheelPx, type Push } from "./push";
+import { dropInOn } from "./setting";
+import { useDropIn } from "./store";
+import type { Spot } from "./url";
+import { warmBlocks, warmCode } from "./warm";
+
+export interface Offer {
+  spot: Spot;
+  /** 0 to 1: how far the visitor has pushed. */
+  push: number;
+}
+
+/** The line on screen, or null. Nothing here takes a click, a key or the camera from the map. */
+export const useZoomIn = create<{ offer: Offer | null }>()(() => ({ offer: null }));
+
+let push: Push = REST;
+let work: AbortController | null = null;
+let idle: ReturnType<typeof setTimeout> | undefined;
+let soon: ReturnType<typeof setTimeout> | undefined;
+
+/** Anything else that owns the camera, the click or the wheel comes first. */
+function mapIsFree(): boolean {
+  const g = useGlobe.getState();
+  return !(
+    g.embed || g.following || g.tour.active || g.measure.mode !== "off" || g.settingsOpen || g.searchOpen ||
+    usePlay.getState().mode !== "off" || useFieldTrip.getState().open || useTeleport.getState().active ||
+    useAscend.getState().active || useLiveWorldSession.getState().open || useDrive.getState().active ||
+    useStrata.getState().picking || useDesk.getState().mode === "desk"
+  );
+}
+
+/** At the lowest the map lets the camera go: zooming in further does nothing. */
+export function atFloor(viewer: CesiumNS.Viewer): boolean {
+  const { positionCartographic: at } = viewer.camera;
+  const lowest = viewer.scene.screenSpaceCameraController.minimumZoomDistance;
+  // Most of the time this is all it takes; the ground is only asked for near it.
+  if (at.height > 9_000 + lowest) return false;
+  return at.height - Math.max(0, groundM(viewer, at) ?? 0) <= lowest * 1.2;
+}
+
+/** Takes the offer back and stops the work behind it. */
+export function withdraw(): void {
+  push = REST;
+  clearTimeout(idle);
+  clearTimeout(soon);
+  work?.abort();
+  work = null;
+  if (useZoomIn.getState().offer) useZoomIn.setState({ offer: null });
+}
+
+/** Go when the push is full and the line has been up long enough to read. */
+function maybeGo() {
+  // Under reduced motion a zoom never moves the page on by itself: the line has a button.
+  if (!useZoomIn.getState().offer || push.amount < 1 || reducedMotion()) return;
+  const wait = MIN_MS - (performance.now() - push.since!);
+  clearTimeout(soon);
+  if (wait > 0) soon = setTimeout(maybeGo, wait);
+  else goIn();
+}
+
+/** The line's own button, and the end of a full push. */
+export function goIn(): void {
+  const spot = useZoomIn.getState().offer?.spot;
+  if (!spot) return;
+  withdraw();
+  dropInAt(spot);
+}
+
+function zoomedIn(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number; y: number }, fresh: boolean): boolean {
+  push = pushIn(push, px, t, () => mapIsFree() && atFloor(viewer), fresh);
+  if (push.since == null) {
+    if (useZoomIn.getState().offer) withdraw();
+    return false;
+  }
+  const { offer } = useZoomIn.getState();
+  if (offer) useZoomIn.setState({ offer: { ...offer, push: push.amount } });
+  else {
+    const spot = spotAt(at);
+    if (!spot) return false;
+    useZoomIn.setState({ offer: { spot, push: push.amount } });
+    work = new AbortController();
+    void warmBlocks(spot, work.signal);
+    void warmCode();
+  }
+  // Lets go when nothing more comes.
+  clearTimeout(idle);
+  idle = setTimeout(withdraw, IDLE_MS);
+  maybeGo();
+  return true;
+}
+
+/**
+ * One zoom step at a point of the canvas, positive for in. `t` is when the hand moved, not when a busy page got
+ * round to it, or a slow computer would cut one long scroll into many. True: the map must not have it too.
+ */
+function zoomed(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number; y: number }, fresh = false): boolean {
+  if (dropInBusy()) {
+    // On the way in, zooming out is as good as Escape. While a spot is being picked it is the map's.
+    if (px < 0 && useDropIn.getState().phase !== "aiming") cancelDropIn();
+    return false;
+  }
+  if (px > 0) return zoomedIn(viewer, px, t, at, fresh);
+  withdraw();
+  return false;
+}
+
+/** Listens on the globe's canvas. Returns the way to stop. Does nothing at all when the setting is off. */
+export function watchZoom(viewer: CesiumNS.Viewer): () => void {
+  if (!dropInOn()) return () => {};
+  const { canvas } = viewer.scene;
+  const fingers = new Map<number, { x: number; y: number }>();
+  let span = 0;
+  let turned = 0;
+  const local = (x: number, y: number) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: x - r.left, y: y - r.top };
+  };
+  const onWheel = (e: WheelEvent) => {
+    const px = wheelPx(e);
+    // A trackpad shivers a few pixels both ways.
+    if (px < 0 && px > -4) return;
+    if (zoomed(viewer, px, e.timeStamp, local(e.clientX, e.clientY))) {
+      // Tilted, the map would creep forward along the ground here, away from the spot it means.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  };
+  const onDown = (e: PointerEvent) => {
+    if (e.pointerType !== "touch") {
+      withdraw();
+      return;
+    }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    span = 0;
+    turned = 0;
+  };
+  const onMove = (e: PointerEvent) => {
+    const f = fingers.get(e.pointerId);
+    if (!f) return;
+    if (fingers.size === 1) {
+      // One finger moves the map; the shake of a finger set down first does not.
+      if (Math.hypot(e.clientX - f.x, e.clientY - f.y) > 12) withdraw();
+      return;
+    }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size !== 2) return;
+    const [a, b] = [...fingers.values()];
+    const now = Math.hypot(a.x - b.x, a.y - b.y);
+    if (span) {
+      const step = Math.log2(now / span) * PINCH_PX;
+      const fresh = turned === 0;
+      turned += step;
+      if (step > 0 || turned < -25) zoomed(viewer, step, e.timeStamp, local((a.x + b.x) / 2, (a.y + b.y) / 2), fresh);
+    }
+    span = now;
+  };
+  const onUp = (e: PointerEvent) => {
+    fingers.delete(e.pointerId);
+    span = 0;
+  };
+  canvas.addEventListener("wheel", onWheel, { capture: true, passive: false });
+  canvas.addEventListener("pointerdown", onDown, true);
+  canvas.addEventListener("pointermove", onMove, true);
+  for (const end of ["pointerup", "pointercancel"] as const) canvas.addEventListener(end, onUp, true);
+  return () => {
+    withdraw();
+    canvas.removeEventListener("wheel", onWheel, true);
+    canvas.removeEventListener("pointerdown", onDown, true);
+    canvas.removeEventListener("pointermove", onMove, true);
+    for (const end of ["pointerup", "pointercancel"] as const) canvas.removeEventListener(end, onUp, true);
+  };
+}

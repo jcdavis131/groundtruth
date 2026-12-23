@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { GAP_MS, GESTURE_SHARE, PUSH_PX, pushIn, REST, wheelPx, type Push } from "./push";
+
+const yes = () => true;
+const no = () => false;
+/** n wheel notches 80 ms apart. */
+function notches(p: Push, n: number, t: number, floor = yes): Push {
+  for (let i = 0; i < n; i++) p = pushIn(p, 100, t + i * 80, floor);
+  return p;
+}
+
+describe("a push into the city", () => {
+  it("never counts above the floor, however long the zoom", () => {
+    let p = REST;
+    for (let g = 0; g < 20; g++) p = notches(p, 10, g * 2000, no);
+    expect(p).toMatchObject({ amount: 0, since: null });
+  });
+
+  it("spends the scroll that arrives at the floor, momentum and all", () => {
+    let height = 900;
+    let p = REST;
+    // One unbroken gesture: 60 events, most of them after the floor was reached.
+    for (let i = 0; i < 60; i++) {
+      height = Math.max(120, height * 0.8);
+      p = pushIn(p, 100, i * 16, () => height <= 144);
+    }
+    expect(p).toMatchObject({ amount: 0, since: null });
+  });
+
+  it("one gesture is never enough; a second one is", () => {
+    let p = notches(REST, 50, 0);
+    expect(p.amount).toBeCloseTo(GESTURE_SHARE, 9);
+    p = notches(p, 2, 50 * 80 + GAP_MS + 1);
+    expect(p.amount).toBeLessThan(1);
+    p = notches(p, 1, 50 * 80 + GAP_MS + 161);
+    expect(p.amount).toBe(1);
+    expect(p.since).toBe(0);
+  });
+
+  it("starts over when the map has moved off the floor between gestures", () => {
+    const p = pushIn(notches(REST, 4, 0), 100, 5000, no);
+    expect(p).toMatchObject({ amount: 0, since: null });
+  });
+
+  it("a second pair of fingers is a new gesture at once", () => {
+    const p = pushIn(pushIn(REST, PUSH_PX, 0, yes, true), PUSH_PX, 50, yes, true);
+    expect(p.amount).toBe(1);
+  });
+
+  it("reads wheels, lines, pages and a trackpad pinch on one scale", () => {
+    const e = { deltaY: -100, deltaMode: 0, ctrlKey: false };
+    expect(wheelPx(e)).toBe(100);
+    expect(wheelPx({ ...e, deltaY: 100 })).toBe(-100);
+    expect(wheelPx({ ...e, deltaY: -3, deltaMode: 1 })).toBe(99);
+    expect(wheelPx({ ...e, deltaY: -5, ctrlKey: true })).toBe(40);
+    // Ctrl with a mouse wheel is still a notch.
+    expect(wheelPx({ ...e, ctrlKey: true })).toBe(100);
+    expect(pushIn(REST, NaN, 0, yes)).toBe(REST);
+  });
+});

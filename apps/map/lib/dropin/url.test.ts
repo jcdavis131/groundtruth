@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseShare, shareQuery } from "@/lib/globe/share";
-import { dropInUrl, safeReturnPath, validSpot } from "./url";
+import { dropInUrl, dropLink, linkSpot, overview, readDropLink, safeReturnPath, validSpot } from "./url";
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };
 const VIEW = { h: 300, hd: 45, p: -55 };
@@ -54,6 +54,37 @@ describe("dropInUrl", () => {
     expect(query(dropInUrl(SPOT, { h: 300, hd: 359.8, p: 12 }, "/")).toString()).toContain("hd=0&p=0");
     const q = query(dropInUrl(SPOT, { h: NaN, hd: Infinity, p: NaN }, "/"));
     expect([q.has("h"), q.has("hd"), q.has("p")]).toEqual([false, false, false]);
+  });
+});
+
+describe("the view that is handed over", () => {
+  it("carries the camera to the centimetre once it is measured from the spot, and leaves out what is missing", () => {
+    const url = dropInUrl(SPOT, { h: 299.996, hd: 359.999, p: -55.004, ce: -148.5512, cn: 0.001, fv: 36.0901, gz: 151.2, ex: "1a2b3c", ve: 0.2828 }, "/");
+    expect(url).toBe("/drop?lat=40.75856&lon=-73.98553&h=300&hd=0&p=-55&ce=-148.55&cn=0&fv=36.09&gz=151.2&ve=0.28&ex=1a2b3c&from=%2F");
+    const q = query(dropInUrl(SPOT, { ...VIEW, ce: 1, cn: NaN, fv: Infinity, ex: "red" }, "/"));
+    expect(["cn", "fv", "ex", "gz", "ve"].some((k) => q.has(k))).toBe(false);
+  });
+
+  it("is measured from the spot the link names", () => {
+    expect(linkSpot({ lat: 40.758561234, lon: -73.985534999 })).toEqual({ lat: 40.75856, lon: -73.98553 });
+  });
+});
+
+describe("a link for others", () => {
+  it("opens the map above the spot and says to drop in; without Drop in it is just the map there", () => {
+    const link = dropLink({ lat: 30.26826, lon: -97.74286 }, 16.4)!;
+    expect(link).toBe("/?lat=30.26826&lon=-97.74286&h=1500&hd=16&p=-55&drop=1");
+    expect(parseShare(link.slice(1))).toMatchObject({ lat: 30.26826, lon: -97.74286, h: 1500, hd: 16, p: -55 });
+    expect(readDropLink(link.slice(1))).toEqual({ lat: 30.26826, lon: -97.74286, hd: 16 });
+    // Back leads to the map there, not into the dive again.
+    expect(safeReturnPath(overview(SPOT))).toBe(overview(SPOT));
+    expect(readDropLink(overview(SPOT).slice(1))).toBeNull();
+  });
+
+  it("is nothing for a place that is not one", () => {
+    expect(dropLink({ lat: 91, lon: 0 })).toBeNull();
+    for (const q of ["", "?drop=1", "?lat=1&lon=2", "?lat=1&lon=2&drop=0", "?lat=x&lon=2&drop=1", "?lat=&lon=&drop=1", "?lat=95&lon=2&drop=1"]) expect(readDropLink(q)).toBeNull();
+    expect(readDropLink("?lat=1&lon=2&drop=1&hd=zz")).toEqual({ lat: 1, lon: 2, hd: 0 });
   });
 });
 

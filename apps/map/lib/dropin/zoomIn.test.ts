@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ dropInAt: vi.fn(), cancelDropIn: vi.fn(), blocks: vi.fn(async () => true), code: vi.fn(async () => true), ground: 0, busy: false, reduced: false, spot: { lat: 47.2, lon: -1.5 } as object | null }));
+vi.mock("./actions", () => ({
+  dropInAt: mocks.dropInAt, cancelDropIn: mocks.cancelDropIn, dropInBusy: () => mocks.busy, groundM: () => mocks.ground,
+  reducedMotion: () => mocks.reduced, spotAt: () => mocks.spot,
+}));
+vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code }));
+vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ active: false }) } }));
+
+import { useGlobe } from "@/lib/store/globe";
+import { IDLE_MS } from "./push";
+import { IDLE, useDropIn } from "./store";
+import { goIn, useZoomIn, watchZoom } from "./zoomIn";
+
+const SPOT = { lat: 47.2, lon: -1.5 };
+const camera = { height: 121, latitude: 0.8, longitude: 0 };
+type Handler = (e: object) => void;
+let on: Record<string, Handler>;
+let stop: () => void;
+
+function start() {
+  on = {};
+  const canvas = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    addEventListener: (k: string, f: Handler) => { on[k] = f; },
+    removeEventListener: (k: string) => { delete on[k]; },
+  };
+  stop = watchZoom({ camera: { positionCartographic: camera, heading: 0 }, scene: { canvas, screenSpaceCameraController: { minimumZoomDistance: 120 } } } as never);
+}
+/** One gesture of the wheel. Returns whether the map was kept from the last step. */
+async function wheel(steps: number, dir = -1) {
+  const prevent = vi.fn();
+  for (let i = 0; i < steps; i++) {
+    prevent.mockClear();
+    on.wheel({ timeStamp: performance.now(), deltaY: 100 * dir, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: prevent, stopImmediatePropagation: () => {} });
+    await vi.advanceTimersByTimeAsync(60);
+  }
+  await vi.advanceTimersByTimeAsync(400);
+  return prevent.mock.calls.length > 0;
+}
+const offer = () => useZoomIn.getState().offer;
+
+describe("zooming in past the map's floor", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    Object.assign(mocks, { ground: 0, busy: false, reduced: false, spot: SPOT });
+    camera.height = 121;
+    useDropIn.setState(IDLE);
+    vi.stubEnv("DROP_IN", "1");
+    start();
+  });
+  afterEach(() => {
+    stop();
+    useGlobe.setState({ embed: false, following: false });
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it("listens to nothing when the setting is off", () => {
+    stop();
+    vi.stubEnv("DROP_IN", "");
+    start();
+    expect(on).toEqual({});
+  });
+
+  it("asks for nothing and says nothing above the floor", async () => {
+    camera.height = 200;
+    for (let i = 0; i < 5; i++) expect(await wheel(10)).toBe(false);
+    expect(offer()).toBeNull();
+    expect(mocks.blocks).not.toHaveBeenCalled();
+  });
+
+  it("goes by when the hand moved: one scroll stays one, however late a busy page hears of it", async () => {
+    camera.height = 200;
+    for (let i = 0; i < 40; i++) {
+      if (i > 5) camera.height = 121;
+      on.wheel({ timeStamp: 1000 + i * 40, deltaY: -100, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: () => {}, stopImmediatePropagation: () => {} });
+      await vi.advanceTimersByTimeAsync(900);
+    }
+    expect(offer()).toBeNull();
+  });
+
+  it("measures the floor from the ground, not from the sea", async () => {
+    camera.height = 1721;
+    await wheel(3);
+    expect(offer()).toBeNull();
+    mocks.ground = 1600;
+    await wheel(3);
+    expect(offer()).not.toBeNull();
+  });
+
+  it("says what is coming first, holds the map still, then falls on the second push", async () => {
+    expect(await wheel(8)).toBe(true);
+    expect(offer()).toMatchObject({ spot: SPOT });
+    expect(offer()!.push).toBeCloseTo(0.6, 9);
+    expect(mocks.blocks).toHaveBeenCalledOnce();
+    expect(mocks.code).toHaveBeenCalledOnce();
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    await wheel(3);
+    expect(mocks.dropInAt).toHaveBeenCalledExactlyOnceWith(SPOT);
+    expect(offer()).toBeNull();
+  });
+
+  it("offers nothing beside the globe", async () => {
+    mocks.spot = null;
+    await wheel(8);
+    await wheel(8);
+    expect(offer()).toBeNull();
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+  });
+
+  it("one step out, a mouse press or doing nothing takes it all back and stops the work", async () => {
+    for (const end of [() => wheel(1, 1), () => on.pointerdown({ pointerType: "mouse" }), () => vi.advanceTimersByTimeAsync(IDLE_MS)]) {
+      mocks.blocks.mockClear();
+      await wheel(8);
+      const signal = (mocks.blocks.mock.calls as unknown[][])[0][1] as AbortSignal;
+      expect(signal.aborted).toBe(false);
+      await end();
+      expect(offer()).toBeNull();
+      expect(signal.aborted).toBe(true);
+      // The next push starts from nothing.
+      await wheel(3);
+      expect(mocks.dropInAt).not.toHaveBeenCalled();
+      await wheel(1, 1);
+    }
+  });
+
+  it("zooming out on the way down cancels; while a spot is being picked it is the map's", async () => {
+    mocks.busy = true;
+    useDropIn.setState({ ...IDLE, phase: "aiming" });
+    await wheel(2, 1);
+    expect(mocks.cancelDropIn).not.toHaveBeenCalled();
+    useDropIn.setState({ ...IDLE, phase: "diving" });
+    await wheel(2);
+    expect(mocks.cancelDropIn).not.toHaveBeenCalled();
+    await wheel(1, 1);
+    expect(mocks.cancelDropIn).toHaveBeenCalledOnce();
+  });
+
+  it("stays out of an embedded map and of anything else that owns the camera", async () => {
+    for (const owner of [{ embed: true }, { following: true }]) {
+      useGlobe.setState({ embed: false, following: false, ...owner });
+      await wheel(8);
+      await wheel(8);
+      expect(offer()).toBeNull();
+    }
+    expect(mocks.blocks).not.toHaveBeenCalled();
+  });
+
+  it("under reduced motion the push only offers; the button goes", async () => {
+    mocks.reduced = true;
+    await wheel(8);
+    await wheel(8);
+    expect(offer()).toMatchObject({ push: 1 });
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    goIn();
+    expect(mocks.dropInAt).toHaveBeenCalledOnce();
+  });
+
+  it("two pinches do what two pushes of the wheel do, and one finger moving the map takes it back", async () => {
+    const at = (id: number, x: number) => ({ timeStamp: performance.now(), pointerId: id, pointerType: "touch", clientX: x, clientY: 0 });
+    const pinch = async (to: number[]) => {
+      on.pointerdown(at(1, 0));
+      on.pointerdown(at(2, 60));
+      for (const x of to) {
+        on.pointermove(at(2, x));
+        await vi.advanceTimersByTimeAsync(30);
+      }
+      on.pointerup(at(1, 0));
+      on.pointerup(at(2, 0));
+      await vi.advanceTimersByTimeAsync(400);
+    };
+    await pinch([60, 120, 240, 400]);
+    expect(offer()).toMatchObject({ spot: SPOT });
+    on.pointerdown(at(1, 0));
+    on.pointermove(at(1, 40));
+    on.pointerup(at(1, 40));
+    expect(offer()).toBeNull();
+    await pinch([60, 120, 240, 400]);
+    await pinch([60, 120, 240, 400]);
+    expect(mocks.dropInAt).toHaveBeenCalledOnce();
+  });
+});

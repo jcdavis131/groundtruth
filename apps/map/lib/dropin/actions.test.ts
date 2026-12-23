@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerFeature } from "@/lib/layers/types";
 
-interface Flight {
-  duration: number;
-  destination: [number, number, number];
-  orientation: { heading: number; pitch: number };
-  complete: () => void;
-  cancel: () => void;
-}
+type Heard = () => void;
+type P3 = [lon: number, lat: number, height: number];
 const mocks = vi.hoisted(() => ({
   viewer: null as unknown,
   flyTo: vi.fn(),
   stopTeleport: vi.fn(),
+  blocks: vi.fn(),
+  code: vi.fn(),
+  hover: vi.fn(),
+  arm: vi.fn(),
+  disarm: vi.fn(async () => {}),
 }));
 const rad = (d: number) => (d * Math.PI) / 180;
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -20,19 +20,24 @@ vi.mock("@/lib/globe/cesium", () => ({
   getCesium: () => ({
     Math: { toRadians: rad, toDegrees: deg },
     Cartesian2: class { constructor(public x: number, public y: number) {} },
-    Cartesian3: { fromDegrees: (lon: number, lat: number, h: number) => [lon, lat, h] },
+    Cartesian3: {
+      fromDegrees: (lon: number, lat: number, h: number) => [lon, lat, h],
+      clone: (p: P3) => [...p],
+      distance: (a: P3, b: P3) => Math.hypot((a[0] - b[0]) * 1e5, (a[1] - b[1]) * 1e5, a[2] - b[2]),
+    },
     Cartographic: {
       fromDegrees: (lon: number, lat: number) => ({ longitude: rad(lon), latitude: rad(lat) }),
       fromCartesian: ([lon, lat]: number[]) => ({ longitude: rad(lon), latitude: rad(lat) }),
     },
-    EasingFunction: { QUADRATIC_IN_OUT: "inout" },
   }),
 }));
 vi.mock("@/lib/globe/camera", () => ({ flyTo: mocks.flyTo, stopFollowing: vi.fn() }));
 vi.mock("@/lib/globe/registry", () => ({ getRenderer: () => undefined, allFeatures: () => [], allRenderers: () => [] }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ stop: mocks.stopTeleport }) } }));
+vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, afterHover: vi.fn() }));
+vi.mock("./back", () => ({ armBack: mocks.arm, disarmBack: mocks.disarm }));
 
-import { cancelDropIn, confirmCentre, divePose, dropInAt, dropInBusy, dropInClick, notePointer, nudge, restoreDropIn, startDropIn } from "./actions";
+import { aimMoved, cancelDropIn, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startDropIn, takeReturnView } from "./actions";
 import { IDLE, useDropIn } from "./store";
 import { useGlobe } from "@/lib/store/globe";
 import { usePlay } from "@/lib/play/store";
@@ -40,109 +45,223 @@ import { useHere } from "@/lib/whatshere/here";
 import { useStrata } from "@/lib/fabric/strataStore";
 
 const NYC = { lat: 40.75856, lon: -73.98553 };
-let flights: Flight[] = [];
 let hit: [number, number] | null = [NYC.lon, NYC.lat];
 let reduced = false;
+let clock = 0;
+let ground = 0;
 const assign = vi.fn();
 const replaceState = vi.fn();
 const stop = vi.fn();
-const setView = vi.fn();
 const zoomIn = vi.fn();
 const zoomOut = vi.fn();
-const cancelFlight = vi.fn(() => flights.at(-1)?.cancel());
+const setView = vi.fn();
+const store = new Map<string, string>();
 
-function globe(height = 0) {
-  return {
-    camera: {
-      heading: rad(45), pitch: rad(-80), positionCartographic: { height: 60_000, longitude: 0, latitude: 0 },
-      setView, zoomIn, zoomOut, getPickRay: () => ({}), pickEllipsoid: () => hit, cancelFlight,
-      flyTo: (f: Flight) => { flights.push(f); if (f.duration === 0) f.complete(); },
+/** As much of a globe as a dive needs: a camera and two moments in every picture. */
+function globe(at: P3 = [-74, 40.7, 60_000], pitch = -80) {
+  const event = () => {
+    const heard = new Set<Heard>();
+    return { heard, addEventListener: (f: Heard) => { heard.add(f); return () => heard.delete(f); } };
+  };
+  const camera = {
+    heading: rad(45), pitch: rad(pitch), positionWC: at as P3,
+    frustum: { fovy: rad(36) },
+    get positionCartographic() { return { longitude: rad(this.positionWC[0]), latitude: rad(this.positionWC[1]), height: this.positionWC[2] }; },
+    setView: (v: { destination: P3; orientation: { heading: number; pitch: number } }) => {
+      setView(v);
+      camera.positionWC = v.destination;
+      camera.heading = v.orientation.heading;
+      camera.pitch = v.orientation.pitch;
     },
-    scene: { canvas: { clientWidth: 800, clientHeight: 600 }, globe: { show: true, pick: () => hit, ellipsoid: {}, getHeight: () => height } },
+    zoomIn, zoomOut, getPickRay: () => ({}), pickEllipsoid: () => hit, cancelFlight: vi.fn(),
+  };
+  return {
+    camera,
+    scene: {
+      canvas: { clientWidth: 800, clientHeight: 600 },
+      globe: { show: true, pick: () => hit, ellipsoid: {}, getHeight: () => ground },
+      screenSpaceCameraController: { enableInputs: true },
+      preUpdate: event(), postRender: event(),
+    },
   };
 }
+let g: ReturnType<typeof globe>;
+
+/** Lets the globe draw for so many seconds; stops early when `until` says so. */
+async function draw(seconds: number, until: () => boolean = () => false) {
+  for (let t = 0; t < seconds && !until(); t += 1 / 30) {
+    clock += 1000 / 30;
+    for (const f of [...g.scene.preUpdate.heard]) f();
+    for (const f of [...g.scene.postRender.heard]) f();
+    await Promise.resolve();
+  }
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+}
+const left = () => assign.mock.calls.length > 0;
+const opened = () => new URL(assign.mock.calls[0][0], "https://map.example");
 
 describe("dropping in", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    flights = [];
     hit = [NYC.lon, NYC.lat];
     reduced = false;
-    mocks.viewer = globe();
+    ground = 0;
+    clock = 1000;
+    store.clear();
+    mocks.viewer = g = globe();
+    mocks.blocks.mockResolvedValue(true);
+    mocks.code.mockResolvedValue(true);
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
     useDropIn.setState(IDLE);
     useGlobe.getState().select(null);
     useHere.getState().set(null);
     useGlobe.getState().setView({ lon: -74, lat: 40.7, height: 60_000, heading: 45, pitch: -80 });
     vi.stubEnv("DROP_IN", "1");
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: reduced }), location: { assign, search: "" }, history: { state: { a: 1 }, replaceState }, stop });
+    vi.stubGlobal("window", {
+      matchMedia: () => ({ matches: reduced }), location: { assign, search: "" }, history: { state: { a: 1 }, replaceState }, stop,
+      sessionStorage: { getItem: (k: string) => store.get(k) ?? null, removeItem: (k: string) => store.delete(k) },
+    });
     notePointer("mouse");
   });
   afterEach(() => {
+    cancelDropIn();
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
   it("does nothing at all when the setting is off", () => {
     vi.stubEnv("DROP_IN", "");
+    store.set(RETURN_KEY, JSON.stringify({ ...NYC, h: 200, hd: 0, p: -50 }));
     startDropIn("mouse");
     dropInAt(NYC);
+    aimMoved({ x: 1, y: 1 });
+    expect(openShared("?lat=1&lon=2&drop=1")).toBe(false);
+    expect(takeReturnView()).toBe(false);
     expect(useDropIn.getState()).toEqual(IDLE);
     expect(dropInBusy()).toBe(false);
     expect(dropInClick({ x: 1, y: 1 })).toBe(false);
-    expect(flights).toHaveLength(0);
+    for (const f of [setView, mocks.blocks, mocks.code, mocks.hover, mocks.arm]) expect(f).not.toHaveBeenCalled();
   });
 
   it("leaves clicks to the map until it is started", () => {
     expect(dropInClick({ x: 1, y: 1 })).toBe(false);
   });
 
-  it("dives to 300 m over the clicked spot, then opens the game with the way back", () => {
+  it("falls to 300 m over the clicked spot, then opens the city on exactly that view, with the way back", async () => {
     startDropIn("mouse");
     expect(dropInBusy()).toBe(true);
+    // The page's files start while the visitor is still choosing.
+    expect(mocks.code).toHaveBeenCalled();
     expect(dropInClick({ x: 10, y: 10 })).toBe(true);
-    expect(flights).toHaveLength(1);
-    expect(flights[0].destination[2]).toBe(300);
-    expect(flights[0].duration).toBeGreaterThan(1);
-    expect(assign).not.toHaveBeenCalled();
+    expect(mocks.blocks).toHaveBeenCalledWith(expect.objectContaining(NYC), expect.anything());
+    await draw(1);
+    expect(left()).toBe(false);
+    expect(g.scene.screenSpaceCameraController.enableInputs).toBe(false);
     // The map moves during the dive; the way back is the view the visitor left.
-    useGlobe.getState().setView({ ...NYC, lon: -73.9, height: 310, heading: 45, pitch: -55 });
-    flights[0].complete();
+    useGlobe.getState().setView({ ...NYC, height: 310, heading: 45, pitch: -55 });
+    await draw(20, left);
     expect(useDropIn.getState().phase).toBe("leaving");
     expect(assign).toHaveBeenCalledOnce();
-    const url = new URL(assign.mock.calls[0][0], "https://map.example");
+    const url = opened();
     expect(url.pathname).toBe("/drop");
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ lat: "40.75856", lon: "-73.98553", h: "300", hd: "45", p: "-55" });
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ lat: "40.75856", lon: "-73.98553", h: "300", hd: "45", p: "-55", fv: "36", gz: "0", ve: "0.28" });
+    // Backed off by 300 / tan 55 along the heading.
+    expect(Number(url.searchParams.get("ce"))).toBeCloseTo(-148.6, 0);
+    expect(Number(url.searchParams.get("cn"))).toBeCloseTo(-148.6, 0);
+    // The last picture is the one the link describes.
+    const last = diveEnd(NYC, 45, 0);
+    expect(g.camera.positionWC).toEqual([last.lon, last.lat, last.height]);
+    expect(deg(g.camera.pitch)).toBeCloseTo(-55, 9);
     expect(url.searchParams.get("from")).toMatch(/^\/\?lat=40\.7000&lon=-74\.0000&h=60000&hd=45&p=-80/);
-    // The browser's Back button lands on the same view.
-    expect(replaceState).toHaveBeenCalledWith({ a: 1 }, "", url.searchParams.get("from"));
+    // The browser's Back button lands on the same view, in one step.
+    expect(mocks.arm).toHaveBeenCalledWith(url.searchParams.get("from"), expect.any(Function));
+    expect(mocks.disarm).toHaveBeenCalled();
+    expect(replaceState).toHaveBeenLastCalledWith({ a: 1 }, "", url.searchParams.get("from"));
   });
 
-  it("jumps instead of flying under reduced motion", () => {
+  it("only ever falls, and never stands still on the way", async () => {
+    dropInAt(NYC);
+    await draw(20, left);
+    const heights = setView.mock.calls.map(([v]) => v.destination[2]);
+    expect(heights.length).toBeGreaterThan(60);
+    for (let i = 3; i < heights.length; i++) expect(heights[i]).toBeLessThan(heights[i - 1]);
+  });
+
+  it("glides on above a city that is late, says so, and goes down when it comes", async () => {
+    let come = (_: boolean) => {};
+    mocks.blocks.mockReturnValue(new Promise((done) => { come = done; }));
+    dropInAt(NYC);
+    await draw(8);
+    expect(left()).toBe(false);
+    expect(useDropIn.getState()).toMatchObject({ phase: "diving", late: true });
+    const high = g.camera.positionWC[2];
+    await draw(1);
+    expect(g.camera.positionWC[2]).toBeLessThan(high);
+    expect(g.camera.positionWC[2]).toBeGreaterThan(300);
+    come(true);
+    await draw(4, left);
+    expect(left()).toBe(true);
+  });
+
+  it("does not wait for ever: the city's page can say itself what is missing", async () => {
+    mocks.blocks.mockReturnValue(new Promise(() => {}));
+    dropInAt(NYC);
+    await draw(25, left);
+    expect(left()).toBe(true);
+  });
+
+  it("stays on the map and says so when there is no city page to go to", async () => {
+    mocks.code.mockResolvedValue(false);
+    dropInAt(NYC);
+    await draw(3);
+    expect(useDropIn.getState()).toMatchObject({ phase: "aiming", trouble: "failed" });
+    expect(g.scene.screenSpaceCameraController.enableInputs).toBe(true);
+    expect(left()).toBe(false);
+  });
+
+  it("jumps instead of falling under reduced motion", async () => {
     reduced = true;
     startDropIn("mouse");
     dropInClick({ x: 10, y: 10 });
-    expect(flights[0].duration).toBe(0);
-    expect(assign).toHaveBeenCalledOnce();
+    await draw(1, left);
+    expect(new Set(setView.mock.calls.map(([v]) => v.destination[2]))).toEqual(new Set([300]));
+    expect(left()).toBe(true);
+    expect(opened().searchParams.has("ve")).toBe(false);
   });
 
-  it("stands the camera on the ground it finds, not on sea level", () => {
-    mocks.viewer = globe(1600);
+  it("stands on the ground it finds, also when that is only known on the way", async () => {
     dropInAt(NYC);
-    expect(flights[0].destination[2]).toBe(1900);
-    expect(divePose(NYC, 0, 1600).back).toBeCloseTo(300 / Math.tan(rad(55)), 6);
-    expect(divePose({ lat: -48, lon: -123 }, 0, -4000).height).toBe(300);
-    expect(divePose(NYC, 0, undefined).height).toBe(300);
+    await draw(1);
+    ground = 1600;
+    await draw(20, left);
+    expect(g.camera.positionWC[2]).toBeCloseTo(1900, 6);
+    expect(opened().searchParams.get("h")).toBe("300");
+    expect(opened().searchParams.get("gz")).toBe("1600");
   });
 
-  it("a click beside the globe asks again and never opens the game", () => {
+  it("goes on down from where a low camera is, not up to 300 m first", async () => {
+    mocks.viewer = g = globe([NYC.lon, NYC.lat, 125], -50);
+    dropInAt(NYC);
+    await draw(10, left);
+    expect(Math.max(...setView.mock.calls.map(([v]) => v.destination[2]))).toBeLessThan(140);
+    expect(opened().searchParams.get("h")).toBe("100");
+  });
+
+  it("ends looking the way a place asks for", async () => {
+    dropInAt(NYC, 209);
+    await draw(20, left);
+    expect(opened().searchParams.get("hd")).toBe("209");
+  });
+
+  it("a click beside the globe asks again and never opens the city", () => {
     hit = null;
     startDropIn("mouse");
     expect(dropInClick({ x: 1, y: 1 })).toBe(true);
     confirmCentre();
-    expect(useDropIn.getState()).toMatchObject({ phase: "aiming", missed: true });
-    expect(flights).toHaveLength(0);
+    expect(useDropIn.getState()).toMatchObject({ phase: "aiming", trouble: "missed" });
     dropInAt({ lat: NaN, lon: 0 });
-    expect(assign).not.toHaveBeenCalled();
+    expect(setView).not.toHaveBeenCalled();
   });
 
   it("goes straight down to a selected place, or to an open What's here point", () => {
@@ -157,6 +276,32 @@ describe("dropping in", () => {
     expect(useDropIn.getState()).toMatchObject({ phase: "diving", spot: { lon: 2.35, lat: 48.85 } });
   });
 
+  it("opens a shared link in space and falls from there; Back then stays on the map", async () => {
+    expect(openShared("?lat=30.26826&lon=-97.74286&h=1500&hd=16&p=-55&drop=1")).toBe(true);
+    await draw(0.5);
+    expect(g.camera.positionWC[2]).toBe(60_000);
+    await draw(20, left);
+    const q = opened().searchParams;
+    expect(q.get("lat")).toBe("30.26826");
+    expect(q.get("hd")).toBe("16");
+    expect(q.get("from")).toBe("/?lat=30.26826&lon=-97.74286&h=1500&hd=16&p=-55");
+    expect(openShared("?lat=1&lon=2")).toBe(false);
+  });
+
+  it("fetches the square under the pointer ahead only while a spot is being picked, and only low down", () => {
+    aimMoved({ x: 5, y: 5 });
+    startDropIn("mouse");
+    aimMoved({ x: 5, y: 5 });
+    expect(mocks.hover).not.toHaveBeenCalled();
+    g.camera.positionWC = [-74, 40.7, 3000];
+    aimMoved({ x: 5, y: 5 });
+    aimMoved();
+    expect(mocks.hover).toHaveBeenCalledTimes(2);
+    expect(mocks.hover.mock.calls[0][0]()).toEqual({ lat: expect.closeTo(NYC.lat, 9), lon: expect.closeTo(NYC.lon, 9) });
+    cancelDropIn();
+    expect(mocks.hover.mock.calls[0][0]()).toBeNull();
+  });
+
   it("a finger's tap brings the spot under the target; the button drops in at the centre", () => {
     startDropIn("touch");
     notePointer("touch");
@@ -168,6 +313,7 @@ describe("dropping in", () => {
   });
 
   it("arrow keys move the map the way the screen points, and only while aiming", () => {
+    mocks.viewer = g = globe([0, 0, 60_000]);
     nudge("up");
     expect(setView).not.toHaveBeenCalled();
     startDropIn("mouse");
@@ -175,6 +321,7 @@ describe("dropping in", () => {
     nudge("up");
     let [lon, lat] = setView.mock.lastCall![0].destination;
     expect([lon > 0, lat > 0]).toEqual([true, true]);
+    g.camera.positionWC = [0, 0, 60_000];
     nudge("right");
     [lon, lat] = setView.mock.lastCall![0].destination;
     expect([lon > 0, lat < 0]).toEqual([true, true]);
@@ -184,44 +331,77 @@ describe("dropping in", () => {
     expect([zoomIn.mock.calls.length, zoomOut.mock.calls.length]).toEqual([1, 1]);
   });
 
-  it("cancels a dive: the flight stops and a late landing opens nothing", () => {
-    dropInAt(NYC);
-    cancelDropIn();
-    expect(cancelFlight).toHaveBeenCalled();
-    expect(useDropIn.getState()).toEqual(IDLE);
-    flights[0].complete();
-    expect(assign).not.toHaveBeenCalled();
-    // A cancelled dive's callbacks do not touch the next one.
-    dropInAt(NYC);
-    flights[0].complete();
-    flights[0].cancel();
-    expect(useDropIn.getState().phase).toBe("diving");
-    expect(assign).not.toHaveBeenCalled();
+  it("Escape and Back each end a dive at once and give the map back", async () => {
+    const ways = [cancelDropIn, () => mocks.arm.mock.lastCall![1]()];
+    for (const way of ways) {
+      dropInAt(NYC);
+      await draw(1);
+      const signal = mocks.blocks.mock.lastCall![1] as AbortSignal;
+      expect(useDropIn.getState().phase).toBe("diving");
+      way();
+      expect(useDropIn.getState()).toEqual(IDLE);
+      expect(signal.aborted).toBe(true);
+      expect(g.scene.screenSpaceCameraController.enableInputs).toBe(true);
+      expect(g.scene.preUpdate.heard.size + g.scene.postRender.heard.size).toBe(0);
+      await draw(10);
+      expect(left()).toBe(false);
+    }
   });
 
-  it("stands down when something else takes the camera", () => {
+  it("stands down when something else takes the camera", async () => {
     dropInAt(NYC);
-    flights[0].cancel();
+    await draw(0.5);
+    g.camera.positionWC = [10, 10, 5e6];
+    await draw(0.1);
     expect(useDropIn.getState()).toEqual(IDLE);
+    expect(g.camera.positionWC).toEqual([10, 10, 5e6]);
   });
 
-  it("cancelling while the page loads stops the load", () => {
+  it("cancelling while the page opens stops it", async () => {
     dropInAt(NYC);
-    flights[0].complete();
+    await draw(20, left);
     cancelDropIn();
     expect(stop).toHaveBeenCalledOnce();
     expect(useDropIn.getState()).toEqual(IDLE);
+    expect(g.scene.screenSpaceCameraController.enableInputs).toBe(true);
   });
 
-  it("puts the map back when the browser restores the page it left", () => {
+  it("does not open the page any more when Escape comes in the last moment", async () => {
+    let go = () => {};
+    mocks.disarm.mockImplementationOnce(() => new Promise<void>((done) => { go = done; }));
     dropInAt(NYC);
-    flights[0].complete();
+    await draw(20, () => useDropIn.getState().phase === "leaving");
+    cancelDropIn();
+    go();
+    await draw(0.1);
+    expect(left()).toBe(false);
+  });
+
+  it("puts the map back when the browser restores the page it left", async () => {
+    dropInAt(NYC);
+    await draw(20, left);
     restoreDropIn();
     expect(useDropIn.getState()).toEqual(IDLE);
+    expect(g.scene.screenSpaceCameraController.enableInputs).toBe(true);
     expect(mocks.flyTo).toHaveBeenCalledWith(-74, 40.7, expect.objectContaining({ height: 60_000, headingDeg: 45, pitchDeg: -80, durationS: 0 }));
     mocks.flyTo.mockClear();
     restoreDropIn();
     expect(mocks.flyTo).not.toHaveBeenCalled();
+  });
+
+  it("stands where the city's own rise ended, once, and only on a view that is one", async () => {
+    dropInAt(NYC);
+    await draw(20, left);
+    store.set(RETURN_KEY, JSON.stringify({ ...NYC, h: 260, hd: 33, p: -50 }));
+    restoreDropIn();
+    expect(setView.mock.lastCall![0].destination).toEqual([NYC.lon, NYC.lat, 260]);
+    expect(mocks.flyTo).not.toHaveBeenCalled();
+    expect(takeReturnView()).toBe(false);
+    for (const bad of ["{", "null", "{}", JSON.stringify({ ...NYC, h: -5, hd: 0, p: 0 }), JSON.stringify({ lat: 99, lon: 0, h: 5, hd: 0, p: 0 })]) {
+      store.set(RETURN_KEY, bad);
+      expect(takeReturnView()).toBe(false);
+      expect(store.size).toBe(0);
+    }
   });
 
   it("parks the other modes that own a click", () => {
