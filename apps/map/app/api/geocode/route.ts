@@ -1,6 +1,8 @@
 // Place search via OpenStreetMap Nominatim (no key). Browsers cannot set the
 // User-Agent Nominatim's usage policy requires, hence the proxy. Cached 1 h
 // per query and never called more than once per second from this server.
+// Its policy also forbids auto-complete: call this on Enter or a click, never
+// as someone types (components/hud/SearchCommand.test.tsx holds the palette).
 
 import type { NextRequest } from "next/server";
 import { cached } from "@/lib/server/cache";

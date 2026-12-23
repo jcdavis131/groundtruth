@@ -4,6 +4,10 @@
 // township or section by its description ("T12N R3W S33"), or run a cockpit
 // command. The PLSS lookup reads survey numbers only (lib/infra/plss.ts).
 //
+// Places are asked for only on Enter or a click, never while typing: they come
+// from OpenStreetMap Nominatim, whose usage policy forbids auto-complete
+// (https://operations.osmfoundation.org/policies/nominatim/).
+//
 // By meaning (embeddings round 1): a "Collections" group ranks the catalogue
 // cards for the query through /api/catalog?op=search (the server embeds the
 // query; no weights in the browser for it), and, behind ?semantic=1, a "By
@@ -96,6 +100,10 @@ export interface GeocodeHit {
   bbox?: [number, number, number, number];
 }
 
+/** Shortest text the palette offers to look up as a place. */
+const MIN_PLACE = 3;
+
+/** Asks OpenStreetMap Nominatim through /api/geocode. Call it on an explicit action only, never as someone types. */
 export async function geocode(q: string, signal?: AbortSignal): Promise<GeocodeHit[]> {
   const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`, { signal });
   if (!res.ok) return [];
@@ -137,14 +145,18 @@ export default function SearchCommand() {
   const setOpen = useGlobe((s) => s.setSearchOpen);
   const setLayer = useGlobe((s) => s.setLayer);
   const seed = useGlobe((s) => s.searchSeed);
+  const seedAsks = useGlobe((s) => s.searchAsks);
   const jev = useJevOn();
   const [q, setQ] = useState("");
   // What was typed in the home page's search field carries into the palette
   // once per opening (adjusted during render, not in an effect).
   const [seeded, setSeeded] = useState(false);
+  // The text a place request is out for; "" when none is.
+  const [asking, setAsking] = useState("");
   if (open && seed && !seeded) {
     setSeeded(true);
     setQ(seed);
+    if (seedAsks && seed.length >= MIN_PLACE) setAsking(seed);
   } else if (!open && seeded) {
     setSeeded(false);
   }
@@ -155,7 +167,9 @@ export default function SearchCommand() {
 
   const objects = useMemo(() => searchFeatures(q), [q]);
   // Only show geocode results that belong to the current query.
-  const places = placeHits.q === q.trim() ? placeHits.hits : [];
+  const term = q.trim();
+  const answered = placeHits.q === term;
+  const places = answered ? placeHits.hits : [];
   const sections = plssHits.q === q.trim() ? plssHits.hits : [];
   const cards = cardHits.q === q.trim() ? cardHits.hits : [];
   const meaning = meaningHits.q === q.trim() ? meaningHits.hits : [];
@@ -206,20 +220,33 @@ export default function SearchCommand() {
     };
   }, [q]);
 
+  // A seed asks once: without this a palette mounted again (Cockpit's phone and desktop layouts) would repeat it.
   useEffect(() => {
-    const term = q.trim();
-    if (term.length < 3) return;
+    if (seedAsks) useGlobe.setState({ searchAsks: false });
+  }, [seedAsks]);
+
+  // One request per ask. Editing the text or closing the palette clears `asking`, which aborts it.
+  useEffect(() => {
+    if (!asking) return;
     const ctrl = new AbortController();
-    const id = setTimeout(() => {
-      geocode(term, ctrl.signal)
-        .then((hits) => setPlaceHits({ q: term, hits }))
-        .catch(() => {});
-    }, 350);
-    return () => {
-      clearTimeout(id);
-      ctrl.abort();
-    };
-  }, [q]);
+    geocode(asking, ctrl.signal)
+      .catch(() => [])
+      .then((hits) => {
+        if (ctrl.signal.aborted) return;
+        setPlaceHits({ q: asking, hits });
+        setAsking("");
+      });
+    return () => ctrl.abort();
+  }, [asking]);
+
+  // The answer lands further down the list: bring the highlight from the asking row to the first place, the way
+  // a pointer over it would, so Enter opens it and a screen reader hears it. A highlight moved elsewhere stays.
+  useEffect(() => {
+    if (!placeHits.hits.length || !document.querySelector('[cmdk-item][data-value="place-search"][aria-selected="true"]')) return;
+    const first = document.querySelector('[cmdk-item][data-value^="place:0:"]');
+    first?.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    first?.scrollIntoView({ block: "center" });
+  }, [placeHits]);
 
   // One 'search' event per palette session, sent as it closes: how many rows each group showed
   // (bucketed) and which groups, never the query (lib/analytics/events.ts).
@@ -232,10 +259,15 @@ export default function SearchCommand() {
       place: places.length,
     });
 
+  const edit = (text: string) => {
+    setQ(text);
+    if (text.trim() !== asking) setAsking("");
+  };
+
   const close = () => {
     reportSearch();
     setOpen(false);
-    setQ("");
+    edit("");
   };
 
   return (
@@ -244,7 +276,7 @@ export default function SearchCommand() {
       onOpenChange={(o) => {
         if (!o) reportSearch();
         setOpen(o);
-        if (!o) setQ("");
+        if (!o) edit("");
       }}
     >
       <DialogHeader className="sr-only">
@@ -252,13 +284,31 @@ export default function SearchCommand() {
         <DialogDescription>Find flights, ships, satellites, cameras and places</DialogDescription>
       </DialogHeader>
       <DialogContent className="hud-panel top-1/4 translate-y-0 overflow-hidden rounded-none! p-0" showCloseButton={false}>
-        <Command shouldFilter={false} className="rounded-none! bg-transparent">
+        <Command
+          shouldFilter={false}
+          className="rounded-none! bg-transparent"
+          // Holding Enter down is one press, not a request per key repeat.
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.repeat) e.preventDefault();
+          }}
+        >
       <CommandInput
         placeholder="callsign, MMSI, satellite, city, T12N R3W S33…"
         value={q}
-        onValueChange={setQ}
+        onValueChange={edit}
         className="font-mono text-[12px]"
       />
+      <div role="status" className="sr-only">
+        {asking
+          ? `Searching places for ${asking}`
+          : answered && term
+            ? places.length
+              ? `${places.length} ${places.length === 1 ? "place" : "places"} found for ${term}`
+              : `No places came back for ${term}`
+            : term.length >= MIN_PLACE && !objects.length
+              ? "Press Enter to search places"
+              : ""}
+      </div>
       <CommandList className="max-h-[50vh]">
         <CommandEmpty className="text-[11px] text-muted-foreground">
           {q.length < 2 ? "Type to search loaded objects, places and commands." : "No matches in loaded layers."}
@@ -288,6 +338,19 @@ export default function SearchCommand() {
               );
             })}
           </CommandGroup>
+        )}
+        {/* Above every row that arrives late, so Enter after typing asks for the place unless a loaded object matched. */}
+        {term.length >= MIN_PLACE && (
+          <CommandItem value="place-search" onSelect={() => setAsking(term)} className="mx-1 font-mono text-[11px]">
+            <MapPin className="size-3.5 text-muted-foreground" />
+            <span className="truncate">
+              {asking
+                ? `Searching places for “${term}”…`
+                : answered && !places.length
+                  ? `No places came back for “${term}”. Search again`
+                  : `Search places for “${term}”`}
+            </span>
+          </CommandItem>
         )}
         {meaning.length > 0 && (
           <CommandGroup heading="By meaning (record text, experimental)">
