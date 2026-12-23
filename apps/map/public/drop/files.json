@@ -14,16 +14,16 @@
    "sha256": "52ea80b225e15b50803d25563a35f3f1552dbd7fdfb41cb6c45d974f70873976"
   },
   "drop.js": {
-   "bytes": 159796,
-   "sha256": "d80ef0e8bde0cbaa369860adbf9f317c73a59f4bd843b14f2b4dccfa894e9daa"
+   "bytes": 162281,
+   "sha256": "88f262e573ab52978e16c4047715cb2128a3cf1587ba81d7ce51e2baf1af0856"
   },
   "mason.js": {
-   "bytes": 47518,
-   "sha256": "3c2b1db60abe5e40e8c01431a93814a91be00aa0d125d60bc2931ff47fe12b66"
+   "bytes": 47656,
+   "sha256": "8c9f91d63b5d02cf653dd69f45c2a6d3dc58d752a0ad66e13c87bdee83cb8d22"
   },
   "scout.js": {
-   "bytes": 11728,
-   "sha256": "16170b1fc7df284ed5c82fcbc0df5d682e52f4deeccd9153ca4199d4ceab1163"
+   "bytes": 14421,
+   "sha256": "3ff6bb40b2a7c6b99bb062449e35904d74d89fdac81f8cf1ecc3d714b080a39e"
   },
   "scout.wasm": {
    "bytes": 1261482,
