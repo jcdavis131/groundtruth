@@ -37,11 +37,20 @@ export function addBaseImagery(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
 export function addNightLights(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
   const C = getCesium();
   // GIBS's EPSG:4326 "500m" matrix set is 2x1, 3x2, 5x3, 10x5, 20x10, ...:
-  // it only doubles from level 2 on. Cesium's tiling scheme must double from
-  // level 0, so Cesium level n maps to GIBS level n + 2 on a 5x3 base grid.
+  // its tiles only halve from level 2 on. Cesium's tiling scheme must halve
+  // from level 0, so Cesium level n maps to GIBS level n + 2 on a 5x3 base grid.
+  // Those base tiles are 72 degrees square, so three rows run from 90 N to
+  // 126 S. The scheme's rectangle has to say so: over the usual -90 to 90 the
+  // rows would be 60 degrees and every light would sit too far north.
   const provider = new C.UrlTemplateImageryProvider({
     url: GIBS_BLACK_MARBLE_URL.replace("{z}", "{gibsz}"),
-    tilingScheme: new C.GeographicTilingScheme({ numberOfLevelZeroTilesX: 5, numberOfLevelZeroTilesY: 3 }),
+    tilingScheme: new C.GeographicTilingScheme({
+      rectangle: C.Rectangle.fromDegrees(-180, -126, 180, 90),
+      numberOfLevelZeroTilesX: 5,
+      numberOfLevelZeroTilesY: 3,
+    }),
+    // Only the real Earth is asked for: from level 3 on, GIBS has no row south of the pole.
+    rectangle: C.Rectangle.MAX_VALUE,
     maximumLevel: 5,
     customTags: {
       gibsz: (_provider: unknown, _x: number, _y: number, level: number) => String(level + 2),
