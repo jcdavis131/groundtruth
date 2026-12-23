@@ -25,6 +25,17 @@ describe("the engine's folder", () => {
     expect(readFileSync(join(dir, "NOTICE.txt"), "utf8")).toMatch(/NOT covered by the licence of this repository/);
     for (const n of names.filter((f) => f.endsWith(".js"))) expect(readFileSync(join(dir, n), "utf8").slice(0, 200)).toMatch(/NOTICE\.txt/);
   });
+  it("carries the notices of the parts by others, with their permission texts", () => {
+    const t = readFileSync(join(dir, "NOTICE.txt"), "utf8");
+    for (const who of [/The Rust Project Developers/, /Amanieu d'Antras/, /Andrew Gallant/, /Frommi/, /Jorge Aparicio/]) expect(t).toMatch(who);
+    expect(t.match(/Permission is hereby granted, free of charge/g)?.length).toBeGreaterThanOrEqual(4);
+  });
+  it("names no source file of its own in the programs", () => {
+    for (const n of names.filter((f) => f.endsWith(".wasm"))) {
+      const files = readFileSync(join(dir, n), "latin1").match(/[\w./-]+\.rs\b/g) ?? [];
+      expect([n, files.filter((f) => !/\/(cargo\/registry|rustc)\/|^library\//.test(f))]).toEqual([n, []]);
+    }
+  });
   it("has a new address for a new build", () => expect(ENGINE_URL).toBe(`/drop/drop.js?v=${list["drop.js"].sha256.slice(0, 12)}`));
 });
 
