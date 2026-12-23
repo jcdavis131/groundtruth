@@ -22,7 +22,7 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
   return (
     <div className="pointer-events-none absolute inset-0 z-20 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
       <div className="relative size-full">
-        <div className="absolute left-2 top-2 flex max-w-[calc(100%-16px)] items-start gap-2 sm:left-3 sm:top-3">
+        <div className="absolute left-2 top-2 flex max-w-[calc(100%-16px)] items-start gap-2 sm:left-3 sm:top-3 sm:max-w-[calc(100%-346px)]">
           <div className="hud-panel pointer-events-auto flex min-w-0 items-stretch">
             <button type="button" onClick={back} aria-label="Back to the globe" title="Back to the globe" className={`grid min-h-11 w-11 shrink-0 place-items-center border-r border-border text-foreground hover:bg-accent ${FOCUS}`}>
               <ArrowLeft className="size-4" aria-hidden="true" />
@@ -60,8 +60,8 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
         <footer className="pointer-events-auto absolute bottom-0 right-0 flex max-w-full items-center gap-2 bg-background/75 px-2 py-0.5 text-[11px] leading-4 text-foreground">
           <span className="truncate">
             <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="hover:underline">© OpenStreetMap contributors</a>
-            <span className="max-sm:hidden">{credits.length > 1 ? " · heights, pictures, weather and aircraft from open services" : ""}</span>
             <span> · fronts invented</span>
+            <span className="max-sm:hidden">{credits.length > 1 ? " · heights, pictures, weather and aircraft from open services" : ""}</span>
           </span>
           <button type="button" onClick={() => open("credits")} className={`-my-2 min-h-8 shrink-0 px-1 font-medium text-primary underline underline-offset-2 ${FOCUS}`}>Sources</button>
           {sky?.moved && <span className="shrink-0 max-sm:hidden">Light of {sunClock(sky.time, sky.lon)}</span>}

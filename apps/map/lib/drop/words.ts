@@ -47,7 +47,8 @@ export function troubleLine(troubles: Trouble[], loaded: number, now: number, on
 }
 
 /** What to know about this place once, on arrival. */
-export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolean }): string | null {
+export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolean; silent?: boolean }): string | null {
+  if (place.silent) return "No map service has answered, so there is no city around you yet. It goes up as soon as one does.";
   if (place.empty) return "Almost nothing is mapped here. The ground and its height are real; the rest is simply not on the map yet.";
   if (place.noStreet) return "There is no street near this spot, so you stand on open ground.";
   if (!place.us) return "The open heights are coarse here: hills are right, small steps are not.";
