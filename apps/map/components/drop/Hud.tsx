@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowLeft, Eye, HelpCircle, Map as MapIcon, MapPin, Pause, Play, Search, Settings } from "lucide-react";
-import { BOAT, CAR, FOOT, PLANE, type Game, type Travel } from "@/lib/drop/engine";
+import { BOAT, CAR, FOOT, HELI, KITE, PLANE, type DropState, type Game, type Travel } from "@/lib/drop/engine";
 import { useDistrict } from "@/lib/drop/notes";
 import { useDropUi, type Panel } from "@/lib/drop/store";
 import { compassWord, districtOf, heightFrom, LOOKS, sunClock, troubleLine } from "@/lib/drop/words";
@@ -117,8 +117,8 @@ function useOnline(): boolean {
 
 function Moving() {
   const state = useDropUi((s) => s.state);
-  if (!state || state.mode === "walk") return null;
-  const up = state.mode === "plane" ? state.height : undefined;
+  if (!state || (state.mode === "walk" && state.gait !== "kite")) return null;
+  const up = state.mode === "car" || state.mode === "boat" ? undefined : state.height;
   return (
     <p className="hud-panel w-fit px-3 py-1.5 text-[13px] tabular-nums">
       <span className="font-semibold">{state.kmh} km/h</span>
@@ -128,8 +128,9 @@ function Moving() {
   );
 }
 
-const WAYS: [Travel, string, string][] = [[FOOT, "On foot", "Q"], [CAR, "Car", "G"], [PLANE, "Plane", "F"], [BOAT, "Boat", "B"]];
-const MODE: Record<string, Travel> = { walk: FOOT, car: CAR, plane: PLANE, boat: BOAT };
+const WAYS: [Travel, string, string][] = [[FOOT, "On foot", "Q"], [CAR, "Car", "G"], [PLANE, "Plane", "F"], [HELI, "Helicopter", "X"], [KITE, "Kite", "K"], [BOAT, "Boat", "B"]];
+const MODE: Record<string, Travel> = { walk: FOOT, car: CAR, plane: PLANE, heli: HELI, boat: BOAT };
+const ridden = (s: DropState | null): Travel => (s?.gait === "kite" ? KITE : (MODE[s?.mode ?? "walk"] ?? FOOT));
 
 function useTravel(game: Game | null) {
   return (how: Travel) => {
@@ -138,12 +139,12 @@ function useTravel(game: Game | null) {
 }
 
 function TravelBar({ game }: { game: Game | null }) {
-  const mode = useDropUi((s) => s.state?.mode ?? "walk");
+  const now = useDropUi((s) => ridden(s.state));
   const go = useTravel(game);
   return (
-    <div role="group" aria-label="How to travel" className="hud-panel pointer-events-auto flex w-fit p-0.5">
+    <div role="group" aria-label="How to travel" className="hud-panel pointer-events-auto flex w-fit max-w-full flex-wrap p-0.5">
       {WAYS.map(([how, name, key]) => (
-        <button key={name} type="button" aria-pressed={MODE[mode] === how} onClick={() => go(how)} className={`flex min-h-9 items-center gap-1.5 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`}>
+        <button key={name} type="button" aria-pressed={now === how} onClick={() => go(how)} className={`flex min-h-9 items-center gap-1.5 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`}>
           {name}{how !== FOOT && <span aria-hidden="true"><Key>{key}</Key></span>}
         </button>
       ))}
@@ -154,14 +155,14 @@ function TravelBar({ game }: { game: Game | null }) {
 /** On a touch screen the row would lie under the thumbs, so it opens on demand at the top. */
 function TravelMenu({ game }: { game: Game | null }) {
   const [on, setOn] = useState(false);
-  const mode = useDropUi((s) => s.state?.mode ?? "walk");
+  const now = useDropUi((s) => ridden(s.state));
   const kmh = useDropUi((s) => s.state?.kmh ?? 0);
   const go = useTravel(game);
   return (
-    <div className="hud-panel pointer-events-auto !absolute right-2 top-[62px] flex w-[104px] flex-col p-0.5">
-      <button type="button" aria-expanded={on} onClick={() => setOn(!on)} className={`min-h-11 rounded-md px-3 text-[13px] font-medium hover:bg-accent ${FOCUS}`}>{mode === "walk" ? "Travel" : `${kmh} km/h`}</button>
+    <div className="hud-panel pointer-events-auto !absolute right-2 top-[92px] flex w-[104px] flex-col p-0.5">
+      <button type="button" aria-expanded={on} onClick={() => setOn(!on)} className={`min-h-11 rounded-md px-3 text-[13px] font-medium hover:bg-accent ${FOCUS}`}>{now === FOOT ? "Travel" : `${kmh} km/h`}</button>
       {on && WAYS.map(([how, name]) => (
-        <button key={name} type="button" aria-pressed={MODE[mode] === how} onClick={() => { go(how); setOn(false); }} className={`min-h-11 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`}>{name}</button>
+        <button key={name} type="button" aria-pressed={now === how} onClick={() => { go(how); setOn(false); }} className={`min-h-11 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`}>{name}</button>
       ))}
     </div>
   );
@@ -203,13 +204,13 @@ function FirstHelp({ touch, open }: { touch: boolean; open: (p: Panel) => void }
     <section aria-label="How to move" className="hud-panel pointer-events-auto !absolute bottom-[112px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
       <h2 className="hud-display text-[15px] font-semibold">You are here</h2>
       {touch ? (
-        <p className="mt-1 text-[13px] text-muted-foreground">Left thumb walks, right thumb looks. Travel gives you a car or a plane.</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">Left thumb walks, right thumb looks. Travel gives you a car, a helicopter, a plane.</p>
       ) : (
         <p className="mt-1.5 text-[13px] leading-6 text-muted-foreground"><Key>W</Key> <Key>A</Key> <Key>S</Key> <Key>D</Key> walk, mouse or arrows look, <Key>G</Key> car, <Key>F</Key> plane, <Key>E</Key> what is real</p>
       )}
       <div className="mt-3 flex gap-2">
         <button type="button" onClick={() => { setOn(false); try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* storage is off */ } }} className={MAIN_BUTTON}>Go</button>
-        <button type="button" onClick={() => open("help")} className={BUTTON}>All keys</button>
+        <button type="button" onClick={() => open("help")} className={BUTTON}>{touch ? "How it works" : "All keys"}</button>
       </div>
     </section>
   );

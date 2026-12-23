@@ -5,17 +5,17 @@ import files from "@/public/drop/files.json";
 import type { Arrival } from "@/lib/dropin/url";
 import type { Weather } from "./words";
 
-export type Travel = 0 | 1 | 2 | 3 | 4;
-export const FOOT = 0, PARACHUTE = 1, CAR = 2, BOAT = 3, PLANE = 4;
+export type Travel = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export const FOOT = 0, PARACHUTE = 1, CAR = 2, BOAT = 3, PLANE = 4, HELI = 5, KITE = 6;
 
 export interface DropState {
-  mode: "walk" | "car" | "boat" | "plane";
+  mode: "walk" | "car" | "boat" | "plane" | "heli";
   kmh: number;
   first: boolean;
   offer: string;
   note: string;
   gait?: string;
-  /** Metres above the ground, for the plane and the parachute. */
+  /** Metres above the ground, for everything that flies. */
   height?: number;
   stalled?: number;
   street: string | null;
