@@ -320,6 +320,7 @@ describe("GET /api/world/block", () => {
     for (let i = 0; i < 1_000; i++) try { visitor(`2001:db8:4:${i.toString(16)}::1`).first.spend(1); grounds++; } catch { /* too many */ }
     expect(grounds).toBe(VISITOR.most * NETWORK.times);
     expect(pays("2001:db8:4:1::1")).toBe(true);
+    expect(visitor("2001:db8:4:ffff::1").had).toBeGreaterThan(20); // and it stands behind a newcomer for it
     // One IPv4 address is one visitor, whatever its neighbours do.
     for (let i = 0; i < 200; i++) expect(pays(`198.51.100.${i}`)).toBe(true);
   });
@@ -334,9 +335,6 @@ describe("GET /api/world/block", () => {
     // One person who goes through the lines of such a network stands behind both, with every new line.
     for (let i = 0; i < 80; i++) visitor(`2001:db8:7:${i.toString(16)}::1`).spend(1);
     expect(visitor("2001:db8:7:fff::1").had).toBeGreaterThanOrEqual(80 / NETWORK.times);
-    // The first ground comes from elsewhere and waits in no queue: it takes no part of anybody's turn.
-    for (let i = 0; i < 80; i++) visitor(`2001:db8:8:${i.toString(16)}::1`).first.spend(1);
-    expect(visitor("2001:db8:8:fff::1").had).toBe(0);
     // Later, when others have had their turn, it is a network like any other again.
     vi.setSystemTime(CLOCK + 1_800_000);
     for (let i = 100; i < 200; i++) for (let k = 0; k < 4; k++) visitor(`192.0.2.${i}`).spend(1);

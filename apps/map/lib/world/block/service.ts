@@ -54,7 +54,7 @@ export const NETWORK = { times: 4, part: 1 / 8 } as const;
 const COST = { map: 1, single: 0.5, fine: 1, first: 0.25, far: 1 } as const;
 const purses = new Map<string, { left: number; hour: number; got: number; at: number }>();
 const salt = randomBytes(16);
-/** What was read lately, without the first ground, for each larger network, and for everybody under "". It fades to a third in `forgetS`. */
+/** What was read lately for each larger network, and for everybody under "". It fades to a third in `forgetS`. */
 const lately = new Map<string, { read: number; at: number }>();
 const readFor = (who: string, now: number) => {
   const l = lately.get(who);
@@ -137,10 +137,8 @@ function account(name: string, network?: string, kind = ""): Visitor {
       }));
       const paid = wait > 0 ? 0 : cost;
       const felt = extra ? 0 : paid;
-      // The first ground waits in no queue, so it is no part of anybody's turn.
-      const turns = kind === FIRST ? 0 : felt;
       const count = (cost: number, now: number) => ["", ...(network ? [network] : [])].forEach((who) => note(who, cost, now));
-      if (turns) count(turns, now);
+      if (felt) count(felt, now);
       for (const { name, left, hour, got } of all) {
         purses.delete(name);
         purses.set(name, { left: left - paid, hour: hour - paid, got: got + felt, at: now });
@@ -148,7 +146,7 @@ function account(name: string, network?: string, kind = ""): Visitor {
       while (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
       if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
       return () => {
-        if (turns) count(-turns, Date.now());
+        if (felt) count(-felt, Date.now());
         for (const { name } of all) {
           const p = purses.get(name);
           if (p) purses.set(name, { ...p, left: p.left + cost, hour: p.hour + cost, got: p.got - (extra ? 0 : cost) });
