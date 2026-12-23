@@ -1,0 +1,92 @@
+# `GET /api/world/block`: the city in 400 m squares
+
+Drop in builds a city from these. One square is one URL, the same for every visitor, so the CDN keeps it and
+the public map and height services are asked once for everyone. Answers 404 unless the build has `DROP_IN=1`
+(`lib/dropin/setting.ts`). CORS is open, no key.
+
+## Ask
+
+| URL | Gives | Usual wait, first visitor |
+|---|---|---|
+| `/api/world/block?epsg=32614&bx=1552&by=8371` | map elements **and** the first ground | the map service: seconds |
+| `...&stage=first` | the first ground alone, from the worldwide terrain tiles | well under a second |
+| `...&stage=fine` | the fine ground alone, from USGS 3DEP where it covers | 1 to 25 s |
+| `/api/world/block?near=NE&epsg=32614&bx=1552&by=8371&ahead=3` | which squares to ask for next, in order; no data | none, pure arithmetic |
+
+- `epsg`: WGS84 UTM zone, 32601 to 32660 north, 32701 to 32760 south.
+- `bx`, `by`: whole numbers. The square is `[bx*400, bx*400+400] x [by*400, by*400+400]` metres in that zone
+  (southern zones keep the 10,000,000 m false northing). `bx = floor(easting / 400)`, `by = floor(northing / 400)`.
+- Up to half a degree past the zone's edge is allowed, so that a walk may cross it in one frame. Latitude 80 S to 84 N.
+- `near`: `N NE E SE S SW W NW` (grid directions) or `here`. `ahead`: 1 to 6 squares, default 2.
+- Anything else in the query, a number written another way (`+5`, `05`, `5.0`) or a parameter twice is a 400.
+  There is no way to ask by free coordinates.
+
+A good order for an arrival: `stage=first` and the plain URL together, then `stage=fine`, then the list from `near`.
+
+## The reply (schema `arxiviq.block/1`)
+
+The site's usual envelope: `{ data, provenance[], generatedAt, caveats? }`.
+
+```jsonc
+{
+  "data": {
+    "schema": "arxiviq.block/1",
+    "epsg": 32614, "bx": 1552, "by": 8371,
+    "origin": [620800, 3348400],                 // south-west corner, metres in the zone
+    "sizeM": 400,
+    "bbox": [-97.74, 30.26, -97.73, 30.27],      // west, south, east, north in degrees, around the square
+    "stage": "block",                            // "block" | "first" | "fine", as asked
+    "status": "ready",                           // "ready" | "partial": something in `gaps` is missing
+    "gaps": [                                    // empty when ready
+      { "what": "map", "why": "limit", "note": "..." }    // what: map | ground; why: limit | source
+    ],
+
+    "osm": {                                     // stage "block" only, else null
+      "osm3s": { "timestamp_osm_base": "2026-12-23T07:00:00Z" },
+      "elements": [                              // Overpass `out geom` elements, so an Overpass reader takes `osm` as it is
+        { "type": "node", "id": 1, "lat": 30.26, "lon": -97.74, "tags": { "natural": "tree" } },
+        { "type": "way", "id": 2, "tags": { "building": "yes" }, "geometry": [{ "lat": 30.26, "lon": -97.74 }] },
+        { "type": "relation", "id": 3, "tags": { "building": "yes", "type": "multipolygon" },
+          "members": [{ "type": "way", "ref": 4, "role": "outer", "geometry": [{ "lat": 30.26, "lon": -97.74 }] }] }
+      ]
+    },
+
+    "ground": {
+      "status": "ready",                         // "ready" | "partial" (some null) | "none" (no survey covers it)
+      "source": "aws-terrain-tiles",             // "aws-terrain-tiles" (first) | "usgs-3dep" (fine)
+      "datum": "mixed, near mean sea level",     // "NAVD88" for the fine ground (local datum on the islands)
+      "n": 81, "stepM": 5,                       // first: 81 x 81 every 5 m. fine: 201 x 201 every 2 m
+      "baseM": 148.2,
+      "cm": [0, 3, 7]                            // n*n whole centimetres above baseM, or null where unknown
+    }
+  },
+  "provenance": [ /* one entry per source: source{id,name,publisher,url,license}, upstreamUrl, retrievedAt, releasedAt */ ],
+  "generatedAt": "2026-12-23T08:10:00.000Z"
+}
+```
+
+**Ground order**: `cm[j * n + i]` is the height at `x = origin[0] + i*stepM`, `y = origin[1] + j*stepM`. Row 0 is the
+**south** edge, both edges are included, so neighbouring squares share their edge samples and meet without a seam.
+Height in metres = `baseM + cm / 100`.
+
+**Elements**: a square holds every element that touches it, whole, not cut. An element on the border is in both
+squares under the same `type` and `id`: keep the first. `nodes`, `bounds` and tags the city does not use are left
+out (addresses, owners, phone numbers, contacts). A square with nothing mapped has `elements: []` and `status: "ready"`;
+that is only said when two map services agree, or the square lies in open water between answers of one.
+
+**`near`**: `data = { schema: "arxiviq.block-list/1", epsg, bx, by, near, ahead, blocks: [{ bx, by, ring, url }] }`,
+most urgent first, `ring` = squares away from the centre. The first entries fall in different 800 m groups on
+purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a group then answers at once.
+
+## Failure and caching
+
+| Status | Meaning | `cache-control` |
+|---|---|---|
+| 200 `ready`, or `partial` with every gap `why: "limit"` | will not get better by asking again | `public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000` |
+| 200 `partial` with a gap `why: "source"` | a source did not answer; the rest is good | `public, max-age=0, s-maxage=30` |
+| 400 | the query is not one of the forms above | none |
+| 404 | the build has Drop in switched off | `no-store` |
+| 429, 503 `{ error, retryAfterS }` + `Retry-After` | too many new squares, or a source is busy or resting | `no-store` |
+| 502, 504 `{ error, retryAfterS }` | the sources failed or were too slow | `no-store` |
+
+A failing source is never an empty city: without map elements the plain URL answers with an error, not with `elements: []`.
