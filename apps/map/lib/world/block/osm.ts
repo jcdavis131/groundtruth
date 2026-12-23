@@ -41,7 +41,7 @@ const WANTED = [
 
 export const degrees = ([w, s, e, n]: Box) => `(${[s, w, n, e].map((v) => v.toFixed(6)).join(",")})`;
 const middleOf = ([w, s, e, n]: Box): Point => ({ lat: (s + n) / 2, lon: turn(w + turn(e - w) / 2) });
-function widened([w, s, e, n]: Box, m: number): Box {
+export function widened([w, s, e, n]: Box, m: number): Box {
   const [v, u] = [m / 110_500, m / (111_300 * Math.cos((Math.max(Math.abs(s), Math.abs(n)) * Math.PI) / 180))];
   return [turn(w - u), s - v, turn(e + u), n + v];
 }

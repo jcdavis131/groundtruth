@@ -186,6 +186,8 @@ export interface MapAnswer extends MapReply {
   sure: boolean;
   /** The copy is older than LIMITS.mapOldMs, and nobody had a newer one. */
   old: boolean;
+  /** Of a skyline only: the map knows a shore, or something that stands on land. */
+  land?: boolean;
 }
 
 /** The service's copy of the map is not today's. */
@@ -198,7 +200,7 @@ const lanes: Record<MapService, Lane> = { dresel: lane("dresel"), vk: lane("vk")
 interface Job {
   /** The text of the question, and the reader of its answer. */
   query: string;
-  read: (raw: unknown) => MapReply & { witness?: boolean };
+  read: (raw: unknown) => MapReply & { witness?: boolean; land?: boolean };
   /** For the skyline: everybody else comes first. */
   far: boolean;
   owner: string;

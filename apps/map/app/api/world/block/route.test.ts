@@ -127,6 +127,21 @@ describe("GET /api/world/block", () => {
     expect((await r.json()).data).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "source", note: expect.stringContaining("which side") }] });
     expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
   });
+  it("asks again after that hour, and tells no other server of the answer", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const side = [{ type: "area", id: 3_600_000_007, tags: { natural: "water" } }];
+    const list = (more: object[]) => async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house, ...more, { type: "relation", id: 7, tags: { natural: "water", name: "Long Harbour" } }, { type: "way", id: 8, geometry: [at(-1_600, 300), at(2_600, 300)] }] });
+    mapReply = list([]);
+    expect((await (await get(HERE)).json()).data.status).toBe("partial");
+    expect([...shared.keys()].filter((k) => k.includes("map/"))).toEqual([]);
+    mapReply = list(side);
+    vi.setSystemTime(CLOCK + 3_500_000);
+    expect((await (await get(HERE)).json()).data.status).toBe("partial");
+    expect(calls("interpreter")).toBe(1);
+    vi.setSystemTime(CLOCK + 3_700_000);
+    expect((await (await get(HERE)).json()).data.status).toBe("ready");
+    expect(calls("interpreter")).toBe(2);
+  });
 
   it("asks the public services once for four squares and any number of visitors", async () => {
     const all = await Promise.all([HERE, HERE, "epsg=32614&bx=1553&by=8372", "epsg=32614&bx=1552&by=8373", "epsg=32614&bx=1553&by=8373"].map((q, i) => get(q, `192.0.2.${i}`)));
@@ -377,6 +392,46 @@ describe("GET /api/world/block", () => {
       const { data, provenance } = await (await get("epsg=32614&fx=340&fy=1674")).json();
       expect(data.water).toBeNull();
       expect(provenance).toHaveLength(1);
+    });
+    it("keeps no doubtful skyline longer than an hour, at the edge, in the process or between servers", async () => {
+      vi.stubEnv("VERCEL", "1");
+      const [plain, OLD] = [[{ type: "way", id: 2 }, tower], "2026-10-01T00:00:00Z"];
+      const coast = (id: number, from: number, to: number) => ({ type: "way", id, tags: { natural: "coastline" }, geometry: [at(from, 200), at(to, 200)] });
+      const doubts: [string, string, object[], RegExp][] = [
+        ["side of a great water", AT, [...plain, { type: "relation", id: 7, tags: { natural: "water", name: "Great Lake" } }, { type: "way", id: 70, geometry: [at(-5_000, 200), at(9_000, 200)] }], /which side/],
+        ["broken coast", AT, [...plain, coast(80, 9_000, 1_500), coast(81, 500, -5_000)], /coast.*broken/],
+        ["old copy", OLD, plain, /old copy/],
+        ["empty place", AT, [], /neither/],
+      ];
+      for (const [name, base, elements, note] of doubts) {
+        forgetBlocks();
+        shared.clear();
+        fetcher.mockClear();
+        vi.setSystemTime(CLOCK);
+        mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: base }, elements });
+        const r = await get(FAR);
+        expect(r.headers.get("cache-control"), name).toBe("public, max-age=300, s-maxage=3600");
+        expect((await r.json()).data, name).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "source", note: expect.stringMatching(note) }] });
+        expect([...shared.keys()], name).toEqual([]);
+        mapReply = farReply;
+        vi.setSystemTime(CLOCK + 3_500_000);
+        await get(FAR);
+        expect(calls("interpreter"), name).toBe(1);
+        vi.setSystemTime(CLOCK + 3_700_000);
+        expect((await (await get(FAR)).json()).data, name).toMatchObject({ status: "ready", things: [{ id: "w21" }] });
+        expect(calls("interpreter"), name).toBe(2);
+      }
+    });
+    it("says so where a water is left out for its open outline, and keeps the rest", async () => {
+      mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [{ type: "way", id: 2 }, tower, { type: "way", id: 90, tags: { waterway: "dock" }, geometry: box(300, 300, 600).slice(0, 4) }] });
+      const r = await get(FAR);
+      expect((await r.json()).data).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "limit", note: expect.stringContaining("not closed") }], water: { bits: "" }, things: [{ id: "w21" }] });
+      expect(r.headers.get("cache-control")).toContain("s-maxage=2419200");
+    });
+    it("does not call the open sea dry because a bridge crosses it", async () => {
+      mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [{ type: "way", id: 30, tags: { highway: "motorway", bridge: "yes" }, geometry: [at(-3_000, 100), at(9_000, 100)] }] });
+      const { data } = await (await get(FAR)).json();
+      expect([data.water, data.things]).toEqual([null, []]);
     });
     it("is empty without doubt where the map knows a street, and in doubt for an hour where it knows nothing", async () => {
       mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [{ type: "way", id: 2 }] });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fromUtm, type FarGroupId } from "./grid";
 import type { MapElement } from "./osm";
-import { WET_M, WET_N, wetSquares, type Wet } from "./shore";
+import { shoresOf, WET_M, WET_N, type Wet } from "./shore";
 
 const G: FarGroupId = { epsg: 32756, gx: 83, gy: 1563 };
 const p = (x: number, y: number) => { const [lon, lat] = fromUtm(G.gx * 4000 + x, G.gy * 4000 + y, G.epsg); return { lat, lon }; };
@@ -9,6 +9,7 @@ const ring = (x: number, y: number, w: number, h = w) => [p(x, y), p(x + w, y), 
 const WHOLE = { x: -150, y: -150, size: 4300 };
 const way = (tags: Record<string, string>, geometry: ReturnType<typeof ring>): MapElement => ({ type: "way", id: 1, tags, geometry });
 const WATER = { natural: "water" }, COAST = { natural: "coastline" };
+const wetSquares = (...a: Parameters<typeof shoresOf>) => shoresOf(...a).squares;
 /** Is the point wet, in metres from the group's corner? */
 const at = (squares: (Wet | null)[], x: number, y: number, what: keyof Wet = "bits") => {
   const [i, j] = [Math.min(1, Math.floor(x / 2000)), Math.min(1, Math.floor(y / 2000))];
@@ -52,5 +53,33 @@ describe("wetSquares", () => {
   it("says that it does not know, rather than dry", () => {
     expect(wetSquares([], G, WHOLE, false)).toEqual([null, null, null, null]);
     expect(wetSquares([], G, WHOLE, true)).toEqual(Array(4).fill({ bits: "", tide: "" }));
+  });
+  it("leaves out a water whose outline is not closed, rather than flood a strip to the edge, and says in which squares", () => {
+    const dock = way({ waterway: "dock" }, ring(600, 1010, 300, 600).slice(0, 4)); // the last side is missing
+    const broken: MapElement = { type: "relation", id: 2, tags: WATER, members: [{ type: "way", ref: 1, role: "outer", geometry: ring(2500, 2510, 500).slice(0, 4) }, { type: "way", ref: 2, role: "outer", geometry: [p(2500, 3010), p(2500, 2610)] }] };
+    const r = shoresOf([dock, broken, way(WATER, ring(100, 1010, 200))], G, WHOLE, true);
+    expect([at(r.squares, 700, 1200), at(r.squares, 1500, 1200), at(r.squares, 2700, 2700), at(r.squares, 3500, 2700)]).toEqual([false, false, false, false]);
+    expect(at(r.squares, 200, 1100)).toBe(true);
+    expect([r.open, r.torn]).toEqual([[1, 0, 0, 1], false]);
+  });
+  it("closes a small gap that a mapper left", () => {
+    const lake: MapElement = { type: "relation", id: 2, tags: WATER, members: [{ type: "way", ref: 1, role: "outer", geometry: ring(500, 510, 800).slice(0, 4) }, { type: "way", ref: 2, role: "outer", geometry: [p(500, 1310), p(500, 540)] }] };
+    const r = shoresOf([lake], G, WHOLE, true);
+    expect([at(r.squares, 900, 900), at(r.squares, 1500, 525), at(r.squares, 1700, 900)]).toEqual([true, false, false]);
+    expect(r.open).toEqual([0, 0, 0, 0]);
+  });
+  it("does not know the water where the coast itself is broken, and mends a small break", () => {
+    const coast = (gap: number) => [way(COAST, [p(5000, 1010), p(2000 + gap, 1010)]), way(COAST, [p(2000, 1010), p(-900, 1010)])];
+    expect(shoresOf(coast(600), G, WHOLE, true)).toMatchObject({ squares: [null, null, null, null], torn: true });
+    const mended = shoresOf(coast(30), G, WHOLE, true);
+    expect(mended.torn).toBe(false);
+    expect([at(mended.squares, 2010, 500), at(mended.squares, 2010, 1500), at(mended.squares, 3900, 1500)]).toEqual([false, true, true]);
+    // A great shore, of which only the lines near by are sent.
+    const great: MapElement = { type: "relation", id: 1, tags: WATER, inside: true, at: p(2000, 2000), members: [{ type: "way", ref: 1, role: "", geometry: [p(3010, -900), p(3010, 1500)] }] };
+    expect(shoresOf([great], G, WHOLE, true)).toMatchObject({ squares: [null, null, null, null], torn: true });
+  });
+  it("tells wet, tidal and dry at a point, beyond the edge as at the edge", () => {
+    const r = shoresOf([way(COAST, [p(5000, 1010), p(-900, 1010)]), way({ ...WATER, water: "lake" }, ring(300, 210, 300))], G, WHOLE, true);
+    expect([r.at(400, 400), r.at(400, 3000), r.at(1500, 500), r.at(1500, 5200), r.at(-700, 500)]).toEqual([1, 2, 0, 2, 0]);
   });
 });
