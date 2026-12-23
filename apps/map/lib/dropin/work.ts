@@ -343,6 +343,12 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
   function look() {
     // A picture in which the ground has just moved is not the last one: the camera goes with it in the next.
     const moved = follow();
+    // Higher ground can come in while a picture is drawn, and rise over the camera. That one is never shown:
+    // another, from above, takes its place before the browser puts anything on the screen.
+    if (moved && camera.positionCartographic.height < ground) {
+      queueMicrotask(() => { if (current === mine) viewer.render(); });
+      return;
+    }
     if (url ? Math.abs(ground - told) > GROUND_OFF_M : path.pose(fall.t).height - ground < FIX_BELOW_M) {
       const { back } = useDropIn.getState();
       told = ground;
