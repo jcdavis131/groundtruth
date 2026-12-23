@@ -31,6 +31,7 @@ import { goLive } from "@/lib/globe/clock";
 import { LAYERS, LAYER_BY_ID } from "@/lib/layers";
 import type { LayerFeature } from "@/lib/layers/types";
 import { matchScore } from "@/lib/search/allowlist";
+import { isArea, shortName, townOf } from "@/lib/search/town";
 import { parseTrs, type PlssCandidate } from "@/lib/infra/plss";
 import { openHere } from "@/lib/whatshere/here";
 import { queryText } from "@/lib/catalog/recordText";
@@ -157,6 +158,9 @@ export default function SearchCommand() {
   const objects = useMemo(() => searchFeatures(q), [q]);
   // Only show geocode results that belong to the current query.
   const places = placeHits.q === q.trim() ? placeHits.hits : [];
+  // The town that was typed: its street is one step away, above everything else that has the letters in it.
+  // (The setting is written out, here and below, so that a build without the city page has none of it: lib/dropin/setting.ts.)
+  const town = process.env.BREAKWATER_DROP_IN === "city" ? townOf(places) : null;
   const sections = plssHits.q === q.trim() ? plssHits.hits : [];
   const cards = cardHits.q === q.trim() ? cardHits.hits : [];
   const meaning = meaningHits.q === q.trim() ? meaningHits.hits : [];
@@ -264,6 +268,23 @@ export default function SearchCommand() {
         <CommandEmpty className="text-[11px] text-muted-foreground">
           {q.length < 2 ? "Type to search loaded objects, places and commands." : "No matches in loaded layers."}
         </CommandEmpty>
+        {process.env.BREAKWATER_DROP_IN === "city" && town && (
+          <CommandGroup heading="Walk, drive or fly there">
+            <CommandItem
+              value={`town-drop:${town.name}`}
+              onSelect={() => {
+                trackResultOpen("place");
+                close();
+                dropInAt(town);
+              }}
+              className="text-[13px] font-medium"
+            >
+              <ArrowDownToDot className="size-4 text-primary" />
+              <span className="truncate text-foreground">Drop in at {shortName(town)}</span>
+              <span className="ml-auto truncate pl-3 text-[11px] font-normal text-muted-foreground">{town.name.split(",").slice(1).pop()?.trim()}</span>
+            </CommandItem>
+          </CommandGroup>
+        )}
         {objects.length > 0 && (
           <CommandGroup heading="Objects">
             {objects.map((f) => {
@@ -397,9 +418,8 @@ export default function SearchCommand() {
                 <span className="truncate">{h.name}</span>
                 <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
               </CommandItem>,
-              // A place the size of a city or smaller has a middle worth landing in. (The setting is written out, here
-              // and below, so that a build without the city page has none of it: lib/dropin/setting.ts.)
-              process.env.BREAKWATER_DROP_IN === "city" && heightForPlace(h) < 200_000 ? (
+              // A sight, a street or another town has a middle worth landing in; a country, a state or a county has not.
+              process.env.BREAKWATER_DROP_IN === "city" && h !== town && !isArea(h) && heightForPlace(h) < 200_000 ? (
                 <CommandItem
                   key={`drop:${h.lat},${h.lon},${i}`}
                   value={`place-drop:${i}:${h.name}`}
@@ -411,7 +431,7 @@ export default function SearchCommand() {
                   className="pl-7 font-mono text-[11px] text-muted-foreground"
                 >
                   <ArrowDownToDot className="size-3.5" />
-                  <span className="truncate">Drop in at {h.name.split(",")[0]}</span>
+                  <span className="truncate">Drop in at {shortName(h)}</span>
                 </CommandItem>
               ) : null,
               jev && JEV_PLACE_TYPES.has(h.type) ? (
