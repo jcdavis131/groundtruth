@@ -24,7 +24,7 @@ export function keyFor(e: Press, s: Pick<DropUi, "phase" | "panel" | "paused">):
 /** The help, in one glance. */
 export const HELP: { title: string; keys: [string[], string][] }[] = [
   { title: "On foot", keys: [[["W", "A", "S", "D"], "Walk"], [["Mouse"], "Look (click first), or the arrow keys"], [["Shift"], "Run"], [["Space"], "Jump, climb, open the parachute"]] },
-  { title: "Get going", keys: [[["G"], "Car"], [["F"], "Plane"], [["X"], "Helicopter"], [["K"], "Kite on your back"], [["B"], "Boat, on water"], [["Q"], "Get in, get out, jump out"], [["R"], "Put me back on my feet or wheels"]] },
+  { title: "Get going", keys: [[["G"], "Car"], [["F"], "Plane"], [["X"], "Helicopter"], [["K"], "Kite on your back, Shift to rush"], [["B"], "Boat, on water"], [["Q"], "Get in, get out, jump out"], [["R"], "Put me back on my feet or wheels"]] },
   { title: "In the air", keys: [[["W", "S"], "Faster, slower"], [["A", "D"], "Turn"], [["Space"], "Up"], [["C"], "Down"]] },
   { title: "See", keys: [[["V"], "My eyes, or from behind"], [["E"], "What is real, estimated or invented"], [["M"], "Map"], [["L"], "Search a place"], [["N"], "Notes on what is around"], [["O"], "Settings"], [["P"], "Pause"]] },
 ];
