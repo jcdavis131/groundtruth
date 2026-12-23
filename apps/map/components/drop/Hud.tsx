@@ -193,23 +193,26 @@ function RealKey({ game }: { game: Game | null }) {
 
 const SEEN_KEY = "drop-help-seen";
 
-/** The very first time: four things to know, gone at the first step. */
+/** The very first time: four things to know, gone at the first step. A thumb that looks around passes through it; only its buttons take a touch. */
 function FirstHelp({ touch, open }: { touch: boolean; open: (p: Panel) => void }) {
   const [on, setOn] = useState(() => { try { return !localStorage.getItem(SEEN_KEY); } catch { return true; } });
-  const moved = useDropUi((s) => (s.state?.kmh ?? 0) > 3);
   const busy = useDropUi((s) => s.panel !== null || s.paused);
-  const done = on && moved;
-  useEffect(() => { if (done) try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* storage is off */ } }, [done]);
-  if (!on || moved || busy) return null;
+  // For good: it must not come back over the view each time the player stands still.
+  useEffect(() => useDropUi.subscribe((s) => {
+    if ((s.state?.kmh ?? 0) <= 3) return;
+    setOn(false);
+    try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* storage is off */ }
+  }), []);
+  if (!on || busy) return null;
   return (
-    <section aria-label="How to move" className="hud-panel pointer-events-auto !absolute bottom-[84px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
+    <section aria-label="How to move" className="hud-panel pointer-events-none !absolute bottom-[84px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
       <h2 className="hud-display text-[15px] font-semibold">You are here</h2>
       {touch ? (
         <p className="mt-1 text-[13px] text-muted-foreground">Left thumb walks, right thumb looks. Travel gives you a car, a helicopter, a plane.</p>
       ) : (
         <p className="mt-1.5 text-[13px] leading-6 text-muted-foreground"><Key>W</Key> <Key>A</Key> <Key>S</Key> <Key>D</Key> walk, mouse or arrows look, <Key>G</Key> car, <Key>F</Key> plane, <Key>E</Key> what is real</p>
       )}
-      <div className="mt-3 flex gap-2">
+      <div className="pointer-events-auto mt-3 flex w-fit gap-2">
         <button type="button" onClick={() => { setOn(false); try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* storage is off */ } }} className={MAIN_BUTTON}>Go</button>
         <button type="button" onClick={() => open("help")} className={BUTTON}>{touch ? "How it works" : "All keys"}</button>
       </div>
