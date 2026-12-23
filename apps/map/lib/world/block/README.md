@@ -97,7 +97,7 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 A visitor may cause 24 new readings at once and then one every 4 s (a group of the map or the fine ground is one, the
 first ground a quarter). Squares already built cost nothing. `429` says when the next one is free.
 
-A failing source is never an empty city: without map elements the plain URL answers with an error, not with `elements: []`.
+A failing source is never an empty city: when no map service gives a usable answer the plain URL is an error, not `elements: []`.
 
 ## How it is made
 

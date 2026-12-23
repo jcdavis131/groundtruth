@@ -272,8 +272,9 @@ export async function askFineGround(g: GroupId): Promise<GroundAnswer> {
   // A plain address, not a form: the publisher's own edge keeps the answer, also one that came too late for us.
   const url = `${EXPORT_URL}?${query}`;
   let slow = false;
+  let refused: UpstreamError | null = null;
   try {
-    for (let tries = 0; tries < 3 && ends - Date.now() > 2_000; tries++) {
+    for (let tries = 0; !refused && tries < 3 && ends - Date.now() > 2_000; tries++) {
       if (usgs.rest.until > Date.now()) throw resting();
       const signal = AbortSignal.timeout(Math.min(LIMITS.fineTryMs, ends - Date.now()));
       try {
@@ -288,14 +289,11 @@ export async function askFineGround(g: GroupId): Promise<GroundAnswer> {
         slow = signal.aborted || (error instanceof UpstreamError && error.status === 504);
         console.warn(`world.block ground=fine status=${error instanceof UpstreamError ? error.status : slow ? "too-slow" : "failed"}`);
         // Its gateway gives up now and then and answers the next call well; a refusal means stay away.
-        if (error instanceof UpstreamError && error.status < 500) {
-          usgs.rest.bad(error);
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 1_000));
+        if (error instanceof UpstreamError && error.status < 500) refused = error;
+        else await new Promise((r) => setTimeout(r, 1_000));
       }
     }
-    usgs.rest.bad(null);
+    usgs.rest.bad(refused);
     throw new BlockError(slow ? 504 : 502, "The elevation service did not answer for this square.", secondsUntil(usgs.rest.until));
   } finally {
     const next = usgs.waiting.shift();
