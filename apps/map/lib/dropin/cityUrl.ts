@@ -2,7 +2,7 @@
 //
 // Into the city, at the picture the map ends with:
 //
-//   /drop?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&ce=-148.55&cn=-148.55&fv=36.1&from=%2F%3Flat%3D...
+//   /city?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&ce=-148.55&cn=-148.55&fv=36.1&from=%2F%3Flat%3D...
 //
 //   lat, lon  the spot
 //   h         the camera's height above the ground there, metres
@@ -19,7 +19,7 @@
 // To the same spot for someone else, from space: /?lat=...&lon=...&h=1500&hd=16&p=-55&drop=1. In a
 // build without Drop in that is simply the map at the place.
 
-import { DROP_PATH } from "./setting";
+import { CITY_PATH } from "./setting";
 
 export interface Spot {
   lat: number;
@@ -66,7 +66,7 @@ export function linkSpot(spot: Spot): Spot {
 const compass = (n: number, digits: number) => Number((((n % 360) + 360) % 360).toFixed(digits)) % 360;
 
 /** The city's link for a spot, or null when the spot is not a place on Earth. */
-export function dropInUrl(spot: Spot | null, view: Arrival, back: string): string | null {
+export function cityUrl(spot: Spot | null, view: Arrival, back: string): string | null {
   if (!validSpot(spot)) return null;
   const q = new URLSearchParams({ lat: degrees(spot.lat), lon: degrees(spot.lon) });
   // Whole metres and degrees read well in a link, but against an exact camera they would show as a jump.
@@ -81,7 +81,7 @@ export function dropInUrl(spot: Spot | null, view: Arrival, back: string): strin
   }
   if (view.ex && /^[0-9a-f]{6}$/.test(view.ex)) q.set("ex", view.ex);
   // encodeURIComponent, not URLSearchParams: a space in a path must not come back as "+".
-  return `${DROP_PATH}?${q}&from=${encodeURIComponent(safeReturnPath(back))}`;
+  return `${CITY_PATH}?${q}&from=${encodeURIComponent(safeReturnPath(back))}`;
 }
 
 /** The map right above a spot: what a shared link opens over, and what Back returns to from there. */

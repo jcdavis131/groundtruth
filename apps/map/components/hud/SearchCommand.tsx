@@ -42,7 +42,7 @@ import { GATE_CONFIG } from "@/lib/embed/gateConfig";
 import { trackRecordOpen, trackResultOpen, trackSearch } from "@/lib/analytics/events";
 import { askJevAboutPick } from "@/lib/jev/store";
 import { JEV_PLACE_TYPES } from "@/lib/jev/ask";
-import { dropInAt, startDropIn } from "@/lib/dropin/actions";
+import { dropInAt, startDropIn } from "@/lib/dropin/door";
 import { dropInOn } from "@/lib/dropin/setting";
 import { useJevOn } from "./AskJevOverlay";
 

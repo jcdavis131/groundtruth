@@ -5,7 +5,7 @@ vi.mock("./work", () => ({
   dropInAt: mocks.dropInAt, cancelDropIn: mocks.cancelDropIn, dropInBusy: () => mocks.busy, groundM: () => mocks.ground,
   reducedMotion: () => mocks.reduced, spotAt: () => mocks.spot,
 }));
-vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code }));
+vi.mock("./cityWarm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ active: false }) } }));
 
 import { useGlobe } from "@/lib/store/globe";

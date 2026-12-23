@@ -13,7 +13,7 @@ import { cinematicTick, followTick } from "@/lib/globe/camera";
 import { isMobileViewport } from "@/lib/hooks/useIsMobile";
 import { satWorker } from "@/lib/globe/satWorker";
 import { measureClick, startMeasureOverlay } from "@/lib/globe/measure";
-import { cityBefore, dropInBusy, dropInClick, openShared, startAbove, takeReturnView } from "@/lib/dropin/actions";
+import { cityBefore, dropInBusy, dropInClick, openShared, startAbove, takeReturnView } from "@/lib/dropin/door";
 import { usePlay } from "@/lib/play/store";
 import { playClick } from "@/lib/play/actions";
 import { groundClickWanted, identifyGround, startGroundOverlay } from "@/lib/terrain/ground";

@@ -1,7 +1,7 @@
 // The address of the city page, read strictly: every part is checked, and a part that is wrong is as if it were missing.
-// The names are explained in lib/dropin/url.ts, which writes them.
+// The names are explained in lib/dropin/cityUrl.ts, which writes them.
 
-import { overview, safeReturnPath, validSpot, type Arrival, type Spot } from "@/lib/dropin/url";
+import { overview, safeReturnPath, validSpot, type Arrival, type Spot } from "@/lib/dropin/cityUrl";
 
 export interface Entry {
   spot: Spot;

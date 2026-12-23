@@ -4,7 +4,7 @@
 // the globe, or from ⌘K for the camera target.
 
 import { Crosshair, Droplets, Landmark, MapPin, MessageCircleQuestionMark, X } from "lucide-react";
-import { DropLinkButton } from "@/components/dropin/DropIn";
+import { DropLinkButton } from "@/components/dropin/Door";
 import DropInButton from "@/components/dropin/DropInButton";
 import { useHere, closeHere, hereNearest, type HereState, type SurveyAnswer } from "@/lib/whatshere/here";
 import { useGlobe } from "@/lib/store/globe";

@@ -5,8 +5,8 @@
 
 import { BLOCK_M, nearBlocks, parseBlockRequest, toUtm, utmZone, type BlockId } from "@/lib/world/block/grid";
 import { ESRI_IMAGERY_URL } from "@/lib/globe/imagery";
-import { DROP_PATH } from "./setting";
-import type { Spot } from "./url";
+import { CITY_PATH } from "./setting";
+import type { Spot } from "./cityUrl";
 
 const query = (b: BlockId) => `epsg=${b.epsg}&bx=${b.bx}&by=${b.by}`;
 export const blockUrl = (b: BlockId, stage?: "first") => `/api/world/block?${query(b)}${stage ? `&stage=${stage}` : ""}`;
@@ -149,7 +149,7 @@ let code: Promise<boolean> | null = null;
 export function warmCode(): Promise<boolean> {
   code ??= (async () => {
     try {
-      const res = await fetch(DROP_PATH, { priority: "low" });
+      const res = await fetch(CITY_PATH, { priority: "low" });
       if (!res.ok) throw new Error(String(res.status));
       const html = await res.text();
       for (const [tag] of html.matchAll(/<(?:script|link)\b[^>]*>/g)) {

@@ -1,8 +1,8 @@
-// The city engine as this site sees it. The engine itself is a built program in public/drop (see NOTICE.txt there):
+// The city engine as this site sees it. The engine itself is a built program in public/city (see NOTICE.txt there):
 // it owns the canvas and knows nothing of React; everything it has to say comes through `say`.
 
-import files from "@/public/drop/files.json";
-import type { Arrival } from "@/lib/dropin/url";
+import files from "@/public/city/files.json";
+import type { Arrival } from "@/lib/dropin/cityUrl";
 import type { Weather } from "./words";
 
 export type Travel = 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -147,7 +147,7 @@ interface Engine {
   mountDrop(canvas: HTMLCanvasElement, options: Mount): Promise<Game | null>;
 }
 
-export const ENGINE_BASE = "/drop/";
+export const ENGINE_BASE = "/city/";
 /** The hash in the address: a new build is a new address, whatever a cache remembers. */
 export const ENGINE_URL = `${ENGINE_BASE}drop.js?v=${files.files["drop.js"].sha256.slice(0, 12)}`;
 

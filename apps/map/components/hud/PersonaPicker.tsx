@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { ArrowDownToDot, ArrowRight, CandlestickChart, Droplets, Globe2, Home, Landmark, Layers, LineChart, Ship, type LucideIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { dropInBusy, startDropIn } from "@/lib/dropin/actions";
+import { dropInBusy, startDropIn } from "@/lib/dropin/door";
 import { dropInOn } from "@/lib/dropin/setting";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { PERSONAS, PERSONA_BY_ID, type Persona, type PersonaId } from "@/lib/personas/registry";

@@ -4,7 +4,7 @@
 // own: Next writes the setting's value here, the condition is false, and the import goes with it.
 
 import type { Aim } from "./store";
-import type { Spot } from "./url";
+import type { Spot } from "./cityUrl";
 
 type Work = typeof import("./work");
 let work: Work | null = null;

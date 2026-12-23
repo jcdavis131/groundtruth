@@ -1,4 +1,4 @@
-// Drop in: from the globe down into the city, on this site's own /drop page.
+// Drop in: from the globe down into the city, on this site's own /city page.
 //
 // One setting turns the whole feature on: DROP_IN=1 when the app is built. next.config.ts reads it
 // and writes the answer into the browser's and the server's code alike, so the button, the page
@@ -6,7 +6,7 @@
 // else than 1 or true is off: no button, no page, no route.
 
 /** The page that shows the city. Its link is made in ./url. */
-export const DROP_PATH = "/drop";
+export const CITY_PATH = "/city";
 
 /** What next.config.ts writes into the build: "1" or nothing. */
 export function dropInSetting(raw: string | undefined): "1" | "" {

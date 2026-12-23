@@ -8,7 +8,7 @@ import { PLACES } from "@/lib/dropin/places";
 import { dropInOn } from "@/lib/dropin/setting";
 import { useDropIn, type Aim, type DropInState } from "@/lib/dropin/store";
 import { goIn, useZoomIn, watchZoom, withdraw } from "@/lib/dropin/zoomIn";
-import { dropLink, type Spot } from "@/lib/dropin/url";
+import { dropLink, type Spot } from "@/lib/dropin/cityUrl";
 import { useDesk } from "@/lib/desk/store";
 import { useAscend } from "@/lib/fabric/strataClient";
 import { useStrata } from "@/lib/fabric/strataStore";

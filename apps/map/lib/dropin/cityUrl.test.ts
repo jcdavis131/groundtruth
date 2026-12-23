@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { parseShare, shareQuery } from "@/lib/globe/share";
-import { dropInUrl, dropLink, linkSpot, overview, readDropLink, safeReturnPath, validSpot } from "./url";
+import { cityUrl, dropLink, linkSpot, overview, readDropLink, safeReturnPath, validSpot } from "./cityUrl";
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };
 const VIEW = { h: 300, hd: 45, p: -55 };
 const query = (url: string | null) => new URL(url!, "https://map.example").searchParams;
 
-describe("dropInUrl", () => {
+describe("cityUrl", () => {
   it("opens the game with the permalink's own parameter names", () => {
     const back = "/?lat=40.7&lon=-74&h=60000&layers=water,quakes&t=2026-09-02T18:00:00Z";
-    const url = dropInUrl(SPOT, VIEW, back)!;
-    expect(url).toBe(`/drop?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=${encodeURIComponent(back)}`);
+    const url = cityUrl(SPOT, VIEW, back)!;
+    expect(url).toBe(`/city?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=${encodeURIComponent(back)}`);
     expect(query(url).get("from")).toBe(back);
     // The map reads the same names the same way.
     expect(parseShare(new URL(url, "https://map.example").search)).toMatchObject({ ...SPOT, ...VIEW });
@@ -18,12 +18,12 @@ describe("dropInUrl", () => {
 
   it("takes oceans, the poles, the date line and the zero point", () => {
     for (const spot of [{ lat: 0, lon: 0 }, { lat: -48.87, lon: -123.39 }, { lat: 90, lon: 180 }, { lat: -90, lon: -180 }]) {
-      const q = query(dropInUrl(spot, VIEW, "/"));
+      const q = query(cityUrl(spot, VIEW, "/"));
       expect(Number(q.get("lat"))).toBe(spot.lat);
       expect(Number(q.get("lon"))).toBe(spot.lon);
     }
     // No "-0" and no exponent in the link.
-    expect(dropInUrl({ lat: -1e-9, lon: 1e-9 }, VIEW, "/")).toContain("?lat=0.00000&lon=0.00000&");
+    expect(cityUrl({ lat: -1e-9, lon: 1e-9 }, VIEW, "/")).toContain("?lat=0.00000&lon=0.00000&");
   });
 
   it.each([
@@ -41,27 +41,27 @@ describe("dropInUrl", () => {
   ])("gives no link for %j, %j", (lat, lon) => {
     const spot = { lat, lon } as unknown as typeof SPOT;
     expect(validSpot(spot)).toBe(false);
-    expect(dropInUrl(spot, VIEW, "/")).toBeNull();
+    expect(cityUrl(spot, VIEW, "/")).toBeNull();
   });
 
   it("gives no link without a spot", () => {
     expect(validSpot(null)).toBe(false);
-    expect(dropInUrl(null, VIEW, "/")).toBeNull();
+    expect(cityUrl(null, VIEW, "/")).toBeNull();
   });
 
   it("wraps the heading, clamps the pitch and leaves out a number that is not one", () => {
-    expect(query(dropInUrl(SPOT, { h: 300.4, hd: -90, p: -120 }, "/")).toString()).toContain("h=300&hd=270&p=-90");
-    expect(query(dropInUrl(SPOT, { h: 300, hd: 359.8, p: 12 }, "/")).toString()).toContain("hd=0&p=0");
-    const q = query(dropInUrl(SPOT, { h: NaN, hd: Infinity, p: NaN }, "/"));
+    expect(query(cityUrl(SPOT, { h: 300.4, hd: -90, p: -120 }, "/")).toString()).toContain("h=300&hd=270&p=-90");
+    expect(query(cityUrl(SPOT, { h: 300, hd: 359.8, p: 12 }, "/")).toString()).toContain("hd=0&p=0");
+    const q = query(cityUrl(SPOT, { h: NaN, hd: Infinity, p: NaN }, "/"));
     expect([q.has("h"), q.has("hd"), q.has("p")]).toEqual([false, false, false]);
   });
 });
 
 describe("the view that is handed over", () => {
   it("carries the camera to the centimetre once it is measured from the spot, and leaves out what is missing", () => {
-    const url = dropInUrl(SPOT, { h: 299.996, hd: 359.999, p: -55.004, ce: -148.5512, cn: 0.001, fv: 36.0901, gz: 151.2, ex: "1a2b3c", ve: 0.2828 }, "/");
-    expect(url).toBe("/drop?lat=40.75856&lon=-73.98553&h=300&hd=0&p=-55&ce=-148.55&cn=0&fv=36.09&gz=151.2&ve=0.28&ex=1a2b3c&from=%2F");
-    const q = query(dropInUrl(SPOT, { ...VIEW, ce: 1, cn: NaN, fv: Infinity, ex: "red" }, "/"));
+    const url = cityUrl(SPOT, { h: 299.996, hd: 359.999, p: -55.004, ce: -148.5512, cn: 0.001, fv: 36.0901, gz: 151.2, ex: "1a2b3c", ve: 0.2828 }, "/");
+    expect(url).toBe("/city?lat=40.75856&lon=-73.98553&h=300&hd=0&p=-55&ce=-148.55&cn=0&fv=36.09&gz=151.2&ve=0.28&ex=1a2b3c&from=%2F");
+    const q = query(cityUrl(SPOT, { ...VIEW, ce: 1, cn: NaN, fv: Infinity, ex: "red" }, "/"));
     expect(["cn", "fv", "ex", "gz", "ve"].some((k) => q.has(k))).toBe(false);
   });
 
@@ -115,6 +115,6 @@ describe("safeReturnPath", () => {
     `/?a=${"x".repeat(5000)}`,
   ])("falls back to the map's front page for %j", (raw) => {
     expect(safeReturnPath(raw)).toBe("/");
-    expect(query(dropInUrl(SPOT, VIEW, raw as string)).get("from")).toBe("/");
+    expect(query(cityUrl(SPOT, VIEW, raw as string)).get("from")).toBe("/");
   });
 });

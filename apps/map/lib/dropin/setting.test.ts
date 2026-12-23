@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dropInOn, dropInSetting, DROP_PATH } from "./setting";
+import { dropInOn, dropInSetting, CITY_PATH } from "./setting";
 
 describe("DROP_IN", () => {
   it("is on for 1 and true, and off for everything else", () => {
@@ -8,7 +8,7 @@ describe("DROP_IN", () => {
   });
 
   it("opens a page of this site", () => {
-    expect(DROP_PATH).toBe("/drop");
+    expect(CITY_PATH).toBe("/city");
   });
 });
 

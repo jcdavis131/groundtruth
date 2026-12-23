@@ -18,8 +18,8 @@ import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion, spotAt } fr
 import { GESTURE_SHARE, IDLE_MS, MIN_MS, PINCH_PX, PUSH_PX, pushIn, REST, wheelPx, type Push } from "./push";
 import { dropInOn } from "./setting";
 import { useDropIn } from "./store";
-import type { Spot } from "./url";
-import { warmBlocks, warmCode } from "./warm";
+import type { Spot } from "./cityUrl";
+import { warmBlocks, warmCode } from "./cityWarm";
 
 export interface Offer {
   spot: Spot;

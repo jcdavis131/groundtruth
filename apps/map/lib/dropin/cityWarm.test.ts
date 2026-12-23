@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { afterHover, blocksAround, forgetWarm, groundTiles, warmBlocks, warmCode, warmGround, warmHover } from "./warm";
+import { afterHover, blocksAround, forgetWarm, groundTiles, warmBlocks, warmCode, warmGround, warmHover } from "./cityWarm";
 
 const AUSTIN = { lat: 30.26826, lon: -97.74286 };
 const asked: Array<{ url: string; init: RequestInit & { priority?: string } }> = [];
@@ -159,8 +159,8 @@ describe("while the visitor only points", () => {
 });
 
 describe("the page's code", () => {
-  const page = `<html><head><link rel="stylesheet" href="/_next/a.css"><link rel="preload" as="fetch" href="/drop/core.wasm" crossorigin>
-    <script src="/drop/page.js" type="module"></script><script src="https://other.example/x.js"></script><script>1</script></head></html>`;
+  const page = `<html><head><link rel="stylesheet" href="/_next/a.css"><link rel="preload" as="fetch" href="/city/core.wasm" crossorigin>
+    <script src="/city/page.js" type="module"></script><script src="https://other.example/x.js"></script><script>1</script></head></html>`;
   const added: Array<Record<string, string>> = [];
   beforeEach(() => {
     added.length = 0;
@@ -171,11 +171,11 @@ describe("the page's code", () => {
   it("reads which files the page needs from the page itself and fetches this site's own ahead", async () => {
     answer = () => new Response(page);
     expect(await warmCode()).toBe(true);
-    expect(asked[0].url).toBe("/drop");
+    expect(asked[0].url).toBe("/city");
     expect(added.map((l) => [l.rel, l.href, l.as])).toEqual([
       ["prefetch", "https://map.example/_next/a.css", "style"],
-      ["prefetch", "https://map.example/drop/core.wasm", "fetch"],
-      ["prefetch", "https://map.example/drop/page.js", "script"],
+      ["prefetch", "https://map.example/city/core.wasm", "fetch"],
+      ["prefetch", "https://map.example/city/page.js", "script"],
     ]);
     expect(await warmCode()).toBe(true);
     expect(asked).toHaveLength(1);

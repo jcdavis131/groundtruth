@@ -8,7 +8,7 @@ const open = async (query: Record<string, string>) => {
   return renderToStaticMarkup(await Page({ searchParams: Promise.resolve(query) }));
 };
 
-describe("/drop", () => {
+describe("/city", () => {
   afterEach(() => vi.unstubAllEnvs());
   it("is not there unless the build has Drop in", async () => {
     for (const off of [undefined, "", "0"]) {
@@ -23,12 +23,12 @@ describe("/drop", () => {
     expect(html).toContain("background-color:#7f8a90");
     expect(html).toContain("Getting the city ready");
     expect(html).toMatch(/Back/);
-    for (const f of ["drop.js", "core.wasm", "scout.wasm", "director.wasm"]) expect(html).toMatch(new RegExp(`<link[^>]*href="/drop/${f}`));
+    for (const f of ["drop.js", "core.wasm", "scout.wasm", "director.wasm"]) expect(html).toMatch(new RegExp(`<link[^>]*href="/city/${f}`));
   });
   it("offers places when the address has none", async () => {
     vi.stubEnv("DROP_IN", "1");
     const html = await open({ lat: "no" });
     expect(html).not.toContain("<canvas");
-    expect(html).toContain("/drop?lat=30.26826&amp;lon=-97.74286");
+    expect(html).toContain("/city?lat=30.26826&amp;lon=-97.74286");
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 // Drop in: what the button, the click, the keys and the landing do. The states are in ./store, the
-// way of the camera in ./path, the links in ./url, what is fetched meanwhile in ./warm, the Back
+// way of the camera in ./path, the links in ./cityUrl, what is fetched meanwhile in ./cityWarm, the Back
 // button in ./back, the setting in ./setting.
 
 import type * as CesiumNS from "cesium";
@@ -23,10 +23,10 @@ import { useHere } from "@/lib/whatshere/here";
 import { armBack, disarmBack } from "./back";
 import { daybreak } from "./light";
 import { divePath, Fall, LAST_FALL, type CameraView } from "./path";
-import { DROP_PATH, dropInOn } from "./setting";
+import { CITY_PATH, dropInOn } from "./setting";
 import { aimWith, begin, cancel, choose, fail, hold, IDLE, land, miss, useDropIn, type Aim } from "./store";
-import { dropInUrl, linkSpot, overview, readDropLink, validSpot, type Arrival, type Spot } from "./url";
-import { afterHover, warmBlocks, warmCode, warmGround, warmHover } from "./warm";
+import { cityUrl, linkSpot, overview, readDropLink, validSpot, type Arrival, type Spot } from "./cityUrl";
+import { afterHover, warmBlocks, warmCode, warmGround, warmHover } from "./cityWarm";
 
 /** Where the dive ends: this high above the spot, looking down at it. */
 export const DIVE_HEIGHT_M = 300;
@@ -355,7 +355,7 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
     // A picture in which the ground has just moved is not the last one: the camera goes with it in the next.
     const moved = follow();
     if (url ? Math.abs(ground - told) > GROUND_OFF_M : path.pose(fall.t).height - ground < FIX_BELOW_M) {
-      url = dropInUrl(spot, handover(viewer, spot, diveEnd(spot, heading, ground, h), ground), useDropIn.getState().back);
+      url = cityUrl(spot, handover(viewer, spot, diveEnd(spot, heading, ground, h), ground), useDropIn.getState().back);
       told = ground;
       prepare(url);
     }
@@ -485,7 +485,7 @@ export const RETURN_KEY = "drop-in-return";
 export function cityBefore(): Spot | null {
   try {
     const { origin, pathname, searchParams: q } = new URL(document.referrer);
-    if (!dropInOn() || origin !== window.location.origin || pathname !== DROP_PATH) return null;
+    if (!dropInOn() || origin !== window.location.origin || pathname !== CITY_PATH) return null;
     const spot = { lat: Number(q.get("lat") ?? NaN), lon: Number(q.get("lon") ?? NaN) };
     return validSpot(spot) ? spot : null;
   } catch {

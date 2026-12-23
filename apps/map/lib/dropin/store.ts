@@ -9,7 +9,7 @@
 // changes nothing. lib/dropin/work.ts moves the camera and the page.
 
 import { create } from "zustand";
-import { validSpot, type Spot } from "./url";
+import { validSpot, type Spot } from "./cityUrl";
 
 /** How the visitor aims: a mouse clicks any spot; touch and keys move the map under a centre target. */
 export type Aim = "mouse" | "touch" | "keys";

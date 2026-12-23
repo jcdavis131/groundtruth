@@ -35,7 +35,7 @@ vi.mock("@/lib/globe/cesium", () => ({
 vi.mock("@/lib/globe/camera", () => ({ flyTo: mocks.flyTo, stopFollowing: vi.fn() }));
 vi.mock("@/lib/globe/registry", () => ({ getRenderer: () => undefined, allFeatures: () => [], allRenderers: () => [] }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ stop: mocks.stopTeleport }) } }));
-vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, warmGround: mocks.tiles, afterHover: vi.fn() }));
+vi.mock("./cityWarm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, warmGround: mocks.tiles, afterHover: vi.fn() }));
 vi.mock("./back", () => ({ armBack: mocks.arm, disarmBack: mocks.disarm }));
 
 import { aimMoved, cancelDropIn, cityBefore, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startAbove, startDropIn, takeReturnView } from "./work";
@@ -166,7 +166,7 @@ describe("dropping in", () => {
     expect(useDropIn.getState().phase).toBe("leaving");
     expect(assign).toHaveBeenCalledOnce();
     const url = opened();
-    expect(url.pathname).toBe("/drop");
+    expect(url.pathname).toBe("/city");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ lat: "40.75856", lon: "-73.98553", h: "300", hd: "45", p: "-55", fv: "36", gz: "0", ve: "0.28" });
     // Backed off by 300 / tan 55 along the heading.
     expect(Number(url.searchParams.get("ce"))).toBeCloseTo(-148.6, 0);
@@ -446,11 +446,11 @@ describe("dropping in", () => {
   });
 
   it("opens low above the city this page was opened from, and only from this site's own", () => {
-    vi.stubGlobal("document", { referrer: `https://map.example/drop?lat=${NYC.lat}&lon=${NYC.lon}&h=300` });
+    vi.stubGlobal("document", { referrer: `https://map.example/city?lat=${NYC.lat}&lon=${NYC.lon}&h=300` });
     expect(cityBefore()).toEqual(NYC);
     startAbove(NYC);
     expect(setView.mock.lastCall![0].destination[2]).toBe(1200);
-    for (const referrer of ["", "https://map.example/", "https://other.example/drop?lat=1&lon=2", "https://map.example/drop"]) {
+    for (const referrer of ["", "https://map.example/", "https://other.example/city?lat=1&lon=2", "https://map.example/city"]) {
       vi.stubGlobal("document", { referrer });
       expect(cityBefore()).toBeNull();
     }

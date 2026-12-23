@@ -6,7 +6,7 @@
 import { ArrowDownToDot } from "lucide-react";
 import { dropInAt, startDropIn } from "@/lib/dropin/work";
 import { dropInOn } from "@/lib/dropin/setting";
-import type { Spot } from "@/lib/dropin/url";
+import type { Spot } from "@/lib/dropin/cityUrl";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import { aimFor } from "./aim";

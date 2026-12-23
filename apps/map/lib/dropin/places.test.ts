@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { PLACES } from "./places";
-import { validSpot } from "./url";
-import { blocksAround } from "./warm";
+import { validSpot } from "./cityUrl";
+import { blocksAround } from "./cityWarm";
 
 it("starts in Austin at Congress and 6th, then a dozen other cities, each a real place the block service covers", () => {
   expect(PLACES[0]).toMatchObject({ city: "Austin", lat: 30.26826, lon: -97.74286 });

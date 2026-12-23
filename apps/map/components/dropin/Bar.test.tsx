@@ -11,7 +11,7 @@ import DropIn, { DropLinkButton, keyAction } from "./Bar";
 import DropInButton from "./Button";
 
 // What the panels of the map take is loaded late; here they get the real thing at once.
-vi.mock("./DropIn", () => import("./Bar"));
+vi.mock("./Door", () => import("./Bar"));
 vi.mock("./DropInButton", () => import("./Button"));
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };

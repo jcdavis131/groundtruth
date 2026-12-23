@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { dropInUrl } from "@/lib/dropin/url";
+import { cityUrl } from "@/lib/dropin/cityUrl";
 import { metresBetween, readEntry, wayBack } from "./entry";
 
 const params = (url: string) => Object.fromEntries(new URL(url, "https://x.test").searchParams);
 
 describe("the address of the city page", () => {
   it("reads what the map writes", () => {
-    const url = dropInUrl({ lat: 30.26826, lon: -97.74286 }, { h: 300, hd: 16, p: -55, ce: -58, cn: -202, fv: 36.1, ex: "7f8a90" }, "/?lat=30.268&lon=-97.743&h=1500")!;
+    const url = cityUrl({ lat: 30.26826, lon: -97.74286 }, { h: 300, hd: 16, p: -55, ce: -58, cn: -202, fv: 36.1, ex: "7f8a90" }, "/?lat=30.268&lon=-97.743&h=1500")!;
     expect(readEntry(params(url))).toEqual({
       spot: { lat: 30.26826, lon: -97.74286 },
       arrival: { h: 300, hd: 16, p: -55, ce: -58, cn: -202, fv: 36.1 },
