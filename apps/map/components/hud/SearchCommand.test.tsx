@@ -1,0 +1,259 @@
+// Place search asks OpenStreetMap Nominatim, whose usage policy forbids
+// auto-complete, so the palette may ask /api/geocode only when told to: typing
+// sends nothing, Enter (or picking the row) sends one request.
+//
+// The palette runs under the real React client, so its effects and timers run.
+// Its command menu and dialog are stand-ins that record what they are handed,
+// and Enter picks the row cmdk would have highlighted: the first one on screen
+// when the text last changed. The few DOM calls React makes go to `fakeElement`.
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerRenderer, unregisterRenderer } from "@/lib/globe/registry";
+import { flyTo } from "@/lib/globe/camera";
+import { useGlobe } from "@/lib/store/globe";
+import SearchCommand, { type GeocodeHit } from "./SearchCommand";
+
+interface Row {
+  value: string;
+  onSelect: () => void;
+  children: ReactNode;
+}
+
+const ui = vi.hoisted(() => ({
+  text: "",
+  edit: (() => {}) as (text: string) => void,
+  close: () => {},
+  rows: [] as unknown[],
+}));
+
+vi.mock("@/components/ui/command", () => {
+  const Pass = ({ children }: { children?: ReactNode }) => children;
+  return {
+    Command: ({ children }: { children?: ReactNode }) => {
+      ui.rows = [];
+      return children;
+    },
+    CommandInput: (p: { value: string; onValueChange: (text: string) => void }) => {
+      ui.text = p.value;
+      ui.edit = p.onValueChange;
+      return null;
+    },
+    CommandItem: (p: Row) => {
+      ui.rows.push(p);
+      return null;
+    },
+    CommandEmpty: () => null,
+    CommandGroup: Pass,
+    CommandList: Pass,
+  };
+});
+vi.mock("@/components/ui/dialog", () => {
+  const Pass = ({ children }: { children?: ReactNode }) => children;
+  return {
+    Dialog: ({ open, onOpenChange, children }: { open: boolean; onOpenChange: (open: boolean) => void; children?: ReactNode }) => {
+      ui.close = () => onOpenChange(false);
+      return open ? children : null;
+    },
+    DialogContent: Pass,
+    DialogDescription: () => null,
+    DialogHeader: () => null,
+    DialogTitle: () => null,
+  };
+});
+vi.mock("@/lib/globe/camera", async (load) => ({ ...(await load<typeof import("@/lib/globe/camera")>()), flyTo: vi.fn() }));
+
+/** The least an element needs to be for React to mount into it and set text on it. */
+function fakeElement(tag: string, doc: object) {
+  const noop = () => {};
+  return {
+    nodeType: 1, nodeName: tag, tagName: tag, namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: doc,
+    textContent: "", style: {}, attrs: {} as Record<string, string>,
+    setAttribute(k: string, v: string) { this.attrs[k] = v; },
+    addEventListener: noop, removeEventListener: noop, removeAttribute: noop,
+    appendChild: noop, insertBefore: noop, removeChild: noop,
+  };
+}
+
+let root: Root;
+let made: ReturnType<typeof fakeElement>[];
+let highlighted: string | undefined;
+let asked: Array<{ q: string; signal: AbortSignal; answer: (hits: GeocodeHit[]) => Promise<void> }>;
+let catalogAsked: string[];
+
+const hit = (name: string): GeocodeHit => ({ name, lat: 30.27, lon: -97.74, type: "city" });
+const json = (data: unknown) => new Response(JSON.stringify({ data }));
+const rows = () => ui.rows as Row[];
+const label = (r: Row) => renderToStaticMarkup(<>{r.children}</>).replace(/<[^>]*>/g, "");
+const labels = () => rows().map(label);
+const status = () => made.findLast((e) => e.attrs.role === "status")?.textContent;
+const wait = (ms = 1000) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+async function setText(text: string) {
+  await act(async () => ui.edit(text));
+  highlighted = rows()[0]?.value;
+}
+
+/** One letter at a time, pausing after each for longer than any of the palette's typing timers. */
+async function type(text: string) {
+  for (const letter of text) {
+    await setText(ui.text + letter);
+    await wait();
+  }
+}
+
+const enter = () => act(async () => rows().find((r) => r.value === highlighted)!.onSelect());
+const open = (seed?: string, asks?: boolean) => act(async () => useGlobe.getState().setSearchOpen(true, seed, asks));
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  asked = [];
+  catalogAsked = [];
+  made = [];
+  const doc: Record<string, unknown> = { nodeType: 9, activeElement: null, addEventListener: () => {}, querySelector: () => null };
+  doc.createElement = (tag: string) => {
+    const e = fakeElement(tag, doc);
+    made.push(e);
+    return e;
+  };
+  doc.createTextNode = (text: string) => ({ nodeType: 3, nodeValue: text });
+  doc.defaultView = { HTMLIFrameElement: class {} };
+  vi.stubGlobal("document", doc);
+  vi.stubGlobal("window", { location: { search: "" }, addEventListener: () => {}, removeEventListener: () => {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const u = new URL(url, "http://localhost");
+    const q = u.searchParams.get("q")!;
+    if (u.pathname === "/api/geocode") {
+      // Answers when told to, even after an abort: the palette must not lean on fetch to drop a late answer.
+      return new Promise<Response>((resolve) => {
+        asked.push({ q, signal: init!.signal!, answer: (hits) => act(async () => resolve(json(hits))) });
+      });
+    }
+    if (u.pathname === "/api/catalog") {
+      catalogAsked.push(q);
+      return Promise.resolve(json({ hits: [{ id: "a-card", title: "A catalogue card", layer: "none", score: 0.5 }] }));
+    }
+    return Promise.reject(new Error(`unexpected request: ${url}`));
+  });
+  root = createRoot(fakeElement("div", doc) as unknown as HTMLElement);
+  await act(async () => root.render(<SearchCommand />));
+});
+
+afterEach(async () => {
+  await act(async () => useGlobe.getState().setSearchOpen(false));
+  await act(async () => root.unmount());
+  vi.mocked(flyTo).mockClear();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("place search in the palette", () => {
+  it("typing alone sends no place request, while the catalogue still answers", async () => {
+    await open();
+    await type("austin");
+    expect(asked).toEqual([]);
+    expect(catalogAsked).toContain("austin");
+    expect(labels().some((l) => l.includes("A catalogue card"))).toBe(true);
+  });
+
+  it("Enter sends exactly one place request, for the text typed", async () => {
+    await open();
+    await type("austin");
+    await enter();
+    expect(asked.map((r) => r.q)).toEqual(["austin"]);
+    await enter(); // still waiting: not a second request
+    await wait(5000);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("a trailing space, as phone keyboards add, does not hand Enter to another row", async () => {
+    await open();
+    await type("austin ");
+    await enter();
+    expect(asked.map((r) => r.q)).toEqual(["austin"]);
+  });
+
+  it("says it is searching, then what came back, and a place row flies there without asking again", async () => {
+    await open();
+    await type("austin");
+    await enter();
+    expect(status()).toBe("Searching places for austin");
+    await asked[0].answer([hit("Austin, Texas"), hit("Austin, Minnesota")]);
+    expect(status()).toBe("2 places found for austin");
+    await act(async () => rows().find((r) => r.value.startsWith("place:0:"))!.onSelect());
+    expect(flyTo).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("says when no places came back, and Enter asks again", async () => {
+    await open();
+    await type("zzzz");
+    await enter();
+    await asked[0].answer([]);
+    expect(status()).toBe("No places came back for zzzz");
+    await enter();
+    expect(asked).toHaveLength(2);
+  });
+
+  it("typing on aborts the request, and its late answer never replaces a newer one", async () => {
+    await open();
+    await type("aus");
+    await enter();
+    await type("t");
+    expect(asked[0].signal.aborted).toBe(true);
+    await enter();
+    await asked[1].answer([hit("Newer")]);
+    await asked[0].answer([hit("Older")]);
+    expect(labels().filter((l) => /Newer|Older/.test(l))).toEqual(["Newercity"]);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("typing away and back does not ask again by itself", async () => {
+    await open();
+    await type("austi");
+    await enter();
+    await type("n");
+    await setText("austi");
+    await wait();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("closing the palette aborts the request", async () => {
+    await open();
+    await type("austin");
+    await enter();
+    await act(async () => ui.close());
+    expect(asked[0].signal.aborted).toBe(true);
+  });
+
+  it("a loaded object that matches keeps Enter for itself", async () => {
+    const feature = { properties: { layer: "aircraft", id: "abc123", name: "AUSTIN1", kind: "" } };
+    registerRenderer("aircraft", { show: true, features: () => [feature], getFeature: () => undefined } as never);
+    try {
+      await open();
+      await type("austin");
+      expect(highlighted).toBe("aircraft:abc123");
+      await enter();
+      expect(asked).toEqual([]);
+    } finally {
+      unregisterRenderer("aircraft");
+    }
+  });
+});
+
+describe("text handed over by the front door", () => {
+  it("Enter or a chip there has already asked: one request", async () => {
+    await open("Austin, Texas", true);
+    await wait();
+    expect(asked.map((r) => r.q)).toEqual(["Austin, Texas"]);
+  });
+
+  it("a tap that only opens the palette has not: none", async () => {
+    await open("austin");
+    await wait();
+    expect(ui.text).toBe("austin");
+    expect(asked).toEqual([]);
+  });
+});
