@@ -105,6 +105,27 @@ describe("the scanner, on planted code", () => {
     expect([...scanHosts(root).hosts.keys()]).toEqual([]);
   });
 
+  it("reads the city engine's built files, bytes and all, and nothing else in public", () => {
+    const root = plant({
+      "public/city/drop.js": 'var a=1;// https://not-a-comment.example.org/x\nfetch("https://in-bundle.example.org/a?key=1")\n',
+      "public/city/scout.wasm": "\u0000asm\u0001\u0007x9https://bare.example.orghttps://in-wasm.example.org/v1next string\u0000",
+      "public/city/NOTICE.txt": "https://in-notice.example.org/",
+      "public/other/x.js": 'fetch("https://elsewhere.example.org/")\n',
+    });
+    const scan = scanHosts(root);
+    expect([...scan.hosts.keys()].sort()).toEqual(["bare.example.org", "in-bundle.example.org", "in-wasm.example.org", "not-a-comment.example.org"]);
+    expect(scan.hosts.get("in-wasm.example.org")).toEqual([{ file: "public/city/scout.wasm", line: 1 }]);
+    const res = checkAllowlist(scan, { hosts: { "in-bundle.example.org": entry, "not-a-comment.example.org": entry } });
+    expect(res.unlisted.map((u) => u.host)).toEqual(["bare.example.org", "in-wasm.example.org"]);
+    expect(res.keyed.map((k) => k.host)).toEqual(["in-bundle.example.org"]);
+  });
+
+  it("finds the services the real bundle asks", () => {
+    const at = (host: string) => scanHosts(ROOT, []).hosts.get(host)?.map((a) => a.file) ?? [];
+    expect(at("elevation.nationalmap.gov")).toContain("public/city/scout.wasm");
+    expect(at("planetarycomputer.microsoft.com")).toContain("public/city/scout.js");
+  });
+
   it("still reads a URL whose // is inside a string", () => {
     expect(codeOnly('const u = "https://kept.example.org/a"; // note')).toBe('const u = "https://kept.example.org/a";');
     expect(codeOnly("  // https://dropped.example.org/")).toBe("");

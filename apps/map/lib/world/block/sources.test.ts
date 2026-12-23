@@ -310,6 +310,44 @@ describe("askFineGround for many", () => {
   }, 20_000);
 });
 
+describe("the line for the fine ground", () => {
+  const G = (i: number) => ({ epsg: 32614, gx: 776 + i, gy: 4186 });
+  const heights = (url: string) => {
+    const [x, , , y] = new URL(url).searchParams.get("bbox")!.split(",").map(Number);
+    return new Response(tiff(401, () => 150, { x, y, step: 2 }));
+  };
+  const slow = (ms: number) => fetcher.mockImplementation(async (url) => { await new Promise((ok) => setTimeout(ok, ms)); return heights(url); });
+
+  it("gives the price back to whoever leaves it unasked, and lets the service go on", async () => {
+    let paid = 0;
+    const pay = () => { paid++; return () => { paid--; }; };
+    slow(20_000);
+    const all = Array.from({ length: LIMITS.fineLanes + 4 }, (_, i) => askFineGround(G(i), visitor(`${i}`), pay).then(() => "came", (e: BlockError) => e.status));
+    expect(paid).toBe(LIMITS.fineLanes + 4);
+    await vi.advanceTimersByTimeAsync(LIMITS.fineTotalMs - LIMITS.fineLeastMs + 1);
+    expect(paid).toBe(4);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await Promise.all(all)).toEqual(["came", "came", "came", "came", 503, 503]);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    // No rest was called for, and no place in the line was lost.
+    slow(1_000);
+    const after = Array.from({ length: LIMITS.fineLanes + 2 }, (_, i) => askFineGround(G(20 + i), visitor(`${i}`)));
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await Promise.all(after)).toHaveLength(LIMITS.fineLanes + 2);
+  });
+
+  it("takes a newcomer from elsewhere when one network has filled it", async () => {
+    slow(1_000);
+    const many = Array.from({ length: LIMITS.fineLanes + LIMITS.fineWaiting }, (_, i) => askFineGround(G(i), visitor(`net:${i}`)).then(() => "came", (e: BlockError) => e.status));
+    await expect(askFineGround(G(30), visitor("net:x"))).rejects.toMatchObject({ status: 503 });
+    const newcomer = askFineGround(G(31), visitor("other:1"));
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect((await newcomer).net.z[0]).toBe(150);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await Promise.all(many)).filter((e) => e !== "came")).toEqual([503]);
+  });
+});
+
 describe("askFineGround", () => {
   const G = { epsg: 32614, gx: 776, gy: 4186 };
   const good = () => new Response(tiff(401, () => 150, { x: 620_799, y: 3_349_601, step: 2 }));

@@ -8,7 +8,12 @@
 // failed a question once, it goes round one more time, because their gateways often fail for a second only.
 // A copy of the map that is months old is used only when nobody has a newer one, and one from years ago never.
 //
-// Elevation server: two lanes, one more try after a failure, the same rest.
+// /api/world/scene asks two of these services for the live page at /drop and goes through the same gates. Its
+// questions count against our hour (Rest), and while it has a gate closed we ask elsewhere. We never stand in line at a
+// gate, so it is not held back by us beyond the 2 s between two questions.
+//
+// Elevation server: two lanes, one more try after a failure, the same rest. A question that has waited in line until
+// there is no time left for an answer is sent back unasked and free.
 //
 // These are free services, most of them run by volunteers. Whatever comes in, this process asks each no more
 // than a fixed number of times an hour, and one visitor holds only a few of the waiting places. The numbers
@@ -16,7 +21,7 @@
 
 import { source } from "@/lib/provenance/sources";
 import { CONUS_TERRAIN_BOUNDS } from "@/lib/liveWorld/terrain";
-import { polite, RETRY_AFTER_CAP_MS, retryAfterMs, UpstreamError, USER_AGENT } from "@/lib/server/upstream";
+import { gateState, polite, RETRY_AFTER_CAP_MS, retryAfterMs, UpstreamError, USER_AGENT } from "@/lib/server/upstream";
 import type { Box, GroupId } from "./grid";
 import { decodeHeightPng, decodeHeightTiff, fineRequest, firstNet, GROUND, GroundError, mendTile, tilesFor, tileUrl, type HeightNet } from "./ground";
 import { buildMapQuery, MapError, readMapReply, type MapReply } from "./osm";
@@ -57,6 +62,8 @@ export const LIMITS = {
   mapBytes: 16 * 1024 * 1024,
   fineTryMs: 26_000,
   fineTotalMs: 48_000,
+  /** A question with less time left than this is not put to the service: cold answers took up to 14.9 s. */
+  fineLeastMs: 15_000,
   fineLanes: 2,
   fineWaiting: 8,
   fineEach: 4,
@@ -107,33 +114,53 @@ async function ask(name: string, url: string, init: RequestInit, signal: AbortSi
 const HOUR_MS = 3_600_000;
 
 /** A service that failed is left alone for a while, and so is one that has given its share for now. */
-class Rest {
-  until = 0;
+export class Rest {
+  private own = 0;
   private fails = 0;
   /** What is left of the share: a sixth of the hour's ceiling at once, the rest spread over the hour. */
   private left: number;
   private at = 0;
   private readonly burst: number;
   private readonly perMs: number;
-  /** `hourMost`: requests in any hour, never more. */
-  constructor(hourMost: number) {
+  /** Calls through the gate that are in the count already, and those of others that are still to be. */
+  private seen = 0;
+  private owed = 0;
+  /**
+   * `hourMost`: requests in any hour, never more. `gate`: another route asks this service through the same gate.
+   * What it asks comes out of the same hour, but it can take no more than half of what comes back to us.
+   */
+  constructor(hourMost: number, private readonly gate?: string) {
+    if (gate) this.seen = gateState(gate).passed;
     this.left = this.burst = Math.floor(hourMost / 6);
     this.perMs = (hourMost - this.burst) / HOUR_MS;
   }
   private share() {
     const now = Date.now();
-    this.left = Math.min(this.burst, this.left + Math.max(0, now - this.at) * this.perMs);
+    const back = Math.max(0, now - this.at) * this.perMs;
+    if (this.gate) {
+      const { passed } = gateState(this.gate);
+      this.owed = Math.min(this.burst, this.owed + Math.max(0, passed - this.seen));
+      this.seen = Math.max(this.seen, passed);
+    }
+    const taken = Math.min(this.owed, back / 2);
+    this.owed -= taken;
+    this.left = Math.min(this.burst, this.left + back - taken);
     this.at = now;
     return this.left;
+  }
+  /** Closed until then: after a failure, or because the other route was refused there. */
+  get until() {
+    return Math.max(this.own, this.gate ? gateState(this.gate).blockedUntil : 0);
   }
   /** Notes one request that goes out now. */
   spend() {
     this.left = this.share() - 1;
+    this.seen++;
   }
-  /** When the service may be asked again; not later than now means at once. */
+  /** When the service may be asked again; not later than now means at once. A turn at the gate is taken only when it is free. */
   openAt() {
     const short = 1 - this.share();
-    return short > 0 ? Math.max(this.until, Date.now() + Math.ceil(short / this.perMs)) : this.until;
+    return Math.max(this.until, this.gate ? gateState(this.gate).next : 0, short > 0 ? Date.now() + Math.ceil(short / this.perMs) : 0);
   }
   /** Room for a request that is a convenience, not a need. */
   spare() {
@@ -146,19 +173,33 @@ class Rest {
     const least = error instanceof UpstreamError && error.status === 429 ? LIMITS.restRefusedMs : 0;
     const own = Math.max(least, Math.min(LIMITS.restMostMs, LIMITS.restMs * 3 ** Math.min(this.fails++, 5)));
     const asked = error instanceof UpstreamError ? Math.min(error.retryAfterMs ?? 0, RETRY_AFTER_CAP_MS) : 0;
-    this.until = Math.max(this.until, Date.now() + Math.max(own, asked));
+    this.own = Math.max(this.own, Date.now() + Math.max(own, asked));
   }
   clear(hour = true) {
-    this.until = this.fails = 0;
+    this.own = this.fails = 0;
     if (hour) this.clearHour();
   }
   clearHour() {
     this.left = this.burst;
+    this.owed = 0;
   }
 }
 
-/** Whose question it is: an opaque name for one address, and how much new work it has caused lately. */
+/** Whose question it is: an opaque name for one address, `network:address`, and how much new work it has caused lately. */
 export interface Asker { name: string; had: number }
+const networkOf = (name: string) => name.split(":")[0];
+/** This many places held by neighbours in a network weigh as much as one held by the visitor. */
+const NEIGHBOURS = 4;
+/**
+ * How far back a question stands in a line: what its visitor has had and holds there already, and what the visitor's
+ * network holds. So a network with many addresses cannot fill the line in front of somebody from elsewhere, and people
+ * who share one, as on a phone, are hardly set back.
+ */
+function turnOf(owner: Asker, held: string[]): number {
+  const mine = held.filter((name) => name === owner.name).length;
+  const near = held.filter((name) => networkOf(name) === networkOf(owner.name)).length - mine;
+  return owner.had + mine + Math.floor(near / NEIGHBOURS);
+}
 const NOBODY: Asker = { name: "", had: 0 };
 /** Takes the price of a question, or turns it away by throwing. What it gives back returns the price. */
 type Pay = () => () => void;
@@ -182,13 +223,13 @@ export interface MapAnswer extends MapReply {
 class AgeError extends MapError {}
 
 interface Lane { busy: boolean; rest: Rest }
-const lane = (s: MapService): Lane => ({ busy: false, rest: new Rest(LIMITS.mapHour[s]) });
+const lane = (s: MapService): Lane => ({ busy: false, rest: new Rest(LIMITS.mapHour[s], MAP_SERVICES[s].gate) });
 const lanes: Record<MapService, Lane> = { dresel: lane("dresel"), vk: lane("vk"), de: lane("de") };
 
 interface Job {
   box: Box;
   owner: string;
-  /** Its place in the queue: what its visitor had before it. Lower comes first, then the older question. */
+  /** Its place in the queue (turnOf). Lower comes first, then the older question. */
   turn: number;
   order: MapService[];
   tried: Set<MapService>;
@@ -316,9 +357,9 @@ function pump() {
 export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE): Promise<MapAnswer> {
   const mine = [...jobs].filter((job) => job.owner === owner.name).length;
   if (mine >= LIMITS.mapEach) throw new BlockError(429, BUSY_YOURS, 3);
-  const turn = owner.had + mine;
+  const turn = turnOf(owner, [...jobs].map((job) => job.owner));
   const full = () => new BlockError(503, "Too many new squares are being built. Try again shortly.", 10);
-  // A full queue still takes a landing, in the place of a question that waits for somebody who has had more.
+  // A full queue still takes a landing, in the place of a question that waits for somebody, or some network, that has had more.
   const last = jobs.size < LIMITS.mapWaiting ? null : inTurn().findLast((job) => !job.lastStart);
   if (last === undefined || (last && last.turn <= turn)) throw full();
   const giveBack = pay();
@@ -373,28 +414,52 @@ export async function askFirstGround(g: GroupId): Promise<GroundAnswer> {
   }
 }
 
-const usgs = { active: [] as string[], waiting: [] as { owner: Asker; go: () => void }[], rest: new Rest(LIMITS.fineHour) };
+interface Waiting { name: string; turn: number; go: () => void; leave: (why: BlockError) => void }
+const usgs = { active: [] as string[], waiting: [] as Waiting[], rest: new Rest(LIMITS.fineHour) };
 
 export async function askFineGround(g: GroupId, owner: Asker = NOBODY, pay = FREE): Promise<GroundAnswer> {
   const resting = () => new BlockError(503, "The elevation service is resting. Try again shortly.", secondsUntil(usgs.rest.openAt()));
   if (usgs.rest.openAt() > Date.now()) throw resting();
-  if ([...usgs.active, ...usgs.waiting.map((w) => w.owner.name)].filter((o) => o === owner.name).length >= LIMITS.fineEach) throw new BlockError(429, BUSY_YOURS, 5);
-  if (usgs.waiting.length >= LIMITS.fineWaiting) throw new BlockError(503, "The elevation service is busy. Try again shortly.", 15);
+  const held = [...usgs.active, ...usgs.waiting.map((w) => w.name)];
+  if (held.filter((o) => o === owner.name).length >= LIMITS.fineEach) throw new BlockError(429, BUSY_YOURS, 5);
+  const busy = () => new BlockError(503, "Too many squares wait for the elevation service. Try again shortly.", 15);
+  const turn = turnOf(owner, held);
+  // The same rule as for the map: in a full line somebody who has had less takes the last place.
+  const last = usgs.waiting.length < LIMITS.fineWaiting ? null : usgs.waiting.toSorted((a, b) => a.turn - b.turn).at(-1)!;
+  if (last && last.turn <= turn) throw busy();
   const giveBack = pay();
+  last?.leave(busy());
   const ends = Date.now() + LIMITS.fineTotalMs;
   if (usgs.active.length < LIMITS.fineLanes) usgs.active.push(owner.name);
-  else await new Promise<void>((go) => usgs.waiting.push({ owner, go }));
+  else {
+    let late: ReturnType<typeof setTimeout> | undefined;
+    await new Promise<void>((go, no) => {
+      const place: Waiting = {
+        name: owner.name, turn, go,
+        // Nobody was asked, so nothing is owed, and the service has done nothing wrong.
+        leave(why) {
+          usgs.waiting.splice(usgs.waiting.indexOf(place), 1);
+          giveBack();
+          no(why);
+        },
+      };
+      usgs.waiting.push(place);
+      late = setTimeout(() => place.leave(busy()), LIMITS.fineTotalMs - LIMITS.fineLeastMs);
+    }).finally(() => clearTimeout(late));
+  }
   const { query, place } = fineRequest(g);
   // A plain address, not a form: the publisher's own edge keeps the answer, also one that came too late for us.
   const url = `${EXPORT_URL}?${query}`;
+  let asked = false;
   let slow = false;
   let refused: UpstreamError | null = null;
   try {
-    for (let tries = 0; !refused && tries < 3 && ends - Date.now() > 2_000; tries++) {
+    for (let tries = 0; !refused && tries < 3 && ends - Date.now() >= LIMITS.fineLeastMs; tries++) {
       if (usgs.rest.openAt() > Date.now()) {
-        if (!tries) giveBack();
+        if (!asked) giveBack();
         throw resting();
       }
+      asked = true;
       usgs.rest.spend();
       const signal = AbortSignal.timeout(Math.min(LIMITS.fineTryMs, ends - Date.now()));
       try {
@@ -413,14 +478,18 @@ export async function askFineGround(g: GroupId, owner: Asker = NOBODY, pay = FRE
         else await new Promise((r) => setTimeout(r, 1_000));
       }
     }
+    if (!asked) {
+      giveBack();
+      throw busy();
+    }
     usgs.rest.bad(refused);
     throw new BlockError(slow ? 504 : 502, "The elevation service did not answer for this square.", secondsUntil(usgs.rest.openAt()));
   } finally {
     usgs.active.splice(usgs.active.indexOf(owner.name), 1);
-    // Somebody who has nothing on the way comes before somebody who has.
-    const [next] = usgs.waiting.splice(Math.max(0, usgs.waiting.findIndex((w) => !usgs.active.includes(w.owner.name))), 1);
+    const next = usgs.waiting.toSorted((a, b) => a.turn - b.turn)[0];
     if (next) {
-      usgs.active.push(next.owner.name);
+      usgs.waiting.splice(usgs.waiting.indexOf(next), 1);
+      usgs.active.push(next.name);
       next.go();
     }
   }

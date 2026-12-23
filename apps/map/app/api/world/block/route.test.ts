@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { blockBox, fromUtm } from "@/lib/world/block/grid";
 import { encode, png, tiff } from "@/lib/world/block/__tests__/files";
-import { forgetBlocks, VISITOR } from "@/lib/world/block/service";
+import { forgetBlocks, VISITOR, visitorOf } from "@/lib/world/block/service";
 import { forgetRests, LIMITS } from "@/lib/world/block/sources";
 import { GET, OPTIONS } from "./route";
 
@@ -222,8 +222,8 @@ describe("GET /api/world/block", () => {
     expect(refused[0].headers.get("cache-control")).toBe("no-store");
     expect(Number(refused[0].headers.get("retry-after"))).toBeLessThanOrEqual(5);
     // Everybody else still finds a place, in a full queue even the greedy one's last.
-    const others = Array.from({ length: LIMITS.mapWaiting - LIMITS.mapEach }, (_, i) => far(100 + i, `198.51.100.${i}`));
-    const extra = far(200, "198.51.100.200");
+    const others = Array.from({ length: LIMITS.mapWaiting - LIMITS.mapEach }, (_, i) => far(100 + i, `198.51.${i}.7`));
+    const extra = far(200, "198.51.200.7");
     expect((await greedy[LIMITS.mapEach - 1]).status).toBe(503);
     const wait = setInterval(() => { open.forEach((f) => f()); open = []; }, 5);
     expect((await Promise.all([...greedy.slice(0, LIMITS.mapEach - 1), ...others, extra])).every((r) => r.status === 200)).toBe(true);
@@ -254,14 +254,87 @@ describe("GET /api/world/block", () => {
     expect((await get(`${HERE}&stage=fine`, "192.0.2.1")).status).toBe(200); // built by now: free
   });
 
-  it("gives one address a share of the hour, not the whole of it", async () => {
+  it("gives one address a share of the hour, not the whole of it", () => {
+    // The purse itself: that new squares are paid from it is what the two tests above show.
+    const who = visitorOf(new Request("http://localhost/", { headers: { "x-forwarded-for": "192.0.2.1" } }));
     let good = 0;
     for (let i = 0; i < 360; i++) {
       vi.setSystemTime(CLOCK + i * 10_000);
-      if ((await get(`epsg=32614&bx=${200 + (i % 600) * 2}&by=${8372 + 2 * Math.floor(i / 600)}&stage=fine`)).status === 200) good++;
+      try {
+        who.spend(1);
+        good++;
+      } catch { /* too many */ }
     }
-    expect(good).toBeGreaterThan(100);
+    expect(good).toBeGreaterThan(200);
     expect(good).toBeLessThanOrEqual(VISITOR.hourMost + 3600 * VISITOR.hourPerSecond + 1);
+  });
+
+  it("keeps what the map needs apart from the first ground, and says the right time to come back", async () => {
+    // One new group a second for five minutes: what the visitor may have comes, a refusal is about the map.
+    // The ground is paid for all the same when its tiles do not come, and the test is quicker.
+    vi.useFakeTimers({ now: CLOCK });
+    tileReply = async () => new Response("", { status: 403 });
+    const seen: { s: number; status: number; again: number }[] = [];
+    for (let s = 0; s < 300; s++) {
+      const r = await get(`epsg=32614&bx=${600 + s * 2}&by=8372`);
+      seen.push({ s, status: r.status, again: Number(r.headers.get("retry-after")) });
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    const good = seen.filter((r) => r.status === 200).length;
+    expect(good).toBeGreaterThanOrEqual(VISITOR.most + 300 * VISITOR.perSecond - 2);
+    // Whoever comes back when told to is served.
+    const refused = seen.filter((r) => r.status === 429);
+    for (const { s, again } of refused.slice(0, -5)) expect([s, seen.slice(s + again, s + again + 1).map((r) => r.status)]).toEqual([s, [200]]);
+  });
+
+  it("puts whoever comes back behind somebody who has just landed, though the first ground has its own allowance", () => {
+    const who = visitorOf(new Request("http://localhost/", { headers: { "x-forwarded-for": "192.0.2.77" } }));
+    expect(who.had).toBe(0);
+    for (let i = 0; i < 4; i++) who.first.spend(0.25);
+    expect(who.had).toBe(1);
+    // All of the map's allowance is still there.
+    for (let i = 0; i < VISITOR.most; i++) who.spend(1);
+    expect(() => who.spend(1)).toThrow(/Too many/);
+  });
+
+  it("lets no network of many addresses fill the queue in front of somebody from elsewhere", async () => {
+    for (const from of [(i: number) => `2001:db8:5:${i}::1`, (i: number) => `203.0.113.${i}`]) {
+      forgetBlocks();
+      forgetRests();
+      let open: (() => void)[] = [];
+      mapReply = () => new Promise((ok) => open.push(() => ok(Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] }))));
+      const far = (i: number, who: string) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372`, who);
+      const order: string[] = [];
+      const many = Array.from({ length: LIMITS.mapWaiting }, (_, i) => far(i, from(i)).then((r) => { order.push("many"); return r.status; }));
+      const newcomer = far(300, "192.0.2.9").then((r) => { order.push("new"); return r.status; });
+      const wait = setInterval(() => { open.splice(0, 1).forEach((f) => f()); }, 5);
+      expect(await newcomer).toBe(200);
+      expect((await Promise.all(many)).filter((s) => s !== 200)).toEqual([503]);
+      clearInterval(wait);
+      open = [];
+      // Behind the first four of the many (one of them was sent away for the newcomer), not behind all.
+      expect(order.indexOf("new")).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it("sends a fine ground question back unasked and free when its time ran out in the line", async () => {
+    vi.useFakeTimers({ now: CLOCK });
+    // As slow as Austin was: ten people at once, each in a place of their own.
+    fineReply = (query) => new Promise((ok) => setTimeout(() => {
+      const [x, , , y] = query.get("bbox")!.split(",").map(Number);
+      ok(new Response(tiff(401, () => 140, { x, y, step: 2 })));
+    }, 12_600));
+    const all = Array.from({ length: 10 }, (_, i) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372&stage=fine`, `198.51.${i}.1`));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const got = await Promise.all(all.map(async (p) => { const r = await p; return { status: r.status, error: ((await r.json()) as { error?: string }).error }; }));
+    const served = got.filter((r) => r.status === 200).length;
+    expect(served).toBeGreaterThanOrEqual(6);
+    expect(calls("3DEPElevation")).toBe(served);
+    for (const r of got.filter((g) => g.status !== 200)) expect(r).toEqual({ status: 503, error: expect.stringMatching(/wait for the elevation service/) });
+    // The service has done nothing wrong: the next one is asked at once.
+    const next = get("epsg=32614&bx=1700&by=8372&stage=fine", "203.0.113.5");
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect((await next).status).toBe(200);
   });
 
   it("does not believe a survey picture without one height for long", async () => {

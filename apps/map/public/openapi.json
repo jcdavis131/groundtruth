@@ -4489,6 +4489,145 @@
         }
       }
     },
+    "/api/world/district": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Off unless the site is built with DROP_IN=1 (404): the name of the district around a square of a city",
+        "operationId": "worldDistrict",
+        "description": "Serves the sign in the Drop in view. Answers 404 to every request unless the site was built with DROP_IN=1, which is not the default. Takes a square of /api/world/block and answers for the 800 m square around it, read at that square's middle from OpenStreetMap's Nominatim (ODbL 1.0, credit OpenStreetMap contributors); name is null where no district or town is known. The answer is kept at the edge for a month. The service behind it also answers this site's address search and is asked for districts at most 120 times an hour per server process, only while nobody searches; otherwise the answer is 503. House numbers, streets and names of places in the source's reply are left out.",
+        "parameters": [
+          {
+            "name": "epsg",
+            "in": "query",
+            "required": true,
+            "description": "WGS84 UTM zone.",
+            "schema": {
+              "type": "integer",
+              "minimum": 32601,
+              "maximum": 32760
+            }
+          },
+          {
+            "name": "bx",
+            "in": "query",
+            "required": true,
+            "description": "Square number: floor(easting / 400).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "required": true,
+            "description": "Square number: floor(northing / 400).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provenance envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "provenance",
+                    "generatedAt"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "schema",
+                        "epsg",
+                        "bx",
+                        "by",
+                        "sizeM",
+                        "name"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "type": "string",
+                          "enum": [
+                            "arxiviq.district/1"
+                          ]
+                        },
+                        "epsg": {
+                          "type": "integer"
+                        },
+                        "bx": {
+                          "type": "integer",
+                          "description": "First 400 m square of the 800 m square."
+                        },
+                        "by": {
+                          "type": "integer"
+                        },
+                        "sizeM": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "District and town, as mapped there."
+                        }
+                      }
+                    },
+                    "provenance": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Provenance"
+                      }
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one square in its plain spelling, or outside its zone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This build has Drop in switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not known yet and not asked now: people are searching, this hour's share is given, or the service rests. Retry-After is set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/world/scene": {
       "get": {
         "tags": [

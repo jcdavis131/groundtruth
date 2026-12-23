@@ -10,7 +10,7 @@
 // A second page can stand beside it: /city, for any city on Earth (app/(drop)/city, public/city).
 // DROP_IN=1 at build time adds it, and the browser and the server are then told "city": outside the
 // contiguous US Drop in opens /city, inside it what US_PAGE says. Without DROP_IN nothing of it is
-// there: /city and /api/world/block answer 404 and the map is the one it was. With BREAKWATER_ORIGIN
+// there: /city, /api/world/block and /api/world/district answer 404 and the map is the one it was. With BREAKWATER_ORIGIN
 // set the game takes every spot, as before, and DROP_IN changes nothing.
 
 /** Where the game is served on this site; the origin serves it at the same path. */

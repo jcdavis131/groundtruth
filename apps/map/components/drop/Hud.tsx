@@ -6,7 +6,7 @@ import { ArrowLeft, Eye, HelpCircle, Map as MapIcon, MapPin, Pause, Play, Search
 import { BOAT, CAR, FOOT, HELI, KITE, PLANE, type DropState, type Game, type Travel } from "@/lib/drop/engine";
 import { useDistrict } from "@/lib/drop/notes";
 import { useDropUi, type Panel } from "@/lib/drop/store";
-import { compassWord, districtOf, heightFrom, LOOKS, sunClock, troubleLine } from "@/lib/drop/words";
+import { compassWord, heightFrom, LOOKS, sunClock, troubleLine } from "@/lib/drop/words";
 import { BUTTON, FOCUS, Key, MAIN_BUTTON } from "./bits";
 
 const NOTE_MS = 7000;
@@ -16,7 +16,7 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
 }) {
   const { state, sky, credits, sources, paused, panel, lost } = useDropUi();
   const here = state ? { lat: state.lat, lon: state.lon } : null;
-  const line = useDistrict(here);
+  const district = useDistrict(here);
   const tool = `grid size-11 place-items-center rounded-md text-foreground hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`;
   const tools: [Panel, string, string, typeof MapIcon][] = [["map", "Map", "M", MapIcon], ["search", "Search a place", "L", Search], ["notes", "What is around", "N", MapPin], ["settings", "Settings", "O", Settings], ["help", "Keys and help", "H", HelpCircle]];
   return (
@@ -31,7 +31,7 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
             <div className="min-w-0 px-3 py-1.5" data-sign>
               <p className="hud-display truncate text-[14px] font-semibold leading-5">{state?.street ?? "Off the street"}</p>
               <p className="truncate text-[12px] leading-4 text-muted-foreground">
-                {[districtOf(line, state?.street ?? null), state && `facing ${compassWord(state.heading)}`].filter(Boolean).join(" · ")}
+                {[district, state && `facing ${compassWord(state.heading)}`].filter(Boolean).join(" · ")}
               </p>
             </div>
           </div>
