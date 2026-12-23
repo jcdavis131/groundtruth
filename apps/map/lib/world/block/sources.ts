@@ -8,6 +8,9 @@
 // failed a question once, it goes round one more time, because their gateways often fail for a second only.
 // A copy of the map that is months old is used only when nobody has a newer one, and one from years ago never.
 //
+// The skyline is asked for on the same lanes, but only as long as nobody is waiting for the map they stand on: a far
+// question starts when no other waits, leaves one service free, and gives its own back as soon as a landing needs it.
+//
 // Elevation server: two lanes, one more try after a failure, the same rest.
 //
 // These are free services, most of them run by volunteers. Whatever comes in, this process asks each no more
@@ -19,6 +22,7 @@ import { CONUS_TERRAIN_BOUNDS } from "@/lib/liveWorld/terrain";
 import { polite, RETRY_AFTER_CAP_MS, retryAfterMs, UpstreamError, USER_AGENT } from "@/lib/server/upstream";
 import type { Box, GroupId } from "./grid";
 import { decodeHeightPng, decodeHeightTiff, fineRequest, firstNet, GROUND, GroundError, mendTile, tilesFor, tileUrl, type HeightNet } from "./ground";
+import { buildFarQuery, readFarReply } from "./far";
 import { buildMapQuery, MapError, readMapReply, type MapReply } from "./osm";
 
 export class BlockError extends Error {
@@ -46,6 +50,12 @@ export const LIMITS = {
   mapWaiting: 16,
   /** Waiting places one address may hold. A landing touches four groups. */
   mapEach: 4,
+  /** Questions for the skyline: places in the queue, places for one address, and how long one waits for its turn. */
+  farWaiting: 6,
+  farEach: 1,
+  farPatienceMs: 20_000,
+  /** The part of each service's hour that is the skyline's even when landings could use up all of it. */
+  farPart: 0.1,
   /** Questions to each map service in any hour. */
   mapHour: { dresel: 360, vk: 360, de: 120 },
   /** Older than this, a copy of the map is used only when nobody has a newer one, and is marked. */
@@ -181,12 +191,16 @@ export interface MapAnswer extends MapReply {
 /** The service's copy of the map is not today's. */
 class AgeError extends MapError {}
 
-interface Lane { busy: boolean; rest: Rest }
-const lane = (s: MapService): Lane => ({ busy: false, rest: new Rest(LIMITS.mapHour[s]) });
+interface Lane { busy: boolean; rest: Rest; /** What the skyline may take of it in any case. */ far: Rest }
+const lane = (s: MapService): Lane => ({ busy: false, rest: new Rest(LIMITS.mapHour[s]), far: new Rest(LIMITS.mapHour[s] * LIMITS.farPart) });
 const lanes: Record<MapService, Lane> = { dresel: lane("dresel"), vk: lane("vk"), de: lane("de") };
 
 interface Job {
-  box: Box;
+  /** The text of the question, and the reader of its answer. */
+  query: string;
+  read: (raw: unknown) => MapReply & { witness?: boolean };
+  /** For the skyline: everybody else comes first. */
+  far: boolean;
   owner: string;
   /** Its place in the queue: what its visitor had before it. Lower comes first, then the older question. */
   turn: number;
@@ -195,6 +209,8 @@ interface Job {
   running: Map<MapService, AbortController>;
   /** When it last went to a service; 0 while it only waits. */
   lastStart: number;
+  /** For a far question: since when it waits for its turn. */
+  waitsFrom: number;
   endsAt: number;
   round: number;
   errors: unknown[];
@@ -230,6 +246,9 @@ function giveUp(job: Job) {
   });
 }
 
+/** What a far question is stopped with when a landing needs its service. */
+const STEP_ASIDE = "step aside";
+
 async function tryMap(job: Job, service: MapService) {
   const lane = lanes[service];
   const { name, url, gate } = MAP_SERVICES[service];
@@ -239,13 +258,14 @@ async function tryMap(job: Job, service: MapService) {
   job.lastStart = Date.now();
   lane.busy = true;
   lane.rest.spend();
+  if (job.far) lane.far.spend();
   const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(LIMITS.mapTryMs)]);
   try {
     const reply = await polite(gate, 2_000, 60_000, async () => {
       signal.throwIfAborted();
       const res = await ask(gate, url, {
         method: "POST",
-        body: new URLSearchParams({ data: buildMapQuery(job.box) }),
+        body: new URLSearchParams({ data: job.query }),
         headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       }, signal);
       const body = await readBody(res, LIMITS.mapBytes, () => new MapError("The map of this square is too large.", true));
@@ -255,15 +275,18 @@ async function tryMap(job: Job, service: MapService) {
       } catch {
         throw new MapError("The map service sent something else than map data.");
       }
-      return readMapReply(raw);
+      return job.read(raw);
     });
     const age = Date.now() - Date.parse(reply.observedAt);
     if (age > LIMITS.mapOldestMs || age < -86_400_000) {
       throw new AgeError(`The map services only have a copy dated ${reply.observedAt.slice(0, 10)}, ${age < 0 ? "which cannot be" : "too old to pass for today's map"}.`);
     }
     lane.rest.good();
-    const answer: MapAnswer = { ...reply, service: name, url, at: Date.now(), sure: true, old: age > LIMITS.mapOldMs };
-    if (answer.old) {
+    const { witness, ...rest } = reply;
+    const answer: MapAnswer = { ...rest, service: name, url, at: Date.now(), sure: true, old: age > LIMITS.mapOldMs };
+    // Nobody is asked twice for a skyline.
+    if (job.far) job.end(() => job.resolve({ ...answer, sure: !!witness && !answer.old }));
+    else if (answer.old) {
       const better = !job.old || (reply.elements.length ? !job.old.elements.length || reply.observedAt > job.old.observedAt : false);
       if (better) job.old = { ...answer, sure: false };
       setTimeout(() => giveUp(job), LIMITS.oldWaitMs);
@@ -271,7 +294,10 @@ async function tryMap(job: Job, service: MapService) {
     // A broken copy of the map also says "nothing here", and says it quickly.
     else job.empty = { ...answer, sure: false };
   } catch (error) {
-    if (!stop.signal.aborted) {
+    if (stop.signal.reason === STEP_ASIDE) {
+      job.tried.delete(service);
+      job.waitsFrom = Date.now();
+    } else if (!stop.signal.aborted) {
       job.errors.push(error);
       const big = error instanceof MapError && error.tooBig;
       if (!big) lane.rest.bad(error);
@@ -286,7 +312,8 @@ async function tryMap(job: Job, service: MapService) {
 }
 
 /** The questions in the order they are served: a landing before the next street of somebody who is there already. */
-const inTurn = () => [...jobs].sort((a, b) => a.turn - b.turn);
+const inTurn = (far = false) => [...jobs].filter((job) => job.far === far).sort((a, b) => a.turn - b.turn);
+const open = (s: MapService, now: number) => !lanes[s].busy && lanes[s].rest.openAt() <= now;
 
 /** Gives free lanes work: waiting questions first, in turn, then a second service to slow ones. */
 function pump() {
@@ -298,6 +325,8 @@ function pump() {
     const free = left.find((s) => !lanes[s].busy && lanes[s].rest.openAt() <= now && (!race || lanes[s].rest.spare()));
     if (free) return void tryMap(job, free);
     if (race) return;
+    const lent = [...jobs].find((j) => j.far && left.some((s) => j.running.has(s) && !j.running.get(s)!.signal.aborted));
+    if (lent) return lent.running.forEach((stop) => stop.abort(STEP_ASIDE)); // its end calls this function again
     // Everybody left is resting: worth a short wait, not a long one. Where only the share of the hour is used up,
     // the next bit of it is near, and waiting here keeps the order: a landing first.
     const back = Math.min(...left.map((s) => lanes[s].rest.until));
@@ -307,6 +336,17 @@ function pump() {
   const line = inTurn();
   for (const job of line) if (!job.running.size) start(job);
   for (const job of line) if (jobs.has(job) && job.running.size === 1 && job.tried.size === 1 && !job.round && now - job.lastStart >= LIMITS.raceAfterMs) start(job);
+  // The skyline: at a service that no waiting landing could use, when there is plenty left, or a little of its own.
+  const waiting = inTurn().filter((job) => !job.running.size);
+  const roomy = (s: MapService) => open(s, now) && lanes[s].rest.spare();
+  for (const job of inTurn(true)) {
+    if (job.running.size) continue;
+    const left = job.order.filter((s) => !job.tried.has(s));
+    const next = left.find((s) => open(s, now) && !waiting.some((w) => w.order.includes(s) && !w.tried.has(s))
+      && (lanes[s].far.openAt() <= now || (roomy(s) && job.order.some((o) => o !== s && roomy(o)))));
+    if (next) void tryMap(job, next);
+    else if (!left.length || now - job.waitsFrom >= LIMITS.farPatienceMs) giveUp(job);
+  }
 }
 
 /**
@@ -314,15 +354,28 @@ function pump() {
  * has its place in the queue; a question that no service was ever asked gets its price back.
  */
 export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE): Promise<MapAnswer> {
-  const mine = [...jobs].filter((job) => job.owner === owner.name).length;
+  const line = inTurn();
+  const mine = line.filter((job) => job.owner === owner.name).length;
   if (mine >= LIMITS.mapEach) throw new BlockError(429, BUSY_YOURS, 3);
   const turn = owner.had + mine;
   const full = () => new BlockError(503, "Too many new squares are being built. Try again shortly.", 10);
   // A full queue still takes a landing, in the place of a question that waits for somebody who has had more.
-  const last = jobs.size < LIMITS.mapWaiting ? null : inTurn().findLast((job) => !job.lastStart);
+  const last = line.length < LIMITS.mapWaiting ? null : line.findLast((job) => !job.lastStart);
   if (last === undefined || (last && last.turn <= turn)) throw full();
   const giveBack = pay();
   last?.end(() => last.reject(full()));
+  return queue({ query: buildMapQuery(box), read: (raw) => readMapReply(raw, box), far: false, owner: owner.name, turn, order: mapOrder(box) }, giveBack);
+}
+
+/** What stands high in a box, when nobody waits for anything nearer. One service, one answer: a skyline is not worth a second. */
+export async function askFar(box: Box, owner: Asker = NOBODY, pay = FREE): Promise<MapAnswer> {
+  const line = inTurn(true);
+  if (line.filter((job) => job.owner === owner.name).length >= LIMITS.farEach) throw new BlockError(429, BUSY_YOURS, 5);
+  if (line.length >= LIMITS.farWaiting) throw new BlockError(503, "Nearer squares come first. Ask for the skyline again shortly.", 20);
+  return queue({ query: buildFarQuery(box), read: (raw) => readFarReply(raw, box), far: true, owner: owner.name, turn: line.length, order: mapOrder(box) }, pay());
+}
+
+function queue(what: Pick<Job, "query" | "read" | "far" | "owner" | "turn" | "order">, giveBack: () => void): Promise<MapAnswer> {
   return new Promise((resolve, reject) => {
     const tick = setInterval(pump, 500);
     const late = setTimeout(() => {
@@ -330,7 +383,7 @@ export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE): Promi
       giveUp(job);
     }, LIMITS.mapTotalMs);
     const job: Job = {
-      box, owner: owner.name, turn, order: mapOrder(box), tried: new Set(), running: new Map(), lastStart: 0, endsAt: Date.now() + LIMITS.mapTotalMs, round: 0, errors: [], empty: null, old: null, resolve, reject,
+      ...what, tried: new Set(), waitsFrom: Date.now(), running: new Map(), lastStart: 0, endsAt: Date.now() + LIMITS.mapTotalMs, round: 0, errors: [], empty: null, old: null, resolve, reject,
       end(settle) {
         if (!jobs.delete(job)) return;
         clearInterval(tick);
@@ -432,11 +485,15 @@ export function forgetRests(hour = true) {
   for (const l of Object.values(lanes)) {
     l.busy = false;
     l.rest.clear(hour);
+    l.far.clear(hour);
   }
   usgs.rest.clear(hour);
 }
 export function forgetHours() {
-  for (const l of Object.values(lanes)) l.rest.clearHour();
+  for (const l of Object.values(lanes)) {
+    l.rest.clearHour();
+    l.far.clearHour();
+  }
 }
 
 export const SOURCES = { map: source("openstreetmap"), first: source("aws-terrain-tiles"), fine: source("usgs-3dep") };

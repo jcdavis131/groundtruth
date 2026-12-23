@@ -10,6 +10,12 @@ const OVER_EDGE_DEG = 0.5;
 const MIN_LAT = -80;
 const MAX_LAT = 84;
 
+/** Side of a square of the skyline, and how many of them are asked for at once along one side. */
+export const FAR_M = 2_000;
+export const FAR_GROUP = 2;
+
+export interface FarId { epsg: number; fx: number; fy: number }
+export interface FarGroupId { epsg: number; gx: number; gy: number }
 export interface BlockId { epsg: number; bx: number; by: number }
 export interface GroupId { epsg: number; gx: number; gy: number }
 export type Box = [west: number, south: number, east: number, north: number];
@@ -97,10 +103,12 @@ export function boxAround(epsg: number, x0: number, y0: number, size: number): B
 export const blockBox = (b: BlockId): Box => boxAround(b.epsg, b.bx * BLOCK_M, b.by * BLOCK_M, BLOCK_M);
 export const groupOf = (b: BlockId): GroupId => ({ epsg: b.epsg, gx: Math.floor(b.bx / GROUP), gy: Math.floor(b.by / GROUP) });
 
-/** Whether the square's middle lies in its zone, or at most half a degree past the edge. */
-function onGrid({ epsg, bx, by }: BlockId): boolean {
-  const x = (bx + 0.5) * BLOCK_M;
-  const y = (by + 0.5) * BLOCK_M;
+export const farBox = (f: FarId): Box => boxAround(f.epsg, f.fx * FAR_M, f.fy * FAR_M, FAR_M);
+export const farGroupOf = (f: FarId): FarGroupId => ({ epsg: f.epsg, gx: Math.floor(f.fx / FAR_GROUP), gy: Math.floor(f.fy / FAR_GROUP) });
+
+const onGrid = ({ epsg, bx, by }: BlockId) => inZone(epsg, (bx + 0.5) * BLOCK_M, (by + 0.5) * BLOCK_M);
+/** Whether a square's middle lies in its zone, or at most half a degree past the edge. */
+function inZone(epsg: number, x: number, y: number): boolean {
   // Past these the series means nothing; they are wider than any zone.
   if (x < 0 || x > 1_000_000 || Math.abs(y - falseNorthing(epsg)) > 9_400_000) return false;
   const [lon, lat] = fromUtm(x, y, epsg);
@@ -114,9 +122,10 @@ export const MAX_AHEAD = 6;
 
 export type BlockRequest =
   | { kind: "block"; block: BlockId; stage: Stage }
+  | { kind: "far"; far: FarId }
   | { kind: "near"; block: BlockId; near: Near; ahead: number };
 
-export const BLOCK_HELP = "Ask for one square of the grid: epsg=32614&bx=1552&by=8372, optionally with stage=first or stage=fine; or for a list with near=N|NE|E|SE|S|SW|W|NW|here and ahead=1..6.";
+export const BLOCK_HELP = "Ask for one square of the grid: epsg=32614&bx=1552&by=8372, optionally with stage=first or stage=fine; or for a list with near=N|NE|E|SE|S|SW|W|NW|here and ahead=1..6; or for the skyline of 2 km with epsg=32614&fx=310&fy=1674.";
 
 /** One spelling per number, so that one square has one address in the CDN. */
 const whole = (v: string | undefined) => (v !== undefined && /^(?:0|-?[1-9]\d{0,5})$/.test(v) ? Number(v) : null);
@@ -124,7 +133,8 @@ const whole = (v: string | undefined) => (v !== undefined && /^(?:0|-?[1-9]\d{0,
 export function parseBlockRequest(q: URLSearchParams): BlockRequest | { error: string } {
   const no = (what: string) => ({ error: `${what}. ${BLOCK_HELP}` });
   const near = q.has("near");
-  const known = near ? ["epsg", "bx", "by", "near", "ahead"] : ["epsg", "bx", "by", "stage"];
+  const far = !near && !q.has("bx") && (q.has("fx") || q.has("fy"));
+  const known = far ? ["epsg", "fx", "fy"] : near ? ["epsg", "bx", "by", "near", "ahead"] : ["epsg", "bx", "by", "stage"];
   const got = new Map<string, string>();
   for (const [k, v] of q) {
     const name = k.replace(/[^\w-]/g, "").slice(0, 20);
@@ -134,6 +144,13 @@ export function parseBlockRequest(q: URLSearchParams): BlockRequest | { error: s
   }
   const epsg = whole(got.get("epsg"));
   if (epsg === null || !((epsg >= 32601 && epsg <= 32660) || (epsg >= 32701 && epsg <= 32760))) return no("epsg must be a WGS84 UTM zone, 32601 to 32660 or 32701 to 32760");
+  if (far) {
+    const fx = whole(got.get("fx"));
+    const fy = whole(got.get("fy"));
+    if (fx === null) return no("fx must be a whole number in its plain spelling");
+    if (fy === null) return no("fy must be a whole number in its plain spelling");
+    return inZone(epsg, (fx + 0.5) * FAR_M, (fy + 0.5) * FAR_M) ? { kind: "far", far: { epsg, fx, fy } } : no(`fx=${fx}, fy=${fy} lies outside zone ${epsg}`);
+  }
   const bx = whole(got.get("bx"));
   const by = whole(got.get("by"));
   if (bx === null) return no("bx must be a whole number in its plain spelling");
