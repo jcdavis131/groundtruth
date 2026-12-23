@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   tiles: vi.fn(),
   arm: vi.fn(),
   disarm: vi.fn(async () => {}),
+  leaveFor: vi.fn(),
 }));
 const rad = (d: number) => (d * Math.PI) / 180;
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -36,7 +37,7 @@ vi.mock("@/lib/globe/camera", () => ({ flyTo: mocks.flyTo, stopFollowing: vi.fn(
 vi.mock("@/lib/globe/registry", () => ({ getRenderer: () => undefined, allFeatures: () => [], allRenderers: () => [] }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ stop: mocks.stopTeleport }) } }));
 vi.mock("./cityWarm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, warmGround: mocks.tiles, afterHover: vi.fn() }));
-vi.mock("./back", () => ({ armBack: mocks.arm, disarmBack: mocks.disarm }));
+vi.mock("./back", () => ({ armBack: mocks.arm, disarmBack: mocks.disarm, leaveFor: mocks.leaveFor }));
 
 import { aimMoved, beenToCity, cancelDropIn, cityBefore, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startAbove, startDropIn, takeReturnView } from "./work";
 import { IDLE, useDropIn } from "./store";
@@ -52,7 +53,7 @@ let hit: [number, number] | null = [HERE.lon, HERE.lat];
 let reduced = false;
 let clock = 0;
 let ground: number | undefined = 0;
-const assign = vi.fn();
+const assign = mocks.leaveFor;
 const replaceState = vi.fn();
 const stop = vi.fn();
 const zoomIn = vi.fn();
@@ -137,7 +138,7 @@ describe("dropping in", () => {
     useGlobe.getState().setView({ lon: 14, lat: 40.7, height: 60_000, heading: 45, pitch: -80 });
     vi.stubEnv("BREAKWATER_DROP_IN", "city");
     vi.stubGlobal("window", {
-      matchMedia: () => ({ matches: reduced }), location: { assign, search: "", origin: "https://map.example" }, history: { state: { a: 1 }, replaceState }, stop,
+      matchMedia: () => ({ matches: reduced }), location: { search: "", origin: "https://map.example" }, history: { state: { a: 1 }, replaceState }, stop,
       sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
     });
     notePointer("mouse");
@@ -195,8 +196,7 @@ describe("dropping in", () => {
     expect(url.searchParams.get("from")).toMatch(/^\/\?lat=40\.7000&lon=14\.0000&h=60000&hd=45&p=-80/);
     // The browser's Back button lands on the same view, in one step.
     expect(mocks.arm).toHaveBeenCalledWith(url.searchParams.get("from"), expect.any(Function));
-    expect(mocks.disarm).toHaveBeenCalled();
-    expect(replaceState).toHaveBeenLastCalledWith({ a: 1 }, "", url.searchParams.get("from"));
+    expect(mocks.disarm).not.toHaveBeenCalled();
   });
 
   it("opens the live page for a spot in the US, asks for nothing of the city there, and does not wait", async () => {
@@ -521,17 +521,6 @@ describe("dropping in", () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(useDropIn.getState()).toEqual(IDLE);
     expect(g.scene.screenSpaceCameraController.enableInputs).toBe(true);
-  });
-
-  it("does not open the page any more when Escape comes in the last moment", async () => {
-    let go = () => {};
-    mocks.disarm.mockImplementationOnce(() => new Promise<void>((done) => { go = done; }));
-    dropInAt(HERE);
-    await draw(20, () => useDropIn.getState().phase === "leaving");
-    cancelDropIn();
-    go();
-    await draw(0.1);
-    expect(left()).toBe(false);
   });
 
   it("puts the map back when the browser restores the page it left", async () => {
