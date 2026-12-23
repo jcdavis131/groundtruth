@@ -4,7 +4,8 @@
 // apart (the gate of lib/server/upstream, shared with /api/world/scene). A question goes to the
 // preferred free service; when it has not answered after 3 s the second one is asked as well, the first
 // whole answer wins and the other request is dropped. An empty answer is believed only when a second
-// service agrees. A service that fails rests, longer each time, or as long as it asks.
+// service agrees. A service that fails rests, longer each time, or as long as it asks; when all have
+// failed a question once, it goes round one more time, because their gateways often fail for a second only.
 //
 // Elevation server: two lanes, one more try after a failure, the same rest.
 
@@ -35,6 +36,8 @@ export const LIMITS = {
   mapTryMs: 28_000,
   /** One question from first to last, kept under the route's 60 s. */
   mapTotalMs: 44_000,
+  /** A question waits this long for a service that rests. */
+  mapPatienceMs: 6_000,
   mapWaiting: 12,
   mapBytes: 16 * 1024 * 1024,
   fineTryMs: 26_000,
@@ -44,7 +47,8 @@ export const LIMITS = {
   fineBytes: 2 * 1024 * 1024,
   tileMs: 8_000,
   tileBytes: 512 * 1024,
-  restMs: 15_000,
+  /** The first rest after a failure; three times as long after each further one. */
+  restMs: 4_000,
   restMostMs: 5 * 60_000,
 } as const;
 
@@ -89,7 +93,7 @@ class Rest {
     this.fails = 0;
   }
   bad(error: unknown) {
-    const own = Math.min(LIMITS.restMostMs, LIMITS.restMs * 2 ** Math.min(this.fails++, 5));
+    const own = Math.min(LIMITS.restMostMs, LIMITS.restMs * 3 ** Math.min(this.fails++, 5));
     const asked = error instanceof UpstreamError ? Math.min(error.retryAfterMs ?? 0, RETRY_AFTER_CAP_MS) : 0;
     this.until = Math.max(this.until, Date.now() + Math.max(own, asked));
   }
@@ -111,6 +115,8 @@ interface Job {
   tried: Set<MapService>;
   running: Map<MapService, AbortController>;
   lastStart: number;
+  endsAt: number;
+  round: number;
   errors: unknown[];
   empty: MapAnswer | null;
   end: (settle: () => void) => void;
@@ -190,13 +196,17 @@ async function tryMap(job: Job, service: MapService) {
 function pump() {
   const now = Date.now();
   const start = (job: Job) => {
+    if (!job.running.size && job.tried.size === job.order.length && !job.empty && !job.round++) job.tried.clear();
     const left = job.order.filter((s) => !job.tried.has(s));
     const free = left.find((s) => !lanes[s].busy && lanes[s].rest.until <= now);
-    if (free) void tryMap(job, free);
-    else if (!job.running.size && left.every((s) => lanes[s].rest.until > now)) giveUp(job);
+    if (free) return void tryMap(job, free);
+    if (job.running.size) return;
+    // Everybody left is resting: worth a short wait, not a long one.
+    const soon = Math.min(...left.map((s) => (lanes[s].busy ? now : lanes[s].rest.until)));
+    if (soon > now + LIMITS.mapPatienceMs || soon > job.endsAt - 5_000) giveUp(job);
   };
   for (const job of jobs) if (!job.running.size) start(job);
-  for (const job of jobs) if (job.running.size === 1 && job.tried.size === 1 && now - job.lastStart >= LIMITS.raceAfterMs) start(job);
+  for (const job of jobs) if (job.running.size === 1 && job.tried.size === 1 && !job.round && now - job.lastStart >= LIMITS.raceAfterMs) start(job);
 }
 
 /** Everything mapped in a box, from the first service that gives a whole answer. */
@@ -209,7 +219,7 @@ export function askMap(box: Box): Promise<MapAnswer> {
       giveUp(job);
     }, LIMITS.mapTotalMs);
     const job: Job = {
-      box, order: mapOrder(box), tried: new Set(), running: new Map(), lastStart: 0, errors: [], empty: null, resolve, reject,
+      box, order: mapOrder(box), tried: new Set(), running: new Map(), lastStart: 0, endsAt: Date.now() + LIMITS.mapTotalMs, round: 0, errors: [], empty: null, resolve, reject,
       end(settle) {
         if (!jobs.delete(job)) return;
         clearInterval(tick);
@@ -258,7 +268,9 @@ export async function askFineGround(g: GroupId): Promise<GroundAnswer> {
   const ends = Date.now() + LIMITS.fineTotalMs;
   if (usgs.active >= LIMITS.fineLanes) await new Promise<void>((go) => usgs.waiting.push(go));
   else usgs.active++;
-  const { form, place } = fineRequest(g);
+  const { query, place } = fineRequest(g);
+  // A plain address, not a form: the publisher's own edge keeps the answer, also one that came too late for us.
+  const url = `${EXPORT_URL}?${query}`;
   let slow = false;
   try {
     for (let tries = 0; tries < 3 && ends - Date.now() > 2_000; tries++) {
@@ -266,14 +278,12 @@ export async function askFineGround(g: GroupId): Promise<GroundAnswer> {
       const signal = AbortSignal.timeout(Math.min(LIMITS.fineTryMs, ends - Date.now()));
       try {
         const net = await polite("usgs-block-ground", 500, 60_000, async () => {
-          const res = await ask("usgs-block-ground", EXPORT_URL, {
-            method: "POST", body: new URLSearchParams(form), headers: { accept: "image/tiff", "content-type": "application/x-www-form-urlencoded" },
-          }, signal);
+          const res = await ask("usgs-block-ground", url, { headers: { accept: "image/tiff" } }, signal);
           const file = await readBody(res, LIMITS.fineBytes, () => new GroundError("The elevation picture is too large."));
           return { n: GROUND.fine.group, z: decodeHeightTiff(file.buffer, GROUND.fine.group, place) };
         });
         usgs.rest.good();
-        return { net, at: Date.now(), url: EXPORT_URL };
+        return { net, at: Date.now(), url };
       } catch (error) {
         slow = signal.aborted || (error instanceof UpstreamError && error.status === 504);
         console.warn(`world.block ground=fine status=${error instanceof UpstreamError ? error.status : slow ? "too-slow" : "failed"}`);

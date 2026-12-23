@@ -23,6 +23,13 @@ const AT = "2026-12-23T07:00:00Z";
 const CLOCK = Date.parse("2026-12-23T09:00:00Z");
 const HERE = "epsg=32614&bx=1552&by=8372";
 const get = (q: string, from = "192.0.2.1") => GET(new Request(`http://localhost/api/world/block?${q}`, { headers: { "x-forwarded-for": from } }));
+/** For a question that will fail: lets the second round and its pauses pass at once. */
+const failing = async (q: string) => {
+  vi.useFakeTimers({ now: Date.now() });
+  const p = get(q);
+  await vi.advanceTimersByTimeAsync(10_000);
+  return p;
+};
 const at = (x: number, y: number) => { const [lon, lat] = fromUtm(620_800 + x, 3_348_800 + y, 32614); return { lat, lon }; };
 const house = { type: "way", id: 1, nodes: [1], tags: { building: "yes", "addr:street": "Private Road", "contact:email": "a@b.c" }, geometry: [at(10, 10), at(30, 10), at(30, 30), at(10, 10)] };
 const road = { type: "way", id: 2, tags: { highway: "residential", name: "Long Street" }, geometry: [at(-900, 200), at(1900, 200)] };
@@ -30,11 +37,11 @@ const tile = png(256, () => encode(150));
 
 let mapReply: () => Promise<Response>;
 let tileReply: () => Promise<Response>;
-let fineReply: (form: URLSearchParams) => Promise<Response>;
-const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+let fineReply: (query: URLSearchParams) => Promise<Response>;
+const fetcher = vi.fn(async (url: string) => {
   if (url.includes("interpreter")) return mapReply();
   if (url.includes("terrarium")) return tileReply();
-  if (url.includes("3DEPElevation")) return fineReply(init.body as URLSearchParams);
+  if (url.includes("3DEPElevation")) return fineReply(new URL(url).searchParams);
   throw new Error(`unexpected host ${url}`);
 });
 const calls = (part: string) => fetcher.mock.calls.filter(([u]) => u.includes(part)).length;
@@ -48,8 +55,8 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house, road] });
   tileReply = async () => new Response(new Uint8Array(tile));
-  fineReply = async (form) => {
-    const [x, , , y] = form.get("bbox")!.split(",").map(Number);
+  fineReply = async (query) => {
+    const [x, , , y] = query.get("bbox")!.split(",").map(Number);
     return new Response(tiff(401, (i) => 140 + i / 100, { x, y, step: 2 }));
   };
   forgetBlocks();
@@ -127,7 +134,7 @@ describe("GET /api/world/block", () => {
 
   it("never lets a failing source pass, or be kept, as an empty city", async () => {
     mapReply = async () => new Response("<html>", { status: 502 });
-    const r = await get(HERE);
+    const r = await failing(HERE);
     expect(r.status).toBe(502);
     expect(r.headers.get("cache-control")).toBe("no-store");
     expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
@@ -136,7 +143,7 @@ describe("GET /api/world/block", () => {
     const before = calls("interpreter");
     expect((await get(HERE, "192.0.2.9")).status).toBe(502);
     expect(calls("interpreter")).toBe(before);
-    vi.setSystemTime(CLOCK + 60_000);
+    vi.setSystemTime(CLOCK + 120_000);
     mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] });
     expect((await get(HERE)).status).toBe(200);
   });
@@ -185,7 +192,7 @@ describe("GET /api/world/block", () => {
       expect(r.provenance).toEqual(before[i].provenance); // the time of the real reading, not of this reply
     });
     mapReply = async () => new Response("", { status: 500 });
-    expect((await get("epsg=32614&bx=1700&by=8372")).status).toBe(502);
+    expect((await failing("epsg=32614&bx=1700&by=8372")).status).toBe(502);
     expect([...shared.keys()].filter((k) => k.includes("map/"))).toHaveLength(1);
   });
 

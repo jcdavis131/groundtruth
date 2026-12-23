@@ -93,11 +93,23 @@ describe("askMap", () => {
 
   it("reports failure when nobody answers, and never an empty place", async () => {
     fetcher.mockImplementation(async () => new Response("<html>", { status: 502 }));
-    await expect(askMap(AUSTIN)).rejects.toMatchObject({ status: 502, tooBig: false });
-    // All three rest now, so the next question is turned away without a call.
+    const p = askMap(AUSTIN).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await p).toMatchObject({ status: 502, tooBig: false });
+    // Twice each, and all three rest now, so the next question is turned away without a call.
     const before = fetcher.mock.calls.length;
+    expect(before).toBe(6);
     await expect(askMap(AUSTIN)).rejects.toBeInstanceOf(BlockError);
     expect(fetcher).toHaveBeenCalledTimes(before);
+  });
+
+  it("goes round once more when every gateway fails for a second", async () => {
+    let n = 0;
+    fetcher.mockImplementation(async () => (n++ < 2 ? new Response("<html>", { status: 504 }) : answer(tree(7))));
+    const p = askMap(NANTES);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await p).elements).toHaveLength(1);
+    expect(asked()).toEqual(["maps.vk.com", "overpass-api.de", "maps.vk.com"]);
   });
 
   it("says when a square is too much for one question", async () => {
@@ -140,8 +152,9 @@ describe("askFineGround", () => {
     const p = askFineGround(G);
     await vi.advanceTimersByTimeAsync(1_100);
     expect((await p).net.z[0]).toBe(150);
-    const form = fetcher.mock.calls[1][1].body as URLSearchParams;
-    expect(Object.fromEntries(form)).toMatchObject({ bbox: "620799,3348799,621601,3349601", size: "401,401", bboxSR: "32614", imageSR: "32614", pixelType: "F32" });
+    const url = new URL(fetcher.mock.calls[1][0]);
+    expect(url.origin + url.pathname).toBe("https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ bbox: "620799,3348799,621601,3349601", size: "401,401", bboxSR: "32614", imageSR: "32614", pixelType: "F32" });
   });
   it("rests after a refusal and does not take another place's heights", async () => {
     fetcher.mockImplementation(async () => new Response(tiff(401, () => 150, { x: 0, y: 0, step: 2 })));

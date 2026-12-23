@@ -192,11 +192,10 @@ export function fineRequest(g: GroupId) {
   const side = size * stepM;
   return {
     place: { x: x0, y: y0 + side, step: stepM },
-    form: {
-      f: "image", format: "tiff", pixelType: "F32", bboxSR: String(g.epsg), imageSR: String(g.epsg),
-      bbox: [x0, y0, x0 + side, y0 + side].join(","), size: `${size},${size}`,
-      renderingRule: JSON.stringify({ rasterFunction: "None" }), compression: "None", adjustAspectRatio: "false", interpolation: "RSP_BilinearInterpolation",
-    },
+    query: new URLSearchParams({
+      bbox: [x0, y0, x0 + side, y0 + side].join(","), bboxSR: String(g.epsg), imageSR: String(g.epsg), size: `${size},${size}`,
+      format: "tiff", pixelType: "F32", interpolation: "RSP_BilinearInterpolation", f: "image",
+    }).toString(),
   };
 }
 
