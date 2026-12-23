@@ -13,6 +13,7 @@ const NANTES = boxAround(32630, 606_400, 5_230_400, 800);
 const AT = "2026-12-23T07:00:00Z";
 const tree = (id: number) => ({ type: "node", id, lat: 30.26, lon: -97.74, tags: { natural: "tree" } });
 const answer = (...elements: unknown[]) => Response.json({ osm3s: { timestamp_osm_base: AT }, elements });
+const visitor = (name: string, had = 0) => ({ name, had });
 const fetcher = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 const asked = () => fetcher.mock.calls.map(([u]) => new URL(u).host);
 /** Never answers, but gives up when told to. */
@@ -101,8 +102,8 @@ describe("askMap", () => {
       const before = asked().filter((h) => h.includes("dresel")).length;
       await askMap(AUSTIN);
       if (asked().filter((h) => h.includes("dresel")).length > before) times.push(s);
-      // Only the back-off is looked at here, not the hour's ceiling of the other service.
-      if (s % 200 === 0) forgetHours();
+      // Only the back-off is looked at here, not the hour's ceiling.
+      forgetHours();
       await vi.advanceTimersByTimeAsync(2_000);
     }
     const gaps = times.slice(1).map((t, i) => t - times[i]);
@@ -112,29 +113,27 @@ describe("askMap", () => {
   });
 
   it("asks no service more often in an hour than its ceiling, whatever comes in", async () => {
-    fetcher.mockImplementation(async () => answer(tree(3)));
-    let refused = 0;
-    for (let i = 0; i < 700; i++) {
-      const p = askMap(NANTES).catch((e: unknown) => e);
+    const times: Record<string, number[]> = { "maps.vk.com": [], "overpass-api.de": [] };
+    fetcher.mockImplementation(async (url) => { times[new URL(url).host].push(Date.now()); return answer(tree(3)); });
+    const all: Promise<unknown>[] = [];
+    for (let i = 0; i < 2_000; i++) {
+      all.push(askMap(NANTES, visitor(`${i}`)).catch((e: unknown) => e));
       await vi.advanceTimersByTimeAsync(4_000);
-      const r = await p;
-      if (r instanceof BlockError) {
-        expect(r).toMatchObject({ status: 503, retryAfterS: expect.any(Number) });
-        refused++;
-      }
-      if (i === 699) break;
     }
-    const n = (host: string) => asked().filter((h) => h === host).length;
-    expect(n("maps.vk.com")).toBe(LIMITS.mapHour.vk);
-    expect(n("overpass-api.de")).toBe(LIMITS.mapHour.de);
-    expect(refused).toBe(700 - LIMITS.mapHour.vk - LIMITS.mapHour.de);
-    await vi.advanceTimersByTimeAsync(3_600_000);
-    await expect(askMap(NANTES)).resolves.toMatchObject({ sure: true });
-  });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const refused = (await Promise.all(all)).filter((r) => r instanceof BlockError);
+    // Never closed for long: the hour's share comes back bit by bit.
+    for (const r of refused) expect([r.status, r.retryAfterS <= 40]).toEqual([503, true]);
+    const inAnyHour = (l: number[]) => Math.max(...l.map((t, i) => l.filter((u, k) => k >= i && u < t + 3_600_000).length));
+    expect(inAnyHour(times["maps.vk.com"])).toBeLessThanOrEqual(LIMITS.mapHour.vk);
+    expect(inAnyHour(times["maps.vk.com"])).toBeGreaterThan(LIMITS.mapHour.vk * 0.9);
+    expect(inAnyHour(times["overpass-api.de"])).toBeLessThanOrEqual(LIMITS.mapHour.de);
+    expect(refused.length).toBeGreaterThan(500);
+  }, 20_000);
 
-  it("does not race once a service has given half of its hour", async () => {
+  it("does not race when little is left of a service's share", async () => {
     fetcher.mockImplementation(async () => answer(tree(3)));
-    for (let i = 0; i < LIMITS.mapHour.de / 2; i++) {
+    for (let i = 0; i < LIMITS.mapHour.de / 8; i++) {
       fetcher.mockImplementation(async (url) => (url.includes("vk") ? new Response("", { status: 502 }) : answer(tree(3))));
       forgetRests(false);
       await askMap(NANTES);
@@ -152,13 +151,26 @@ describe("askMap", () => {
   it("takes turns between visitors, so one with many questions does not hold up the rest", async () => {
     const order: string[] = [];
     fetcher.mockImplementation(async () => { await new Promise((r) => setTimeout(r, 1_000)); return answer(tree(5)); });
-    const go = (who: string) => askMap(NANTES, who).then(() => order.push(who));
+    const go = (who: string) => askMap(NANTES, visitor(who)).then(() => order.push(who));
     const all = [...Array.from({ length: LIMITS.mapEach }, () => go("many")), go("one"), go("two")];
-    await expect(askMap(NANTES, "many")).rejects.toMatchObject({ status: 429, retryAfterS: 3 });
+    await expect(askMap(NANTES, visitor("many"))).rejects.toMatchObject({ status: 429, retryAfterS: 3 });
     await vi.advanceTimersByTimeAsync(20_000);
     await Promise.all(all);
     expect(order.indexOf("one")).toBeLessThanOrEqual(2);
     expect(order.indexOf("two")).toBeLessThan(order.lastIndexOf("many"));
+  });
+
+  it("makes room in a full queue for a landing, never for more of the same", async () => {
+    fetcher.mockImplementation(async () => { await new Promise((r) => setTimeout(r, 1_000)); return answer(tree(5)); });
+    const there = Array.from({ length: LIMITS.mapWaiting }, (_, i) => askMap(NANTES, visitor(`there ${i}`, 4)).then(() => "came", (e: BlockError) => e.status));
+    await expect(askMap(NANTES, visitor("also there", 4))).rejects.toMatchObject({ status: 503 });
+    const landing = askMap(NANTES, visitor("new"));
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(await landing).toMatchObject({ sure: true });
+    await vi.advanceTimersByTimeAsync(20_000);
+    const ends = await Promise.all(there);
+    expect(ends.filter((e) => e === 503)).toHaveLength(1);
+    expect(ends.filter((e) => e === "came")).toHaveLength(LIMITS.mapWaiting - 1);
   });
 
   it("looks for a newer copy when the first is old, and takes the old one only when there is none", async () => {
@@ -230,7 +242,7 @@ describe("askMap", () => {
       open.set(url, open.get(url)! - 1);
       return answer(tree(5));
     });
-    const all = Array.from({ length: LIMITS.mapWaiting }, (_, i) => askMap(AUSTIN, `visitor ${i}`));
+    const all = Array.from({ length: LIMITS.mapWaiting }, (_, i) => askMap(AUSTIN, visitor(`${i}`)));
     await expect(askMap(AUSTIN)).rejects.toMatchObject({ status: 503 });
     await vi.advanceTimersByTimeAsync(30_000);
     await Promise.all(all);
@@ -250,9 +262,9 @@ describe("askFineGround for many", () => {
   const G = (i: number) => ({ epsg: 32614, gx: 776 + i, gy: 4186 });
   it("lets one address hold a few places and stays under its hour", async () => {
     fetcher.mockImplementation(async () => { await new Promise((ok) => setTimeout(ok, 1_000)); return new Response("", { status: 429 }); });
-    const mine = Array.from({ length: LIMITS.fineEach }, (_, i) => askFineGround(G(i), "many").catch((e: unknown) => e));
-    await expect(askFineGround(G(9), "many")).rejects.toMatchObject({ status: 429 });
-    const other = askFineGround(G(10), "one").catch((e: unknown) => e);
+    const mine = Array.from({ length: LIMITS.fineEach }, (_, i) => askFineGround(G(i), visitor("many")).catch((e: unknown) => e));
+    await expect(askFineGround(G(9), visitor("many"))).rejects.toMatchObject({ status: 429 });
+    const other = askFineGround(G(10), visitor("one")).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(200_000);
     await Promise.all([...mine, other]);
     forgetRests();
@@ -262,8 +274,8 @@ describe("askFineGround for many", () => {
       return new Response(tiff(401, () => 150, { x, y, step: 2 }));
     });
     let good = 0;
-    for (let i = 0; i < LIMITS.fineHour + 5; i++) await askFineGround(G(i), `v${i}`).then(() => good++, (e) => expect(e).toMatchObject({ status: 503 }));
-    expect(good).toBe(LIMITS.fineHour);
+    for (let i = 0; i < LIMITS.fineHour; i++) await askFineGround(G(i), visitor(`${i}`)).then(() => good++, (e) => expect(e).toMatchObject({ status: 503 }));
+    expect(good).toBe(LIMITS.fineHour / 6);
   }, 20_000);
 });
 

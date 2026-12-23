@@ -38,7 +38,7 @@ The site's usual envelope: `{ data, provenance[], generatedAt, caveats? }`.
     "stage": "block",                            // "block" | "first" | "fine", as asked
     "status": "ready",                           // "ready" | "partial": something in `gaps` is missing
     "gaps": [                                    // empty when ready
-      { "what": "map", "why": "limit", "note": "..." }    // what: map | ground; why: limit | source
+      { "what": "map", "why": "limit", "note": "..." }    // what: map | ground; why: limit | source (doubtful or missing)
     ],
 
     "osm": {                                     // stage "block" only, else null
@@ -74,9 +74,18 @@ squares under the same `type` and `id`: keep the first. `nodes`, `bounds` and ta
 out (addresses, owners, phone numbers, contacts, the names of homes). A square with nothing mapped has `elements: []`.
 It is `ready` when its neighbours have something or two map services agree that nothing is there; on the word of one
 service alone it is `partial` with a gap `map`/`source` and is not kept.
+Water mapped as a relation of 200 and more members (Sydney Harbour) is not in the reply; its shore line is, where it is
+mapped as coastline in the square.
+
+**Age of the map**: `releasedAt` in the first receipt is the date of the service's copy. Up to 30 days old it is taken as
+today's map. An older one is used only when no service has a newer one; it is marked with a gap `map`/`source` that names
+the date and kept for an hour. A copy older than a year, or dated in the future, is refused: the answer is then a 502 that
+says so. On 23 December 2026 the copies of Dresel Systems and VK Maps were one day and some minutes old (MEASURED).
 
 **`ground`** is `null` when the plain URL has the map but the terrain tiles failed (gap `ground`/`source`): ask `stage=first`
 again. `stage=fine` outside the surveyed area answers at once with `status: "none"`, `cm: null`, `baseM: null`.
+Inside it, a picture that holds only "no data" gives the same `none` with a gap `ground`/`source`, kept for an hour: it can be
+the sea or the land next door, or a survey that is out of order today. Either way the first, worldwide ground stays in use.
 The first ground is computed here from the tiles, so its receipt is an `estimate` that names them.
 
 **`near`**: `data = { schema: "arxiviq.block-list/1", epsg, bx, by, near, ahead, blocks: [{ bx, by, ring, url }] }`,
@@ -88,14 +97,22 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 | Status | Meaning | `cache-control` |
 |---|---|---|
 | 200 `ready`, or `partial` with every gap `why: "limit"` | will not get better by asking again | `public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000` |
-| 200 `partial` with a gap `why: "source"` | a source did not answer; the rest is good | `no-store` |
+| 200 `partial`, an old copy of the map or a survey without one height | usable but doubtful | `public, max-age=300, s-maxage=3600` |
+| 200 `partial` with any other gap `why: "source"` | a source did not answer; the rest is good | `no-store` |
 | 400 | the query is not one of the forms above | none |
 | 404 | the build has Drop in switched off | `no-store` |
-| 429, 503 `{ error, retryAfterS }` + `Retry-After` | too many new squares, or a source is busy or resting | `no-store` |
+| 429 `{ error, retryAfterS }` + `Retry-After` | this address has several new squares on the way, or has used its allowance | `no-store` |
+| 503 `{ error, retryAfterS }` + `Retry-After` | the queue is full, or the sources rest or have given their share for now | `no-store` |
 | 502, 504 `{ error, retryAfterS }` | the sources failed or were too slow | `no-store` |
 
-A visitor may cause 24 new readings at once and then one every 4 s (a group of the map or the fine ground is one, the
-first ground a quarter). Squares already built cost nothing. `429` says when the next one is free.
+A visitor may cause 24 new readings at once and then one every 4 s, and over a longer time 96 and then one every 25 s (a group
+of the map or the fine ground is one, the first ground a quarter). Squares already built cost nothing. `429` says when the
+next one is free, and it is each visitor's own: whoever joins a question that somebody else asked first never gets that
+person's refusal. A visitor is an IPv4 address or an IPv6 network of the size one home line has (/64).
+
+The two older routes `/api/world/scene` and `/api/world/terrain` tell the host's CDN how long a complete answer may be
+repeated (`Vercel-CDN-Cache-Control`, never longer than the server itself would repeat it) only in a build with
+`DROP_IN=1`. Without it they answer as they did before.
 
 A failing source is never an empty city: when no map service gives a usable answer the plain URL is an error, not `elements: []`.
 
@@ -113,6 +130,58 @@ The map and both grounds are read in groups of 2 x 2 squares (800 m), so a new p
 In the area where the site already uses Dresel Systems' copy that service is asked first and VK Maps after 3 s of silence;
 elsewhere VK Maps first, then overpass-api.de. Each has one question of ours at a time per server process. A square too
 crowded for its group is asked alone.
+
+## Load
+
+The map services are run by volunteers or given away. The browser never asks them; this route does, and this is what it sends.
+
+**Per square**, by reading the code and by its tests:
+
+| | Map services | Elevation server | Terrain tiles (open data on S3) |
+|---|---|---|---|
+| Warm: the CDN has the address | 0 | 0 | 0 |
+| Not at the CDN, but its group is in the process or in Next's shared cache | 0 | 0 | 0 |
+| Cold group of 4 squares | 1 question; a 2nd to another service after 3 s of silence, only on an idle lane and while more than half of that service's burst is left; at most 6 when everybody fails | 1 with `stage=fine`, at most 3 | 1 to 4 files |
+| Landing, 3 x 3 squares, all cold | 4 groups, so 4 to 8 | 4 | 4 to 9 files |
+
+**Lifetimes.** A good answer stays a week at the CDN and is then served for up to 30 days more while one request renews it
+behind; an hour in the browser. A doubtful one stays an hour, an unsure or failed one is never kept (a failure is remembered
+in the process for 8 s). A group stays a week in the process (96 MB, oldest out first) and in Next's shared cache.
+
+**One question for all.** Everybody who asks for the same group while it is being read waits for the same question. That
+holds within one server process; two processes can ask the same thing at the same time.
+
+**Back-off.** After a 429 a service is left alone for as long as its `Retry-After` says (15 minutes at most), and for 60 s
+when it says nothing. After a 502, 504 or silence it rests 4, 12, 36, 108 and then 300 s. Other questions go to the
+other services meanwhile, or are answered 503 with the time to come back.
+
+**Ceiling per process, whatever comes in** (`LIMITS` in `sources.ts`): in any hour at most 360 requests each to Dresel Systems
+and VK Maps, 120 to overpass-api.de and 360 to the elevation server; a sixth of that at once, the rest spread evenly.
+One request at a time per map service, 2 s apart. The basis: overpass-api.de asks its users to stay under about 10,000
+requests and 1 GB a day. 120 an hour is 2,880 a day, and at some 200 kB packed for a group 0.6 GB (ESTIMATED). The other
+two publish no number we know of; 360 an hour, one every 10 s, is our own choice, about what one patient user of one lane
+can cause. The ceiling holds per process: with several processes at work the services see that many times more. The
+older `/api/world/scene` route keeps its own small count and is not in these numbers.
+
+**One visitor** holds at most 4 of the 16 waiting places. Who has had little comes first, so a landing goes before the next
+street of somebody who is there already, and in a full queue takes the place of the last such question.
+
+**1,000 visitors in an hour, one process** (SIMULATED on 23 December 2026: the real code with made-up services that take 4 to
+13 s, a tenth of them 10 s more, and fail 15 % of the time; each visitor asks for 3 x 3 squares, three at a time, and a third of
+them drives on for 18 more; the requests of 68 minutes are counted):
+
+| Where they land | Requests to Dresel / VK / FOSSGIS / 3DEP | Own square there within 10 s | 30 s | 4 min |
+|---|---|---|---|---|
+| 90 % in the 13 places the page offers | 238 / 336 / 120 / 360 | 95 % | 100 % | 100 % |
+| the same, services failing half the time | 153 / 84 / 109 / 202 | 87 % | 89 % | 91 % |
+| 70 % there, 30 % anywhere else | 375 / 377 / 125 / 374 | 75 % | 88 % | 93 % |
+| everybody in a place of their own | 380 / 355 / 126 / 380 | 6 % | 19 % | 35 % |
+
+So 1,000 an hour is fine while most go where others have been, and the services never see more than the ceiling. A thousand
+people each in a different unvisited place is more than free services can be asked for: about a third of them would get a city.
+The remedy for that is a map copy of our own, not a higher ceiling.
+
+NOT MEASURED: how the host's CDN keeps these answers, how many processes the host starts, and what the services think of it.
 
 ## Measured, 23 December 2026
 

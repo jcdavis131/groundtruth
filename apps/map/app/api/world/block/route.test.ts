@@ -221,12 +221,12 @@ describe("GET /api/world/block", () => {
     expect(refused.map((r) => r.status)).toEqual(Array(12 - LIMITS.mapEach).fill(429));
     expect(refused[0].headers.get("cache-control")).toBe("no-store");
     expect(Number(refused[0].headers.get("retry-after"))).toBeLessThanOrEqual(5);
-    // Everybody else still finds a place, and comes before the greedy one's second question.
+    // Everybody else still finds a place, in a full queue even the greedy one's last.
     const others = Array.from({ length: LIMITS.mapWaiting - LIMITS.mapEach }, (_, i) => far(100 + i, `198.51.100.${i}`));
-    const extra = await far(200, "198.51.100.200");
-    expect(extra.status).toBe(503);
+    const extra = far(200, "198.51.100.200");
+    expect((await greedy[LIMITS.mapEach - 1]).status).toBe(503);
     const wait = setInterval(() => { open.forEach((f) => f()); open = []; }, 5);
-    expect((await Promise.all([...greedy.slice(0, LIMITS.mapEach), ...others])).every((r) => r.status === 200)).toBe(true);
+    expect((await Promise.all([...greedy.slice(0, LIMITS.mapEach - 1), ...others, extra])).every((r) => r.status === 200)).toBe(true);
     clearInterval(wait);
   });
 

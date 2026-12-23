@@ -13,7 +13,7 @@ import { provenance, type Provenance } from "@/lib/provenance/types";
 import { BLOCK_M, blockBox, boxAround, GROUP, groupOf, type BlockId, type GroupId, type Stage } from "./grid";
 import { cutGround, GROUND, noGround, surveyed, type BlockGround, type GroundStage, type HeightNet } from "./ground";
 import { cutMap } from "./osm";
-import { askFineGround, askFirstGround, askMap, BlockError, SOURCES, type MapAnswer } from "./sources";
+import { askFineGround, askFirstGround, askMap, BlockError, SOURCES, type Asker, type MapAnswer } from "./sources";
 
 const zip = promisify(gzip);
 const unzip = promisify(gunzip);
@@ -57,23 +57,31 @@ export function visitorName(address: string): string {
   return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-export interface Visitor { name: string; spend(cost: number): void }
+export interface Visitor extends Asker { spend(cost: number): void }
 /** The address is hashed with a secret of this process, held in memory only and never logged. */
 export function visitorOf(request: Request): Visitor {
   const address = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
   const name = createHash("sha256").update(salt).update(visitorName(address.split(",")[0])).digest("base64").slice(0, 16);
+  const purseAt = (now: number) => {
+    const old = purses.get(name);
+    const past = old ? (now - old.at) / 1000 : 0;
+    return {
+      left: old ? Math.min(VISITOR.most, old.left + past * VISITOR.perSecond) : VISITOR.most,
+      hour: old ? Math.min(VISITOR.hourMost, old.hour + past * VISITOR.hourPerSecond) : VISITOR.hourMost,
+    };
+  };
   return {
     name,
+    get had() {
+      return Math.floor(VISITOR.hourMost - purseAt(Date.now()).hour);
+    },
     spend(cost) {
       const now = Date.now();
-      const old = purses.get(name);
-      const past = old ? (now - old.at) / 1000 : 0;
-      const left = old ? Math.min(VISITOR.most, old.left + past * VISITOR.perSecond) : VISITOR.most;
-      const hour = old ? Math.min(VISITOR.hourMost, old.hour + past * VISITOR.hourPerSecond) : VISITOR.hourMost;
-      const wait = Math.max((cost - left) / VISITOR.perSecond, (cost - hour) / VISITOR.hourPerSecond);
+      const purse = purseAt(now);
+      const wait = Math.max((cost - purse.left) / VISITOR.perSecond, (cost - purse.hour) / VISITOR.hourPerSecond);
       const paid = wait > 0 ? 0 : cost;
       purses.delete(name);
-      purses.set(name, { left: left - paid, hour: hour - paid, at: now });
+      purses.set(name, { left: purse.left - paid, hour: purse.hour - paid, at: now });
       if (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
       if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
     },
@@ -198,7 +206,7 @@ async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square
   if (!crowded.has(name)) {
     try {
       const from = await recall(`map/${name}`, mapKeeper, async () => {
-        const a = await askMap(boxAround(g.epsg, g.gx * GROUP * BLOCK_M, g.gy * GROUP * BLOCK_M, GROUP * BLOCK_M), who.name, () => who.spend(COST.map));
+        const a = await askMap(boxAround(g.epsg, g.gx * GROUP * BLOCK_M, g.gy * GROUP * BLOCK_M, GROUP * BLOCK_M), who, () => who.spend(COST.map));
         return { ...facts(a), squares: [0, 1, 2, 3].map((k) => squareOf(a, { epsg: g.epsg, bx: g.gx * GROUP + (k % GROUP), by: g.gy * GROUP + Math.floor(k / GROUP) })) };
       });
       return { from, square: from.squares[qy * GROUP + qx] };
@@ -209,7 +217,7 @@ async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square
     }
   }
   const from = await recall(`square/${b.epsg}/${b.bx}/${b.by}`, mapKeeper, async () => {
-    const a = await askMap(blockBox(b), who.name, () => who.spend(COST.single));
+    const a = await askMap(blockBox(b), who, () => who.spend(COST.single));
     return { ...facts(a), squares: [squareOf(a, b)] };
   });
   return { from, square: from.squares[0] };
@@ -254,7 +262,7 @@ async function groundOf(b: BlockId, stage: GroundStage, who: Visitor): Promise<{
   const side = GROUP * BLOCK_M;
   if (stage === "fine" && !surveyed(boxAround(g.epsg, g.gx * side, g.gy * side, side))) return { ground: noGround("fine"), from: null };
   const from = await recall(`${stage}/${groupName(g)}`, groundKeeper, async () => {
-    if (stage === "fine") return askFineGround(g, who.name, () => who.spend(COST.fine));
+    if (stage === "fine") return askFineGround(g, who, () => who.spend(COST.fine));
     who.spend(COST.first);
     return askFirstGround(g);
   });
