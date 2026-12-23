@@ -16,7 +16,7 @@ const QUERY_MEMORY = 128 * 1024 * 1024;
 export const MAX_MAP_BYTES = 3_500_000;
 const MAX_TAG = 120;
 /** From this many members on, a water comes by its lines near the box and not whole. */
-const GREAT = 200;
+export const GREAT = 200;
 /** How far round the box those lines are asked for, and how much of that each square gets: a bridge has to know the water it crosses. */
 const WIDE_M = 1_250;
 const ROUND_M = 1_200;
@@ -39,7 +39,7 @@ const WANTED = [
   'node[highway~"^(street_lamp|traffic_signals|stop|bus_stop)$"];',
 ];
 
-const degrees = ([w, s, e, n]: Box) => `(${[s, w, n, e].map((v) => v.toFixed(6)).join(",")})`;
+export const degrees = ([w, s, e, n]: Box) => `(${[s, w, n, e].map((v) => v.toFixed(6)).join(",")})`;
 const middleOf = ([w, s, e, n]: Box): Point => ({ lat: (s + n) / 2, lon: turn(w + turn(e - w) / 2) });
 function widened([w, s, e, n]: Box, m: number): Box {
   const [v, u] = [m / 110_500, m / (111_300 * Math.cos((Math.max(Math.abs(s), Math.abs(n)) * Math.PI) / 180))];
@@ -47,18 +47,23 @@ function widened([w, s, e, n]: Box, m: number): Box {
 }
 
 /**
- * Each statement names its box: one box for the whole question would also cut the wider one. The admin areas are
- * asked for as a witness, because a service without areas says nothing about the water either. The lines of the great
- * waters come last, each water by its tags and then its lines, so that the order tells which line is whose.
+ * The great waters of a box: which of them its middle lies in, and their lines up to `around` metres outside it. The
+ * admin areas are asked for as a witness, because a service without areas says nothing about the water either. Goes last
+ * in a question: each water by its tags and then its lines, so that the order tells which line is whose.
  */
+export function greatQuery(box: Box, around = 0): string {
+  const wide = degrees(widened(box, around));
+  const mid = middleOf(box);
+  return `is_in(${mid.lat.toFixed(6)},${mid.lon.toFixed(6)})->.c;area.c[natural=water];out tags;area.c[admin_level~"^[2-4]$"];out ids;`
+    + `rel[natural=water](if:count_members()>=${GREAT})${wide}->.r;foreach.r->.x(.x out tags;way(r.x)${wide};out geom;);`;
+}
+
+/** Each statement names its box: one box for the whole question would also cut the wider one of the great waters. */
 export function buildMapQuery(box: Box): string {
   const at = degrees(box);
-  const wide = degrees(widened(box, WIDE_M));
-  const mid = middleOf(box);
   return [
     `[out:json][timeout:${QUERY_SECONDS}][maxsize:${QUERY_MEMORY}];(${WANTED.map((q) => q.replace(/(\(if:[^;]*)?;/g, (_, only = "") => `${at}${only};`)).join("")});out geom qt;`,
-    `is_in(${mid.lat.toFixed(6)},${mid.lon.toFixed(6)})->.c;area.c[natural=water];out tags;area.c[admin_level~"^[2-4]$"];out ids;`,
-    `rel[natural=water](if:count_members()>=${GREAT})${wide}->.r;foreach.r->.x(.x out tags;way(r.x)${wide};out geom;);`,
+    greatQuery(box, WIDE_M),
   ].join("");
 }
 

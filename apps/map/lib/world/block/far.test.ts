@@ -20,7 +20,8 @@ describe("buildFarQuery", () => {
   it("asks for what stands high, for the parts of it, and for one street as a witness", () => {
     const q = buildFarQuery(boxAround(G.epsg, X0, Y0, 4000));
     for (const s of ["out ids 1;", "building:levels", "building:part", "lighthouse", "chimney", "communications_tower", "bridge:support", "out geom qt;", "[timeout:", "[maxsize:"]) expect(q).toContain(s);
-    for (const s of ["natural", "amenity", "landuse", "node["]) expect(q).not.toContain(s);
+    for (const s of ["natural=coastline", "natural=water", "is_in(", "foreach"]) expect(q).toContain(s);
+    for (const s of ["natural=tree", "amenity", "landuse", "node["]) expect(q).not.toContain(s);
     const tall = new RegExp(/\[height~"([^"]+)"\]/.exec(q)![1]);
     for (const h of ["30", "381", "443.2", " 45 m", "100 ft"]) expect(tall.test(h), h).toBe(true);
     for (const h of ["3", "12.5", "29", "8 m"]) expect(tall.test(h), h).toBe(false);
@@ -69,6 +70,13 @@ describe("cutFar", () => {
     expect([t.outer!.length, t.inner!.length, t.line]).toEqual([2, 1, undefined]);
     expect(points(t.outer![1])).toEqual([[60, 60], [10, 60], [10, 10]]);
     expect(points(t.inner![0])).toHaveLength(5);
+  });
+  it("leaves out the members of a relation that are not its outline, as the near square's reader does", () => {
+    const { squares } = cut([{ type: "relation", id: 7, tags: { type: "building", building: "yes", height: "90" }, members: [
+      { type: "way", ref: 1, role: "outline", geometry: ring(10, 10, 50) }, { type: "way", ref: 2, role: "part", geometry: ring(10, 10, 20) }, { type: "way", ref: 3, role: "label", geometry: ring(15, 15, 5) }] },
+      { type: "relation", id: 8, tags: { type: "building", building: "yes", height: "90" }, members: [{ type: "way", ref: 2, role: "part", geometry: ring(300, 10, 20) }] }]);
+    expect(ids(squares[0].things)).toEqual(["r7"]);
+    expect([squares[0].things[0].outer!.length, squares[0].things[0].inner]).toEqual([1, []]);
   });
   it("drops the lowest buildings first when a square is too full, whole buildings only, and says how high the highest was", () => {
     const many = Array.from({ length: 60 }, (_, i) => [

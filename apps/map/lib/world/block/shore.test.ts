@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { fromUtm, type FarGroupId } from "./grid";
+import type { MapElement } from "./osm";
+import { WET_M, WET_N, wetSquares } from "./shore";
+
+const G: FarGroupId = { epsg: 32756, gx: 83, gy: 1563 };
+const p = (x: number, y: number) => { const [lon, lat] = fromUtm(G.gx * 4000 + x, G.gy * 4000 + y, G.epsg); return { lat, lon }; };
+const ring = (x: number, y: number, w: number, h = w) => [p(x, y), p(x + w, y), p(x + w, y + h), p(x, y + h), p(x, y)];
+const WHOLE = { x: -150, y: -150, size: 4300 };
+const way = (tags: Record<string, string>, geometry: ReturnType<typeof ring>): MapElement => ({ type: "way", id: 1, tags, geometry });
+const WATER = { natural: "water" }, COAST = { natural: "coastline" };
+/** Is the point wet, in metres from the group's corner? */
+const at = (squares: (string | null)[], x: number, y: number) => {
+  const [i, j] = [Math.min(1, Math.floor(x / 2000)), Math.min(1, Math.floor(y / 2000))];
+  const k = Math.round((y - j * 2000) / WET_M) * WET_N + Math.round((x - i * 2000) / WET_M);
+  const bits = Buffer.from(squares[j * 2 + i]!, "base64");
+  return bits.length ? !!(bits[k >> 3] & (1 << (k & 7))) : false;
+};
+
+describe("wetSquares", () => {
+  it("fills a lake that came whole, leaves its island dry, and gives neighbours the same border", () => {
+    const lake: MapElement = { type: "relation", id: 1, tags: WATER, members: [{ type: "way", ref: 1, role: "outer", geometry: ring(1000, 1010, 2000, 500) }, { type: "way", ref: 2, role: "inner", geometry: ring(1500, 1110, 200) }] };
+    const s = wetSquares([lake], G, WHOLE, true);
+    expect([at(s, 1200, 1200), at(s, 1600, 1200), at(s, 2600, 1200), at(s, 900, 1200), at(s, 1200, 1600)]).toEqual([true, false, true, false, false]);
+    expect(s.slice(2)).toEqual(["", ""]);
+    const [west, east] = [0, 1].map((q) => Buffer.from(s[q]!, "base64"));
+    for (let j = 0; j < WET_N; j++) { const [a, b] = [j * WET_N + WET_N - 1, j * WET_N]; expect((west[a >> 3] >> (a & 7)) & 1).toBe((east[b >> 3] >> (b & 7)) & 1); }
+  });
+  it("takes the side of a great water from the middle, whatever part of its shore came", () => {
+    const shore = (inside: boolean): MapElement => ({ type: "relation", id: 1, tags: WATER, inside, at: p(2000, 2000), members: [{ type: "way", ref: 1, role: "", geometry: [p(3010, -900), p(3010, 5000)] }] });
+    const [wet, dry] = [true, false].map((v) => wetSquares([shore(v)], G, WHOLE, true));
+    expect([at(wet, 100, 100), at(wet, 3900, 3900), at(dry, 100, 100), at(dry, 3900, 3900)]).toEqual([true, false, false, true]);
+    expect(at(wetSquares([{ type: "relation", id: 1, tags: WATER, inside: true, at: p(2000, 2000), members: [] }], G, WHOLE, true), 700, 3100)).toBe(true);
+  });
+  it("puts the sea on the right of a coast, round islands too", () => {
+    const south = way(COAST, [p(5000, 1010), p(-900, 1010)]); // to the west, land to its left: in the south
+    const island = way(COAST, ring(2010, 3010, 300));
+    const s = wetSquares([south, island], G, WHOLE, true);
+    expect([at(s, 300, 500), at(s, 300, 1500), at(s, 3500, 3900), at(s, 2150, 3150)]).toEqual([false, true, true, false]);
+  });
+  it("can be asked for one square of the four", () => {
+    const s = wetSquares([way(COAST, [p(5000, 3010), p(1500, 3010)])], G, { x: 1850, y: 1850, size: 2300 }, true);
+    expect([at(s, 3000, 2500), at(s, 3000, 3500)]).toEqual([false, true]);
+  });
+  it("says that it does not know, rather than dry", () => {
+    expect(wetSquares([], G, WHOLE, false)).toEqual([null, null, null, null]);
+    expect(wetSquares([], G, WHOLE, true)).toEqual(["", "", "", ""]);
+  });
+});

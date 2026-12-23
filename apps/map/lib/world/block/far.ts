@@ -6,7 +6,7 @@
 // with all of its parts can the page know which of them replace the outline.
 
 import { FAR_GROUP, FAR_M, toUtm, type Box, type FarGroupId } from "./grid";
-import { MapError, readMapReply, type MapElement } from "./osm";
+import { degrees, GREAT, greatQuery, MapError, readMapReply, type MapElement, type MapReply } from "./osm";
 
 const QUERY_SECONDS = 25;
 const QUERY_MEMORY = 128 * 1024 * 1024;
@@ -26,21 +26,24 @@ const WANTED = [
   `wr["bridge:support"]${HIGH}`,
 ];
 
+/** Shores: the horizon shows water as water. A pond is too small to be seen as one. */
+const SHORES = ["way[natural=coastline]", "way[natural=water]#(if:length()>600)", "way[waterway=dock]#(if:length()>600)", `rel[natural=water]#(if:count_members()<${GREAT})`];
+
 /** One street goes first: a map that knows a street here and no tower is believed at once. */
-export function buildFarQuery([w, s, e, n]: Box): string {
-  const at = `(${[s, w, n, e].map((v) => v.toFixed(6)).join(",")})`;
-  return `[out:json][timeout:${QUERY_SECONDS}][maxsize:${QUERY_MEMORY}];way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential)$"]${at};out ids 1;(${WANTED.map((q) => `${q}${at};`).join("")});out geom qt;`;
+export function buildFarQuery(box: Box): string {
+  const at = degrees(box);
+  return `[out:json][timeout:${QUERY_SECONDS}][maxsize:${QUERY_MEMORY}];way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential)$"]${at};out ids 1;(${[...WANTED, ...SHORES].map((q) => (q.includes("#") ? `${q.replace("#", at)};` : `${q}${at};`)).join("")});out geom qt;${greatQuery(box)}`;
 }
 
-export interface FarReply { observedAt: string; elements: MapElement[]; /** The map knows this place, so "nothing high" is an answer. */ witness: boolean }
+export interface FarReply extends MapReply { /** The map knows this place, so "nothing high" is an answer. */ witness: boolean }
 
-/** A whole, dated answer, or a MapError. */
-export function readFarReply(raw: unknown): FarReply {
+/** A whole, dated answer, or a MapError. `box`: what was asked for. */
+export function readFarReply(raw: unknown, box?: Box): FarReply {
   const list = (raw as { elements?: unknown } | null)?.elements;
-  const bare = (e: unknown) => !!e && typeof e === "object" && !("geometry" in e) && !("members" in e);
+  const bare = (e: unknown) => (e as { type?: unknown } | null)?.type === "way" && !("geometry" in (e as object));
   if (!Array.isArray(list)) throw new MapError("The map service sent an undated or empty answer.");
-  const { observedAt, elements } = readMapReply({ ...(raw as object), elements: list.filter((e) => !bare(e)) });
-  return { observedAt, elements, witness: elements.length > 0 || list.some(bare) };
+  const { observedAt, elements, unsaid } = readMapReply({ ...(raw as object), elements: list.filter((e) => !bare(e)) }, box);
+  return { observedAt, elements, unsaid, witness: elements.length > 0 || list.some(bare) };
 }
 
 /** What the look and the height of a tower come from. No names: they are not drawn, and a home's can be a person's. */
@@ -75,6 +78,9 @@ function reach(t: Record<string, string>): number {
   return floors * (/^(office|commercial|retail|hotel|public|government|hospital)$/.test(t.building ?? "") ? 3.9 : 3.2) + (floors > 10 ? 4 : 0.6);
 }
 
+/** The lines of a relation that make its outline. "part" and "label" are other things that belong to it. */
+const outline = (e: MapElement & { type: "relation" }) => e.members.filter((m) => m.geometry.length > 1 && m.role !== "part" && m.role !== "label");
+
 type Flat = [number, number];
 interface Shape { e: MapElement; lines: Flat[][]; mid: Flat; m2: number; high: number; part: boolean }
 
@@ -98,7 +104,7 @@ export function cutFar(elements: MapElement[], g: FarGroupId, maxBytes = MAX_FAR
     const t = e.tags;
     if (e.type === "node" || t.location === "underground") return [];
     const flat = (l: ({ lat: number; lon: number } | null)[]) => l.flatMap((q): Flat[] => { if (!q) return []; const [x, y] = toUtm(q.lon, q.lat, g.epsg); return [[x - x0, y - y0]]; });
-    const lines = e.type === "way" ? [flat(e.geometry)] : e.members.filter((m) => m.geometry.length > 1).map((m) => flat(m.geometry));
+    const lines = e.type === "way" ? [flat(e.geometry)] : outline(e).map((m) => flat(m.geometry));
     if (!lines.length || (e.type === "way" && (lines[0].length < 4 || e.geometry[0].lat !== e.geometry.at(-1)!.lat || e.geometry[0].lon !== e.geometry.at(-1)!.lon))) return [];
     const all = lines.flat();
     const [xs, ys] = [all.map((q) => q[0]), all.map((q) => q[1])];
@@ -146,7 +152,7 @@ export function cutFar(elements: MapElement[], g: FarGroupId, maxBytes = MAX_FAR
       };
       const tags = Object.fromEntries(TAGS.flatMap((k) => (e.tags[k] ? [[k, e.tags[k]]] : [])));
       if (e.type !== "relation") return { id: `w${e.id}`, tags, line: small(lines[0].slice(0, -1)) };
-      const kept = e.members.filter((m) => m.geometry.length > 1);
+      const kept = outline(e);
       const by = (inner: boolean) => lines.filter((_, k) => (kept[k].role === "inner") === inner).map(small);
       return { id: `r${e.id}`, tags, outer: by(false), inner: by(true) };
     });

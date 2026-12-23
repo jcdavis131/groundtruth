@@ -54,6 +54,8 @@ export const LIMITS = {
   farWaiting: 6,
   farEach: 1,
   farPatienceMs: 20_000,
+  /** The part of each service's hour that is the skyline's even when landings could use up all of it. */
+  farPart: 0.1,
   /** Questions to each map service in any hour. */
   mapHour: { dresel: 360, vk: 360, de: 120 },
   /** Older than this, a copy of the map is used only when nobody has a newer one, and is marked. */
@@ -189,8 +191,8 @@ export interface MapAnswer extends MapReply {
 /** The service's copy of the map is not today's. */
 class AgeError extends MapError {}
 
-interface Lane { busy: boolean; rest: Rest }
-const lane = (s: MapService): Lane => ({ busy: false, rest: new Rest(LIMITS.mapHour[s]) });
+interface Lane { busy: boolean; rest: Rest; /** What the skyline may take of it in any case. */ far: Rest }
+const lane = (s: MapService): Lane => ({ busy: false, rest: new Rest(LIMITS.mapHour[s]), far: new Rest(LIMITS.mapHour[s] * LIMITS.farPart) });
 const lanes: Record<MapService, Lane> = { dresel: lane("dresel"), vk: lane("vk"), de: lane("de") };
 
 interface Job {
@@ -256,6 +258,7 @@ async function tryMap(job: Job, service: MapService) {
   job.lastStart = Date.now();
   lane.busy = true;
   lane.rest.spend();
+  if (job.far) lane.far.spend();
   const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(LIMITS.mapTryMs)]);
   try {
     const reply = await polite(gate, 2_000, 60_000, async () => {
@@ -333,12 +336,15 @@ function pump() {
   const line = inTurn();
   for (const job of line) if (!job.running.size) start(job);
   for (const job of line) if (jobs.has(job) && job.running.size === 1 && job.tried.size === 1 && !job.round && now - job.lastStart >= LIMITS.raceAfterMs) start(job);
-  const quiet = !inTurn().some((job) => !job.running.size);
+  // The skyline: at a service that no waiting landing could use, when there is plenty left, or a little of its own.
+  const waiting = inTurn().filter((job) => !job.running.size);
+  const roomy = (s: MapService) => open(s, now) && lanes[s].rest.spare();
   for (const job of inTurn(true)) {
     if (job.running.size) continue;
     const left = job.order.filter((s) => !job.tried.has(s));
-    const next = left.find((s) => open(s, now) && lanes[s].rest.spare() && Object.entries(lanes).some(([o, l]) => o !== s && job.order.includes(o as MapService) && open(o as MapService, now) && l.rest.spare()));
-    if (next && quiet) void tryMap(job, next);
+    const next = left.find((s) => open(s, now) && !waiting.some((w) => w.order.includes(s) && !w.tried.has(s))
+      && (lanes[s].far.openAt() <= now || (roomy(s) && job.order.some((o) => o !== s && roomy(o)))));
+    if (next) void tryMap(job, next);
     else if (!left.length || now - job.waitsFrom >= LIMITS.farPatienceMs) giveUp(job);
   }
 }
@@ -366,8 +372,7 @@ export async function askFar(box: Box, owner: Asker = NOBODY, pay = FREE): Promi
   const line = inTurn(true);
   if (line.filter((job) => job.owner === owner.name).length >= LIMITS.farEach) throw new BlockError(429, BUSY_YOURS, 5);
   if (line.length >= LIMITS.farWaiting) throw new BlockError(503, "Nearer squares come first. Ask for the skyline again shortly.", 20);
-  const read = (raw: unknown) => ({ ...readFarReply(raw), unsaid: 0 });
-  return queue({ query: buildFarQuery(box), read, far: true, owner: owner.name, turn: line.length, order: mapOrder(box) }, pay());
+  return queue({ query: buildFarQuery(box), read: (raw) => readFarReply(raw, box), far: true, owner: owner.name, turn: line.length, order: mapOrder(box) }, pay());
 }
 
 function queue(what: Pick<Job, "query" | "read" | "far" | "owner" | "turn" | "order">, giveBack: () => void): Promise<MapAnswer> {
@@ -480,11 +485,15 @@ export function forgetRests(hour = true) {
   for (const l of Object.values(lanes)) {
     l.busy = false;
     l.rest.clear(hour);
+    l.far.clear(hour);
   }
   usgs.rest.clear(hour);
 }
 export function forgetHours() {
-  for (const l of Object.values(lanes)) l.rest.clearHour();
+  for (const l of Object.values(lanes)) {
+    l.rest.clearHour();
+    l.far.clearHour();
+  }
 }
 
 export const SOURCES = { map: source("openstreetmap"), first: source("aws-terrain-tiles"), fine: source("usgs-3dep") };

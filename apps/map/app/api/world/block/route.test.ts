@@ -355,13 +355,28 @@ describe("GET /api/world/block", () => {
       // The house grid of these tests begins at 620800, 3348800: 800 m east and north of this square's corner.
       expect(data).toMatchObject({ schema: "arxiviq.block-far/1", epsg: 32614, fx: 310, fy: 1674, origin: [620_000, 3_348_000], sizeM: 2_000, status: "ready", gaps: [], observedAt: AT, tallM: 28, unitM: 0.1 });
       expect(data.things).toEqual([{ id: "w21", tags: { building: "office", height: "150" }, line: [9_000, 9_000, 400, 0, 0, 400, -400, 0] }]);
-      expect(provenance).toMatchObject([{ source: { id: "openstreetmap" }, kind: "published", releasedAt: AT }]);
+      expect(data.water).toEqual({ stepM: 25, n: 81, bits: "" });
+      expect(provenance).toMatchObject([{ source: { id: "openstreetmap" }, kind: "published", releasedAt: AT }, { kind: "estimate", inputs: [{ sourceId: "openstreetmap" }] }]);
       expect((await (await get("epsg=32614&fx=311&fy=1674")).json()).data.things).toMatchObject([{ id: "w22" }]);
       forgetBlocks(); // another process, three weeks later
       vi.setSystemTime(CLOCK + 21 * 86_400_000);
       expect((await get(FAR)).status).toBe(200);
       expect(calls("interpreter")).toBe(1);
       expect(calls("terrarium")).toBe(0);
+    });
+    it("says where the water is, and says nothing where the map does not tell the side", async () => {
+      const lake = (area: boolean) => async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [{ type: "way", id: 2 }, tower, ...(area ? [{ type: "area", id: 3_600_000_007, tags: { natural: "water" } }] : []),
+        { type: "relation", id: 7, tags: { natural: "water", name: "Great Lake" } }, { type: "way", id: 70, geometry: [at(-5_000, 200), at(9_000, 200)] }] });
+      mapReply = lake(true); // the middle of the four squares, north of that line, lies in the lake
+      const { water } = (await (await get(FAR)).json()).data;
+      const bits = Buffer.from(water.bits, "base64");
+      const wet = (i: number, j: number) => (bits[(j * 81 + i) >> 3] >> ((j * 81 + i) & 7)) & 1;
+      // The line runs 1000 m north of the square's south edge.
+      expect([wet(3, 10), wet(3, 38), wet(3, 42), wet(80, 80)]).toEqual([0, 0, 1, 1]);
+      mapReply = lake(false);
+      const { data, provenance } = await (await get("epsg=32614&fx=340&fy=1674")).json();
+      expect(data.water).toBeNull();
+      expect(provenance).toHaveLength(1);
     });
     it("is empty without doubt where the map knows a street, and in doubt for an hour where it knows nothing", async () => {
       mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [{ type: "way", id: 2 }] });

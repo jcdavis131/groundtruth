@@ -311,7 +311,7 @@ describe("askFar", () => {
     expect(await askFar(FAR, visitor("a"))).toMatchObject({ sure: false, elements: [] });
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
-  it("waits until no landing waits, and never takes the last free service", async () => {
+  it("waits until no landing waits", async () => {
     fetcher.mockImplementation(slow(5_000));
     const maps = [0, 1, 2].map((i) => askMap(NANTES, visitor(`m${i}`)));
     const far = askFar(FAR, visitor("f"));
@@ -373,6 +373,31 @@ describe("askFar", () => {
     expect(got).toBeLessThan(most);
     expect(await askMap(NANTES, visitor("landing"))).toMatchObject({ sure: true });
   });
+  it("is not held up by landings that wait for services it can do without", async () => {
+    fetcher.mockImplementation(slow(8_000));
+    // Abroad: VK Maps and FOSSGIS have work, two more landings wait for them. Dresel Systems has nothing to do.
+    const maps = [0, 1, 2, 3].map((i) => askMap(NANTES, visitor(`m${i}`)));
+    const far = askFar(AUSTIN, visitor("f"));
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(asked().filter((h) => h === "ovp.dresel.systems")).toHaveLength(1);
+    expect(await far).toMatchObject({ elements: [{ id: 1 }] });
+    await vi.advanceTimersByTimeAsync(40_000);
+    await Promise.all(maps);
+  });
+  it("gets a tenth of the hour in a city where the landings use up all the rest", async () => {
+    fetcher.mockImplementation(slow(1_000));
+    let landed = 0, high = 0, stop = false;
+    const landings = (async () => { for (let i = 0; !stop; i++) { await askMap(AUSTIN, visitor(`l${i}`)).then(() => { landed++; }, () => new Promise((r) => setTimeout(r, 1_000))); } })();
+    const skyline = (async () => { for (let i = 0; !stop; i++) { await askFar(AUSTIN, visitor(`f${i}`)).then(() => { high++; }, () => new Promise((r) => setTimeout(r, 5_000))); } })();
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    stop = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.all([landings, skyline]);
+    const hour = Object.values(LIMITS.mapHour).reduce((a: number, b) => a + b, 0);
+    expect(landed + high).toBeLessThanOrEqual(hour + 20);
+    expect(high).toBeGreaterThan(10);
+    expect(high).toBeLessThanOrEqual(hour / 10 + 5);
+  }, 30_000);
   it("says when a square is too much for one question", async () => {
     fetcher.mockImplementation(async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [], remark: "runtime error: Query timed out in \"query\"" }));
     await expect(askFar(FAR, visitor("f"))).rejects.toMatchObject({ status: 504, tooBig: true });

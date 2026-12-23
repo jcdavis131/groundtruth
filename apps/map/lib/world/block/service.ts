@@ -14,6 +14,7 @@ import { cutFar, FAR_EDGE_M, TALL_M, type FarSquare } from "./far";
 import { BLOCK_M, blockBox, boxAround, FAR_GROUP, FAR_M, farBox, farGroupOf, GROUP, groupOf, type BlockId, type FarId, type GroupId, type Stage } from "./grid";
 import { cutGround, GROUND, noGround, surveyed, type BlockGround, type GroundStage, type HeightNet } from "./ground";
 import { cutMap } from "./osm";
+import { WET_M, WET_N, wetSquares } from "./shore";
 import { askFar, askFineGround, askFirstGround, askMap, BlockError, SOURCES, type Asker, type MapAnswer } from "./sources";
 
 const zip = promisify(gzip);
@@ -370,11 +371,11 @@ export async function buildBlock(b: BlockId, stage: Stage, who: Visitor): Promis
 
 // ------------------------------------------------------------------------------------ the skyline
 
-interface FarGroup extends Omit<MapAnswer, "elements" | "unsaid"> { squares: (Omit<FarSquare, "things"> & { things: string; count: number })[] }
+interface FarGroup extends Omit<MapAnswer, "elements" | "unsaid"> { squares: (Omit<FarSquare, "things"> & { things: string; count: number; wet: string | null })[] }
 const FAR_KEEP_MS = FAR_KEEP_S * 1000;
 const farKeeper: Keeper<FarGroup> = {
   ...packed, most: FAR_KEEP_S,
-  bytes: (v) => v.squares.reduce((s, q) => s + q.things.length * 2, 200),
+  bytes: (v) => v.squares.reduce((s, q) => s + (q.things.length + (q.wet?.length ?? 0)) * 2, 200),
   life: (v) => (v.sure ? FAR_KEEP_MS : BRIEF_MS),
 };
 
@@ -383,8 +384,10 @@ async function farOf(f: FarId, who: Visitor): Promise<{ from: FarGroup; square: 
   const side = FAR_GROUP * FAR_M;
   const [i, j] = [f.fx - g.gx * FAR_GROUP, f.fy - g.gy * FAR_GROUP];
   const read = async (x: number, y: number, size: number): Promise<FarGroup> => {
-    const { elements, unsaid: _, ...rest } = await askFar(boxAround(g.epsg, x - FAR_EDGE_M, y - FAR_EDGE_M, size + 2 * FAR_EDGE_M), who, () => who.spend(COST.far, true));
-    return { ...rest, squares: cutFar(elements, g).squares.map(({ things, ...s }) => ({ ...s, things: JSON.stringify(things), count: things.length })) };
+    const { elements, unsaid, ...rest } = await askFar(boxAround(g.epsg, x - FAR_EDGE_M, y - FAR_EDGE_M, size + 2 * FAR_EDGE_M), who, () => who.spend(COST.far, true));
+    const asked = { x: x - g.gx * side - FAR_EDGE_M, y: y - g.gy * side - FAR_EDGE_M, size: size + 2 * FAR_EDGE_M };
+    const wet = wetSquares(elements, g, asked, !unsaid && (rest.sure || elements.length > 0));
+    return { ...rest, squares: cutFar(elements, g).squares.map(({ things, ...s }, i) => ({ ...s, things: JSON.stringify(things), count: things.length, wet: wet[i] })) };
   };
   const name = `far/${groupName(g)}`;
   if (!crowded.has(name)) {
@@ -414,12 +417,18 @@ export async function buildFar(f: FarId, who: Visitor): Promise<BlockReply> {
   const body = JSON.stringify({
     data: {
       schema: "arxiviq.block-far/1", ...f, origin: [f.fx * FAR_M, f.fy * FAR_M], sizeM: FAR_M, bbox: farBox(f),
-      status: gaps.length ? "partial" : "ready", gaps, observedAt: from.observedAt, tallM: TALL_M, unitM: 0.1, things: THINGS,
+      status: gaps.length ? "partial" : "ready", gaps, observedAt: from.observedAt, tallM: TALL_M, unitM: 0.1,
+      water: square.wet === null ? null : { stepM: WET_M, n: WET_N, bits: square.wet }, things: THINGS,
     },
     provenance: [provenance(SOURCES.map, {
       kind: "published", upstreamUrl: from.url, retrievedAt: iso(from.at), releasedAt: from.observedAt,
       notes: [`Buildings, building parts and towers mapped with a height or floors that reach ${TALL_M} m, each with all its parts, read through ${from.service}. Outlines are rounded to a decimetre. Names and addresses are left out.`],
-    })],
+    }), ...(square.wet === null ? [] : [provenance(SOURCES.map, {
+      kind: "estimate", retrievedAt: iso(from.at), releasedAt: from.observedAt,
+      method: `Which points of a ${WET_M} m grid lie in water, from the shore lines and the side the water is on.`,
+      inputs: [{ sourceId: SOURCES.map.id, upstreamRecordUrl: from.url, retrievedAt: iso(from.at) }],
+      notes: ["For the horizon only. Water with a shore of less than 600 m is not in it."],
+    })])],
     generatedAt: iso(Date.now()),
     caveats: ["OpenStreetMap is made by volunteers: a tower without a height or a number of floors on the map is not in this list."],
   });
