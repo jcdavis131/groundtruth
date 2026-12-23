@@ -4279,9 +4279,9 @@
         "tags": [
           "live"
         ],
-        "summary": "One 400 m square of a city: OpenStreetMap elements and ground heights",
+        "summary": "Off unless the site is built with DROP_IN=1 (404): one 400 m square of a city, OpenStreetMap elements and ground heights",
         "operationId": "worldBlock",
-        "description": "Serves the Drop in view and answers 404 unless the site was built with Drop in on. A place is named by UTM zone and whole square numbers only; free coordinates are refused. The plain request returns OpenStreetMap elements in Overpass' own shape (ODbL 1.0, credit OpenStreetMap contributors) and a first ground computed from the worldwide terrain tiles; stage=first returns that ground alone; stage=fine returns USGS 3DEP heights in NAVD88 metres where a survey covers the square. near returns the list of squares to ask for next and no data. Public services are read once per group of four squares and complete answers are kept at the edge for a week. A source that fails gives an error or a square marked partial, never an empty city. Addresses, owners, contacts and the names of homes are left out. Fields: apps/map/lib/world/block/README.md.",
+        "description": "Serves the Drop in view. Answers 404 to every request unless the site was built with DROP_IN=1, which is not the default. A place is named by UTM zone and whole square numbers only; free coordinates are refused. The plain request returns OpenStreetMap elements in Overpass' own shape (ODbL 1.0, credit OpenStreetMap contributors) and a first ground computed from the worldwide terrain tiles; stage=first returns that ground alone; stage=fine returns USGS 3DEP heights in NAVD88 metres where a survey covers the square. near returns the list of squares to ask for next and no data. Public services are read once per group of four squares and complete answers are kept at the edge for a week; an old copy of the map (30 days to a year) and a survey picture without one height are marked partial and kept for an hour, and a copy older than a year is refused. A source that fails gives an error or a square marked partial, never an empty city. Addresses, owners, contacts and the names of homes are left out. Fields: apps/map/lib/world/block/README.md.",
         "parameters": [
           {
             "name": "epsg",
@@ -4438,7 +4438,7 @@
             }
           },
           "429": {
-            "description": "One visitor caused too many new readings. Retry-After is set.",
+            "description": "One address (IPv6: one /64) caused too many new readings, or has several on the way. Retry-After is set.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4448,7 +4448,7 @@
             }
           },
           "502": {
-            "description": "No source gave a usable answer.",
+            "description": "No source gave a usable answer, or only a copy of the map that is too old. Retry-After is set.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4458,7 +4458,7 @@
             }
           },
           "503": {
-            "description": "The sources are resting or the queue is full. Retry-After is set.",
+            "description": "The sources are resting, have given their share of this hour, or the queue is full. Retry-After is set.",
             "content": {
               "application/json": {
                 "schema": {
