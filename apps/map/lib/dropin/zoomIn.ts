@@ -16,7 +16,7 @@ import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
 import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion } from "./work";
 import { spotAt } from "./ground";
-import { GESTURE_SHARE, IDLE_MS, MIN_MS, PINCH_PX, PUSH_PX, pushIn, REST, wheelPx, type Push } from "./push";
+import { IDLE_MS, MIN_MS, PINCH_PX, pushIn, REST, wheelPx, type Push } from "./push";
 import { opensCity } from "./city";
 import { cityOn } from "./setting";
 import { useDropIn } from "./store";
@@ -25,7 +25,7 @@ import { warmBlocks, warmCode } from "./cityWarm";
 
 export interface Offer {
   spot: Spot;
-  /** 0 to 1: how far the visitor has pushed. */
+  /** 0 to 1: how far the visitor has pushed. 0 when only keys have, which never go in. */
   push: number;
 }
 
@@ -67,6 +67,19 @@ export function withdraw(): void {
   if (useZoomIn.getState().offer) useZoomIn.setState({ offer: null });
 }
 
+/**
+ * Nothing more came. The line stays for the keyboard, which needs time to reach its buttons: while only keys have been
+ * at work or the focus is on one of them, and the map is still where it was brought.
+ */
+function rest(viewer: CesiumNS.Viewer) {
+  clearTimeout(idle);
+  idle = setTimeout(() => {
+    const keyboard = push.amount === 0 || document.activeElement?.closest?.("[data-zoom-in]");
+    if (keyboard && mapIsFree() && atFloor(viewer)) rest(viewer);
+    else withdraw();
+  }, IDLE_MS);
+}
+
 /** Go when the push is full and the line has been up long enough to read. */
 function maybeGo() {
   // Under reduced motion a zoom never moves the page on by itself: the line has a button.
@@ -85,7 +98,7 @@ export function goIn(): void {
   dropInAt(spot);
 }
 
-function zoomedIn(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number; y: number }, fresh: boolean): boolean {
+function zoomedIn(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number; y: number }, fresh?: boolean): boolean {
   push = pushIn(push, px, t, () => mapIsFree() && atFloor(viewer), fresh);
   if (push.since == null) {
     if (useZoomIn.getState().offer) withdraw();
@@ -103,9 +116,7 @@ function zoomedIn(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: numbe
       void warmCode();
     }
   }
-  // Lets go when nothing more comes.
-  clearTimeout(idle);
-  idle = setTimeout(withdraw, IDLE_MS);
+  rest(viewer);
   maybeGo();
   return true;
 }
@@ -114,7 +125,7 @@ function zoomedIn(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: numbe
  * One zoom step at a point of the canvas, positive for in. `t` is when the hand moved, not when a busy page got
  * round to it, or a slow computer would cut one long scroll into many. True: the map must not have it too.
  */
-function zoomed(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number; y: number }, fresh = false): boolean {
+function zoomed(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number; y: number }, fresh?: boolean): boolean {
   if (dropInBusy()) {
     // On the way in, zooming out is as good as Escape. While a spot is being picked it is the map's.
     if (px < 0 && useDropIn.getState().phase !== "aiming") cancelDropIn();
@@ -126,9 +137,9 @@ function zoomed(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number;
 }
 
 /**
- * Plus and minus zoom the map, and at its lowest height plus is one push of the wheel: the first shows the line, one
- * more after a rest goes in. Pressed on and on, or held down, it is one gesture, as with the wheel. The keys belong to
- * the map only while the focus is on it, on Drop in's own lines or nowhere.
+ * Plus and minus zoom the map, and at its lowest height plus shows the line. It never goes in, tapped or held: how fast
+ * someone taps, and how soon a held key repeats, says nothing about what they want. The line's button goes in. The keys
+ * belong to the map only while the focus is on it, on Drop in's own lines or nowhere.
  */
 function onKey(viewer: CesiumNS.Viewer, e: KeyboardEvent): void {
   const step = e.key === "+" || e.key === "=" ? 1 : e.key === "-" || e.key === "_" ? -1 : 0;
@@ -141,7 +152,10 @@ function onKey(viewer: CesiumNS.Viewer, e: KeyboardEvent): void {
   e.preventDefault();
   const { camera, scene: { canvas, screenSpaceCameraController: { minimumZoomDistance: lowest } } } = viewer;
   const { positionCartographic: at } = camera;
-  if (zoomed(viewer, step * PUSH_PX * GESTURE_SHARE, e.timeStamp, { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }) || phase !== "idle") return;
+  const middle = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+  if (step < 0) zoomed(viewer, step, e.timeStamp, middle);
+  else if (phase === "idle" && zoomedIn(viewer, 0, e.timeStamp, middle)) return;
+  if (phase !== "idle") return;
   const above = Math.max(1, at.height - Math.max(0, groundM(viewer, at) ?? 0));
   camera.cancelFlight();
   if (step < 0) {
@@ -157,6 +171,7 @@ export function watchZoom(viewer: CesiumNS.Viewer): () => void {
   const fingers = new Map<number, { x: number; y: number }>();
   let span = 0;
   let turned = 0;
+  let begun = false;
   const local = (x: number, y: number) => {
     const r = canvas.getBoundingClientRect();
     return { x: x - r.left, y: y - r.top };
@@ -184,6 +199,7 @@ export function watchZoom(viewer: CesiumNS.Viewer): () => void {
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     span = 0;
     turned = 0;
+    begun = false;
   };
   const onMove = (e: PointerEvent) => {
     const f = fingers.get(e.pointerId);
@@ -199,9 +215,11 @@ export function watchZoom(viewer: CesiumNS.Viewer): () => void {
     const now = Math.hypot(a.x - b.x, a.y - b.y);
     if (span) {
       const step = Math.log2(now / span) * PINCH_PX;
-      const fresh = turned === 0;
       turned += step;
-      if (step > 0 || turned < -25) zoomed(viewer, step, e.timeStamp, local((a.x + b.x) / 2, (a.y + b.y) / 2), fresh);
+      if (step > 0 || turned < -25) {
+        zoomed(viewer, step, e.timeStamp, local((a.x + b.x) / 2, (a.y + b.y) / 2), !begun);
+        begun ||= step > 0;
+      }
     }
     span = now;
   };

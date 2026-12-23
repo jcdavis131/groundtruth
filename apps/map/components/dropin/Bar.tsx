@@ -3,7 +3,7 @@
 // fall with everything else out of the picture. ./Door takes it in place of ./DropIn.
 
 import { useEffect, useRef } from "react";
-import { aimMoved, cancelDropIn, confirmCentre, dropInAt, notePointer, nudge, restoreDropIn } from "@/lib/dropin/work";
+import { aimMoved, cancelDropIn, confirmCentre, dropInAt, notePointer, nudge, reducedMotion, restoreDropIn } from "@/lib/dropin/work";
 import { PLACES } from "@/lib/dropin/places";
 import { useOffer } from "@/lib/dropin/offer";
 import { cityOn } from "@/lib/dropin/setting";
@@ -250,7 +250,10 @@ function ZoomInLine({ mobile }: { mobile: boolean }) {
       aria-label="Zoom into the city"
       className={`hud-panel pointer-events-none z-40 flex items-center gap-2 overflow-hidden px-3 ${mobile ? "relative" : "absolute bottom-[76px] left-1/2 w-max max-w-[min(92vw,460px)] -translate-x-1/2"}`}
     >
-      <p role="status" className="min-w-0 flex-1 py-2 pr-4 text-[13px] text-foreground">Zoom in once more to drop in</p>
+      <p role="status" className="min-w-0 flex-1 py-2 pr-4 text-[13px] text-foreground">
+        {/* Where zooming on does not go in, the button does. */}
+        {offer.push > 0 && !reducedMotion() ? "Zoom in more to drop in" : "Drop into the city here?"}
+      </p>
       <button type="button" onClick={goIn} className={`${button} font-medium text-primary hover:underline`}>Drop in</button>
       <button type="button" onClick={withdraw} className={`${button} text-muted-foreground hover:text-foreground`}>Stay</button>
       <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary" style={{ transform: `scaleX(${offer.push})` }} />

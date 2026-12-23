@@ -80,6 +80,8 @@ function globe(at: P3 = [14, 40.7, 60_000], pitch = -80) {
   };
   return {
     camera,
+    /** A picture asked for between two. */
+    render: () => { picture(); },
     imageryLayers: { length: 0 },
     scene: {
       canvas: { clientWidth: 800, clientHeight: 600 },
@@ -91,13 +93,24 @@ function globe(at: P3 = [14, 40.7, 60_000], pitch = -80) {
 }
 let g: ReturnType<typeof globe>;
 
-/** Lets the globe draw for so many seconds; stops early when `until` says so. */
-async function draw(seconds: number, until: () => boolean = () => false) {
+/** Ground the globe swaps in while it draws the next picture: nobody can know of it before that. */
+let swap: number | undefined;
+
+/** One picture as the globe draws it: the camera's turn, the drawing, then what looks at the result. */
+function picture() {
+  for (const f of [...g.scene.preUpdate.heard]) f();
+  if (swap !== undefined) ground = swap;
+  swap = undefined;
+  for (const f of [...g.scene.postRender.heard]) f();
+}
+
+/** Lets the globe draw for so many seconds; stops early when `until` says so. `seen` is what the screen then shows. */
+async function draw(seconds: number, until: () => boolean = () => false, seen: () => void = () => {}) {
   for (let t = 0; t < seconds && !until(); t += 1 / 30) {
     clock += 1000 / 30;
-    for (const f of [...g.scene.preUpdate.heard]) f();
-    for (const f of [...g.scene.postRender.heard]) f();
+    picture();
     await Promise.resolve();
+    seen();
   }
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
@@ -110,6 +123,7 @@ describe("dropping in", () => {
     hit = [HERE.lon, HERE.lat];
     reduced = false;
     ground = 0;
+    swap = undefined;
     clock = 1000;
     store.clear();
     mocks.viewer = g = globe();
@@ -289,6 +303,83 @@ describe("dropping in", () => {
         expect(Math.abs(Number(opened().searchParams.get("gz")) - real)).toBeLessThanOrEqual(10);
         cancelDropIn();
       }
+  });
+
+  it("shows no picture from below when better heights come with that very picture", async () => {
+    for (const late of [1.5, 2, 2.5, 2.75, 3, 3.25]) {
+      mocks.viewer = g = globe([HERE.lon, HERE.lat, 60_000]);
+      assign.mockClear();
+      ground = 0;
+      dropInAt(HERE);
+      await draw(late, left);
+      expect(left(), `after ${late} s`).toBe(false);
+      swap = 1664;
+      let shown = 0;
+      await draw(20, left, () => {
+        shown++;
+        expect(g.camera.positionWC[2], `after ${late} s`).toBeGreaterThan(ground! + 299);
+      });
+      expect(shown).toBeGreaterThan(0);
+      expect(opened().searchParams.get("gz")).toBe("1664");
+      cancelDropIn();
+    }
+  });
+
+  it("asks for no picture of its own while the ground stays below the camera", async () => {
+    const render = vi.spyOn(g, "render");
+    dropInAt(HERE);
+    await draw(3);
+    swap = 160;
+    await draw(20, left);
+    expect(left()).toBe(true);
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it("takes up a small correction of the ground on the way, without a jolt, and a large one at once", async () => {
+    const step = async (by: number) => {
+      mocks.viewer = g = globe([HERE.lon, HERE.lat, 60_000]);
+      ground = 100;
+      dropInAt(HERE);
+      await draw(3);
+      const high = g.camera.positionWC[2];
+      await draw(1 / 30);
+      const next = g.camera.positionWC[2];
+      ground = 100 + by * next;
+      await draw(1 / 30);
+      const jolt = (g.camera.positionWC[2] - next - (next - high)) / (by * next);
+      cancelDropIn();
+      return jolt;
+    };
+    expect(Math.abs(await step(0.02))).toBeLessThan(0.3);
+    expect(await step(0.2)).toBeGreaterThan(0.9);
+  });
+
+  it("opens the city only from a picture that stands on the ground the link names", async () => {
+    // The ground moves in the very picture the camera lands with.
+    dropInAt(HERE);
+    await draw(20, () => g.camera.positionWC[2] < 305);
+    const until = clock;
+    cancelDropIn();
+    let checked = 0;
+    for (let early = 0; early < 12; early++) {
+      mocks.viewer = g = globe();
+      assign.mockClear();
+      ground = 0;
+      const t0 = clock;
+      dropInAt(HERE);
+      await draw(20, () => left() || clock - t0 >= until - 1000 - early * 34 + 100);
+      if (left()) {
+        cancelDropIn();
+        continue;
+      }
+      swap = 40;
+      await draw(5, left);
+      expect(g.camera.positionWC[2] - ground!, `${early} pictures early`).toBeCloseTo(300, 6);
+      expect(opened().searchParams.get("gz")).toBe("40");
+      checked++;
+      cancelDropIn();
+    }
+    expect(checked).toBeGreaterThan(5);
   });
 
   it("goes on down from where a low camera is, not up to 300 m first", async () => {

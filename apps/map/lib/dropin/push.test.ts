@@ -53,6 +53,27 @@ describe("a push into the city", () => {
     }
   });
 
+  it("a single notch never goes in, however far one notch goes on this mouse", () => {
+    for (const px of [100, 280, 300, 333, 400, 700]) for (const apart of [601, 900, 2000]) {
+      let p = REST;
+      for (let i = 0; i < 40; i++) {
+        p = pushIn(p, px, i * apart, yes);
+        expect(p.amount, `${px} px, ${apart} ms apart`).toBeLessThan(0.75);
+      }
+      expect(p.since).toBe(0);
+    }
+  });
+
+  it("strokes half a second apart are one gesture, strokes 0.7 s apart are two", () => {
+    const strokes = (rest: number) => {
+      let p = REST;
+      for (let i = 0; i < 10; i++) p = notches(p, 5, i * (4 * 80 + rest));
+      return p.amount;
+    };
+    expect(strokes(500)).toBeCloseTo(0.6, 9);
+    expect(strokes(700)).toBe(1);
+  });
+
   it("starts over when the map has moved off the floor between gestures", () => {
     const p = pushIn(notches(REST, 4, 0), 100, 5000, no);
     expect(p).toMatchObject({ amount: 0, since: null });
@@ -61,6 +82,21 @@ describe("a push into the city", () => {
   it("a second pair of fingers is a new gesture at once", () => {
     const p = pushIn(pushIn(REST, PUSH_PX, 0, yes, true), PUSH_PX, 50, yes, true);
     expect(p.amount).toBe(1);
+  });
+
+  it("the same pair of fingers is one gesture, however long it rests", () => {
+    let p = pushIn(REST, PUSH_PX, 0, yes, true);
+    for (let i = 1; i < 5; i++) p = pushIn(p, PUSH_PX, i * 2000, yes, false);
+    expect(p.amount).toBeCloseTo(GESTURE_SHARE, 9);
+  });
+
+  it("a key counts as being there, and as no part of the push", () => {
+    let p = REST;
+    for (let i = 0; i < 50; i++) p = pushIn(p, 0, i * 700, yes);
+    expect(p).toMatchObject({ amount: 0, since: 0 });
+    // Keys between two zooms of the wheel neither help nor harm.
+    p = pushIn(notches(p, 5, 60_000), 0, 62_000, yes);
+    expect(p.amount).toBeCloseTo(GESTURE_SHARE, 9);
   });
 
   it("reads wheels, lines, pages and a trackpad pinch on one scale", () => {

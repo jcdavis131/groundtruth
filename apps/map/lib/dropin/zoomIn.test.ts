@@ -68,7 +68,7 @@ describe("zooming in past the map's floor", () => {
   });
   afterEach(() => {
     stop();
-    useGlobe.setState({ embed: false, following: false });
+    useGlobe.setState({ embed: false, following: false, searchOpen: false });
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -208,6 +208,23 @@ describe("zooming in past the map's floor", () => {
     expect(mocks.dropInAt).toHaveBeenCalledOnce();
   });
 
+  it("one pinch is one push, however long the fingers rest in it and whichever way they start", async () => {
+    const at = (id: number, x: number) => ({ timeStamp: performance.now(), pointerId: id, pointerType: "touch", clientX: x, clientY: 0 });
+    for (const rest of [300, 700, 2500]) for (const to of [[60, 120, 240, 400, 600, 900], [60, 57, 120, 240, 400, 600, 900]]) {
+      on.pointerdown(at(1, 0));
+      on.pointerdown(at(2, 60));
+      for (const x of to) {
+        on.pointermove(at(2, x));
+        await vi.advanceTimersByTimeAsync(rest);
+      }
+      on.pointerup(at(1, 0));
+      on.pointerup(at(2, 0));
+      expect(offer(), `${rest} ms, ${to}`).toMatchObject({ push: expect.closeTo(0.6, 9) });
+      expect(mocks.dropInAt, `${rest} ms, ${to}`).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+    }
+  });
+
   it("a wheel turned slowly at the floor only ever shows the line", async () => {
     for (const apart of [300, 400, 550, 700, 1000, 2000]) {
       for (let i = 0; i < 40; i++) {
@@ -216,6 +233,18 @@ describe("zooming in past the map's floor", () => {
       }
       expect(offer(), `${apart} ms apart`).toMatchObject({ spot: SPOT });
       expect(mocks.dropInAt, `${apart} ms apart`).not.toHaveBeenCalled();
+      await wheel(1, 1);
+    }
+  });
+
+  it("so does a mouse whose every notch is a long way", async () => {
+    for (const px of [280, 300, 400]) {
+      for (let i = 0; i < 20; i++) {
+        on.wheel({ timeStamp: performance.now(), deltaY: -px, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: () => {}, stopImmediatePropagation: () => {} });
+        await vi.advanceTimersByTimeAsync(900);
+      }
+      expect(offer(), `${px} px`).toMatchObject({ spot: SPOT });
+      expect(mocks.dropInAt, `${px} px`).not.toHaveBeenCalled();
       await wheel(1, 1);
     }
   });
@@ -235,7 +264,7 @@ describe("zooming in past the map's floor", () => {
     expect(mocks.dropInAt).toHaveBeenCalledExactlyOnceWith(SPOT);
   });
 
-  it("plus goes down to the floor and no further, then shows the line, then goes in; minus takes it back", async () => {
+  it("plus goes down to the floor and no further, then shows the line; minus takes it back", async () => {
     camera.height = 5000;
     // Pressed on and on it is one gesture, spent on the way down, like one long scroll.
     for (let i = 0; i < 60; i++) expect(await press("+", 200)).toBe(true);
@@ -243,18 +272,68 @@ describe("zooming in past the map's floor", () => {
     expect(offer()).toBeNull();
     await vi.advanceTimersByTimeAsync(GAP_MS);
     await press("+", 1000);
-    expect(offer()).toMatchObject({ spot: SPOT, push: expect.closeTo(0.6, 9) });
-    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    expect(offer()).toMatchObject({ spot: SPOT, push: 0 });
     await press("-", 1000);
     expect(offer()).toBeNull();
     expect(camera.height).toBeCloseTo(168, 6);
     await press("=", 1000);
-    // Held down it is still the first push.
-    for (let i = 0; i < 60; i++) await press("+", 30, { repeat: i > 0 });
+    await press("+", 1000);
+    expect(offer()).toMatchObject({ spot: SPOT });
+  });
+
+  it("no key press ever goes in: tapped at any pace, in bursts or held down on any keyboard; the button does", async () => {
+    for (const apart of [150, 400, 610, 700, 1000, 1500, 3000]) {
+      for (let i = 0; i < 20; i++) await press("+", apart);
+      expect(offer(), `${apart} ms apart`).toMatchObject({ spot: SPOT });
+      await press("-", 1000);
+      camera.height = 121;
+    }
+    for (let i = 0; i < 60; i++) await press("+", i % 5 === 4 ? 900 : 80);
+    // Held down: the wait before a keyboard repeats, and between repeats, is the visitor's own setting.
+    for (const [first, then] of [[250, 30], [500, 30], [660, 30], [1000, 100], [2000, 700]]) {
+      await press("+", first);
+      for (let i = 0; i < 80; i++) await press("+", then, { repeat: true });
+      await vi.advanceTimersByTimeAsync(GAP_MS + 100);
+    }
     expect(mocks.dropInAt).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(GAP_MS);
-    await press("+", MIN_MS);
+    goIn();
     expect(mocks.dropInAt).toHaveBeenCalledExactlyOnceWith(SPOT);
+  });
+
+  it("the wheel after the keys still takes two zooms of its own", async () => {
+    for (let i = 0; i < 5; i++) await press("+", 700);
+    await wheel(8);
+    await press("+", 700);
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    await wheel(8);
+    expect(mocks.dropInAt).toHaveBeenCalledExactlyOnceWith(SPOT);
+  });
+
+  it("the line a key brought waits for the keyboard to reach its button, until the map is elsewhere", async () => {
+    await press("+", 700);
+    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
+    expect(offer()).toMatchObject({ spot: SPOT });
+    for (const [go, back] of [[() => { camera.height = 5000; }, () => { camera.height = 121; }], [() => useGlobe.setState({ searchOpen: true }), () => useGlobe.setState({ searchOpen: false })]]) {
+      go();
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(offer()).toBeNull();
+      back();
+      await press("+", 700);
+      expect(offer()).toMatchObject({ spot: SPOT });
+    }
+    await press("-", 10);
+    expect(offer()).toBeNull();
+  });
+
+  it("the line the wheel brought stays while the focus is on one of its buttons", async () => {
+    await wheel(3);
+    const focus = { activeElement: { closest: (s: string) => (s === "[data-zoom-in]" ? {} : null) } as object | null };
+    vi.stubGlobal("document", Object.assign(focus, { body }));
+    await vi.advanceTimersByTimeAsync(3 * IDLE_MS);
+    expect(offer()).toMatchObject({ spot: SPOT });
+    focus.activeElement = null;
+    await vi.advanceTimersByTimeAsync(IDLE_MS);
+    expect(offer()).toBeNull();
   });
 
   it("leaves the keys to whatever has the focus, to the browser and to another mode", async () => {

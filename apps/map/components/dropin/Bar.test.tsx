@@ -95,10 +95,24 @@ describe("the drop-in controls of a build with the city page", () => {
 
   it("says what a further zoom does, with a way to go and a way to stay", () => {
     show(useZoomIn, { offer: { spot: SPOT, push: 0.6 } });
-    expect(bar()).toMatch(/Zoom in once more to drop in.*Drop in<\/button>.*Stay<\/button>.*scaleX\(0\.6\)/);
+    expect(bar()).toMatch(/Zoom in more to drop in.*Drop in<\/button>.*Stay<\/button>.*scaleX\(0\.6\)/);
     // The line lets the hand through to the map; its buttons do not.
     expect(bar()).toMatch(/<section data-zoom-in[^>]*pointer-events-none/);
     expect(bar().match(/<button[^>]*pointer-events-auto/g)).toHaveLength(2);
+  });
+
+  it("promises nothing of a further zoom where that does not go in: after a key, and under reduced motion", () => {
+    show(useZoomIn, { offer: { spot: SPOT, push: 0 } });
+    expect(bar()).toMatch(/Drop into the city here\?.*Drop in<\/button>.*Stay<\/button>/);
+    show(useZoomIn, { offer: { spot: SPOT, push: 0.6 } });
+    expect(bar()).toContain("Zoom in more");
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
+    try {
+      expect(bar()).toContain("Drop into the city here?");
+      expect(bar()).not.toContain("Zoom in more");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("offers a link for others at a real place", () => {
