@@ -14,8 +14,11 @@
 // header, and whether a `link` host is also fetched. `keyless: true` is a reviewed claim; the only machine check
 // on it is that a URL literal carrying ?key=, apikey=, token= and the like is not on a host marked keyless.
 //
-// Scanned: non-test .ts .tsx .mts .js .mjs .cjs .py under lib, app, components, scripts, dataops and ml in apps/map.
-// Not scanned: the repo-root data/ pipeline and eval/ (their own items own those), public/ and vendored code.
+// Scanned: non-test .ts .tsx .mts .js .mjs .cjs .py under lib, app, components, scripts, dataops and ml in apps/map,
+// and the built programs in BUILT_DIRS, .wasm included, whose source is not in this repo. Those are read as bytes: a
+// built file has no comments to skip, and a host it names in a string is a host a visitor's browser may ask. A bare
+// host with other text right behind it in a .wasm reads as one odd host; it is reported, never passed over.
+// Not scanned: the repo-root data/ pipeline and eval/ (their own items own those), the rest of public/ and vendored code.
 //
 // Plain JS on purpose: no install, no TypeScript, so guard.yml can run it with setup-node alone.
 
@@ -34,10 +37,16 @@ import path from "node:path";
 /** Directories under apps/map whose non-test source is scanned. */
 export const SCAN_DIRS = ["lib", "app", "components", "scripts", "dataops", "ml"];
 
+/** Directories under apps/map that hold built programs of the site's own. */
+export const BUILT_DIRS = ["public/city"];
+
+const BUILT_FILE = /\.(?:js|mjs|wasm)$/;
 const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py)$/;
 const SKIP_FILE = /\.test\.[cm]?[jt]sx?$|\.d\.ts$|(?:^|\/)test_[^/]*\.py$|_test\.py$/;
 const SKIP_DIR = new Set(["node_modules", "__fixtures__", ".next", ".tmp-mcp", ".tmp-turb"]);
 const HOST_RE = /\b(?:https?|wss?):\/\/([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)/g;
+/** In a .wasm one string touches the next, so each URL gets a gap before it: without one it, or the end of the host before it, is misread. */
+const apart = (text) => text.replace(/(?=(?:https?|wss?):\/\/)/g, " ");
 const DYNAMIC_RE = /\b(?:https?|wss?):\/\/\$\{/;
 const KEY_PARAM_RE = /[?&](?:key|apikey|api_key|api-key|token|access_token|appid|app_id|client_secret)=/i;
 
@@ -67,7 +76,7 @@ export function codeOnly(line, py = false) {
   return line;
 }
 
-function* walk(dir, base) {
+function* walk(dir, base, built = false) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -78,8 +87,8 @@ function* walk(dir, base) {
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (!SKIP_DIR.has(e.name)) yield* walk(full, base);
-    } else if (SOURCE_FILE.test(e.name) && !SKIP_FILE.test(e.name)) {
+      if (!SKIP_DIR.has(e.name)) yield* walk(full, base, built);
+    } else if (built ? BUILT_FILE.test(e.name) : SOURCE_FILE.test(e.name) && !SKIP_FILE.test(e.name)) {
       yield { full, rel: path.relative(base, full).split(path.sep).join("/") };
     }
   }
@@ -93,20 +102,22 @@ function* walk(dir, base) {
  *   files   number of files read
  * @param {string} root
  * @param {string[]} [dirs]
+ * @param {string[]} [built]
  * @returns {Scan}
  */
-export function scanHosts(root, dirs = SCAN_DIRS) {
+export function scanHosts(root, dirs = SCAN_DIRS, built = BUILT_DIRS) {
   const hosts = new Map();
   const dynamic = [];
   const keyed = [];
   let files = 0;
-  for (const d of dirs) {
-    for (const f of walk(path.join(root, d), root)) {
+  for (const d of [...dirs, ...built]) {
+    const whole = built.includes(d);
+    for (const f of walk(path.join(root, d), root, whole)) {
       files++;
       const py = f.rel.endsWith(".py");
-      const lines = readFileSync(f.full, "utf8").split("\n");
+      const lines = readFileSync(f.full, whole ? "latin1" : "utf8").split("\n");
       lines.forEach((raw, i) => {
-        const code = codeOnly(raw, py);
+        const code = whole ? apart(raw) : codeOnly(raw, py);
         if (!code) return;
         if (DYNAMIC_RE.test(code)) dynamic.push({ file: f.rel, line: i + 1 });
         for (const m of code.matchAll(HOST_RE)) {

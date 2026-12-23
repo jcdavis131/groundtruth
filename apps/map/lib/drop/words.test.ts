@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atSunClock, compassWord, districtOf, metres, placeLine, sunClock, troubleLine, weatherLine } from "./words";
+import { atSunClock, compassWord, metres, placeLine, sunClock, troubleLine, weatherLine } from "./words";
 
 describe("trouble", () => {
   const t = [{ svc: "blocks", why: "answered 503", when: 1000 }];
@@ -12,18 +12,6 @@ describe("trouble", () => {
     expect(troubleLine([{ svc: "nws", why: "", when: 1000 }], 0.3, 2000)).toBeNull();
     expect(troubleLine([], 1, 0, false)).toMatch(/offline/);
   });
-});
-
-describe("the sign's second line", () => {
-  // Answers of the geocoder on 2026-12-23.
-  it.each([
-    ["Scarbrough Building, Congress Avenue, Downtown, Austin, Travis County, Texas, 78701, United States", "Congress Avenue", "Downtown, Austin"],
-    ["DuSable Founder's Way, Near North Side, Chicago, North Chicago Township, Cook County, Illinois, 60611, United States", null, "Near North Side, Chicago"],
-    ["Tower Bridge, Tower Bridge Piazza, Butler's Wharf, Bermondsey Village, Bermondsey, London Borough of Southwark, Greater London, England, SE1 2UP, United Kingdom", "Tower Bridge Piazza", "Butler's Wharf, Bermondsey"],
-    ["Pearl Street, Boulder, Boulder County, Colorado, 80302, United States", "Pearl Street", "Boulder"],
-    ["France", null, null],
-    [undefined, null, null],
-  ])("%s", (line, street, says) => expect(districtOf(line, street)).toBe(says));
 });
 
 describe("time by the sun", () => {

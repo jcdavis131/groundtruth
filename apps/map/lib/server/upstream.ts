@@ -174,7 +174,19 @@ export async function upstream(
  * process: it does not cap a host that several names talk to, or several
  * instances.
  */
-const gates = new Map<string, { next: number; blockedUntil: number; lastError?: Error }>();
+interface Gate { next: number; blockedUntil: number; lastError?: Error; /** Calls let in since the process started. */ passed: number }
+const gates = new Map<string, Gate>();
+
+/** What a caller may want to know of a gate before it asks: until when a refusal has closed it, when its next turn is, and how many calls it has let in. */
+export function gateState(upstreamName: string): Omit<Gate, "lastError"> {
+  return gates.get(upstreamName) ?? { next: 0, blockedUntil: 0, passed: 0 };
+}
+
+/** For a caller who gives way to everybody else: how long the gate has been free, with nobody waiting and nobody let in. 0 while it is closed. */
+export function gateFreeMs(upstreamName: string): number {
+  const g = gates.get(upstreamName);
+  return g ? Math.max(0, Date.now() - Math.max(g.next, g.blockedUntil)) : Infinity;
+}
 
 /**
  * Longest a caller may queue at a gate. Without a cap, a burst of distinct
@@ -198,7 +210,7 @@ export async function polite<T>(
 ): Promise<T> {
   let g = gates.get(upstreamName);
   if (!g) {
-    g = { next: 0, blockedUntil: 0 };
+    g = { next: 0, blockedUntil: 0, passed: 0 };
     gates.set(upstreamName, g);
   }
   const now = Date.now();
@@ -208,6 +220,7 @@ export async function polite<T>(
     throw new UpstreamError(upstreamName, 429, `${upstreamName} queue full, try again shortly`);
   }
   g.next = slot + minIntervalMs;
+  g.passed++;
   const wait = slot - now;
   if (wait > 0) {
     await new Promise((r) => setTimeout(r, wait));

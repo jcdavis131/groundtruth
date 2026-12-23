@@ -39,9 +39,10 @@ const PACKED_MOST = 1_900_000;
 
 /**
  * New work one visitor may cause: a full arrival at once, then what a car or a plane needs, and over an hour no
- * more than a share of what the services are asked in all. Kept answers cost nothing.
+ * more than a share of what the services are asked in all. Kept answers cost nothing. The first ground is paid from
+ * a purse of its own: it comes from an open data store that no volunteer runs, and must not use up what the map needs.
  */
-export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, forgetS: 900, remembered: 5_000 } as const;
+export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, forgetS: 900, remembered: 10_000 } as const;
 const COST = { map: 1, single: 0.5, fine: 1, first: 0.25, far: 1 } as const;
 const purses = new Map<string, { left: number; hour: number; got: number; at: number }>();
 const salt = randomBytes(16);
@@ -61,14 +62,22 @@ export function visitorName(address: string): string {
   return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
+/** A range of 256 IPv4 addresses, or the /48 a provider hands one customer: the first part of a visitor's name in the queue. */
+const networkName = (visitor: string) => (visitor.endsWith("::/64") ? visitor.split(":").slice(0, 3).join(":") : visitor.split(".").slice(0, 3).join("."));
+
 /** `spend` gives back a way to return the price. `extra`: a convenience, paid only from the better half of the purse and not held against the visitor in the queue. */
-export interface Visitor extends Asker { spend(cost: number, extra?: boolean): () => void }
+export interface Visitor extends Asker { spend(cost: number, extra?: boolean): () => void; /** The purse for the first ground. */ first: Pick<Visitor, "spend"> }
 /** The address is hashed with a secret of this process, held in memory only and never logged. */
 export function visitorOf(request: Request): Visitor {
+  const secret = (what: string) => createHash("sha256").update(salt).update(what).digest("base64").slice(0, 16);
   const address = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
-  const name = createHash("sha256").update(salt).update(visitorName(address.split(",")[0])).digest("base64").slice(0, 16);
-  const purseAt = (now: number) => {
-    const old = purses.get(name);
+  const visitor = visitorName(address.split(",")[0]);
+  return account(`${secret(networkName(visitor))}:${secret(visitor)}`);
+}
+
+function account(name: string): Visitor {
+  const purseAt = (now: number, key = name) => {
+    const old = purses.get(key);
     const past = old ? (now - old.at) / 1000 : 0;
     return {
       left: old ? Math.min(VISITOR.most, old.left + past * VISITOR.perSecond) : VISITOR.most,
@@ -79,8 +88,12 @@ export function visitorOf(request: Request): Visitor {
   };
   return {
     name,
+    get first() {
+      return account(`${name}:first`);
+    },
+    // The first ground has its own allowance but counts here: whoever asks again stands behind somebody who has just landed.
     get had() {
-      return Math.round(purseAt(Date.now()).got);
+      return Math.round(purseAt(Date.now()).got + purseAt(Date.now(), `${name}:first`).got);
     },
     spend(cost, extra = false) {
       const now = Date.now();
@@ -283,7 +296,7 @@ async function groundOf(b: BlockId, stage: GroundStage, who: Visitor): Promise<{
   if (stage === "fine" && !surveyed(boxAround(g.epsg, g.gx * side, g.gy * side, side))) return { ground: noGround("fine"), from: null };
   const from = await recall(`${stage}/${groupName(g)}`, groundKeeper, async () => {
     if (stage === "fine") return askFineGround(g, who, () => who.spend(COST.fine));
-    who.spend(COST.first);
+    who.first.spend(COST.first);
     return askFirstGround(g);
   });
   return { ground: cutGround(from.net, stage, b.bx - g.gx * GROUP, b.by - g.gy * GROUP, blockBox(b)), from, blank: groundKeeper.life(from) !== KEEP_MS };

@@ -54,22 +54,6 @@ export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolea
   return null;
 }
 
-/** "Downtown, Austin" from the geocoder's long line, or null. `street` is the one on the sign already. */
-export function districtOf(line: string | undefined, street: string | null): string | null {
-  if (!line) return null;
-  const all = line.split(",").map((s) => s.trim()).filter(Boolean);
-  // Off the end: the country, then what has a digit in it (a postcode).
-  const parts = all.slice(0, -1);
-  while (parts.length && /\d/.test(parts[parts.length - 1])) parts.pop();
-  const county = parts.findIndex((s) => /\b(County|Parish|Census Area)$/.test(s));
-  const at = street ? parts.lastIndexOf(street) : -1;
-  // The first name after the street is the smallest district; with no street known, skip the thing itself.
-  const rest = parts.slice(at >= 0 ? at + 1 : 1, county > 0 ? county : undefined).filter((s) => !/\d|^Community Board|Township$/.test(s));
-  if (!rest.length) return null;
-  const city = county > 0 ? rest[rest.length - 1] : rest[Math.min(rest.length - 1, 2)];
-  return rest[0] === city ? city : `${rest[0]}, ${city}`;
-}
-
 /** "10:30" at a place, from its longitude: the sun's own clock is the only one known everywhere without a service. */
 export function sunClock(time: number, lon: number): string {
   const d = new Date(time + lon * 240_000);

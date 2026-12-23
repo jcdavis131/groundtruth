@@ -5,7 +5,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Spot } from "@/lib/dropin/cityUrl";
 import { metresBetween } from "./entry";
-import { hitsOf, listOf } from "./search";
+import { BLOCK_M, GROUP, toUtm, utmZone } from "@/lib/world/block/grid";
+import { listOf } from "./search";
 
 export interface Note extends Spot {
   title: string;
@@ -48,6 +49,8 @@ export interface Rule {
   restMs: number;
   /** The wait before the first. */
   firstMs: number;
+  /** An answer counts this far from where it was asked for, 3 km when left out. */
+  holdsM?: number;
 }
 
 /**
@@ -86,12 +89,12 @@ export function follow(ask: (at: Spot, signal: AbortSignal) => Promise<void>, { 
 }
 
 /** Words about a place count as long as the player has not gone to another part of the world. */
-export const stillHere = (got: { at: Spot } | null, here: Spot | null): boolean => !!got && !!here && metresBetween(got.at, here) < 3000;
+export const stillHere = (got: { at: Spot } | null, here: Spot | null, within = 3000): boolean => !!got && !!here && metresBetween(got.at, here) < within;
 
 interface Answer<T> {
   at: Spot;
   got: T | null;
-  /** The last question had no answer; `got` is what was known before. */
+  /** The last question had no answer; `got` is what was known before, `at` where that was. */
   failed: boolean;
 }
 
@@ -99,21 +102,21 @@ interface Answer<T> {
 function useFollow<T>(here: Spot | null, ask: (at: Spot, signal: AbortSignal) => Promise<T | null>, rule: Rule): Answer<T> | null {
   const [answer, setAnswer] = useState<Answer<T> | null>(null);
   const follower = useRef<ReturnType<typeof follow>>(null);
-  const { beyondM, restMs, firstMs } = rule;
+  const { beyondM, restMs, firstMs, holdsM } = rule;
   useEffect(() => {
     const f = follow(async (at, signal) => {
       const got = await ask(at, signal);
-      if (!signal.aborted) setAnswer((was) => (got === null ? { at, got: stillHere(was, at) ? was!.got : null, failed: true } : { at, got, failed: false }));
+      if (!signal.aborted) setAnswer((was) => (got !== null ? { at, got, failed: false } : was && stillHere(was, at, holdsM) ? { ...was, failed: true } : { at, got: null, failed: true }));
     }, { beyondM, restMs, firstMs });
     follower.current = f;
     return () => { f.stop(); follower.current = null; };
-  }, [ask, beyondM, restMs, firstMs]);
+  }, [ask, beyondM, restMs, firstMs, holdsM]);
   const lat = here?.lat;
   const lon = here?.lon;
   useEffect(() => {
     if (lat !== undefined && lon !== undefined) follower.current?.at({ lat, lon });
   }, [lat, lon]);
-  return stillHere(answer, here) ? answer : null;
+  return stillHere(answer, here, holdsM) ? answer : null;
 }
 
 // Null when the route does not answer.
@@ -126,10 +129,15 @@ async function askNotes({ lat, lon }: Spot, signal: AbortSignal): Promise<Note[]
   }
 }
 
-async function askDistrict({ lat, lon }: Spot, signal: AbortSignal): Promise<string | null> {
+/** The district of the 800 m square around a place: everybody in it asks the same question, and the browser keeps the answer. */
+export async function askDistrict({ lat, lon }: Spot, signal: AbortSignal): Promise<string | null> {
+  const epsg = utmZone(lon, lat);
+  const [bx, by] = toUtm(lon, lat, epsg).map((m) => Math.floor(m / (GROUP * BLOCK_M)) * GROUP);
   try {
-    const res = await fetch(`/api/geocode?q=${lat.toFixed(3)},${lon.toFixed(3)}`, { signal });
-    return res.ok ? (hitsOf(await res.json())[0]?.name ?? "") : null;
+    const res = await fetch(`/api/world/district?epsg=${epsg}&bx=${bx}&by=${by}`, { signal });
+    if (!res.ok) return null;
+    const name: unknown = (await res.json())?.data?.name;
+    return typeof name === "string" ? name : "";
   } catch {
     return null;
   }
@@ -137,7 +145,7 @@ async function askDistrict({ lat, lon }: Spot, signal: AbortSignal): Promise<str
 
 const NONE: Note[] = [];
 const NOTES_RULE: Rule = { beyondM: 500, restMs: 20_000, firstMs: 0 };
-const DISTRICT_RULE: Rule = { beyondM: 400, restMs: 15_000, firstMs: 1500 };
+export const DISTRICT_RULE: Rule = { beyondM: 400, restMs: 15_000, firstMs: 1500, holdsM: 1000 };
 
 /** The notes around `here`, asked again only after a real move and never in a hurry. */
 export function useNotes(here: Spot | null): { notes: Note[]; failed: boolean } {
@@ -145,7 +153,7 @@ export function useNotes(here: Spot | null): { notes: Note[]; failed: boolean } 
   return { notes: answer?.got ?? NONE, failed: answer?.failed ?? false };
 }
 
-/** The geocoder's line for where the player is, asked after 400 m and at most every 15 s. */
+/** The district where the player is, or undefined: looked up after 400 m and at most every 15 s. */
 export function useDistrict(here: Spot | null): string | undefined {
   return useFollow(here, askDistrict, DISTRICT_RULE)?.got || undefined;
 }

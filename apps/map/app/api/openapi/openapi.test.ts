@@ -121,10 +121,12 @@ describe("public/openapi.json", () => {
   });
   it("says in the first words that the Drop in service is off by default", () => {
     // The file is one and the same for every build, and a route that exists must be listed (the test below).
-    const block = spec.paths["/api/world/block"].get as { summary?: string; description?: string; responses?: Record<string, unknown> };
-    expect(block.summary).toMatch(/^Off unless the site is built with DROP_IN=1 \(404\)/);
-    expect(block.description).toMatch(/Answers 404 to every request unless/);
-    expect(block.responses).toHaveProperty("404");
+    for (const path of ["/api/world/block", "/api/world/district"]) {
+      const route = spec.paths[path].get as { summary?: string; description?: string; responses?: Record<string, unknown> };
+      expect(route.summary).toMatch(/^Off unless the site is built with DROP_IN=1 \(404\)/);
+      expect(route.description).toMatch(/Answers 404 to every request unless/);
+      expect(route.responses).toHaveProperty("404");
+    }
   });
   it("documents every route handler under app/api", () => {
     const routes = readdirSync(path.join(root, "app", "api"), { recursive: true, encoding: "utf8" })

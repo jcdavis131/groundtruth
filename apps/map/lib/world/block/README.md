@@ -154,7 +154,8 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 | 502, 504 `{ error, retryAfterS }` | the sources failed or were too slow | `no-store` |
 
 A visitor may cause 24 new readings at once and then one every 4 s, and over a longer time 96 and then one every 25 s (a group
-of the map or the fine ground is one, the first ground a quarter). A group of the skyline is one too, but it is only given while the visitor has more than half of the
+of the map or the fine ground is one). The first ground has an allowance of its own, four times as many, so it never uses up what
+the map needs; it still counts for the visitor's place in the queue. A group of the skyline is one too, but it is only given while the visitor has more than half of the
 first allowance left, so that a horizon never uses up what the next street needs. Squares already built cost nothing, and neither does a
 question that no service was asked. `429` says when the next one is free, and it is each visitor's own: whoever joins a
 question that somebody else asked first never gets that person's refusal. A visitor is an IPv4 address or an IPv6 network
@@ -219,12 +220,42 @@ and VK Maps, 120 to overpass-api.de and 360 to the elevation server; a sixth of 
 One request at a time per map service, 2 s apart. The basis: overpass-api.de asks its users to stay under about 10,000
 requests and 1 GB a day (its [manual](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), read on 23 December 2026). 120 an hour is 2,880 a day, and at some 200 kB packed for a group 0.6 GB (ESTIMATED). VK Maps
 says that it has no request limit at present, and we know of no number from Dresel Systems; 360 an hour, one every 10 s, is our own choice, about what one patient user of one lane
-can cause. The ceiling holds per process: with several processes at work the services see that many times more. The
-older `/api/world/scene` route keeps its own small count and is not in these numbers.
+can cause. The ceiling holds per process: with several processes at work the services see that many times more.
+
+**Beside the live page at `/drop`.** That page reads `/api/world/scene`, which asks Dresel Systems and VK Maps too, through the
+same gates of `lib/server/upstream.ts`: 2 s between two questions of both routes together, and a 429 to either closes the gate for
+both. Its questions count against the same hour, for at most half of what comes back to this route. It is never refused for our
+sake, so it has no ceiling of its own here. This route does not stand in line at a gate, so a street question of the live page
+waits 2 s for us at most. When `/api/world/scene` meets a 429 or a 5xx it closes the gate for 60 s; this route then asks the next
+service and does not count that as a failure. What is left: each route has a lane of its own, so a service can have two questions
+of ours in work at once. The live page's heights (`/api/world/terrain`, and the browser itself) go to the same elevation server
+through another gate and are not in the 360. SIMULATED in `shared.test.ts`, with the real gates and made-up services.
 
 **One visitor** holds at most 4 of the 16 waiting places. Who has had little comes first, so a landing goes before the next
-street of somebody who is there already, and in a full queue takes the place of the last such question. When only the share
+street of somebody who is there already, and in a full queue takes the place of the last such question. Four places held by
+others in the same network (an IPv6 /48 or 256 IPv4 addresses) weigh like one of the visitor's own, so one provider's many
+addresses cannot shut the queue for somebody from elsewhere. Sixteen addresses in sixteen networks still can: nothing tells them
+from sixteen visitors. The line for the fine ground (2 at work, 8 waiting) has the same rule, and a question that has waited 33 s
+there is sent back with a 503, unasked and free, because its answer would come too late. When only the share
 of the hour is used up a question waits for the next bit of it, 44 s at most, and is then answered 503.
+
+**Names of districts** (`/api/world/district`, `lib/world/district.ts`) come from OpenStreetMap's Nominatim, where people who
+search for an address stand in the same line of one question in 1.1 s. So a name is asked for an 800 m square and kept for a month,
+only when that line has been free for 2 s, and at most 120 times an hour per process, 20 of them at once. SIMULATED on 23 December
+2026: ten minutes, everybody at 50 km/h, a person searching every 20 s, a made-up service that takes 0.3 s, one process. Each cell
+is the range of two cases, all in the 13 places the page offers and each in a place of their own.
+
+| Drivers | Before: questions | mean / longest search | refused of 30 | Now: questions | mean / longest search | refused |
+|---|---|---|---|---|---|---|
+| 10 | 202 | 0.3 / 0.5 s | 0 | 36 | 0.3 / 1.4 s | 0 |
+| 25 | 489 to 503 | 2.2 / 4.2 s | 0 | 35 to 36 | 0.3 / 0.4 s | 0 |
+| 50 | 519 to 534 | 16 / 20.3 s | 3 | 36 | 0.3 / 1.4 s | 0 |
+| 100 | 523 to 536 | 17 / 20.3 s | 2 to 4 | 36 | 0.3 / 0.4 s | 0 |
+| 170 | 525 to 536 | 17 / 20.3 s | 3 to 4 | 36 | 0.3 / 0.4 s | 0 |
+
+The price: of 170 drivers 154 saw a name in those ten minutes in the 13 places, and 75 where nobody had driven before. The
+others read the street alone. The squares' own map data cannot give the names: 44 recorded answers hold no district (MEASURED),
+because the question asks only for what is drawn.
 
 **1,000 visitors in an hour, one process** (SIMULATED on 23 December 2026: the real code with made-up services that take 4 to
 13 s, a tenth of them 10 s more, and fail 15 % of the time; each visitor asks for 3 x 3 squares, three at a time, and a third of
@@ -232,10 +263,10 @@ them drives on for 18 more; the requests of 68 minutes are counted):
 
 | Where they land | Requests to Dresel / VK / FOSSGIS / 3DEP | Own square there within 10 s | 30 s | 4 min |
 |---|---|---|---|---|
-| 90 % in the 13 places the page offers | 252 / 351 / 117 / 338 | 94 % | 100 % | 100 % |
-| the same, services failing half the time | 215 / 150 / 127 / 273 | 87 % | 90 % | 93 % |
-| 70 % there, 30 % anywhere else | 368 / 352 / 127 / 366 | 74 % | 92 % | 96 % |
-| everybody in a place of their own | 382 / 383 / 127 / 359 | 2 % | 17 % | 45 % |
+| 90 % in the 13 places the page offers | 260 / 362 / 120 / 352 | 93 % | 100 % | 100 % |
+| the same, services failing half the time | 190 / 175 / 117 / 251 | 87 % | 90 % | 92 % |
+| 70 % there, 30 % anywhere else | 373 / 369 / 124 / 371 | 73 % | 93 % | 98 % |
+| everybody in a place of their own | 383 / 381 / 128 / 377 | 2 % | 17 % | 46 % |
 
 One run each; the last digits move by a few with every change of the dice.
 
