@@ -20,7 +20,7 @@ export function SiteSearch({ className = "" }: { className?: string }) {
       onSubmit={(e) => {
         e.preventDefault();
         const input = e.currentTarget.elements.namedItem("q") as HTMLInputElement | null;
-        setSearchOpen(true, input?.value.trim() ?? "");
+        setSearchOpen(true, input?.value.trim() ?? "", true);
         if (input) input.value = "";
       }}
     >
@@ -73,7 +73,7 @@ export function ExampleChips({ className = "" }: { className?: string }) {
         <button
           key={q}
           type="button"
-          onClick={() => setSearchOpen(true, q)}
+          onClick={() => setSearchOpen(true, q, true)}
           className="hud-btn min-h-9 shrink-0 px-2.5 text-[12px] focus-visible:outline-2 focus-visible:outline-primary"
         >
           {q}

@@ -108,9 +108,13 @@ interface GlobeState {
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
   searchOpen: boolean;
-  /** `seed` prefills the palette, e.g. with what was typed in the home page's search field. */
-  setSearchOpen: (open: boolean, seed?: string) => void;
+  /**
+   * `seed` prefills the palette, e.g. with what was typed in the home page's search field. `asks` is true only
+   * when the reader already asked for it (Enter, a chip): the palette then looks the seed up as a place at once.
+   */
+  setSearchOpen: (open: boolean, seed?: string, asks?: boolean) => void;
   searchSeed: string;
+  searchAsks: boolean;
   waterReportOpen: boolean;
   setWaterReportOpen: (open: boolean) => void;
   marketReportOpen: boolean;
@@ -191,8 +195,9 @@ export const useGlobe = create<GlobeState>()((set) => ({
   settingsOpen: false,
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   searchOpen: false,
-  setSearchOpen: (searchOpen, seed) => set({ searchOpen, searchSeed: seed ?? "" }),
+  setSearchOpen: (searchOpen, seed, asks) => set({ searchOpen, searchSeed: seed ?? "", searchAsks: asks ?? false }),
   searchSeed: "",
+  searchAsks: false,
   waterReportOpen: false,
   setWaterReportOpen: (waterReportOpen) => set({ waterReportOpen }),
   marketReportOpen: false,
