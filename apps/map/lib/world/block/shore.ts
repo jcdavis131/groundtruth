@@ -69,33 +69,38 @@ function fill(wet: Uint8Array, n: number, lines: Flat[][], [rx, ry]: Flat, insid
   });
 }
 
+/** The map says that the tide comes here. A harbour can also lie on a lake: its reader has to look how high the land is. */
+const tidal = (t: Record<string, string>) => t.tidal === "yes" || t.salt === "yes" || (t.tidal !== "no" && (t.waterway === "dock" || /^(harbour|lagoon|tidal|bay|dock)$/.test(t.water ?? "")));
+
+export interface Wet { /** Which points lie in water. */ bits: string; /** Which of them in the sea or in water with a tide. */ tide: string }
+
 /**
  * For the four squares of a group: one bit a point, row by row from the south-west, the lowest bit of a byte first, as base64.
  * "" when all of it is dry; null when the map does not tell: `known` false, or no coast, no water and no street.
  */
-export function wetSquares(elements: MapElement[], g: FarGroupId, asked: Asked, known: boolean): (string | null)[] {
+export function wetSquares(elements: MapElement[], g: FarGroupId, asked: Asked, known: boolean): (Wet | null)[] {
   const side = FAR_GROUP * FAR_M;
   const n = side / WET_M + 1;
   const flat = (l: ({ lat: number; lon: number } | null)[]) => l.flatMap((p): Flat[] => { if (!p) return []; const [x, y] = toUtm(p.lon, p.lat, g.epsg); return [[x - g.gx * side, y - g.gy * side]]; });
-  const wet = new Uint8Array(n * n);
+  const [wet, tide] = [new Uint8Array(n * n), new Uint8Array(n * n)];
   const coast: Flat[][] = [];
   for (const e of elements) {
     if (e.type === "node") continue;
     if (e.tags.natural === "coastline" && e.type === "way") coast.push(flat(e.geometry));
     else if (e.tags.natural === "water" || e.tags.waterway === "dock") {
       const lines = e.type === "way" ? [flat(e.geometry)] : e.members.map((m) => flat(m.geometry));
-      if (e.inside !== undefined && e.at) fill(wet, n, lines, flat([e.at])[0], e.inside);
-      else fill(wet, n, lines, [-1e7, 0], false);
+      const [ref, inside]: [Flat, boolean] = e.inside !== undefined && e.at ? [flat([e.at])[0], e.inside] : [[-1e7, 0], false];
+      for (const to of tidal(e.tags) ? [wet, tide] : [wet]) fill(to, n, lines, ref, inside);
     }
   }
   const sea = rightOf(coast, asked);
-  if (sea) fill(wet, n, coast, sea, true);
-  return Array.from({ length: FAR_GROUP ** 2 }, (_, q) => {
-    if (!known) return null;
+  if (sea) for (const to of [wet, tide]) fill(to, n, coast, sea, true);
+  const pack = (from: Uint8Array, q: number) => {
     const [i0, j0] = [(q % FAR_GROUP) * (WET_N - 1), Math.floor(q / FAR_GROUP) * (WET_N - 1)];
     const bits = new Uint8Array(Math.ceil(WET_N ** 2 / 8));
     let any = false;
-    for (let j = 0; j < WET_N; j++) for (let i = 0; i < WET_N; i++) if (wet[(j0 + j) * n + i0 + i]) { const k = j * WET_N + i; bits[k >> 3] |= 1 << (k & 7); any = true; }
+    for (let j = 0; j < WET_N; j++) for (let i = 0; i < WET_N; i++) if (from[(j0 + j) * n + i0 + i]) { const k = j * WET_N + i; bits[k >> 3] |= 1 << (k & 7); any = true; }
     return any ? Buffer.from(bits).toString("base64") : "";
-  });
+  };
+  return Array.from({ length: FAR_GROUP ** 2 }, (_, q) => (known ? { bits: pack(wet, q), tide: pack(tide, q) } : null));
 }

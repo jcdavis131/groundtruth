@@ -355,7 +355,7 @@ describe("GET /api/world/block", () => {
       // The house grid of these tests begins at 620800, 3348800: 800 m east and north of this square's corner.
       expect(data).toMatchObject({ schema: "arxiviq.block-far/1", epsg: 32614, fx: 310, fy: 1674, origin: [620_000, 3_348_000], sizeM: 2_000, status: "ready", gaps: [], observedAt: AT, tallM: 28, unitM: 0.1 });
       expect(data.things).toEqual([{ id: "w21", tags: { building: "office", height: "150" }, line: [9_000, 9_000, 400, 0, 0, 400, -400, 0] }]);
-      expect(data.water).toEqual({ stepM: 25, n: 81, bits: "" });
+      expect(data.water).toEqual({ stepM: 25, n: 81, bits: "", tide: "" });
       expect(provenance).toMatchObject([{ source: { id: "openstreetmap" }, kind: "published", releasedAt: AT }, { kind: "estimate", inputs: [{ sourceId: "openstreetmap" }] }]);
       expect((await (await get("epsg=32614&fx=311&fy=1674")).json()).data.things).toMatchObject([{ id: "w22" }]);
       forgetBlocks(); // another process, three weeks later
