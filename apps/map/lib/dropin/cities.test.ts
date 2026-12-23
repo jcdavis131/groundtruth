@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canDropAt, dropOffer, opensCity } from "./city";
+import { canDropAt, dropOffer, inLower48, opensCity } from "./city";
+import { PLACES } from "./places";
 import { CITY_PATH, cityOn, dropInAnywhere, dropInMode, dropInOn, dropInPath, US_PAGE } from "./setting";
 
 const GAME = "https://game.example.com";
@@ -66,6 +69,15 @@ describe("which page opens where", () => {
       expect(opensCity(AUSTIN)).toBe(US_PAGE === "city");
     });
     it("stays the live page inside the US until the owner decides otherwise", () => expect(US_PAGE).toBe("drop"));
+    it.each(["drop", "city"] as const)("keeps the welcome's word when a US spot opens the %s page: start in Austin, or anywhere", (us) => {
+      const picker = readFileSync(path.resolve(__dirname, "../../components/hud/PersonaPicker.tsx"), "utf8");
+      expect(/Start in ([A-Z][\w ]*), or anywhere\./.exec(picker)?.[1]).toBe(PLACES[0].city); // the first of the places it then offers
+      // Each spot has a page that can show it: the one for the US has streets for the contiguous states only.
+      const world = [...PLACES, ...ABROAD];
+      for (let lat = -84; lat <= 84; lat += 4) for (let lon = -180; lon < 180; lon += 5) world.push({ lat, lon });
+      for (const spot of world) expect([spot, opensCity(spot, us) || inLower48([spot.lon, spot.lat])]).toEqual([spot, true]);
+      expect(opensCity(PLACES[0], us)).toBe(us === "city");
+    });
     it("offers a way in everywhere, and the US page's own button only over the US, as before", () => {
       for (const spot of [AUSTIN, ...ABROAD]) expect(canDropAt(spot)).toBe(true);
       const over = ({ lat, lon }: typeof AUSTIN) => dropOffer({ centre: [lon, lat], under: [lon, lat], height: 4000 }).state;

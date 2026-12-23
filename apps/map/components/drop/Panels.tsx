@@ -1,11 +1,11 @@
 "use client";
 // The panels of the city page, one open at a time.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Game } from "@/lib/drop/engine";
 import { HELP, TOUCH_HELP } from "@/lib/drop/keys";
 import type { NearNote } from "@/lib/drop/notes";
-import { hitsOf, type Hit } from "@/lib/drop/search";
+import { landingsOf, type Hit } from "@/lib/drop/search";
 import { useDropUi, type Panel } from "@/lib/drop/store";
 import { atSunClock, compassWord, LOOKS, metres, sunClock, weatherLine } from "@/lib/drop/words";
 import DropLinkButton from "@/components/dropin/LinkButton";
@@ -39,32 +39,40 @@ export default function Panels(p: Props) {
   }
 }
 
-function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void }) {
+/** Asks only when told to, by Enter or by its button: Nominatim's policy forbids a search that asks while a person types. */
+export function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void }) {
   const [text, setText] = useState("");
-  const [found, setFound] = useState<{ for: string; hits: Hit[]; failed: boolean } | null>(null);
+  const [asking, setAsking] = useState("");
+  const [found, setFound] = useState<{ for: string; hits: Hit[]; areas: boolean; failed: boolean } | null>(null);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   const q = text.trim();
-  useEffect(() => {
-    if (q.length < 3) return;
-    const stop = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`, { signal: stop.signal });
-        if (!res.ok) throw new Error(String(res.status));
-        setFound({ for: q, hits: hitsOf(await res.json()), failed: false });
-      } catch {
-        if (!stop.signal.aborted) setFound({ for: q, hits: [], failed: true });
-      }
-    }, 450);
-    return () => { clearTimeout(timer); stop.abort(); };
-  }, [q]);
+  const search = async () => {
+    if (q.length < 2 || asking === q) return;
+    running.current?.abort();
+    const { signal } = (running.current = new AbortController());
+    setAsking(q);
+    let answer = { for: q, hits: [] as Hit[], areas: false, failed: true };
+    try {
+      const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`, { signal });
+      if (res.ok) answer = { ...answer, ...landingsOf(await res.json()), failed: false };
+    } catch { /* said below */ }
+    if (signal.aborted) return;
+    setFound(answer);
+    setAsking("");
+  };
   const go = (lat: number, lon: number, hd = 0) => { onClose(); void game?.go(lat, lon, { h: 500, hd, p: -50 }); };
   const row = `flex min-h-11 w-full flex-col items-start justify-center rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-accent ${FOCUS}`;
-  const current = found?.for === q && q.length >= 3 ? found : null;
+  const current = q && found?.for === q ? found : null;
+  const waits = !!q && asking === q;
   return (
     <Sheet title="Go anywhere" onClose={onClose}>
-      <form role="search" onSubmit={(e) => { e.preventDefault(); if (current?.hits[0]) go(current.hits[0].lat, current.hits[0].lon); }}>
+      <form role="search" onSubmit={(e) => { e.preventDefault(); if (current?.hits[0]) go(current.hits[0].lat, current.hits[0].lon); else if (!current || current.failed) void search(); }}>
         <label htmlFor="drop-search" className="text-[12px] text-muted-foreground">Address, sight or city</label>
-        <input id="drop-search" data-first type="search" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} className={`mt-1 h-11 w-full select-text rounded-md border border-border bg-background px-3 text-[15px] ${FOCUS}`} />
+        <div className="mt-1 flex gap-2">
+          <input id="drop-search" data-first type="search" enterKeyHint="search" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} className={`h-11 w-full min-w-0 select-text rounded-md border border-border bg-background px-3 text-[15px] ${FOCUS}`} />
+          <button type="submit" className={MAIN_BUTTON}>{current?.hits.length ? "Go" : "Search"}</button>
+        </div>
       </form>
       <div aria-live="polite" className="mt-2">
         {current ? (
@@ -72,8 +80,8 @@ function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void
             <ul>{current.hits.map((h) => (
               <li key={`${h.lat},${h.lon},${h.name}`}><button type="button" className={row} onClick={() => go(h.lat, h.lon)}><span className="font-medium">{h.name.split(",")[0]}</span><span className="text-[12px] text-muted-foreground">{h.name.split(",").slice(1).join(",").trim()}</span></button></li>
             ))}</ul>
-          ) : <p className="py-2 text-[13px]">{current.failed ? "The search is not answering. Try again in a moment." : "Nothing found. Try the city's name with it."}</p>
-        ) : q.length >= 3 ? <p className="py-2 text-[13px] text-muted-foreground">Searching</p> : (
+          ) : <p className="py-2 text-[13px]">{current.failed ? "The search is not answering. Try again in a moment." : current.areas ? "That is a whole country or region. Type a city in it." : "Nothing found. Try the city's name with it."}</p>
+        ) : waits || q.length > 1 ? <p className="py-2 text-[13px] text-muted-foreground">{waits ? "Searching" : "Press Enter or Search."}</p> : (
           <>
             <h3 className="mt-3 text-[12px] text-muted-foreground">Or start here</h3>
             <ul className="mt-1">{PLACES.map((p) => <li key={p.city}><button type="button" className={row} onClick={() => go(p.lat, p.lon, p.hd)}><span><span className="font-medium">{p.city}</span> <span className="text-muted-foreground">{p.at}</span></span></button></li>)}</ul>
