@@ -4274,6 +4274,221 @@
         }
       }
     },
+    "/api/world/block": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "One 400 m square of a city: OpenStreetMap elements and ground heights",
+        "operationId": "worldBlock",
+        "description": "Serves the Drop in view and answers 404 unless the site was built with Drop in on. A place is named by UTM zone and whole square numbers only; free coordinates are refused. The plain request returns OpenStreetMap elements in Overpass' own shape (ODbL 1.0, credit OpenStreetMap contributors) and a first ground computed from the worldwide terrain tiles; stage=first returns that ground alone; stage=fine returns USGS 3DEP heights in NAVD88 metres where a survey covers the square. near returns the list of squares to ask for next and no data. Public services are read once per group of four squares and complete answers are kept at the edge for a week. A source that fails gives an error or a square marked partial, never an empty city. Addresses, owners, contacts and the names of homes are left out. Fields: apps/map/lib/world/block/README.md.",
+        "parameters": [
+          {
+            "name": "epsg",
+            "in": "query",
+            "required": true,
+            "description": "WGS84 UTM zone.",
+            "schema": {
+              "type": "integer",
+              "minimum": 32601,
+              "maximum": 32760
+            }
+          },
+          {
+            "name": "bx",
+            "in": "query",
+            "required": true,
+            "description": "Square number: floor(easting / 400).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "required": true,
+            "description": "Square number: floor(northing / 400).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "description": "Leave out for the map and the first ground.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "first",
+                "fine"
+              ]
+            }
+          },
+          {
+            "name": "near",
+            "in": "query",
+            "description": "Return a list for this direction of travel on the grid instead of data.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "N",
+                "NE",
+                "E",
+                "SE",
+                "S",
+                "SW",
+                "W",
+                "NW",
+                "here"
+              ]
+            }
+          },
+          {
+            "name": "ahead",
+            "in": "query",
+            "description": "Squares to look ahead; with near only.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "default": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provenance envelope. data.status is partial when data.gaps names something missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "provenance",
+                    "generatedAt"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "schema",
+                        "epsg",
+                        "bx",
+                        "by"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "type": "string",
+                          "enum": [
+                            "arxiviq.block/1",
+                            "arxiviq.block-list/1"
+                          ]
+                        },
+                        "epsg": {
+                          "type": "integer"
+                        },
+                        "bx": {
+                          "type": "integer"
+                        },
+                        "by": {
+                          "type": "integer"
+                        }
+                      },
+                      "additionalProperties": true
+                    },
+                    "provenance": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Provenance"
+                      }
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "caveats": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one of the documented forms, a number in another spelling, or a square outside its zone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This build has Drop in switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "One visitor caused too many new readings. Retry-After is set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "No source gave a usable answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The sources are resting or the queue is full. Retry-After is set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The sources were too slow.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "summary": "CORS preflight",
+        "operationId": "worldBlockOptions",
+        "responses": {
+          "204": {
+            "description": "No content."
+          }
+        }
+      }
+    },
     "/api/world/scene": {
       "get": {
         "tags": [

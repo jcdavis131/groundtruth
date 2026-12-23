@@ -8,10 +8,10 @@ the public map and height services are asked once for everyone. Answers 404 unle
 
 | URL | Gives | Usual wait, first visitor |
 |---|---|---|
-| `/api/world/block?epsg=32614&bx=1552&by=8371` | map elements **and** the first ground | the map service: seconds |
+| `/api/world/block?epsg=32614&bx=1552&by=8372` | map elements **and** the first ground | the map service: seconds |
 | `...&stage=first` | the first ground alone, from the worldwide terrain tiles | well under a second |
 | `...&stage=fine` | the fine ground alone, from USGS 3DEP where it covers | 1 to 25 s |
-| `/api/world/block?near=NE&epsg=32614&bx=1552&by=8371&ahead=3` | which squares to ask for next, in order; no data | none, pure arithmetic |
+| `/api/world/block?near=NE&epsg=32614&bx=1552&by=8372&ahead=3` | which squares to ask for next, in order; no data | none, pure arithmetic |
 
 - `epsg`: WGS84 UTM zone, 32601 to 32660 north, 32701 to 32760 south.
 - `bx`, `by`: whole numbers. The square is `[bx*400, bx*400+400] x [by*400, by*400+400]` metres in that zone
@@ -31,8 +31,8 @@ The site's usual envelope: `{ data, provenance[], generatedAt, caveats? }`.
 {
   "data": {
     "schema": "arxiviq.block/1",
-    "epsg": 32614, "bx": 1552, "by": 8371,
-    "origin": [620800, 3348400],                 // south-west corner, metres in the zone
+    "epsg": 32614, "bx": 1552, "by": 8372,
+    "origin": [620800, 3348800],                 // south-west corner, metres in the zone
     "sizeM": 400,
     "bbox": [-97.74, 30.26, -97.73, 30.27],      // west, south, east, north in degrees, around the square
     "stage": "block",                            // "block" | "first" | "fine", as asked
@@ -71,8 +71,13 @@ Height in metres = `baseM + cm / 100`.
 
 **Elements**: a square holds every element that touches it, whole, not cut. An element on the border is in both
 squares under the same `type` and `id`: keep the first. `nodes`, `bounds` and tags the city does not use are left
-out (addresses, owners, phone numbers, contacts). A square with nothing mapped has `elements: []` and `status: "ready"`;
-that is only said when two map services agree, or the square lies in open water between answers of one.
+out (addresses, owners, phone numbers, contacts, the names of homes). A square with nothing mapped has `elements: []`.
+It is `ready` when its neighbours have something or two map services agree that nothing is there; on the word of one
+service alone it is `partial` with a gap `map`/`source` and is not kept.
+
+**`ground`** is `null` when the plain URL has the map but the terrain tiles failed (gap `ground`/`source`): ask `stage=first`
+again. `stage=fine` outside the surveyed area answers at once with `status: "none"`, `cm: null`, `baseM: null`.
+The first ground is computed here from the tiles, so its receipt is an `estimate` that names them.
 
 **`near`**: `data = { schema: "arxiviq.block-list/1", epsg, bx, by, near, ahead, blocks: [{ bx, by, ring, url }] }`,
 most urgent first, `ring` = squares away from the centre. The first entries fall in different 800 m groups on
@@ -83,10 +88,28 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 | Status | Meaning | `cache-control` |
 |---|---|---|
 | 200 `ready`, or `partial` with every gap `why: "limit"` | will not get better by asking again | `public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000` |
-| 200 `partial` with a gap `why: "source"` | a source did not answer; the rest is good | `public, max-age=0, s-maxage=30` |
+| 200 `partial` with a gap `why: "source"` | a source did not answer; the rest is good | `no-store` |
 | 400 | the query is not one of the forms above | none |
 | 404 | the build has Drop in switched off | `no-store` |
 | 429, 503 `{ error, retryAfterS }` + `Retry-After` | too many new squares, or a source is busy or resting | `no-store` |
 | 502, 504 `{ error, retryAfterS }` | the sources failed or were too slow | `no-store` |
 
+A visitor may cause 24 new readings at once and then one every 4 s (a group of the map or the fine ground is one, the
+first ground a quarter). Squares already built cost nothing. `429` says when the next one is free.
+
 A failing source is never an empty city: without map elements the plain URL answers with an error, not with `elements: []`.
+
+## How it is made
+
+| File | Does |
+|---|---|
+| `grid.ts` | UTM, the strict request, the `near` list. No server imports: a page may use `toUtm`, `utmZone`, `nearBlocks` |
+| `osm.ts` | the question to the map services, a strict reading of the answer, the cut into squares |
+| `ground.ts` | readers for the two height files, the smoothing, the cut into squares |
+| `sources.ts` | who is asked, when, how often; racing, resting, giving up |
+| `service.ts` | what is remembered, one visitor's share, the reply |
+
+The map and both grounds are read in groups of 2 x 2 squares (800 m), so a new place costs a quarter of the questions.
+In the area where the site already uses Dresel Systems' copy that service is asked first and VK Maps after 3 s of silence;
+elsewhere VK Maps first, then overpass-api.de. Each has one question of ours at a time per server process. A square too
+crowded for its group is asked alone.

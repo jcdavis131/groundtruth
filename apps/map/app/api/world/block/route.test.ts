@@ -1,0 +1,221 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { blockBox, fromUtm } from "@/lib/world/block/grid";
+import { encode, png, tiff } from "@/lib/world/block/__tests__/files";
+import { forgetBlocks, VISITOR } from "@/lib/world/block/service";
+import { forgetRests } from "@/lib/world/block/sources";
+import { GET, OPTIONS } from "./route";
+
+/** Next's shared cache as far as this route uses it: text by key, nothing kept when the producer throws. */
+const shared = vi.hoisted(() => new Map<string, string>());
+vi.mock("next/cache", () => ({
+  unstable_cache: (make: () => Promise<string>, parts: string[]) => async () => {
+    const key = parts.join("|");
+    if (!shared.has(key)) shared.set(key, await make());
+    return shared.get(key)!;
+  },
+}));
+vi.mock("@/lib/server/upstream", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/server/upstream")>();
+  return { ...real, polite: <T,>(_n: string, _i: number, _b: number, run: () => Promise<T>) => run() };
+});
+
+const AT = "2026-12-23T07:00:00Z";
+const CLOCK = Date.parse("2026-12-23T09:00:00Z");
+const HERE = "epsg=32614&bx=1552&by=8372";
+const get = (q: string, from = "192.0.2.1") => GET(new Request(`http://localhost/api/world/block?${q}`, { headers: { "x-forwarded-for": from } }));
+const at = (x: number, y: number) => { const [lon, lat] = fromUtm(620_800 + x, 3_348_800 + y, 32614); return { lat, lon }; };
+const house = { type: "way", id: 1, nodes: [1], tags: { building: "yes", "addr:street": "Private Road", "contact:email": "a@b.c" }, geometry: [at(10, 10), at(30, 10), at(30, 30), at(10, 10)] };
+const road = { type: "way", id: 2, tags: { highway: "residential", name: "Long Street" }, geometry: [at(-900, 200), at(1900, 200)] };
+const tile = png(256, () => encode(150));
+
+let mapReply: () => Promise<Response>;
+let tileReply: () => Promise<Response>;
+let fineReply: (form: URLSearchParams) => Promise<Response>;
+const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+  if (url.includes("interpreter")) return mapReply();
+  if (url.includes("terrarium")) return tileReply();
+  if (url.includes("3DEPElevation")) return fineReply(init.body as URLSearchParams);
+  throw new Error(`unexpected host ${url}`);
+});
+const calls = (part: string) => fetcher.mock.calls.filter(([u]) => u.includes(part)).length;
+
+beforeEach(() => {
+  vi.stubEnv("DROP_IN", "1");
+  vi.stubEnv("VERCEL", "");
+  vi.setSystemTime(CLOCK);
+  fetcher.mockClear();
+  vi.stubGlobal("fetch", fetcher);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house, road] });
+  tileReply = async () => new Response(new Uint8Array(tile));
+  fineReply = async (form) => {
+    const [x, , , y] = form.get("bbox")!.split(",").map(Number);
+    return new Response(tiff(401, (i) => 140 + i / 100, { x, y, step: 2 }));
+  };
+  forgetBlocks();
+  forgetRests();
+  shared.clear();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("GET /api/world/block", () => {
+  it("does not exist while Drop in is off", async () => {
+    vi.stubEnv("DROP_IN", "");
+    const r = await get(HERE);
+    expect(r.status).toBe(404);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect((await get("epsg=1")).status).toBe(404);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("answers with the map, the first ground, their sources and a line the CDN keeps", async () => {
+    const r = await get(HERE);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("access-control-allow-origin")).toBe("*");
+    expect(r.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000");
+    const text = await r.text();
+    expect(text).not.toMatch(/Private Road|a@b\.c|addr:|contact:/);
+    const { data, provenance, generatedAt } = JSON.parse(text);
+    expect(data).toMatchObject({
+      schema: "arxiviq.block/1", epsg: 32614, bx: 1552, by: 8372, origin: [620_800, 3_348_800], sizeM: 400, bbox: blockBox({ epsg: 32614, bx: 1552, by: 8372 }),
+      stage: "block", status: "ready", gaps: [], osm: { osm3s: { timestamp_osm_base: AT } },
+      ground: { status: "ready", source: "aws-terrain-tiles", n: 81, stepM: 5, baseM: 150 },
+    });
+    expect(data.osm.elements).toEqual([{ type: "way", id: 1, tags: { building: "yes" }, geometry: house.geometry }, { type: "way", id: 2, tags: road.tags, geometry: road.geometry }]);
+    expect(data.ground.cm).toHaveLength(81 * 81);
+    expect(provenance).toMatchObject([
+      { source: { id: "openstreetmap", licenseId: "ODbL-1.0" }, kind: "published", releasedAt: AT, retrievedAt: new Date(CLOCK).toISOString() },
+      { source: { id: "aws-terrain-tiles" }, kind: "estimate", inputs: [{ sourceId: "aws-terrain-tiles" }] },
+    ]);
+    expect(generatedAt).toBe(new Date(CLOCK).toISOString());
+  });
+
+  it("asks the public services once for four squares and any number of visitors", async () => {
+    const all = await Promise.all([HERE, HERE, "epsg=32614&bx=1553&by=8372", "epsg=32614&bx=1552&by=8373", "epsg=32614&bx=1553&by=8373"].map((q, i) => get(q, `192.0.2.${i}`)));
+    expect(all.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+    const lists = await Promise.all(all.map(async (r) => (await r.json()).data.osm.elements.map((e: { id: number }) => e.id)));
+    expect(lists).toEqual([[1, 2], [1, 2], [2], [], []]);
+    expect(calls("interpreter")).toBe(1);
+    await get(HERE);
+    expect(calls("interpreter")).toBe(1);
+    expect(calls("terrarium")).toBeLessThanOrEqual(4);
+  });
+
+  it("gives each ground alone, without the map", async () => {
+    const first = await (await get(`${HERE}&stage=first`)).json();
+    expect(first.data).toMatchObject({ stage: "first", status: "ready", osm: null, ground: { source: "aws-terrain-tiles" } });
+    const r = await get(`${HERE}&stage=fine`);
+    const fine = await r.json();
+    expect(fine.data).toMatchObject({ stage: "fine", osm: null, ground: { status: "ready", source: "usgs-3dep", datum: "NAVD88", n: 201, stepM: 2 } });
+    expect(fine.data.ground.baseM + fine.data.ground.cm[200] / 100).toBeCloseTo(142, 2);
+    expect(fine.provenance).toMatchObject([{ source: { id: "usgs-3dep" }, kind: "published" }]);
+    expect(r.headers.get("cache-control")).toContain("s-maxage=604800");
+    expect(calls("interpreter")).toBe(0);
+  });
+
+  it("knows without asking that the fine survey ends at the border", async () => {
+    const r = await get("epsg=32630&bx=1518&by=13078&stage=fine");
+    expect((await r.json()).data).toMatchObject({ status: "ready", ground: { status: "none", cm: null, baseM: null } });
+    expect(r.headers.get("cache-control")).toContain("s-maxage=604800");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("never lets a failing source pass, or be kept, as an empty city", async () => {
+    mapReply = async () => new Response("<html>", { status: 502 });
+    const r = await get(HERE);
+    expect(r.status).toBe(502);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await r.json()).toEqual({ error: expect.any(String), retryAfterS: expect.any(Number) });
+    // Remembered as a failure for a moment, so a crowd does not knock again and again.
+    const before = calls("interpreter");
+    expect((await get(HERE, "192.0.2.9")).status).toBe(502);
+    expect(calls("interpreter")).toBe(before);
+    vi.setSystemTime(CLOCK + 60_000);
+    mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] });
+    expect((await get(HERE)).status).toBe(200);
+  });
+
+  it("marks an empty place that only one service vouches for, and does not let it be kept", async () => {
+    let n = 0;
+    mapReply = async () => (n++ ? new Response("", { status: 500 }) : Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [] }));
+    const r = await get(HERE);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect((await r.json()).data).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "source" }], osm: { elements: [] } });
+    forgetBlocks();
+    forgetRests();
+    mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [] });
+    const sure = await get(HERE);
+    expect((await sure.json()).data).toMatchObject({ status: "ready", osm: { elements: [] } });
+    expect(sure.headers.get("cache-control")).toContain("s-maxage");
+  });
+
+  it("gives the map without the ground when only the tiles fail, marked and not kept", async () => {
+    tileReply = async () => new Response("", { status: 403 });
+    const r = await get(HERE);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect((await r.json()).data).toMatchObject({ status: "partial", gaps: [{ what: "ground", why: "source" }], ground: null, osm: { elements: [{ id: 1 }, { id: 2 }] } });
+  });
+
+  it("asks by the square when a group is too much for one question", async () => {
+    let n = 0;
+    mapReply = async () => (n++ ? Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] }) : Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [], remark: "runtime error: Query timed out in \"query\"" }));
+    expect((await (await get(HERE)).json()).data.osm.elements).toHaveLength(1);
+    expect((await get("epsg=32614&bx=1553&by=8372")).status).toBe(200);
+    expect(calls("interpreter")).toBe(3);
+  });
+
+  it("shares good groups between server processes on the host, and only good ones", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const before = [await (await get(HERE)).json(), await (await get(`${HERE}&stage=fine`)).json()];
+    expect([...shared.keys()]).toHaveLength(3);
+    const asked = fetcher.mock.calls.length;
+    forgetBlocks(); // another process
+    vi.setSystemTime(CLOCK + 3_600_000);
+    const after = [await (await get(HERE)).json(), await (await get(`${HERE}&stage=fine`)).json()];
+    expect(fetcher).toHaveBeenCalledTimes(asked);
+    after.forEach((r, i) => {
+      expect(r.data).toEqual(before[i].data);
+      expect(r.provenance).toEqual(before[i].provenance); // the time of the real reading, not of this reply
+    });
+    mapReply = async () => new Response("", { status: 500 });
+    expect((await get("epsg=32614&bx=1700&by=8372")).status).toBe(502);
+    expect([...shared.keys()].filter((k) => k.includes("map/"))).toHaveLength(1);
+  });
+
+  it("stops one visitor who asks for new squares without end, and nobody else", async () => {
+    let last = 200;
+    let asked = 0;
+    for (; asked < 60 && last === 200; asked++) last = (await get(`epsg=32614&bx=${1000 + asked * 2}&by=8372`)).status;
+    expect(last).toBe(429);
+    expect(calls("interpreter")).toBeLessThanOrEqual(VISITOR.most);
+    const r = await get("epsg=32614&bx=1000&by=8372");
+    expect(r.status).toBe(200); // already built: free
+    const refused = await get("epsg=32614&bx=1300&by=8372");
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await get("epsg=32614&bx=1300&by=8372", "192.0.2.77")).status).toBe(200);
+    vi.setSystemTime(CLOCK + 10 * 60_000);
+    expect((await get("epsg=32614&bx=1310&by=8372")).status).toBe(200);
+  });
+
+  it("lists the next squares without asking anybody", async () => {
+    const r = await get(`near=NE&${HERE}&ahead=3`);
+    const { data } = await r.json();
+    expect(data).toMatchObject({ schema: "arxiviq.block-list/1", near: "NE", ahead: 3, bx: 1552 });
+    expect(data.blocks[0]).toEqual({ bx: expect.any(Number), by: expect.any(Number), ring: expect.any(Number), url: `/api/world/block?epsg=32614&bx=${data.blocks[0].bx}&by=${data.blocks[0].by}` });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("refuses free coordinates and preflights like the other routes", async () => {
+    for (const q of ["lat=30.2&lon=-97.7", `${HERE}&lat=30.2`, `${HERE}&url=https://example.com`, "epsg=32614&bx=1552.5&by=8372"]) expect((await get(q)).status).toBe(400);
+    expect(OPTIONS().status).toBe(204);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
