@@ -104,3 +104,6 @@ export const metres = (m: number) => (m < 95 ? `${Math.max(5, Math.round(m / 5) 
 
 const WINDS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
 export const compassWord = (deg: number) => WINDS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+
+/** Where the engine has a building's height from. */
+export const heightFrom = (src: string) => (src === "map" ? "height recorded on the map" : src === "floors" ? "height worked out from its floors" : "height guessed from its size and its neighbours");

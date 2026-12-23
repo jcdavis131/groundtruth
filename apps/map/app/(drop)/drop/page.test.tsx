@@ -23,6 +23,7 @@ describe("/drop", () => {
     expect(html).toContain("background-color:#7f8a90");
     expect(html).toContain("Getting the city ready");
     expect(html).toMatch(/Back/);
+    for (const f of ["drop.js", "core.wasm", "scout.wasm", "director.wasm"]) expect(html).toMatch(new RegExp(`<link[^>]*href="/drop/${f}`));
   });
   it("offers places when the address has none", async () => {
     vi.stubEnv("DROP_IN", "1");

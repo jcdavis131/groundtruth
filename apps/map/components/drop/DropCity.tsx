@@ -9,6 +9,7 @@ import { nearNotes, useNotes } from "@/lib/drop/notes";
 import type { Arrival, Spot } from "@/lib/dropin/url";
 import { keyFor } from "@/lib/drop/keys";
 import Arriving from "./Arriving";
+import Guard from "./Guard";
 import Hud from "./Hud";
 import NoteTags from "./NoteTags";
 import Panels from "./Panels";
@@ -43,6 +44,7 @@ export default function DropCity({ entry }: { entry: Entry }) {
   const calm = useMedia(CALM);
   const phase = useDropUi((s) => s.phase);
   const sources = useDropUi((s) => s.sources);
+  const panel = useDropUi((s) => s.panel);
   const lat = useDropUi((s) => s.state?.lat);
   const lon = useDropUi((s) => s.state?.lon);
   const here = lat === undefined || lon === undefined ? null : { lat, lon };
@@ -135,10 +137,11 @@ export default function DropCity({ entry }: { entry: Entry }) {
       />
       {phase === "play" ? (
         <>
-          <NoteTags game={game} notes={near} />
+          <Guard><NoteTags game={game} notes={near} /></Guard>
           {touch && <TouchPad />}
           <Hud touch={touch} back={back} open={open} pause={pause} game={game} restart={() => restart()} />
-          <Panels game={game} notes={near} notesFailed={notesFailed} touch={touch} open={open} back={back} quality={run.quality} restart={restart} />
+          {/* Keyed by the panel: one that failed does not keep the others shut. */}
+          <Guard key={panel ?? "none"} onFault={() => useDropUi.setState({ panel: null, note: { text: "That panel had a fault and was closed. The city goes on.", at: Date.now() } })}><Panels game={game} notes={near} notesFailed={notesFailed} touch={touch} open={open} back={back} quality={run.quality} restart={restart} /></Guard>
         </>
       ) : (
         <Arriving back={back} skip={() => game?.skip()} retry={() => restart()} />

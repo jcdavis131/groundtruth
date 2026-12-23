@@ -56,7 +56,7 @@ export interface SkyNews {
 }
 
 export type News =
-  | ["phase", { phase: "loading"; step: "engine" | "place" } | { phase: "dive"; us: boolean } | { phase: "play"; street: string | null; empty: boolean }]
+  | ["phase", { phase: "loading"; step: "engine" | "place" } | { phase: "dive"; us: boolean } | { phase: "play"; street: string | null; found?: boolean; empty: boolean }]
   | ["progress", { engine: number }]
   | ["dive", { line: string | null; above: number; cells: number; late: number }]
   | ["state", DropState]

@@ -8,12 +8,12 @@ describe("news from the engine", () => {
     s = { ...s, ...hear(s, ["phase", { phase: "dive", us: true }], 1) };
     s = { ...s, ...hear(s, ["dive", { line: "Laying out the streets", above: 90, cells: 4, late: 3 }], 2) };
     expect([s.phase, s.line]).toEqual(["dive", "Laying out the streets"]);
-    s = { ...s, ...hear(s, ["phase", { phase: "play", street: "Congress Avenue", empty: false }], 3) };
+    s = { ...s, ...hear(s, ["phase", { phase: "play", street: "Congress Avenue", found: true, empty: false }], 3) };
     expect([s.phase, s.line, s.note]).toEqual(["play", null, null]);
   });
   it("says once what a place lacks", () => {
     const far = { ...FRESH, us: false };
-    expect(hear(far, ["phase", { phase: "play", street: "x", empty: false }], 5).note?.text).toMatch(/coarse/);
+    expect(hear(far, ["phase", { phase: "play", street: null, found: true, empty: false }], 5).note?.text).toMatch(/coarse/);
   });
   it("keeps one trouble a service", () => {
     let s = { ...FRESH };

@@ -6,7 +6,7 @@ import { ArrowLeft, Eye, HelpCircle, Map as MapIcon, MapPin, Pause, Play, Search
 import { BOAT, CAR, FOOT, PLANE, type Game, type Travel } from "@/lib/drop/engine";
 import { useDistrict } from "@/lib/drop/notes";
 import { useDropUi, type Panel } from "@/lib/drop/store";
-import { compassWord, districtOf, LOOKS, sunClock, troubleLine } from "@/lib/drop/words";
+import { compassWord, districtOf, heightFrom, LOOKS, sunClock, troubleLine } from "@/lib/drop/words";
 import { BUTTON, FOCUS, Key, MAIN_BUTTON } from "./bits";
 
 const NOTE_MS = 7000;
@@ -97,7 +97,7 @@ function Word() {
   const trouble = troubleLine(troubles, state?.loaded ?? 1, now, online);
   const says = state?.note || trouble || (note && now - note.at < NOTE_MS + note.text.length * 40 ? note.text : null);
   return (
-    <div className="absolute inset-x-2 bottom-[104px] flex flex-col items-center gap-2 max-sm:bottom-[42%]">
+    <div className="absolute inset-x-2 top-[72px] flex flex-col items-center gap-2 max-sm:left-[60px] max-sm:right-[120px]">
       <p role="status" className={says ? "hud-panel max-w-md px-4 py-2 text-center text-[13px]" : "sr-only"}>{says}</p>
       {state?.offer && <p className="hud-panel flex items-center gap-2 px-3 py-1.5 text-[13px] font-medium max-sm:hidden"><Key>Q</Key>{state.offer}</p>}
     </div>
@@ -172,7 +172,6 @@ function RealKey({ game }: { game: Game | null }) {
   const us = useDropUi((s) => s.us);
   useDropUi((s) => s.state);
   const seen = game?.lookingAt() ?? null;
-  const from: Record<string, string> = { height: "height recorded on the map", levels: "height from its number of floors", guess: "height guessed", estimate: "height guessed" };
   return (
     <section aria-label="What is real?" className="hud-panel pointer-events-auto !absolute left-2 top-[62px] w-[264px] p-3 max-sm:left-[60px] max-sm:w-[calc(100%-180px)] sm:left-3 sm:top-[68px]">
       <h2 className="hud-display text-[13px] font-semibold">What is real?</h2>
@@ -185,7 +184,7 @@ function RealKey({ game }: { game: Game | null }) {
         ))}
       </ul>
       {!us && <p className="mt-2 text-[12px] text-muted-foreground max-sm:hidden">Here the ground comes from coarse worldwide heights.</p>}
-      {seen && <p className="mt-2 border-t border-border pt-2 text-[12px]">Ahead: {seen.name || "a building"}, {Math.round(seen.top - seen.base)} m, {from[seen.src] ?? "height estimated"}{seen.year ? `, built ${seen.year}` : ""}.</p>}
+      {seen && <p className="mt-2 border-t border-border pt-2 text-[12px]">Ahead: {seen.name || "a building"}, {Math.round(seen.top - seen.base)} m, {heightFrom(seen.src)}{seen.year ? `, built ${seen.year}` : ""}.</p>}
     </section>
   );
 }
@@ -201,7 +200,7 @@ function FirstHelp({ touch, open }: { touch: boolean; open: (p: Panel) => void }
   useEffect(() => { if (done) try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* storage is off */ } }, [done]);
   if (!on || moved || busy) return null;
   return (
-    <section aria-label="How to move" className="hud-panel pointer-events-auto !absolute left-1/2 top-[34%] w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
+    <section aria-label="How to move" className="hud-panel pointer-events-auto !absolute bottom-[112px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
       <h2 className="hud-display text-[15px] font-semibold">You are here</h2>
       {touch ? (
         <p className="mt-1 text-[13px] text-muted-foreground">Left thumb walks, right thumb looks. Travel gives you a car or a plane.</p>
