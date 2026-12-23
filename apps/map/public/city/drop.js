@@ -50,7 +50,8 @@ vec4 lk_trace(vec3 o,vec3 d,int steps){
 vec3 lk_reflect(vec3 o,vec3 d,int steps){
  d.z=max(d.z,-.6);vec4 h=steps>0?lk_trace(o,d,steps):vec4(-1.);
  vec3 dd=d;if(h.w>0.){float f=1.-exp(-h.w*lk_amb.w);return mix(h.rgb,lk_env(normalize(vec3(d.xy,.03)),5.),f);}
- if(d.z<0.)return lk_bounce.rgb*.6;
+
+ if(d.z<0.)return mix(lk_env(normalize(vec3(d.xy,.03)),5.),lk_bounce.rgb*.6,exp(-lk_amb.w*max(o.z-lk_ix.z,2.)/max(-d.z,1e-4)));
  return lk_env(normalize(dd),1.);}
 vec3 lk_haze(vec3 c,vec3 p){vec3 v=p-lk_eye.xyz;float d=length(v);v/=max(d,.001);
  float hz=lk_amb.w*exp(-max(.5*(p.z+lk_eye.z)-lk_ix.z,0.)*.0016);float f=1.-exp(-d*hz);
@@ -245,14 +246,14 @@ vec3 lk_wall(vec3 p,vec3 n,float low,float top,float seed){
   else if(style==6.){ww=.60;zb=.55;zt=min(2.35,fh-.5);rec=.09;bars=2.;frame=sd<.5?vec3(.05):vec3(.75);}
   else if(style==7.){ww=.44;zb=1.1;zt=min(2.6,fh-.6);rec=.12;}
   else if(style==8.){ww=.36;zb=.9;zt=min(fh-1.1,3.9);rec=.5;arch=mod(fl,2.);frame=vec3(.12,.09,.07);}
-  else if(style==9.){ww=.32;zb=1.6;zt=max(H*.72,4.);rec=.4;arch=1.;frame=vec3(.12);up=z;zf=z;fl=0.;bars=0.;}
+  else if(style==9.){ww=.32;zb=1.6;zt=clamp(H*.72,4.,16.);rec=.4;arch=1.;frame=vec3(.12);up=z;zf=z;fl=0.;bars=0.;}
   else if(style==10.){ww=.38;zb=.9;zt=2.3;rec=.06;frame=vec3(.8);up=z;fl=floor(z/fh);zf=z-fl*fh;}
   else if(style==2.){ww=0.;}
   if((!front&&style>2.5&&style<7.5&&r.x<.45)||(!front&&style==7.)||attic||(ground&&style!=9.&&style!=10.&&style!=6.)||bw<1.3)ww=0.;
   float hw=ww*bw*.5,cx=ub-bw*.5;if(hw<.25)ww=0.;
   float ar=arch*hw*(sd<.35?1.:.35);float topz=zt-ar; // arch rises above topz
   #define INWIN(x,y) (arch>0.&&(y)>topz?(1.-(x)*(x)/(hw*hw)-((y)-topz)*((y)-topz)/max(ar*ar,1e-4)):min(hw-abs(x),min((y)-zb,zt-(y))))
-  float cov=lk_box(cx,-hw,hw,du)*lk_box(zf,zb,zt-ar*.25,dz);cov=mix(cov,2.*hw/bw*(zt-zb)/fh,hazard);if(ww==0.)cov=0.;
+  float cov=lk_box(cx,-hw,hw,du)*lk_box(zf,zb,zt-ar*.25,dz);cov=mix(cov,2.*hw/bw*(zt-zb)/(style==9.?H:fh),hazard);if(ww==0.)cov=0.;
   vec3 trim=mix(cc,vec3(.52,.47,.38)*(.9+.2*r.y),style==3.||style==4.?.75:style==8.?.25:0.);
   float shadeW=shade;
 
@@ -272,8 +273,8 @@ vec3 lk_wall(vec3 p,vec3 n,float low,float top,float seed){
       vec2 s=q0;float a=0.,b=tb;for(int i=0;i<5;i++){float m=.5*(a+b);vec2 e=q0+vt.xy*m;if(INWIN(e.x,e.y)>0.)a=m;else b=m;}s=q0+vt.xy*a;
       vec3 bn=abs(abs(s.x)-hw)<.02&&(arch==0.||s.y<topz)?-t*sign(s.x):s.y<zb+.03?vec3(0.,0.,1.):vec3(0.,0.,-1.);
       w=mix(cc,trim,.6)*lk_light(p,bn,n,open*.65,sunin);}
-     else{float rw=bw;vec2 o=vec2(clamp(q.x+bw*.5,0.,bw),max(q.y-.0,0.));vec3 b=lk_room(o,vt,vec2(rw,fh-.3),5.,vec2(bi+seed,fl),px,style==4.||style==5.?0.:.9);
-      float sh=r.y<.35?0.:floor(r.y*5.)/5.*(zt-zb);float bl=step(zt-sh,q.y);b=mix(b,vec3(.58,.54,.46)*(lk_amb.rgb*.4*open+lk_sunc.rgb*sunin*lk_sun.w*max(st.z,0.)*.5),bl*.9);
+     else{float rw=bw;vec2 o=vec2(clamp(q.x+bw*.5,0.,bw),max(q.y-.0,0.));vec3 b=lk_room(o,vt,vec2(rw,style==9.?zt+1.:fh-.3)/* a nave is one high room */,5.,vec2(bi+seed,fl),px,style==4.||style==5.?0.:.9);
+      float sh=r.y<.35?0.:floor(r.y*5.)/5.*(zt-zb);float bl=step(zt-sh,q.y)*step(.5,abs(style-9.));b=mix(b,vec3(.58,.54,.46)*(lk_amb.rgb*.4*open+lk_sunc.rgb*sunin*lk_sun.w*max(st.z,0.)*.5),bl*.9);
       vec3 gl=lk_glass(p,n,v,b,vec3(.88,.92,.90),.06,(r.xz-.5)*.02,sunin,steps/2,open);
       float fr=1.-lk_box(abs(q.x),0.,hw-.07,du)*lk_box(q.y,zb+.08,zt-.08,dz);fr=max(fr,arch>0.&&q.y>topz?step(INWIN(q.x,q.y),.16):0.);
       if(bars==1.)fr=max(fr,lk_box(q.y,(zb+zt)*.5-.035,(zb+zt)*.5+.035,dz));if(bars==2.)fr=max(fr,lk_box(q.x,hw*.25,hw*.25+.06,du));if(style==8.||style==3.&&sd>.4)fr=max(fr,lk_box(q.x,-.025,.025,du));
