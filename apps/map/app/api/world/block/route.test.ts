@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { blockBox, fromUtm } from "@/lib/world/block/grid";
+import chicago from "@/lib/world/block/__tests__/chicago-shore.json";
 import { encode, png, tiff } from "@/lib/world/block/__tests__/files";
 import { forgetBlocks, NETWORK, VISITOR, visitorOf } from "@/lib/world/block/service";
 import { forgetRests, LIMITS } from "@/lib/world/block/sources";
@@ -127,6 +128,14 @@ describe("GET /api/world/block", () => {
     mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house, { type: "relation", id: 7, tags: { natural: "water" } }, { type: "way", id: 8, geometry: [at(-1_600, 300), at(2_600, 300)] }] });
     const r = await get(HERE);
     expect((await r.json()).data).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "source", note: expect.stringContaining("which side") }] });
+    expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
+  });
+  it("does not take a great water with a name but without an area for proof of a dry middle, with few houses around", async () => {
+    mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house, road, { type: "area", id: 3_600_000_009 }, { type: "relation", id: 7, tags: { natural: "water", name: "Long Harbour" } }, { type: "way", id: 8, geometry: [at(-1_600, 300), at(2_600, 300)] }] });
+    const r = await get(HERE);
+    const { data } = await r.json();
+    expect(data).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "source", note: expect.stringContaining("which side") }] });
+    expect(data.osm.elements.map((e: { id: number }) => e.id)).toEqual([1, 2]);
     expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
   });
   it("asks again after that hour, and tells no other server of the answer", async () => {
@@ -529,6 +538,23 @@ describe("GET /api/world/block", () => {
       const { data, provenance } = await (await get("epsg=32614&fx=340&fy=1674")).json();
       expect(data.water).toBeNull();
       expect(provenance).toHaveLength(1);
+    });
+    // Chicago's answer of 22 December 2026 with four towers and simpler lines. The middle of the group lies in the lake.
+    it("does not swap lake and land where the lake has no area at the map service and too few towers tell the side", async () => {
+      const [WEST, EAST] = ["epsg=32616&fx=224&fy=2319", "epsg=32616&fx=225&fy=2319"];
+      const share = (water: { bits: string }) => [...Buffer.from(water.bits, "base64")].reduce((n, b) => n + b.toString(2).replaceAll("0", "").length, 0) / 81 ** 2;
+      mapReply = async () => Response.json(chicago);
+      const whole = await Promise.all([WEST, EAST].map(async (q) => (await (await get(q)).json()).data));
+      expect(whole.map((d) => d.status)).toEqual(["ready", "ready"]);
+      expect(share(whole[0].water)).toBeCloseTo(0.6, 1);
+      expect(share(whole[1].water)).toBeGreaterThan(0.95);
+      forgetBlocks();
+      mapReply = async () => Response.json({ ...chicago, elements: chicago.elements.filter((e) => e.id !== 3_601_205_149) });
+      for (const q of [WEST, EAST]) {
+        const r = await get(q);
+        expect((await r.json()).data).toMatchObject({ water: null, status: "partial", gaps: [{ what: "map", why: "source", note: expect.stringContaining("which side") }] });
+        expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
+      }
     });
     it("keeps no doubtful skyline longer than an hour, at the edge, in the process or between servers", async () => {
       vi.stubEnv("VERCEL", "1");

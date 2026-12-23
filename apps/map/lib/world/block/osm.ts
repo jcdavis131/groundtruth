@@ -48,7 +48,7 @@ export function widened([w, s, e, n]: Box, m: number): Box {
 
 /**
  * The great waters of a box: which of them its middle lies in, and their lines up to `around` metres outside it. The
- * admin areas are asked for as a witness, because a service without areas says nothing about the water either. Goes last
+ * admin areas show in a recorded answer whether the service has areas at all; no water is judged by them. Goes last
  * in a question: each water by its tags and then its lines, so that the order tells which line is whose.
  */
 export function greatQuery(box: Box, around = 0): string {
@@ -146,6 +146,8 @@ function element(raw: unknown): MapElement | null {
   return members.length ? { type: "relation", id, tags, members } : null;
 }
 
+/** So many houses and streets are believed about the side of a great water. */
+const WITNESSES = 5;
 /** Numbers of Overpass' areas: made from ways, from relations. */
 const [WAY_AREA, RELATION_AREA] = [2_400_000_000, 3_600_000_000];
 
@@ -170,28 +172,25 @@ type Flat = [number, number];
 
 /**
  * The great waters of an answer: what stands after the first relation without members, and the areas the box's
- * middle lies in. A service makes an area of every whole water with a name, so if it has areas and names none, the
- * middle is dry. Houses and streets check that, because a shore with one broken line has no area; where the service
- * says "in the water", nothing overrules it, for there are sheds on piers.
+ * middle lies in. Where the service says "in the water", nothing overrules it, for there are sheds on piers. Its
+ * silence proves nothing: a shore with one broken line, however far away, has no area. Then houses and streets tell
+ * the side, and where there are fewer than `WITNESSES` of them it stays unsaid.
  */
 function greatWaters(list: Fields[], known: MapElement[], box: Box): { waters: MapElement[]; unsaid: number } {
   const at = middleOf(box);
   const wet = new Map<number, Record<string, string>>();
-  let witness = false;
   const found: { id: number; tags: Record<string, string>; members: MapMember[] }[] = [];
   for (const e of list) {
     if (typeof e.id !== "number" || !Number.isSafeInteger(e.id)) continue;
     if (e.type === "area") {
       const tags = keptTags(e.tags);
       if (tags.natural === "water") wet.set(e.id, tags);
-      else witness = true;
     } else if (e.type === "relation") found.push({ id: e.id, tags: keptTags(e.tags), members: [] });
     else {
       const way = element(e);
       if (way?.type === "way") found.at(-1)?.members.push({ type: "way", ref: way.id, role: "", geometry: way.geometry });
     }
   }
-  witness ||= wet.size > 0;
   const flat = (p: Point): Flat => [turn(p.lon - at.lon), p.lat];
   const dry = known.flatMap((e): Flat[] => {
     const { building, highway, bridge, tunnel } = e.tags;
@@ -203,12 +202,11 @@ function greatWaters(list: Fields[], known: MapElement[], box: Box): { waters: M
   const waters: MapElement[] = [];
   let unsaid = 0;
   for (const { id, tags, members } of found) {
-    let inside: boolean | null = wet.delete(RELATION_AREA + id) || (witness && tags.name ? false : null);
-    if (!inside && dry.length >= 5) {
+    let inside: boolean | null = wet.delete(RELATION_AREA + id) || null;
+    if (!inside && dry.length >= WITNESSES) {
       const lines = members.map((m) => m.geometry.map((q) => q && flat(q)));
       // Seen from a dry middle, whoever is an odd number of shores away stands in the water.
-      const across = dry.filter((p) => odd(lines, flat(at), p)).length;
-      if (inside === null || across * 2 > dry.length) inside = across * 2 > dry.length;
+      inside = dry.filter((p) => odd(lines, flat(at), p)).length * 2 > dry.length;
     }
     if (inside === null) unsaid++;
     else waters.push({ type: "relation", id, tags, members, inside, at });
