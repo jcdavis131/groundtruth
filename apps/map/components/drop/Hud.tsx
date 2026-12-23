@@ -22,7 +22,8 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
   return (
     <div className="pointer-events-none absolute inset-0 z-20 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
       <div className="relative size-full">
-        <div className="absolute left-2 top-2 flex max-w-[calc(100%-16px)] items-start gap-2 sm:left-3 sm:top-3 sm:max-w-[calc(100%-346px)]">
+        {/* On a touch screen the engine draws Job and View in the top right corner and reads the fingers there: nothing may lie on them. */}
+        <div className={`absolute left-2 top-2 flex items-start gap-2 ${touch ? "max-w-[calc(100%-158px)]" : "max-w-[calc(100%-16px)] sm:left-3 sm:top-3 sm:max-w-[calc(100%-346px)]"}`}>
           <div className="hud-panel pointer-events-auto flex min-w-0 items-stretch">
             <button type="button" onClick={back} aria-label="Back to the globe" title="Back to the globe" className={`grid min-h-11 w-11 shrink-0 place-items-center border-r border-border text-foreground hover:bg-accent ${FOCUS}`}>
               <ArrowLeft className="size-4" aria-hidden="true" />
@@ -36,7 +37,7 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
           </div>
         </div>
 
-        <nav aria-label="City" className={`hud-panel pointer-events-auto !absolute flex p-0.5 max-sm:left-2 max-sm:top-[62px] max-sm:flex-col sm:right-3 sm:top-3 ${touch && panel ? "max-sm:hidden" : ""}`}>
+        <nav aria-label="City" className={`hud-panel pointer-events-auto !absolute flex p-0.5 ${touch ? `left-2 top-[62px] flex-col landscape:flex-row ${panel ? "hidden" : ""}` : "max-sm:left-2 max-sm:top-[62px] max-sm:flex-col sm:right-3 sm:top-3"}`}>
           {tools.map(([id, name, key, Icon]) => (
             <button key={id} type="button" aria-label={name} title={touch ? name : `${name} (${key})`} aria-pressed={panel === id} onClick={() => open(id)} className={tool}><Icon className="size-[18px]" aria-hidden="true" /></button>
           ))}
@@ -159,10 +160,10 @@ function TravelMenu({ game }: { game: Game | null }) {
   const kmh = useDropUi((s) => s.state?.kmh ?? 0);
   const go = useTravel(game);
   return (
-    <div className="hud-panel pointer-events-auto !absolute right-2 top-[92px] flex w-[104px] flex-col p-0.5">
-      <button type="button" aria-expanded={on} onClick={() => setOn(!on)} className={`min-h-11 rounded-md px-3 text-[13px] font-medium hover:bg-accent ${FOCUS}`}>{now === FOOT ? "Travel" : `${kmh} km/h`}</button>
+    <div className="hud-panel pointer-events-auto !absolute right-2 top-[92px] flex max-h-[calc(100%-124px)] w-[104px] flex-col overflow-y-auto p-0.5">
+      <button type="button" aria-expanded={on} onClick={() => setOn(!on)} className={`min-h-11 shrink-0 rounded-md px-3 text-[13px] font-medium hover:bg-accent ${FOCUS}`}>{now === FOOT ? "Travel" : `${kmh} km/h`}</button>
       {on && WAYS.map(([how, name]) => (
-        <button key={name} type="button" aria-pressed={now === how} onClick={() => { go(how); setOn(false); }} className={`min-h-11 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`}>{name}</button>
+        <button key={name} type="button" aria-pressed={now === how} onClick={() => { go(how); setOn(false); }} className={`min-h-11 shrink-0 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`}>{name}</button>
       ))}
     </div>
   );
