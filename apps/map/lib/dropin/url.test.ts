@@ -10,7 +10,7 @@ describe("dropInUrl", () => {
   it("opens the game with the permalink's own parameter names", () => {
     const back = "/?lat=40.7&lon=-74&h=60000&layers=water,quakes&t=2026-09-02T18:00:00Z";
     const url = dropInUrl(SPOT, VIEW, back)!;
-    expect(url).toBe(`/breakwater/?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=${encodeURIComponent(back)}`);
+    expect(url).toBe(`/drop?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=${encodeURIComponent(back)}`);
     expect(query(url).get("from")).toBe(back);
     // The map reads the same names the same way.
     expect(parseShare(new URL(url, "https://map.example").search)).toMatchObject({ ...SPOT, ...VIEW });

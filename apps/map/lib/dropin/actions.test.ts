@@ -73,7 +73,7 @@ describe("dropping in", () => {
     useGlobe.getState().select(null);
     useHere.getState().set(null);
     useGlobe.getState().setView({ lon: -74, lat: 40.7, height: 60_000, heading: 45, pitch: -80 });
-    vi.stubEnv("BREAKWATER_DROP_IN", "1");
+    vi.stubEnv("DROP_IN", "1");
     vi.stubGlobal("window", { matchMedia: () => ({ matches: reduced }), location: { assign, search: "" }, history: { state: { a: 1 }, replaceState }, stop });
     notePointer("mouse");
   });
@@ -83,7 +83,7 @@ describe("dropping in", () => {
   });
 
   it("does nothing at all when the setting is off", () => {
-    vi.stubEnv("BREAKWATER_DROP_IN", "");
+    vi.stubEnv("DROP_IN", "");
     startDropIn("mouse");
     dropInAt(NYC);
     expect(useDropIn.getState()).toEqual(IDLE);
@@ -110,7 +110,7 @@ describe("dropping in", () => {
     expect(useDropIn.getState().phase).toBe("leaving");
     expect(assign).toHaveBeenCalledOnce();
     const url = new URL(assign.mock.calls[0][0], "https://map.example");
-    expect(url.pathname).toBe("/breakwater/");
+    expect(url.pathname).toBe("/drop");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ lat: "40.75856", lon: "-73.98553", h: "300", hd: "45", p: "-55" });
     expect(url.searchParams.get("from")).toMatch(/^\/\?lat=40\.7000&lon=-74\.0000&h=60000&hd=45&p=-80/);
     // The browser's Back button lands on the same view.

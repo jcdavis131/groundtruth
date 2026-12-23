@@ -22,7 +22,7 @@ const bar = () => renderToStaticMarkup(<DropIn mobile={false} />);
 
 describe("the drop-in controls", () => {
   beforeEach(() => {
-    vi.stubEnv("BREAKWATER_DROP_IN", "1");
+    vi.stubEnv("DROP_IN", "1");
     show(useGlobe, { ready: true });
   });
   afterEach(() => {
@@ -33,7 +33,7 @@ describe("the drop-in controls", () => {
   it("are not there when the setting is off, in the menu, on the map or in What's here", () => {
     show(useHere, { pick: { ...SPOT, seq: 1, parts: {} } });
     expect(renderToStaticMarkup(<WhatsHerePanel />)).toContain("Drop in here");
-    vi.stubEnv("BREAKWATER_DROP_IN", "");
+    vi.stubEnv("DROP_IN", "");
     show(useDropIn, begin(IDLE, "touch", "/"));
     expect(renderToStaticMarkup(<DropInButton />)).toBe("");
     expect(renderToStaticMarkup(<WhatsHerePanel />)).not.toContain("Drop in");
