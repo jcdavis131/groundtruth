@@ -209,6 +209,9 @@ describe("water with hundreds of members", () => {
     expect(r.unsaid).toBe(1);
     expect(r.elements).toEqual([]);
     expect(read([...houses, ...shore]).unsaid).toBe(0);
+    // An area can be missing because a line is broken anywhere on the shore: the silence of a service that has areas proves nothing.
+    expect(read([...houses.slice(0, 4), COUNTRY, ...shore]).unsaid).toBe(1);
+    expect(read([...houses.slice(0, 5), COUNTRY, ...shore]).unsaid).toBe(0);
     // Without a name the service makes no area, so its silence says nothing.
     const { name: _, ...tags } = harbour.tags;
     expect(read([COUNTRY, { ...harbour, tags }, south, north]).unsaid).toBe(1);

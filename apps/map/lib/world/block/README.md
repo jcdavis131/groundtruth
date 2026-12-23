@@ -83,8 +83,10 @@ A square gets it as `{ "type": "relation", "id", "tags", "members": [...], "insi
 of the square, and `inside`: does the square's middle lie in this water? From there on every crossing of a line changes
 sides, so islands stay dry and neighbouring squares agree along their border. `members` can be empty: water all round and no shore
 near. Without `inside` a relation is whole, as any other. The side is worked out here, from the map service's own answer for the
-middle of the group and the lines between, checked against the houses and streets around; when neither says anything the
-water is left out and the square is `partial` with a gap `map`/`source` that says so. Sea that is mapped by its coast line
+middle of the group and the lines between. Only its "in the water" is believed: that it names no water proves nothing, because one
+broken line anywhere on a shore takes the whole water's area away. Then the houses and streets around tell the side (in the skyline
+the tall buildings); with fewer than five of them the water is left out and the square is `partial` with a gap `map`/`source` that
+says so, for an hour. Sea that is mapped by its coast line
 (San Francisco Bay, New York harbour) comes as `natural=coastline` ways, with water on their right-hand side: every stretch within
 1.2 km of the square, also when it does not touch it, so that no line ends before the next one goes on.
 
@@ -302,7 +304,10 @@ With bridges, the wider net of 28 m and 8 floors, and the higher limit, three gr
 | the Brooklyn and Manhattan Bridges | 19.7 s | 4.7 MB | 730, 165 kB, 34 kB | 240, 39 kB of text |
 | Midtown Manhattan | 21.9 s | 10.6 MB | 2,771, 543 kB, 108 kB | 1 |
 
-Sydney (504) and Hong Kong (403) got no answer from VK Maps at that hour.
+Sydney (504) and Hong Kong (403) got no answer from VK Maps at that hour. Sydney answered later the same day, at 19:33 and 19:34 UTC,
+through VK Maps (MEASURED, looked at as data, not as a picture): the skyline group 83/1563 in 9.4 s and 1.8 MB, with the harbour wet and
+tidal in its right shape, no water left out, and the Harbour Bridge as 51 ways with both of its 89 m pylons; the near squares in 11.3 s
+and 936 kB, all four in the harbour (`inside: true`), with 88 to 99 shore lines each.
 
 The public services fail often. Sao Paulo and Nantes got errors (502, 503, 504) on the first run, when VK Maps and
 overpass-api.de failed together, and answered on a later one; the row shows the later one. 3DEP gave up on some groups
