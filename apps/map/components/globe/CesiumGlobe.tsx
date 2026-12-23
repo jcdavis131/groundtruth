@@ -13,6 +13,7 @@ import { cinematicTick, followTick } from "@/lib/globe/camera";
 import { isMobileViewport } from "@/lib/hooks/useIsMobile";
 import { satWorker } from "@/lib/globe/satWorker";
 import { measureClick, startMeasureOverlay } from "@/lib/globe/measure";
+import { dropInBusy, dropInClick } from "@/lib/dropin/actions";
 import { usePlay } from "@/lib/play/store";
 import { playClick } from "@/lib/play/actions";
 import { groundClickWanted, identifyGround, startGroundOverlay } from "@/lib/terrain/ground";
@@ -232,6 +233,8 @@ export default function CesiumGlobe() {
         const timeMachineSpin = st.clock.timeMachine && st.clock.animate;
         if (st.following) {
           followTick();
+        } else if (dropInBusy()) {
+          // The globe holds still while "Drop in" waits for a spot, or it would drift off the target.
         } else if (
           timeMachineSpin &&
           !isMobileViewport() &&
@@ -273,6 +276,8 @@ export default function CesiumGlobe() {
         return { lon: C.Math.toDegrees(c.longitude), lat: C.Math.toDegrees(c.latitude) };
       };
       const dropPinB = (x: number, y: number, asked = false): boolean => {
+        // While "Drop in" waits for a spot, a long-press or a shift-click is not a pin.
+        if (dropInBusy()) return false;
         const g = useGlobe.getState();
         // While a measure tool is on, a shift-click or a long-press is still a
         // measure click; only the rail's Compare button (`asked`) drops B then.
@@ -339,7 +344,7 @@ export default function CesiumGlobe() {
       const handler = new C.ScreenSpaceEventHandler(canvas);
       handler.setInputAction(
         (e: CesiumNS.ScreenSpaceEventHandler.PositionedEvent) => {
-          dropPinB(e.position.x, e.position.y);
+          if (!dropInClick(e.position)) dropPinB(e.position.x, e.position.y);
         },
         C.ScreenSpaceEventType.LEFT_CLICK,
         C.KeyboardEventModifier.SHIFT,
@@ -350,6 +355,8 @@ export default function CesiumGlobe() {
           pressFired = false;
           return;
         }
+        // "Drop in" (lib/dropin) takes the click as the spot to play. Never on unless the setting is.
+        if (dropInClick(e.position)) return;
         // The rail's Compare button waits for this tap. Turning a measure tool on
         // ends that wait (setMeasureMode), so a wait still open is the newer intent.
         if (useStrata.getState().picking) {
@@ -448,6 +455,11 @@ export default function CesiumGlobe() {
         if (now - lastHoverPick < 70) return;
         lastHoverPick = now;
         const st = useGlobe.getState();
+        // "Drop in" draws its own target cursor.
+        if (dropInBusy()) {
+          if (st.hover) st.setHover(null);
+          return;
+        }
         // A measure tool owns the cursor: clicks place points, they do not select.
         if (st.measure.mode !== "off") {
           if (st.hover) st.setHover(null);

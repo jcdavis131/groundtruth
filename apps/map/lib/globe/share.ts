@@ -72,6 +72,7 @@ import { useGlobe, type Selection, type Shape } from "@/lib/store/globe";
 import { MAX_POINTS } from "./measure";
 import { flyTo, flyToSelection } from "./camera";
 import { getRenderer } from "./registry";
+import { useDropIn } from "@/lib/dropin/store";
 import { setMissionTime } from "./clock";
 import { getVintage, isValidVintage, useReleases, vintageClockMs } from "@/lib/releases/store";
 import { isPersonaId, type PersonaId } from "@/lib/personas/registry";
@@ -458,6 +459,8 @@ export function startUrlSync(): () => void {
   const write = () => {
     timer = null;
     if (new URLSearchParams(window.location.search).get("play") === "hudson") return;
+    // During a drop-in dive the address keeps the view the visitor left, for the Back button.
+    if (["diving", "leaving"].includes(useDropIn.getState().phase)) return;
     const next = shareQuery(currentShare());
     if (next === last) return;
     last = next;

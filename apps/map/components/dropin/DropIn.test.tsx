@@ -1,0 +1,105 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { begin, choose, IDLE, land, miss, useDropIn } from "@/lib/dropin/store";
+import { useGlobe } from "@/lib/store/globe";
+import { useHere } from "@/lib/whatshere/here";
+import WhatsHerePanel from "@/components/hud/WhatsHerePanel";
+import DropIn, { aimFor, keyAction } from "./DropIn";
+import DropInButton from "./DropInButton";
+
+const SPOT = { lat: 40.75856, lon: -73.98553 };
+
+// Static markup reads a zustand store's first state, so a test writes there and puts it back.
+const undo: Array<() => void> = [];
+function show<T extends object>(store: { getInitialState: () => T }, patch: Partial<T>) {
+  const first = store.getInitialState();
+  const was = { ...first };
+  undo.push(() => Object.assign(first, was));
+  Object.assign(first, patch);
+}
+
+const bar = () => renderToStaticMarkup(<DropIn mobile={false} />);
+
+describe("the drop-in controls", () => {
+  beforeEach(() => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "1");
+    show(useGlobe, { ready: true });
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const back of undo.splice(0).reverse()) back();
+  });
+
+  it("are not there when the setting is off, in the menu, on the map or in What's here", () => {
+    show(useHere, { pick: { ...SPOT, seq: 1, parts: {} } });
+    expect(renderToStaticMarkup(<WhatsHerePanel />)).toContain("Drop in here");
+    vi.stubEnv("BREAKWATER_DROP_IN", "");
+    show(useDropIn, begin(IDLE, "touch", "/"));
+    expect(renderToStaticMarkup(<DropInButton />)).toBe("");
+    expect(renderToStaticMarkup(<WhatsHerePanel />)).not.toContain("Drop in");
+    expect(bar()).toBe("");
+  });
+
+  it("offers Drop in, and Drop in here while a place is selected", () => {
+    expect(renderToStaticMarkup(<DropInButton />)).toMatch(/<button type="button"[^>]*>.*Drop in<\/button>/);
+    show(useGlobe, { selected: { layer: "water", id: "a" } });
+    expect(renderToStaticMarkup(<DropInButton />)).toContain("Drop in here</button>");
+  });
+
+  it("waits for the globe", () => {
+    expect(renderToStaticMarkup(<DropInButton />)).not.toContain("disabled=");
+    show(useGlobe, { ready: false });
+    expect(renderToStaticMarkup(<DropInButton />)).toContain("disabled=");
+  });
+
+  it("shows nothing until it is started", () => {
+    expect(bar()).toBe("");
+  });
+
+  it("asks for a spot, with a target and a button only where there is no mouse", () => {
+    show(useDropIn, begin(IDLE, "mouse", "/"));
+    expect(bar()).toContain("Pick a spot to play");
+    expect(bar()).toContain("Cancel");
+    expect(bar()).not.toContain("Drop in here");
+    expect(bar()).not.toContain("data-drop-target");
+    for (const aim of ["touch", "keys"] as const) {
+      show(useDropIn, { aim });
+      expect(bar()).toContain("Drop in here");
+      expect(bar()).toContain("data-drop-target");
+    }
+  });
+
+  it("reads the instruction out where the focus lands: the bar, or the button for the keyboard", () => {
+    show(useDropIn, begin(IDLE, "keys", "/"));
+    expect(bar()).toMatch(/<section[^>]*aria-describedby="drop-in-status"/);
+    expect(bar()).toMatch(/<button[^>]*aria-describedby="drop-in-status"[^>]*>Drop in here/);
+    expect(bar()).toMatch(/<div id="drop-in-status" role="status">.*Pick a spot to play.*Arrow keys move the map/);
+  });
+
+  it("says when a click missed the globe, and what it is doing on the way", () => {
+    const aiming = begin(IDLE, "mouse", "/");
+    show(useDropIn, miss(aiming));
+    expect(bar()).toContain("That is not on the globe");
+    const diving = choose(aiming, SPOT);
+    show(useDropIn, diving);
+    expect(bar()).toContain("Dropping in");
+    show(useDropIn, land(diving));
+    expect(bar()).toContain("Opening the game");
+    expect(bar()).toContain("Cancel");
+  });
+
+  it("aims by touch on a touch screen, by keys after a key press, else by mouse", () => {
+    expect(aimFor(true, 1)).toBe("touch");
+    expect(aimFor(true, 0)).toBe("touch");
+    expect(aimFor(false, 0)).toBe("keys");
+    expect(aimFor(false, 1)).toBe("mouse");
+  });
+
+  it("reads the arrows, plus and minus, and leaves shortcuts alone", () => {
+    const key = (k: string, mod = {}) => keyAction({ key: k, ctrlKey: false, metaKey: false, altKey: false, ...mod });
+    expect(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "+", "=", "-"].map((k) => key(k))).toEqual(["up", "down", "left", "right", "in", "in", "out"]);
+    expect(key("a")).toBeNull();
+    expect(key("-", { ctrlKey: true })).toBeNull();
+    expect(key("ArrowLeft", { altKey: true })).toBeNull();
+  });
+});
