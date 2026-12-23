@@ -27,6 +27,7 @@ export const dropInAt = (spot: Spot | null): void => (process.env.BREAKWATER_DRO
 
 // The rest is the way back from the city and the links into it: without the page there is none.
 export const cityBefore = (): Spot | null => work?.cityBefore() ?? null;
+export const beenToCity = (): boolean => work?.beenToCity() ?? false;
 export const startAbove = (spot: Spot): void => work?.startAbove(spot);
 // The globe asks these two once, when its camera is first set. The file is a small one and was asked
 // for long before the globe's own; should it come later all the same, the camera goes there then.

@@ -43,6 +43,11 @@ export function breakwaterRewrites(raw: string | undefined): Array<{ source: str
   return [GAME_PATH, `${GAME_PATH}/:path*`].map((source) => ({ source, destination: `${origin}${source}` }));
 }
 
+/** The city page's files (public/city) lie in public/ in every build; without the page nobody is served one. */
+export function hiddenCity(mode: "1" | "page" | "city"): Array<{ source: string; destination: string }> {
+  return mode === "city" ? [] : [{ source: `${CITY_PATH}/:path+`, destination: "/_no-city" }];
+}
+
 /** What next.config.ts writes into the build as BREAKWATER_DROP_IN, from BREAKWATER_ORIGIN and DROP_IN. */
 export function dropInMode(origin: string | undefined, dropIn: string | undefined): "1" | "page" | "city" {
   if (breakwaterOrigin(origin)) return "1";

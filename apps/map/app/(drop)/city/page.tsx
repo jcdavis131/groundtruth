@@ -1,13 +1,12 @@
 import { notFound } from "next/navigation";
-import DropCity from "@/components/drop/DropCity";
-import NoPlace from "@/components/drop/NoPlace";
-import { cityOn } from "@/lib/dropin/setting";
 import { ENGINE_BASE, ENGINE_URL } from "@/lib/drop/engine";
 import { readEntry } from "@/lib/drop/entry";
 
 // /city?lat&lon&h&hd&p&...&from : the city, in the page. Nothing here unless the build has DROP_IN.
 export default async function DropPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  if (!cityOn()) notFound();
+  // Written out, and the page's parts asked for behind it, so that a build without the city page has no file of them (lib/dropin/setting.ts).
+  if (process.env.BREAKWATER_DROP_IN !== "city") notFound();
+  const [{ default: DropCity }, { default: NoPlace }] = await Promise.all([import("@/components/drop/DropCity"), import("@/components/drop/NoPlace")]);
   const entry = readEntry(await searchParams);
   return (
     <>

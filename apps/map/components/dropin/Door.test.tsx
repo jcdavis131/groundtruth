@@ -34,7 +34,7 @@ describe.each(["page", "1", ""])("a build without the city page (%j)", (built) =
     expect(us.cancelDropIn).toHaveBeenCalledOnce();
     expect(renderToStaticMarkup(<><Door mobile /><DropLinkButton spot={SPOT} /></>)).toBe("the bar, true");
     // What only the city page needs is not there.
-    expect([door.cityBefore(), door.takeReturnView(), door.openShared("?lat=1&lon=1&drop=1")]).toEqual([null, false, false]);
+    expect([door.cityBefore(), door.beenToCity(), door.takeReturnView(), door.openShared("?lat=1&lon=1&drop=1")]).toEqual([null, false, false, false]);
     expect(await door.workReady).toBeNull();
     expect(work).not.toHaveBeenCalled();
   });
