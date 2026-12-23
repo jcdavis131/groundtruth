@@ -37,6 +37,7 @@ const sources: typeof fetch = async (url, init) => {
 };
 
 beforeEach(() => {
+  vi.stubEnv("BREAKWATER_DROP_IN", "city");
   vi.setSystemTime(CLOCK);
   fetcher.mockReset();
   fetcher.mockImplementation(sources);
@@ -46,9 +47,18 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("GET /api/world/terrain", () => {
+  it("tells the CDN nothing in a build without Drop in", async () => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
+    const reply = await region(-86.3);
+    expect((await reply.json() as Enveloped<SceneTerrain>).data.status).toBe("ready");
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(reply.headers.has("vercel-cdn-cache-control")).toBe(false);
+  });
+
   it("validates requests, provides CORS and avoids publisher calls outside coverage", async () => {
     const invalid = await GET(request("lat=40&lon=90&radius=0"));
     expect(invalid.status).toBe(400);
@@ -57,6 +67,7 @@ describe("GET /api/world/terrain", () => {
     expect(valid.status).toBe(200);
     expect(valid.headers.get("access-control-allow-origin")).toBe("*");
     expect(valid.headers.get("cache-control")).toBe("no-store");
+    expect(valid.headers.has("vercel-cdn-cache-control")).toBe(false);
     const body = await valid.json() as Enveloped<SceneTerrain>;
     expect(body.data).toMatchObject({ status: "unavailable", grid: null, geoid: null, fetchedAt: null });
     expect(body.provenance).toEqual([]);
@@ -67,6 +78,8 @@ describe("GET /api/world/terrain", () => {
     const [reply, same] = await Promise.all([region(-85.76), region(-85.76)]);
     const body = await reply.json() as Enveloped<SceneTerrain>;
     expect(reply.status).toBe(200);
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(reply.headers.get("vercel-cdn-cache-control")).toBe("max-age=3600");
     expect(await same.json()).toEqual(body);
     expect(isSceneTerrain(body.data)).toBe(true);
     expect(body.data).toMatchObject({ schema: "arxiviq.terrain/1", status: "ready", fetchedAt: CLOCK, checkedAt: CLOCK,
@@ -102,14 +115,18 @@ describe("GET /api/world/terrain", () => {
   it("reports partial coverage for NoData and retains the last grid after an expired NOAA refresh fails", async () => {
     fetcher.mockImplementation((url, init) => init?.method === "POST"
       ? Promise.resolve(rasterResponse(init.body as URLSearchParams, true)) : sources(url, init));
-    const before = await (await region(-85.6)).json() as Enveloped<SceneTerrain>;
+    const first = await region(-85.6);
+    expect(first.headers.has("vercel-cdn-cache-control")).toBe(false);
+    const before = await first.json() as Enveloped<SceneTerrain>;
     expect(before.data.status).toBe("partial");
     expect(before.data.grid?.elevationsM[0]).toBeNull();
     const later = CLOCK + TERRAIN_TTL_MS + 1;
     vi.setSystemTime(later);
     fetcher.mockImplementation((url, init) => init?.method === "POST"
       ? sources(url, init) : Promise.resolve(Response.json({ units: "ft" })));
-    const failed = await (await region(-85.6)).json() as Enveloped<SceneTerrain>;
+    const late = await region(-85.6);
+    expect(late.headers.has("vercel-cdn-cache-control")).toBe(false);
+    const failed = await late.json() as Enveloped<SceneTerrain>;
     expect(failed.data).toMatchObject({ status: "stale", grid: before.data.grid, geoid: before.data.geoid, fetchedAt: CLOCK, checkedAt: later });
     expect(failed.data.notes).toContainEqual(expect.stringContaining("earlier grid is retained"));
     const callsAfterFailure = fetcher.mock.calls.length;

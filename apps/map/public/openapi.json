@@ -4274,6 +4274,389 @@
         }
       }
     },
+    "/api/world/block": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Off unless the site is built with DROP_IN=1 (404): one 400 m square of a city, OpenStreetMap elements and ground heights",
+        "operationId": "worldBlock",
+        "description": "Serves the Drop in view. Answers 404 to every request unless the site was built with DROP_IN=1, which is not the default. A place is named by UTM zone and whole square numbers only; free coordinates are refused. A square has one address, the documented parameters in the documented order; another order is redirected to it. The plain request returns OpenStreetMap elements in Overpass' own shape (ODbL 1.0, credit OpenStreetMap contributors) and a first ground computed from the worldwide terrain tiles; stage=first returns that ground alone; stage=fine returns USGS 3DEP heights in NAVD88 metres where a survey covers the square. near returns the list of squares to ask for next and no data. fx and fy in place of bx and by return the skyline of a 2 km square: buildings, parts and towers that the map gives 28 m or more, and bridges over wide water, kept for four weeks. Water of 200 and more members comes as its shore lines near the square and a flag that says whether the square's middle lies in it. Public services are read once per group of four squares and complete answers are kept at the edge for a week; an old copy of the map (30 days to a year) and a survey picture without one height are marked partial and kept for an hour, and a copy older than a year is refused. A source that fails gives an error or a square marked partial, never an empty city. Addresses, owners, contacts and the names of homes are left out. Fields: apps/map/lib/world/block/README.md.",
+        "parameters": [
+          {
+            "name": "epsg",
+            "in": "query",
+            "required": true,
+            "description": "WGS84 UTM zone.",
+            "schema": {
+              "type": "integer",
+              "minimum": 32601,
+              "maximum": 32760
+            }
+          },
+          {
+            "name": "bx",
+            "in": "query",
+            "description": "Square number: floor(easting / 400). Required unless fx and fy are given.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Square number: floor(northing / 400). Required unless fx and fy are given.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "fx",
+            "in": "query",
+            "description": "Skyline square number: floor(easting / 2000). With epsg and the other of the two only.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "fy",
+            "in": "query",
+            "description": "Skyline square number: floor(northing / 2000). With epsg and the other of the two only.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "description": "Leave out for the map and the first ground.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "first",
+                "fine"
+              ]
+            }
+          },
+          {
+            "name": "near",
+            "in": "query",
+            "description": "Return a list for this direction of travel on the grid instead of data.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "N",
+                "NE",
+                "E",
+                "SE",
+                "S",
+                "SW",
+                "W",
+                "NW",
+                "here"
+              ]
+            }
+          },
+          {
+            "name": "ahead",
+            "in": "query",
+            "description": "Squares to look ahead; with near only.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "default": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provenance envelope. data.status is partial when data.gaps names something missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "provenance",
+                    "generatedAt"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "schema",
+                        "epsg"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "type": "string",
+                          "enum": [
+                            "arxiviq.block/1",
+                            "arxiviq.block-far/1",
+                            "arxiviq.block-list/1"
+                          ]
+                        },
+                        "epsg": {
+                          "type": "integer"
+                        },
+                        "bx": {
+                          "type": "integer"
+                        },
+                        "by": {
+                          "type": "integer"
+                        },
+                        "fx": {
+                          "type": "integer"
+                        },
+                        "fy": {
+                          "type": "integer"
+                        },
+                        "water": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "description": "Skyline only, an estimate: which points of an n by n grid every stepM metres lie in water (bits) and which of those have the level of the sea (tide), one bit a point, row by row from the south-west corner, lowest bit first, as base64. An empty string means none; null means the map does not tell."
+                        }
+                      },
+                      "additionalProperties": true
+                    },
+                    "provenance": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Provenance"
+                      }
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "caveats": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "308": {
+            "description": "The same square under its one address. Location is set."
+          },
+          "400": {
+            "description": "Not one of the documented forms, a number in another spelling, or a square outside its zone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This build has Drop in switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "One address (IPv6: one /64, or the lines of one /48 together) caused too many new readings, or has several on the way. Retry-After is set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "No source gave a usable answer, or only a copy of the map that is too old. Retry-After is set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The sources are resting, have given their share of this hour, or the queue is full. Retry-After is set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The sources were too slow.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "summary": "CORS preflight",
+        "operationId": "worldBlockOptions",
+        "responses": {
+          "204": {
+            "description": "No content."
+          }
+        }
+      }
+    },
+    "/api/world/district": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Off unless the site is built with DROP_IN=1 (404): the name of the district around a square of a city",
+        "operationId": "worldDistrict",
+        "description": "Serves the sign in the Drop in view. Answers 404 to every request unless the site was built with DROP_IN=1, which is not the default. Takes a square of /api/world/block and answers for the 800 m square around it, read at that square's middle from OpenStreetMap's Nominatim (ODbL 1.0, credit OpenStreetMap contributors); name is null where no district or town is known. The answer is kept at the edge for a month. The service behind it also answers this site's address search and is asked for districts at most 120 times an hour per server process, only while nobody searches; otherwise the answer is 503. House numbers, streets and names of places in the source's reply are left out.",
+        "parameters": [
+          {
+            "name": "epsg",
+            "in": "query",
+            "required": true,
+            "description": "WGS84 UTM zone.",
+            "schema": {
+              "type": "integer",
+              "minimum": 32601,
+              "maximum": 32760
+            }
+          },
+          {
+            "name": "bx",
+            "in": "query",
+            "required": true,
+            "description": "Square number: floor(easting / 400).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "required": true,
+            "description": "Square number: floor(northing / 400).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provenance envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "provenance",
+                    "generatedAt"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "schema",
+                        "epsg",
+                        "bx",
+                        "by",
+                        "sizeM",
+                        "name"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "type": "string",
+                          "enum": [
+                            "arxiviq.district/1"
+                          ]
+                        },
+                        "epsg": {
+                          "type": "integer"
+                        },
+                        "bx": {
+                          "type": "integer",
+                          "description": "First 400 m square of the 800 m square."
+                        },
+                        "by": {
+                          "type": "integer"
+                        },
+                        "sizeM": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "District and town, as mapped there."
+                        }
+                      }
+                    },
+                    "provenance": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Provenance"
+                      }
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one square in its plain spelling, or outside its zone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This build has Drop in switched off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not known yet and not asked now: people are searching, this hour's share is given, or the service rests. Retry-After is set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/world/scene": {
       "get": {
         "tags": [

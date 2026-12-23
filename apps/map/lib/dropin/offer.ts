@@ -9,7 +9,7 @@ import { useTeleport } from "@/lib/live/teleportStore";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
-import { dropOffer, openedCell, WARM_MAX_HEIGHT_M, type DropOffer, type LonLat, type Look } from "./city";
+import { dropOffer, openedCell, opensCity, WARM_MAX_HEIGHT_M, type DropOffer, type LonLat, type Look } from "./city";
 import { spotAt } from "./ground";
 import { dropInAnywhere } from "./setting";
 import { createWarmer, linkAllowsWarming, type LinkInfo } from "./warm";
@@ -67,8 +67,8 @@ export function followCamera(): () => void {
     // Modes that move the camera themselves say nothing about where the visitor wants to go.
     const steered = useDrive.getState().active || useLiveWorldSession.getState().open ||
       useTeleport.getState().active || useAscend.getState().active || useGlobe.getState().tour.active || useGlobe.getState().following;
-    // The separate game reads its own streets.
-    warmer.look(!dropInAnywhere() && look && offer.state === "ready" && look.height <= WARM_MAX_HEIGHT_M && !steered ? openedCell(offer.target) : null);
+    // The separate game and /city read their own streets.
+    warmer.look(!dropInAnywhere() && look && offer.state === "ready" && !opensCity({ lon: offer.target[0], lat: offer.target[1] }) && look.height <= WARM_MAX_HEIGHT_M && !steered ? openedCell(offer.target) : null);
   };
 
   const stops = [

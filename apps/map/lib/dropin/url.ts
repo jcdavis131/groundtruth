@@ -36,7 +36,7 @@ export function safeReturnPath(raw: string | null | undefined): string {
 }
 
 /** Five decimals (about 1 m), without a "-0". */
-const degrees = (n: number) => (Math.abs(n) < 5e-6 ? 0 : n).toFixed(5);
+export const degrees = (n: number) => (Math.abs(n) < 5e-6 ? 0 : n).toFixed(5);
 
 /** The link for a spot, or null when the spot is not a place on Earth. */
 export function dropInUrl(spot: Spot | null, view: Arrival, back: string): string | null {

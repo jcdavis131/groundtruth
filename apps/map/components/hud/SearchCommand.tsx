@@ -18,7 +18,7 @@
 // Letter-by-letter matches always come first and are never repeated below.
 
 import { useEffect, useMemo, useState } from "react";
-import { Grid3x3, Library, MapPin, MessageCircleQuestionMark, Radar, Sparkles, Terminal } from "lucide-react";
+import { ArrowDownToDot, Grid3x3, Library, MapPin, MessageCircleQuestionMark, Radar, Sparkles, Terminal } from "lucide-react";
 import {
   Command,
   CommandEmpty,
@@ -35,6 +35,7 @@ import { goLive } from "@/lib/globe/clock";
 import { LAYERS, LAYER_BY_ID } from "@/lib/layers";
 import type { LayerFeature } from "@/lib/layers/types";
 import { matchScore } from "@/lib/search/allowlist";
+import { isArea, shortName, townOf } from "@/lib/search/town";
 import { parseTrs, type PlssCandidate } from "@/lib/infra/plss";
 import { openHere } from "@/lib/whatshere/here";
 import { queryText } from "@/lib/catalog/recordText";
@@ -46,6 +47,7 @@ import { GATE_CONFIG } from "@/lib/embed/gateConfig";
 import { trackRecordOpen, trackResultOpen, trackSearch } from "@/lib/analytics/events";
 import { askJevAboutPick } from "@/lib/jev/store";
 import { JEV_PLACE_TYPES } from "@/lib/jev/ask";
+import { dropInAt, startDropIn } from "@/lib/dropin/door";
 import { useJevOn } from "./AskJevOverlay";
 
 /** A catalogue card ranked by meaning (/api/catalog?op=search). */
@@ -170,6 +172,9 @@ export default function SearchCommand() {
   const term = q.trim();
   const answered = placeHits.q === term;
   const places = answered ? placeHits.hits : [];
+  // The town that was asked for: its street is one step away, above everything else that has the letters in it.
+  // (The setting is written out, here and below, so that a build without the city page has none of it: lib/dropin/setting.ts.)
+  const town = process.env.BREAKWATER_DROP_IN === "city" ? townOf(places) : null;
   const sections = plssHits.q === q.trim() ? plssHits.hits : [];
   const cards = cardHits.q === q.trim() ? cardHits.hits : [];
   const meaning = meaningHits.q === q.trim() ? meaningHits.hits : [];
@@ -313,6 +318,23 @@ export default function SearchCommand() {
         <CommandEmpty className="text-[11px] text-muted-foreground">
           {q.length < 2 ? "Type to search loaded objects, places and commands." : "No matches in loaded layers."}
         </CommandEmpty>
+        {process.env.BREAKWATER_DROP_IN === "city" && town && (
+          <CommandGroup heading="Walk, drive or fly there">
+            <CommandItem
+              value={`town-drop:${town.name}`}
+              onSelect={() => {
+                trackResultOpen("place");
+                close();
+                dropInAt(town);
+              }}
+              className="text-[13px] font-medium"
+            >
+              <ArrowDownToDot className="size-4 text-primary" />
+              <span className="truncate text-foreground">Drop in at {shortName(town)}</span>
+              <span className="ml-auto truncate pl-3 text-[11px] font-normal text-muted-foreground">{town.name.split(",").slice(1).pop()?.trim()}</span>
+            </CommandItem>
+          </CommandGroup>
+        )}
         {objects.length > 0 && (
           <CommandGroup heading="Objects">
             {objects.map((f) => {
@@ -459,6 +481,22 @@ export default function SearchCommand() {
                 <span className="truncate">{h.name}</span>
                 <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
               </CommandItem>,
+              // A sight, a street or another town has a middle worth landing in; a country, a state or a county has not.
+              process.env.BREAKWATER_DROP_IN === "city" && h !== town && !isArea(h) && heightForPlace(h) < 200_000 ? (
+                <CommandItem
+                  key={`drop:${h.lat},${h.lon},${i}`}
+                  value={`place-drop:${i}:${h.name}`}
+                  onSelect={() => {
+                    trackResultOpen("place");
+                    close();
+                    dropInAt(h);
+                  }}
+                  className="pl-7 font-mono text-[11px] text-muted-foreground"
+                >
+                  <ArrowDownToDot className="size-3.5" />
+                  <span className="truncate">Drop in at {shortName(h)}</span>
+                </CommandItem>
+              ) : null,
               jev && JEV_PLACE_TYPES.has(h.type) ? (
                 <CommandItem
                   key={`jev:${h.lat},${h.lon},${i}`}
@@ -508,6 +546,12 @@ export default function SearchCommand() {
             <Terminal className="size-3.5 text-muted-foreground" />
             What&apos;s here (camera target; right-click the globe for any point)
           </CommandItem>
+          {process.env.BREAKWATER_DROP_IN === "city" && (
+            <CommandItem value="cmd:drop in into a city street space dive land" onSelect={() => (close(), startDropIn("keys"))} className="font-mono text-[11px]">
+              <Terminal className="size-3.5 text-muted-foreground" />
+              Drop in: from space to any street
+            </CommandItem>
+          )}
           <CommandItem value="cmd:home view" onSelect={() => (homeView(), close())} className="font-mono text-[11px]">
             <Terminal className="size-3.5 text-muted-foreground" />
             Home view
