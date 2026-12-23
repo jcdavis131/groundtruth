@@ -428,7 +428,7 @@ export async function buildFar(f: FarId, who: Visitor): Promise<BlockReply> {
     },
     provenance: [provenance(SOURCES.map, {
       kind: "published", upstreamUrl: from.url, retrievedAt: iso(from.at), releasedAt: from.observedAt,
-      notes: [`Buildings, building parts and towers mapped with a height or floors that reach ${TALL_M} m, each with all its parts, read through ${from.service}. Outlines are rounded to a decimetre. Names and addresses are left out.`],
+      notes: [`Buildings, building parts and towers mapped with a height or floors that reach ${TALL_M} m, each with all its parts, and bridges over wide water, read through ${from.service}. Lines are rounded to a decimetre. Names and addresses are left out.`],
     }), ...(square.wet === null ? [] : [provenance(SOURCES.map, {
       kind: "estimate", retrievedAt: iso(from.at), releasedAt: from.observedAt,
       method: `Which points of a ${WET_M} m grid lie in water, from the shore lines and the side the water is on.`,

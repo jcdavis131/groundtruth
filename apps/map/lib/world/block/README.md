@@ -112,41 +112,49 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
   "origin": [584000, 4506000], "sizeM": 2000,  // south-west corner, metres in the zone
   "bbox": [-74.01, 40.70, -73.98, 40.72],
   "status": "ready", "gaps": [], "observedAt": "2026-12-23T07:00:00Z",
-  "tallM": 28,                                 // everything mapped as high as this or higher is here
+  "tallM": 28,                                 // everything mapped as an outline this high or higher is here
   "unitM": 0.1,
   "water": { "stepM": 25, "n": 81, "bits": "AAD/...", "tide": "" },  // or null: the map does not tell
   "things": [
     { "id": "w5", "tags": { "building": "office", "height": "210" }, "line": [120, 340, 400, 0, 0, 300, -400, 0] },
-    { "id": "r7", "tags": { "building": "yes", "height": "90" }, "outer": [[100, 100, 500, 0]], "inner": [] }
+    { "id": "r7", "tags": { "building": "yes", "height": "90" }, "outer": [[100, 100, 500, 0]], "inner": [] },
+    { "id": "w8", "tags": { "highway": "primary", "bridge": "yes" }, "path": [5000, 10000, 10000, 0], "wet": [[300, 800, 1]] }
   ]
 }
 ```
 
 - A thing is a building, a part of one, a tower, mast, chimney, lighthouse, silo, water tower, obelisk or a bridge's pylon that is
-  mapped as an outline. It is in when the map gives it 30 m of height or 9 floors, with all of its parts, low ones too: only with
+  mapped as an outline. It is in when the map gives it 28 m of height, 8 floors of an office, shop, hotel or public building, or 9 of any other, with all of its parts, low ones too: only with
   them can a reader tell which part replaces the outline. So a tower far away is built from the same tags as near by, and
   nothing changes shape when the near square takes over.
 - Lines are whole decimetres: the first point from the square's south-west corner, each next one from the point before.
   `line` is a closed outline without its last point; `outer` and `inner` are the lines of a relation, to be joined by the reader.
+- A bridge that crosses 80 m of water or more comes with every way it hangs on, up to 800 m onto the land and 1,500 m beyond the group: `path` is
+  its middle line, open, written like `line`, and `wet` lists from where to where it runs over water, in metres along it, with 1 where that
+  water has a tide. How high it hangs is not on the map; the reader works it out from the whole chain. So the chain is in every square it
+  passes through, and a reader draws only what lies in the square at hand. A pylon is sent only with its bridge: alone it is a block in the river.
 - `water` says for a grid of 81 x 81 points every 25 m, both edges included, which of them lie in water: one bit a point, row by
   row from the south-west corner, the lowest bit of a byte first, as base64. `bits: ""` means dry everywhere. `tide`, in the same form,
   marks those of them that are sea or that the map gives a tide, a harbour, a bay or a dock: their level is that of the sea, unless all
   the land around lies high above it, as at the Great Lakes. It is worked out
   here from the shores on the map (`shore.ts`), so its receipt is an `estimate`. A pond with a shore of less than 600 m is not in it.
-  It is `null` where the map gives no coast, no water and no street, as on the open sea, and where the side of a great water is not told.
-- A thing is in the square that holds its middle, and in no other. No names.
+  It is `null` where the map gives no coast, no water, no building and no street on land, as on the open sea (a bridge proves nothing), and, with a
+  gap `map`/`source`, where the side of a great water is not told or the coast breaks off. Gaps of up to 60 m in an outline are closed. A
+  water whose outline stays open is left out, and a gap `map`/`limit` says so.
+- A thing with an outline is in the square that holds its middle, and in no other. No names.
 - NOT IN IT: a building without height and floors on the map, and a mast or chimney that is only a point.
-- One square is 280 kB of text at most. In a fuller one the lowest buildings go first, and a gap `map`/`limit` says up to what height.
+- One square is 900 kB of text at most. In a fuller one the lowest buildings go first, and a gap `map`/`limit` says up to what height. The fullest
+  one measured, in Midtown Manhattan, has 543 kB, 108 kB packed.
 
 ## Failure and caching
 
 | Status | Meaning | `cache-control` |
 |---|---|---|
 | 200 `ready`, or `partial` with every gap `why: "limit"` | will not get better by asking again | `public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000` |
-| 200 `partial`, an old copy of the map or a survey without one height | usable but doubtful | `public, max-age=300, s-maxage=3600` |
+| 200 `partial`, an old copy of the map, one without a great water whose side is not told, or a survey without one height | usable but doubtful | `public, max-age=300, s-maxage=3600` |
 | 200 `partial` with any other gap `why: "source"` | a source did not answer; the rest is good | `no-store` |
 | 200 skyline `ready`, or cut short by its size | towers rarely move | `public, max-age=86400, s-maxage=2419200, stale-while-revalidate=2592000` |
-| 200 skyline from an old copy of the map, or empty where one service knows not even a street | usable but doubtful | `public, max-age=300, s-maxage=3600` |
+| 200 skyline from an old copy of the map, empty where one service knows not even a street, or without its water because its side is not told or the coast is broken | usable but doubtful | `public, max-age=300, s-maxage=3600` |
 | 400 | the query is not one of the forms above | none |
 | 404 | the build has Drop in switched off | `no-store` |
 | 429 `{ error, retryAfterS }` + `Retry-After` | this address has several new squares on the way, or has used its allowance | `no-store` |
@@ -173,6 +181,7 @@ A failing source is never an empty city: when no map service gives a usable answ
 | `grid.ts` | UTM, the strict request, the `near` list. No server imports: a page may use `toUtm`, `utmZone`, `nearBlocks` |
 | `osm.ts` | the question to the map services, a strict reading of the answer, the cut into squares |
 | `far.ts` | the skyline: its question, reading and cut |
+| `span.ts` | its bridges over wide water |
 | `shore.ts` | where the water is on the horizon |
 | `ground.ts` | readers for the two height files, the smoothing, the cut into squares |
 | `sources.ts` | who is asked, when, how often; racing, resting, giving up |
@@ -205,7 +214,7 @@ The map services are run by volunteers or given away. The browser never asks the
 
 **Lifetimes.** A good answer stays a week at the CDN and is then served for up to 30 days more while one request renews it
 behind; an hour in the browser. A doubtful one stays an hour, an unsure or failed one is never kept (a failure is remembered
-in the process for 8 s). A group stays a week in the process (96 MB, oldest out first) and in Next's shared cache. The skyline stays four weeks in all of these places.
+in the process for 8 s). The same holds for the group in the process, and a doubtful one is not shared between servers. A good group stays a week in the process (96 MB, oldest out first) and in Next's shared cache. The skyline stays four weeks in all of these places.
 
 **One question for all.** Everybody who asks for the same group while it is being read waits for the same question. That
 holds within one server process; two processes can ask the same thing at the same time.
@@ -285,6 +294,15 @@ United States: map cold 2.4 to 13.3 s, again 8 to 80 ms.
 The skyline's question was asked once as it stands, for the 4 km round the Chicago river mouth, through Dresel Systems: 13.7 s, 1.2 MB
 from the service, 720 elements; its four squares hold 220, 190, 0 and 0 things and take 13.5, 9.4, 0.1 and 0.1 kB, and the water grid
 takes 48 ms to work out. The same question for Hong Kong got no answer: the connection to FOSSGIS was cut.
+With bridges, the wider net of 28 m and 8 floors, and the higher limit, three groups were asked once each through Dresel Systems:
+
+| 4 km round | Answer | From the service | Fullest square: things, text, gzip | Bridge ways in the four squares |
+|---|---|---|---|---|
+| the tip of Manhattan | 14.8 s | 3.3 MB | 1,676, 413 kB, 76 kB | 3 |
+| the Brooklyn and Manhattan Bridges | 19.7 s | 4.7 MB | 730, 165 kB, 34 kB | 240, 39 kB of text |
+| Midtown Manhattan | 21.9 s | 10.6 MB | 2,771, 543 kB, 108 kB | 1 |
+
+Sydney (504) and Hong Kong (403) got no answer from VK Maps at that hour.
 
 The public services fail often. Sao Paulo and Nantes got errors (502, 503, 504) on the first run, when VK Maps and
 overpass-api.de failed together, and answered on a later one; the row shows the later one. 3DEP gave up on some groups

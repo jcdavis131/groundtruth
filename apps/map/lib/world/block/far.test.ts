@@ -104,6 +104,12 @@ describe("cutFar", () => {
     expect(s.dropped).toBe(60 - walls.length);
     expect(s.below).toBe(39 + s.dropped);
   });
+  it("holds the fullest square there is", () => {
+    // Midtown Manhattan has 2,771 outlines in one square; theirs are longer than these.
+    const l = Array.from({ length: 3_000 }, (_, i) => way(1000 + i, { building: "office", height: "60", "building:material": "limestone", "building:levels": "15", start_date: "1928" }, ring((i % 60) * 32, Math.floor(i / 60) * 38, 20)));
+    const [s] = cut(l).squares;
+    expect([s.things.length, s.dropped]).toEqual([3_000, 0]);
+  });
   it("leaves out what is under the ground or no building at all", () => {
     expect(cut([way(1, { building: "yes", height: "50", location: "underground" }, ring(10, 10, 50)), way(2, { "bridge:support": "pier", height: "4" }, ring(10, 10, 50)), way(3, { building: "yes", height: "50" }, ring(10, 10, 50).slice(0, 3))]).squares[0].things).toEqual([]);
     expect(ids(cut([way(2, { man_made: "chimney", height: "110" }, ring(90, 10, 9))]).squares[0].things)).toEqual(["w2"]);

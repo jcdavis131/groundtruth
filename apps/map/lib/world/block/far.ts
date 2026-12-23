@@ -15,8 +15,8 @@ const QUERY_MEMORY = 128 * 1024 * 1024;
 export const TALL_M = 28;
 /** A building over the edge of a group is asked for with its parts this far beyond it. */
 export const FAR_EDGE_M = 150;
-/** The most one square may weigh as text. */
-export const MAX_FAR_BYTES = 280_000;
+/** The most one square may weigh as text, a fifth of that packed. The fullest one measured, west of Grand Central in Manhattan, has 545,000. */
+export const MAX_FAR_BYTES = 900_000;
 
 const HIGH = '[height~"^ *(2[89]|[3-9][0-9]|[1-9][0-9][0-9])"]';
 /** Uses with higher floors: eight of them reach TALL_M, of others nine. */
