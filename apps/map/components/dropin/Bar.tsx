@@ -26,6 +26,15 @@ import DropInButton from "./DropInButton";
 const RINGS = `<g fill="none" stroke-linecap="round"><g stroke="#000" stroke-opacity=".65" stroke-width="4"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g><g stroke="#fff" stroke-width="2"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g></g><circle cx="20" cy="20" r="2.5" fill="#ff8a3d" stroke="#000" stroke-opacity=".65"/>`;
 const CURSOR = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${RINGS}</svg>`)}") 20 20, crosshair`;
 
+// In a low window (a phone held sideways) the open bar is one row: two would lie on the target in the middle.
+const LOW = {
+  bar: "[@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:py-1.5",
+  top: "[@media(max-height:520px)]:contents",
+  status: "[@media(max-height:520px)]:max-w-[180px] [@media(max-height:520px)]:shrink-0 [@media(max-height:520px)]:leading-4",
+  places: "[@media(max-height:520px)]:order-1 [@media(max-height:520px)]:m-0 [@media(max-height:520px)]:min-w-0 [@media(max-height:520px)]:flex-1 [@media(max-height:520px)]:flex-nowrap [@media(max-height:520px)]:overflow-x-auto [@media(max-height:520px)]:p-0.5 [@media(max-height:520px)]:[scrollbar-width:none]",
+  buttons: "[@media(max-height:520px)]:order-2 [@media(max-height:520px)]:m-0",
+};
+
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const KEYS: Record<string, Parameters<typeof nudge>[0]> = {
@@ -178,16 +187,16 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
         aria-label="Drop in"
         aria-describedby="drop-in-status"
         tabIndex={-1}
-        className={`hud-panel pointer-events-auto z-40 p-3 outline-none ${aiming ? "" : "flex items-center justify-between gap-6 py-1.5 pr-1.5"} ${mobile ? "" : `absolute bottom-[76px] left-1/2 -translate-x-1/2 ${aiming ? "w-[660px] max-w-[calc(100vw-24px)]" : "w-[280px]"}`}`}
+        className={`hud-panel pointer-events-auto z-40 p-3 outline-none ${aiming ? LOW.bar : "flex items-center justify-between gap-6 py-1.5 pr-1.5"} ${mobile ? "" : `absolute bottom-[76px] left-1/2 -translate-x-1/2 ${aiming ? "w-[660px] max-w-[calc(100vw-24px)]" : "w-[280px]"}`}`}
         // The city page's own line grows out of this one where the browser fades between pages.
         style={phase === "leaving" ? { viewTransitionName: "line" } : undefined}
       >
-        <div className={aiming && !mobile ? "flex items-center justify-between gap-4" : "contents"}>
-          <div id="drop-in-status" role="status">
+        <div className={aiming && !mobile ? `flex items-center justify-between gap-4 ${LOW.top}` : "contents"}>
+          <div id="drop-in-status" role="status" className={aiming ? LOW.status : ""}>
             <p className={`hud-display font-semibold text-foreground ${aiming ? "text-base" : "text-[13px]"}`}>{title}</p>
             {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
           </div>
-          <div className={aiming ? `flex shrink-0 gap-2 ${mobile ? "mt-2 [&>*]:flex-1" : ""}` : ""}>
+          <div className={aiming ? `flex shrink-0 gap-2 ${mobile ? "mt-2 [&>*]:flex-1" : ""} ${LOW.buttons}` : ""}>
             {centred && (
               <button ref={confirm} type="button" aria-describedby="drop-in-status" onClick={confirmCentre} className={`${button} border-primary bg-primary text-primary-foreground hover:bg-primary/90`}>
                 Drop in here
@@ -199,7 +208,7 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
           </div>
         </div>
         {aiming && (
-          <div role="group" aria-label="Or start here" className={`mt-2.5 flex gap-1.5 ${mobile ? "-mx-3 overflow-x-auto px-3 py-0.5 [scrollbar-width:none]" : "flex-wrap"}`}>
+          <div role="group" aria-label="Or start here" className={`mt-2.5 flex gap-1.5 ${mobile ? "-mx-3 overflow-x-auto px-3 py-0.5 [scrollbar-width:none]" : "flex-wrap"} ${LOW.places}`}>
             {PLACES.map((p, i) => (
               <button
                 key={p.city}

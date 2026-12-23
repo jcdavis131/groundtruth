@@ -38,7 +38,7 @@ vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ s
 vi.mock("./cityWarm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, warmGround: mocks.tiles, afterHover: vi.fn() }));
 vi.mock("./back", () => ({ armBack: mocks.arm, disarmBack: mocks.disarm }));
 
-import { aimMoved, cancelDropIn, cityBefore, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startAbove, startDropIn, takeReturnView } from "./work";
+import { aimMoved, beenToCity, cancelDropIn, cityBefore, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startAbove, startDropIn, takeReturnView } from "./work";
 import { IDLE, useDropIn } from "./store";
 import { useGlobe } from "@/lib/store/globe";
 import { usePlay } from "@/lib/play/store";
@@ -120,6 +120,7 @@ const opened = () => new URL(assign.mock.calls[0][0], "https://map.example");
 describe("dropping in", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    store.clear();
     hit = [HERE.lon, HERE.lat];
     reduced = false;
     ground = 0;
@@ -137,7 +138,7 @@ describe("dropping in", () => {
     vi.stubEnv("BREAKWATER_DROP_IN", "city");
     vi.stubGlobal("window", {
       matchMedia: () => ({ matches: reduced }), location: { assign, search: "", origin: "https://map.example" }, history: { state: { a: 1 }, replaceState }, stop,
-      sessionStorage: { getItem: (k: string) => store.get(k) ?? null, removeItem: (k: string) => store.delete(k) },
+      sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
     });
     notePointer("mouse");
   });
@@ -556,7 +557,7 @@ describe("dropping in", () => {
     for (const bad of ["{", "null", "{}", JSON.stringify({ ...HERE, h: -5, hd: 0, p: 0 }), JSON.stringify({ lat: 99, lon: 0, h: 5, hd: 0, p: 0 })]) {
       store.set(RETURN_KEY, bad);
       expect(takeReturnView()).toBe(false);
-      expect(store.size).toBe(0);
+      expect(store.has(RETURN_KEY)).toBe(false);
     }
   });
 
@@ -569,6 +570,16 @@ describe("dropping in", () => {
       vi.stubGlobal("document", { referrer });
       expect(cityBefore()).toBeNull();
     }
+  });
+
+  it("knows after the browser's own Back that the tab was in a city, so nobody is asked who they are over it", async () => {
+    expect(beenToCity()).toBe(false);
+    dropInAt(HERE);
+    await draw(20, left);
+    restoreDropIn();
+    vi.stubGlobal("document", { referrer: "" });
+    expect(cityBefore()).toBeNull();
+    expect(beenToCity()).toBe(true);
   });
 
   it("parks the other modes that own a click", () => {

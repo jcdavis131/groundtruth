@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import path from "node:path";
-import { breakwaterRewrites, dropInMode } from "./lib/dropin/setting";
+import { breakwaterRewrites, dropInMode, hiddenCity } from "./lib/dropin/setting";
 
 // Cesium pulls @spz-loader/core (Gaussian-splat decoder with ~250 KB of
 // WebAssembly inlined as a JS string) into the client bundle. Turbopack's
@@ -16,7 +16,12 @@ const nextConfig: NextConfig = {
   // which, never the origin.
   env: { BREAKWATER_DROP_IN: dropInMode(process.env.BREAKWATER_ORIGIN, process.env.DROP_IN) },
   async rewrites() {
-    return breakwaterRewrites(process.env.BREAKWATER_ORIGIN);
+    return {
+      // Before the files of public/, so that these answer 404 instead.
+      beforeFiles: hiddenCity(dropInMode(process.env.BREAKWATER_ORIGIN, process.env.DROP_IN)),
+      afterFiles: breakwaterRewrites(process.env.BREAKWATER_ORIGIN),
+      fallback: [],
+    };
   },
   // app/global-not-found.tsx: the app has two root layouts, so an unmatched
   // URL needs its own themed 404 rather than the framework's white default.

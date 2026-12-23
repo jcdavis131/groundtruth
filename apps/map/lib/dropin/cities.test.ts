@@ -34,7 +34,7 @@ describe("DROP_IN", () => {
     expect((await config("1")).env).toStrictEqual({ BREAKWATER_DROP_IN: "city" });
     const game = await config("1", GAME);
     expect(game.env).toStrictEqual({ BREAKWATER_DROP_IN: "1" });
-    expect(await game.rewrites?.()).toHaveLength(2);
+    expect(((await game.rewrites?.()) as { afterFiles: unknown[] }).afterFiles).toHaveLength(2);
   });
 
   it("is read from the build alone, never from what the server happens to have set", () => {

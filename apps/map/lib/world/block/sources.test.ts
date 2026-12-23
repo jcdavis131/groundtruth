@@ -95,7 +95,7 @@ describe("askMap", () => {
     expect(asked().filter((h) => h.includes("dresel"))).toHaveLength(2);
   });
 
-  it("rests longer after each further 504, up to five minutes", async () => {
+  it("rests longer after each further 504, but no longer than it takes a visitor to look away", async () => {
     fetcher.mockImplementation(async (url) => (url.includes("dresel") ? new Response("x", { status: 504 }) : answer(tree(3))));
     const times: number[] = [];
     for (let s = 0; s < 1_500; s += 2) {
@@ -107,8 +107,24 @@ describe("askMap", () => {
       await vi.advanceTimersByTimeAsync(2_000);
     }
     const gaps = times.slice(1).map((t, i) => t - times[i]);
-    expect(gaps.slice(0, 4)).toEqual([4, 12, 36, 108]);
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(302);
+    expect(gaps.slice(0, 4)).toEqual([4, 12, 36, 36]);
+    // Nobody waits minutes for a service that has long been back, and none is asked more than 100 times an hour while it is away.
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(38);
+    expect(gaps.at(-1)).toBeGreaterThanOrEqual(36);
+  });
+
+  it("stays away for minutes from a service that goes on refusing", async () => {
+    fetcher.mockImplementation(async (url) => (url.includes("dresel") ? new Response("x", { status: 429 }) : answer(tree(3))));
+    const times: number[] = [];
+    for (let s = 0; s < 1_500; s += 2) {
+      const before = asked().filter((h) => h.includes("dresel")).length;
+      await askMap(AUSTIN);
+      if (asked().filter((h) => h.includes("dresel")).length > before) times.push(s);
+      forgetHours();
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+    const gaps = times.slice(1).map((t, i) => t - times[i]);
+    expect(gaps.slice(0, 4)).toEqual([60, 60, 60, 108]);
     expect(gaps.at(-1)).toBeGreaterThanOrEqual(300);
   });
 

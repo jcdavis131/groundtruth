@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { blockBox, fromUtm } from "@/lib/world/block/grid";
 import { encode, png, tiff } from "@/lib/world/block/__tests__/files";
-import { forgetBlocks, VISITOR, visitorOf } from "@/lib/world/block/service";
+import { forgetBlocks, NETWORK, VISITOR, visitorOf } from "@/lib/world/block/service";
 import { forgetRests, LIMITS } from "@/lib/world/block/sources";
 import { GET, OPTIONS } from "./route";
 
@@ -290,6 +290,44 @@ describe("GET /api/world/block", () => {
     expect(await settled(far(60, "::ffff:192.0.2.5"))).toBe(429);
   });
 
+  it("gives a whole IPv6 network a coarser share, however many of its lines ask", async () => {
+    const visitor = (ip: string) => visitorOf(new Request("http://x", { headers: { "x-forwarded-for": ip } }));
+    const pays = (ip: string) => { try { visitor(ip).spend(1); return true; } catch { return false; } };
+    let good = 0;
+    for (let i = 0; i < 1_000; i++) if (pays(`2001:db8:1:${i.toString(16)}::1`)) good++;
+    expect(good).toBe(VISITOR.most * NETWORK.times);
+    const refused = await get(HERE, "2001:db8:1:ffff::1");
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeLessThanOrEqual(5);
+    expect((await get(HERE, "2001:db8:2::1")).status).toBe(200); // the next network
+    vi.setSystemTime(CLOCK + 60_000);
+    expect(pays("2001:db8:1:ffff::1")).toBe(true); // and this one goes on, at its pace
+    // What nobody read is given back to both.
+    const before = visitor("2001:db8:3:1::1");
+    for (let i = 0; i < 1_000; i++) visitor(`2001:db8:3:${i.toString(16)}::1`).spend(1)();
+    expect(before.had).toBe(0);
+    // The first ground has a purse of its own, and a whole network has a share of that too.
+    let grounds = 0;
+    for (let i = 0; i < 1_000; i++) try { visitor(`2001:db8:4:${i.toString(16)}::1`).first.spend(1); grounds++; } catch { /* too many */ }
+    expect(grounds).toBe(VISITOR.most * NETWORK.times);
+    expect(pays("2001:db8:4:1::1")).toBe(true);
+    expect(visitor("2001:db8:4:ffff::1").had).toBeGreaterThan(20); // and it stands behind a newcomer for it
+    // One IPv4 address is one visitor, whatever its neighbours do.
+    for (let i = 0; i < 200; i++) expect(pays(`198.51.100.${i}`)).toBe(true);
+  });
+
+  it("lets a whole network hold only half of the queue, and puts it behind a newcomer", async () => {
+    mapReply = () => new Promise(() => {});
+    const far = (i: number, from: string) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372`, from);
+    const settled = (p: Promise<Response>) => Promise.race([p.then((r) => r.status), new Promise((r) => setTimeout(() => r("waits"), 50))]);
+    const all = await Promise.all(Array.from({ length: 12 }, (_, i) => settled(far(i, `2001:db8:1:${i}::1`))));
+    expect(all.filter((r) => r === "waits")).toHaveLength(LIMITS.mapNetwork);
+    expect(all.filter((r) => r === 429)).toHaveLength(12 - LIMITS.mapNetwork);
+    expect(LIMITS.mapNetwork).toBeLessThanOrEqual(LIMITS.mapWaiting / 2);
+    const had = (ip: string) => visitorOf(new Request("http://x", { headers: { "x-forwarded-for": ip } })).had;
+    expect(had("2001:db8:1:77::1")).toBeGreaterThan(had("2001:db8:2:77::1"));
+  });
+
   it.each(["", "1"])("gives nobody the refusal of the visitor who asked first (shared cache: %s)", async (host) => {
     vi.stubEnv("VERCEL", host);
     for (let i = 0; i < VISITOR.most; i++) expect((await get(`epsg=32614&bx=${1000 + i * 2}&by=8372&stage=fine`, "192.0.2.1")).status).toBe(200);
@@ -344,18 +382,23 @@ describe("GET /api/world/block", () => {
 
   it("lets no network of many addresses fill the queue in front of somebody from elsewhere", async () => {
     noGround();
-    for (const from of [(i: number) => `2001:db8:5:${i}::1`, (i: number) => `203.0.113.${i}`]) {
+    // An IPv6 network is stopped at its share of the places; IPv4 neighbours fill the line, and one of them makes room.
+    const cases: [(i: number) => string, number[]][] = [
+      [(i) => `2001:db8:5:${i}::1`, Array(LIMITS.mapWaiting - LIMITS.mapNetwork).fill(429)],
+      [(i) => `203.0.113.${i}`, [503]],
+    ];
+    for (const [from, refused] of cases) {
       forgetBlocks();
       forgetRests();
       let open: (() => void)[] = [];
       mapReply = () => new Promise((ok) => open.push(() => ok(Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] }))));
       const far = (i: number, who: string) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372`, who);
       const order: string[] = [];
-      const many = Array.from({ length: LIMITS.mapWaiting }, (_, i) => far(i, from(i)).then((r) => { order.push("many"); return r.status; }));
+      const many = Array.from({ length: LIMITS.mapWaiting }, (_, i) => far(i, from(i)).then((r) => { if (r.status !== 429) order.push("many"); return r.status; }));
       const newcomer = far(300, "192.0.2.9").then((r) => { order.push("new"); return r.status; });
       const wait = setInterval(() => { open.splice(0, 1).forEach((f) => f()); }, 5);
       expect(await newcomer).toBe(200);
-      expect((await Promise.all(many)).filter((s) => s !== 200)).toEqual([503]);
+      expect((await Promise.all(many)).filter((s) => s !== 200)).toEqual(refused);
       clearInterval(wait);
       open = [];
       // Behind the first four of the many (one of them was sent away for the newcomer), not behind all.
@@ -555,6 +598,26 @@ describe("GET /api/world/block", () => {
     const { data } = await r.json();
     expect(data).toMatchObject({ schema: "arxiviq.block-list/1", near: "NE", ahead: 3, bx: 1552 });
     expect(data.blocks[0]).toEqual({ bx: expect.any(Number), by: expect.any(Number), ring: expect.any(Number), url: `/api/world/block?epsg=32614&bx=${data.blocks[0].bx}&by=${data.blocks[0].by}` });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("has one address for one square: another spelling is sent there and reads nothing", async () => {
+    const one = `/api/world/block?${HERE}`;
+    for (const [q, to] of [
+      ["bx=1552&by=8372&epsg=32614", one], ["epsg=32614&bx=155%32&by=8372", one], [`${HERE}&`, one], [`&${HERE}`, one],
+      [`stage=fine&${HERE}`, `${one}&stage=fine`], ["fy=1674&fx=310&epsg=32614", "/api/world/block?epsg=32614&fx=310&fy=1674"],
+      [`${HERE}&near=NE`, `/api/world/block?near=NE&${HERE}`], [`near=NE&${HERE}&ahead=2`, `/api/world/block?near=NE&${HERE}`],
+    ]) {
+      const r = await get(q);
+      expect([q, r.status, r.headers.get("location")]).toEqual([q, 308, to]);
+      expect(r.headers.get("access-control-allow-origin")).toBe("*");
+      expect((await get(to.split("?")[1])).status).toBe(200);
+    }
+    // Refused before that: what no address of ours has.
+    for (const q of [`${HERE}&v=1`, `${HERE}&bx=1552`, `${HERE}&stage=`, `${HERE}&stage=block`, "epsg=32614&bx=01552&by=8372"]) expect((await get(q)).status).toBe(400);
+    fetcher.mockClear();
+    forgetBlocks();
+    expect((await get("bx=1700&by=8372&epsg=32614")).status).toBe(308);
     expect(fetcher).not.toHaveBeenCalled();
   });
 

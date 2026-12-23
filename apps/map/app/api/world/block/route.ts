@@ -7,12 +7,13 @@
 //   /api/world/block?near=NE&epsg=32614&bx=1552&by=8372       the squares to ask for next
 //   /api/world/block?epsg=32618&fx=292&fy=2253                the skyline of 2 km: what stands 28 m and higher
 //
-// The route takes a place on the grid and nothing else: no coordinates, no address, no box.
+// The route takes a place on the grid and nothing else: no coordinates, no address, no box. The CDN keeps
+// by address, so a square has one: the forms above, in that order. Another order is sent there.
 
 import { cityOn } from "@/lib/dropin/setting";
 import { preferIpv4 } from "@/lib/server/net";
 import { badRequest, CORS, ok, options, withCors } from "@/lib/server/respond";
-import { nearBlocks, parseBlockRequest } from "@/lib/world/block/grid";
+import { blockQuery, nearBlocks, parseBlockRequest } from "@/lib/world/block/grid";
 import { buildBlock, buildFar, visitorOf } from "@/lib/world/block/service";
 import { BlockError } from "@/lib/world/block/sources";
 
@@ -26,10 +27,13 @@ const failure = (status: number, error: string, retryAfterS?: number) =>
 
 export async function GET(request: Request) {
   if (!cityOn()) return failure(404, "Not found");
-  const asked = parseBlockRequest(new URL(request.url).searchParams);
+  const { search, searchParams } = new URL(request.url);
+  const asked = parseBlockRequest(searchParams);
   if ("error" in asked) return badRequest(asked.error);
+  const query = `?${blockQuery(asked)}`;
+  if (search !== query) return new Response(null, { status: 308, headers: { ...CORS, location: `/api/world/block${query}`, "cache-control": "public, max-age=86400" } });
   if (asked.kind === "near") {
-    const blocks = nearBlocks(asked.block, asked.near, asked.ahead).map(({ epsg, bx, by, ring }) => ({ bx, by, ring, url: `/api/world/block?epsg=${epsg}&bx=${bx}&by=${by}` }));
+    const blocks = nearBlocks(asked.block, asked.near, asked.ahead).map(({ epsg, bx, by, ring }) => ({ bx, by, ring, url: `/api/world/block?${blockQuery({ kind: "block", block: { epsg, bx, by }, stage: "block" })}` }));
     return ok({ schema: "arxiviq.block-list/1", ...asked.block, near: asked.near, ahead: asked.ahead, blocks }, { ttlS: 86_400 });
   }
   try {

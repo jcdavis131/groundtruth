@@ -22,6 +22,8 @@ the public map and height services are asked once for everyone. Answers 404 unle
 - `near`: `N NE E SE S SW W NW` (grid directions) or `here`. `ahead`: 1 to 6 squares, default 2.
 - Anything else in the query, a number written another way (`+5`, `05`, `5.0`) or a parameter twice is a 400.
   There is no way to ask by free coordinates.
+- One square has one address: the forms above, with the parameters in that order, plain digits and no default written out.
+  The same question in another order or with escaped digits is a 308 to it, so nobody gets round the CDN by turning a query about.
 
 A good order for an arrival: `stage=first` and the plain URL together, then `stage=fine`, then the list from `near`, and the
 skyline last, nearest and most looked at first.
@@ -155,6 +157,7 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 | 200 `partial` with any other gap `why: "source"` | a source did not answer; the rest is good | `no-store` |
 | 200 skyline `ready`, or cut short by its size | towers rarely move | `public, max-age=86400, s-maxage=2419200, stale-while-revalidate=2592000` |
 | 200 skyline from an old copy of the map, empty where one service knows not even a street, or without its water because its side is not told or the coast is broken | usable but doubtful | `public, max-age=300, s-maxage=3600` |
+| 308 + `Location` | the same square under its one address | `public, max-age=86400` |
 | 400 | the query is not one of the forms above | none |
 | 404 | the build has Drop in switched off | `no-store` |
 | 429 `{ error, retryAfterS }` + `Retry-After` | this address has several new squares on the way, or has used its allowance | `no-store` |
@@ -167,7 +170,10 @@ the map needs; it still counts for the visitor's place in the queue. A group of 
 first allowance left, so that a horizon never uses up what the next street needs. Squares already built cost nothing, and neither does a
 question that no service was asked. `429` says when the next one is free, and it is each visitor's own: whoever joins a
 question that somebody else asked first never gets that person's refusal. A visitor is an IPv4 address or an IPv6 network
-of the size one home line has (/64).
+of the size one home line has (/64). All lines of one larger network (/48) share a second, coarser allowance, that of 4 visitors,
+and hold at most 8 of the 16 waiting places, because one person can have all 65,536 of them. The first ground has such a
+second allowance too. In the queue, places held by neighbours (the same /48, or the same 256 IPv4 addresses) set a visitor back
+by one for every four of them, so people who share a network are hardly set back and nobody fills the line with borrowed addresses.
 
 The two older routes `/api/world/scene` and `/api/world/terrain` tell the host's CDN how long a complete answer may be
 repeated (`Vercel-CDN-Cache-Control`, never longer than the server itself would repeat it) only in a build with
@@ -221,7 +227,8 @@ in the process for 8 s). The same holds for the group in the process, and a doub
 holds within one server process; two processes can ask the same thing at the same time.
 
 **Back-off.** After a 429 a service is left alone for as long as its `Retry-After` says (15 minutes at most), and for 60 s
-when it says nothing. After a 502, 504 or silence it rests 4, 12, 36, 108 and then 300 s. Other questions go to the
+when it says nothing. After a 502, 504 or silence it rests 4, 12 and then 36 s each time, which is one small question
+in 36 s to a service that is away and no long wait for the visitor once it is back; refusals that name no time go on to 300 s. Other questions go to the
 other services meanwhile, or are answered 503 with the time to come back.
 
 **Ceiling per process, whatever comes in** (`LIMITS` in `sources.ts`): in any hour at most 360 requests each to Dresel Systems

@@ -445,6 +445,11 @@ async function leave(url: string, back: string, wanted: () => boolean) {
   if (!wanted() || phase() !== "leaving") return;
   setAddress(back);
   // A full page load: the city is its own document, without the map behind it.
+  try {
+    window.sessionStorage.setItem(BEEN_KEY, "1");
+  } catch {
+    /* no storage: a first visitor may be asked who they are on the way back */
+  }
   window.location.assign(url);
 }
 
@@ -478,6 +483,20 @@ function stopDropIn(was: ReturnType<typeof phase>) {
 
 /** The city leaves the camera it came back up to here, for this tab only. */
 export const RETURN_KEY = "drop-in-return";
+/** Set for this tab once it has left for a city. */
+export const BEEN_KEY = "drop-in-been";
+
+/**
+ * Whether this tab comes from a city: by the city's own way back, or by the browser's Back button,
+ * which brings the referrer of the first visit and so none of the city's.
+ */
+export function beenToCity(): boolean {
+  try {
+    return cityBefore() !== null || window.sessionStorage.getItem(BEEN_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
 
 /** The spot of the city this page was opened from by its way back, or null. */
 export function cityBefore(): Spot | null {
