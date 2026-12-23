@@ -57,7 +57,7 @@ export interface SkyNews {
 }
 
 export type News =
-  | ["phase", { phase: "loading"; step: "engine" | "place" } | { phase: "dive"; us: boolean } | { phase: "play"; street: string | null; found?: boolean; silent?: boolean; empty: boolean; /** Out of reach: nothing is up yet for want of them, or it stands on made ground. */ heights?: "none" | "level" }]
+  | ["phase", { phase: "loading"; step: "engine" | "place" } | { phase: "dive"; us: boolean } | { phase: "play"; street: string | null; found?: boolean; silent?: boolean; empty: boolean; /** Out of reach: nothing is up yet for want of them, or it stands on made ground. */ heights?: "none" | "level"; /** What is true of the heights here, a sentence for the player. */ ground?: string | null }]
   | ["progress", { engine: number }]
   | ["dive", { line: string | null; above: number; cells: number; late: number }]
   | ["state", DropState]

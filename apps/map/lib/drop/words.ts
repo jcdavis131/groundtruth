@@ -51,12 +51,13 @@ export function sayLine({ online, engine, trouble, note }: { online: boolean; en
 }
 
 /** What to know about this place once, on arrival. */
-export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolean; silent?: boolean; heights?: "none" | "level" }): string | null {
+export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolean; silent?: boolean; heights?: "none" | "level"; ground?: string | null }): string | null {
   if (place.silent && place.heights) return "The height service does not answer. The city goes up in a moment, without its hills.";
   if (place.silent) return "No map service has answered, so there is no city around you yet. It goes up as soon as one does.";
   if (place.heights === "level") return "No height service has answered yet, so the city stands on level ground. Its hills come as soon as one does.";
   if (place.empty) return "Almost nothing is mapped here: there is only the open data's height of the ground. Far out at sea that can look like dry land; it is not.";
   if (place.noStreet) return "There is no street near this spot, so you stand on open ground.";
+  if (place.ground) return place.ground;
   if (!place.us) return "The open heights are coarse here: hills are right, small steps are not.";
   return null;
 }

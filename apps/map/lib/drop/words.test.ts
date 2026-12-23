@@ -49,5 +49,9 @@ describe("small words", () => {
     // The map came, the heights did not: the service that is missing is the one that is named.
     expect(placeLine({ us: true, empty: false, noStreet: true, silent: true, heights: "none" })).toMatch(/^The height service/);
     expect(placeLine({ us: false, empty: false, noStreet: false, heights: "level" })).toMatch(/No height service.*level ground/);
+    // The engine knows better than this file what it did to the heights here; what is missing altogether goes first.
+    expect(placeLine({ us: false, empty: false, noStreet: false, ground: "We took the roofs out." })).toBe("We took the roofs out.");
+    expect(placeLine({ us: false, empty: false, noStreet: true, ground: "We took the roofs out." })).toMatch(/no street/);
+    expect(placeLine({ us: false, empty: false, noStreet: false, ground: null })).toMatch(/coarse/);
   });
 });

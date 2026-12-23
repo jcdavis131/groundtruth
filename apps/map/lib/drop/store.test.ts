@@ -14,6 +14,7 @@ describe("news from the engine", () => {
   it("says once what a place lacks", () => {
     const far = { ...FRESH, us: false };
     expect(hear(far, ["phase", { phase: "play", street: null, found: true, empty: false }], 5).note?.text).toMatch(/coarse/);
+    expect(hear(far, ["phase", { phase: "play", street: null, found: true, empty: false, ground: "We took the roofs out." }], 5).note?.text).toBe("We took the roofs out.");
   });
   it("keeps one trouble a service", () => {
     let s = { ...FRESH };
