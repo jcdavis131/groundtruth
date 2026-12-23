@@ -52,13 +52,15 @@ export interface Rule {
 
 /**
  * Follows someone and asks about the place they are at when it is time to: a rest runs out while they
- * move, and the question is about where they are then. Tell it every step; it asks seldom.
+ * move, and the question is about where they are then. Tell it every step; it asks seldom. A question
+ * without an answer (`ask` gives false) is asked again where they stand, after rests that grow to two minutes.
  */
-export function follow(ask: (at: Spot, signal: AbortSignal) => Promise<void>, { beyondM, restMs, firstMs }: Rule): { at(here: Spot): void; stop(): void } {
+export function follow(ask: (at: Spot, signal: AbortSignal) => Promise<void | boolean>, { beyondM, restMs, firstMs }: Rule): { at(here: Spot): void; stop(): void } {
   const stop = new AbortController();
   let here: Spot | null = null;
   let last: Spot | null = null;
   let next = 0;
+  let missed = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   const due = () => !!here && (!last || metresBetween(last, here) > beyondM);
@@ -72,12 +74,17 @@ export function follow(ask: (at: Spot, signal: AbortSignal) => Promise<void>, { 
       busy = true;
       try {
         // Rounded, so that the same corner is the same question for everybody.
-        await ask({ lat: Number(here.lat.toFixed(3)), lon: Number(here.lon.toFixed(3)) }, stop.signal);
+        const answered = await ask({ lat: Number(here.lat.toFixed(3)), lon: Number(here.lon.toFixed(3)) }, stop.signal);
+        missed = answered === false ? missed + 1 : 0;
+        if (missed) {
+          next = Date.now() + Math.min(restMs * 2 ** (missed - 1), 120_000);
+          last = null;
+        }
       } finally {
         busy = false;
         look();
       }
-    }, last ? Math.max(0, next - Date.now()) : firstMs);
+    }, last || missed ? Math.max(0, next - Date.now()) : firstMs);
   };
   return {
     at(place) { here = place; look(); },
@@ -104,6 +111,7 @@ function useFollow<T>(here: Spot | null, ask: (at: Spot, signal: AbortSignal) =>
     const f = follow(async (at, signal) => {
       const got = await ask(at, signal);
       if (!signal.aborted) setAnswer((was) => (got === null ? { at, got: stillHere(was, at) ? was!.got : null, failed: true } : { at, got, failed: false }));
+      return got !== null;
     }, { beyondM, restMs, firstMs });
     follower.current = f;
     return () => { f.stop(); follower.current = null; };

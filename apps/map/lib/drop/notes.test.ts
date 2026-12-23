@@ -57,6 +57,22 @@ describe("asking again on the way", () => {
     f.stop();
     expect(signals[1].aborted).toBe(true);
   });
+  it("asks again, ever more seldom, when nobody answered somebody who stands still", async () => {
+    const asked: number[] = [];
+    const start = Date.now();
+    let up = false;
+    const f = follow(async () => { asked.push((Date.now() - start) / 1000); return up; }, { beyondM: 500, restMs: 20_000, firstMs: 0 });
+    f.at({ lat: 1, lon: 1 });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(asked.slice(0, 5)).toEqual([0, 20, 60, 140, 260]);
+    expect(asked.length).toBeLessThan(9);
+    up = true;
+    await vi.advanceTimersByTimeAsync(600_000);
+    const all = asked.length;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(asked.length).toBe(all);
+    f.stop();
+  });
   it("forgets the words of a city that was left behind", () => {
     const got = { at: { lat: 46.948, lon: 7.447 } };
     expect(stillHere(got, { lat: 46.95, lon: 7.447 })).toBe(true);
