@@ -131,6 +131,18 @@ describe("askMap", () => {
     expect(refused.length).toBeGreaterThan(500);
   }, 20_000);
 
+  it("lets a question wait for the next bit of the hour's share instead of turning it away", async () => {
+    fetcher.mockImplementation(async () => answer(tree(3)));
+    const go = (i: number) => askMap(NANTES, visitor(`${i}`));
+    for (let i = 0; i < (LIMITS.mapHour.vk + LIMITS.mapHour.de) / 6; i++) await go(i);
+    const p = go(1_000);
+    const spent = fetcher.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetcher).toHaveBeenCalledTimes(spent);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await p).toMatchObject({ sure: true });
+  });
+
   it("does not race when little is left of a service's share", async () => {
     fetcher.mockImplementation(async () => answer(tree(3)));
     for (let i = 0; i < LIMITS.mapHour.de / 8; i++) {

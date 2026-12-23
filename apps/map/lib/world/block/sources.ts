@@ -298,9 +298,11 @@ function pump() {
     const free = left.find((s) => !lanes[s].busy && lanes[s].rest.openAt() <= now && (!race || lanes[s].rest.spare()));
     if (free) return void tryMap(job, free);
     if (race) return;
-    // Everybody left is resting: worth a short wait, not a long one.
+    // Everybody left is resting: worth a short wait, not a long one. Where only the share of the hour is used up,
+    // the next bit of it is near, and waiting here keeps the order: a landing first.
+    const back = Math.min(...left.map((s) => lanes[s].rest.until));
     const soon = Math.min(...left.map((s) => Math.max(lanes[s].busy ? now : 0, lanes[s].rest.openAt())));
-    if (soon > now + LIMITS.mapPatienceMs || soon > job.endsAt - 5_000) giveUp(job);
+    if (back > now + LIMITS.mapPatienceMs || soon > job.endsAt - 5_000) giveUp(job);
   };
   const line = inTurn();
   for (const job of line) if (!job.running.size) start(job);

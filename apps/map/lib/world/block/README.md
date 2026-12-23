@@ -165,7 +165,8 @@ can cause. The ceiling holds per process: with several processes at work the ser
 older `/api/world/scene` route keeps its own small count and is not in these numbers.
 
 **One visitor** holds at most 4 of the 16 waiting places. Who has had little comes first, so a landing goes before the next
-street of somebody who is there already, and in a full queue takes the place of the last such question.
+street of somebody who is there already, and in a full queue takes the place of the last such question. When only the share
+of the hour is used up a question waits for the next bit of it, 44 s at most, and is then answered 503.
 
 **1,000 visitors in an hour, one process** (SIMULATED on 23 December 2026: the real code with made-up services that take 4 to
 13 s, a tenth of them 10 s more, and fail 15 % of the time; each visitor asks for 3 x 3 squares, three at a time, and a third of
@@ -173,13 +174,14 @@ them drives on for 18 more; the requests of 68 minutes are counted):
 
 | Where they land | Requests to Dresel / VK / FOSSGIS / 3DEP | Own square there within 10 s | 30 s | 4 min |
 |---|---|---|---|---|
-| 90 % in the 13 places the page offers | 238 / 336 / 120 / 360 | 95 % | 100 % | 100 % |
-| the same, services failing half the time | 153 / 84 / 109 / 202 | 87 % | 89 % | 91 % |
-| 70 % there, 30 % anywhere else | 375 / 377 / 125 / 374 | 75 % | 88 % | 93 % |
-| everybody in a place of their own | 380 / 355 / 126 / 380 | 6 % | 19 % | 35 % |
+| 90 % in the 13 places the page offers | 252 / 351 / 117 / 338 | 94 % | 100 % | 100 % |
+| the same, services failing half the time | 215 / 150 / 127 / 273 | 87 % | 90 % | 93 % |
+| 70 % there, 30 % anywhere else | 368 / 352 / 127 / 366 | 74 % | 92 % | 96 % |
+| everybody in a place of their own | 382 / 383 / 127 / 359 | 2 % | 17 % | 45 % |
 
+One run each; the last digits move by a few with every change of the dice.
 So 1,000 an hour is fine while most go where others have been, and the services never see more than the ceiling. A thousand
-people each in a different unvisited place is more than free services can be asked for: about a third of them would get a city.
+people each in a different unvisited place is more than free services can be asked for: fewer than half of them would get a city.
 The remedy for that is a map copy of our own, not a higher ceiling.
 
 NOT MEASURED: how the host's CDN keeps these answers, how many processes the host starts, and what the services think of it.
@@ -190,6 +192,8 @@ The handler called in one process against the real services, one question at a t
 the start. Sizes are gzip. One run each, on a shared machine: these are samples, not promises.
 The services themselves had met some of these questions less than an hour before, so they may have answered from
 their own memory: certainly the fine ground of San Francisco and Miami, whose 1 s is not a cold time.
+Later that day the question was widened (quays, towers, squares, other rails); two single checks of the wider one: London
+1.7 s through FOSSGIS, 733 elements; Chicago 15.1 s through Dresel Systems, 686 elements.
 
 | City | First ground | Map, cold | Read through | Elements / buildings | Map reply | Fine ground, cold |
 |---|---|---|---|---|---|---|

@@ -37,9 +37,9 @@ const PACKED_MOST = 1_900_000;
  * New work one visitor may cause: a full arrival at once, then what a car or a plane needs, and over an hour no
  * more than a share of what the services are asked in all. Kept answers cost nothing.
  */
-export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, remembered: 5_000 } as const;
+export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, forgetS: 900, remembered: 5_000 } as const;
 const COST = { map: 1, single: 0.5, fine: 1, first: 0.25 } as const;
-const purses = new Map<string, { left: number; hour: number; at: number }>();
+const purses = new Map<string, { left: number; hour: number; got: number; at: number }>();
 const salt = randomBytes(16);
 
 /**
@@ -69,12 +69,14 @@ export function visitorOf(request: Request): Visitor {
     return {
       left: old ? Math.min(VISITOR.most, old.left + past * VISITOR.perSecond) : VISITOR.most,
       hour: old ? Math.min(VISITOR.hourMost, old.hour + past * VISITOR.hourPerSecond) : VISITOR.hourMost,
+      // What the visitor has had, for the queue: a quarter of an hour later one reading is forgotten.
+      got: old ? Math.max(0, old.got - past / VISITOR.forgetS) : 0,
     };
   };
   return {
     name,
     get had() {
-      return Math.floor(VISITOR.hourMost - purseAt(Date.now()).hour);
+      return Math.round(purseAt(Date.now()).got);
     },
     spend(cost) {
       const now = Date.now();
@@ -82,12 +84,12 @@ export function visitorOf(request: Request): Visitor {
       const wait = Math.max((cost - purse.left) / VISITOR.perSecond, (cost - purse.hour) / VISITOR.hourPerSecond);
       const paid = wait > 0 ? 0 : cost;
       purses.delete(name);
-      purses.set(name, { left: purse.left - paid, hour: purse.hour - paid, at: now });
+      purses.set(name, { left: purse.left - paid, hour: purse.hour - paid, got: purse.got + paid, at: now });
       if (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
       if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
       return () => {
         const mine = purses.get(name);
-        if (mine) purses.set(name, { ...mine, left: mine.left + cost, hour: mine.hour + cost });
+        if (mine) purses.set(name, { ...mine, left: mine.left + cost, hour: mine.hour + cost, got: mine.got - cost });
       };
     },
   };
