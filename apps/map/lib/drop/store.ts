@@ -43,7 +43,7 @@ export function hear(s: DropUi, [kind, d]: News, now: number): Partial<DropUi> {
       if (d.phase === "loading") return { phase: "loading", line: null, state: null, note: null };
       if (d.phase === "dive") return { phase: "dive", us: d.us, line: null, troubles: [] };
       {
-        const text = placeLine({ us: s.us, empty: d.empty, noStreet: d.found === false, silent: d.silent });
+        const text = placeLine({ us: s.us, empty: d.empty, noStreet: d.found === false, silent: d.silent, heights: d.heights });
         return { phase: "play", line: null, note: text ? { text, at: now } : s.note };
       }
     case "progress": return { progress: Math.max(s.progress, d.engine) };

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { Game } from "@/lib/drop/engine";
 import { HELP, TOUCH_HELP } from "@/lib/drop/keys";
 import type { NearNote } from "@/lib/drop/notes";
-import { hitsOf, type Hit } from "@/lib/drop/search";
+import { landingsOf, type Hit } from "@/lib/drop/search";
 import { useDropUi, type Panel } from "@/lib/drop/store";
 import { atSunClock, compassWord, LOOKS, metres, sunClock, weatherLine } from "@/lib/drop/words";
 import DropLinkButton from "@/components/dropin/LinkButton";
@@ -34,14 +34,14 @@ export default function Panels(p: Props) {
     case "notes": return <NotesSheet notes={p.notes} failed={p.notesFailed} onClose={close} game={p.game} />;
     case "settings": return <SettingsSheet {...p} onClose={close} />;
     case "help": return <HelpSheet touch={p.touch} onClose={close} />;
-    case "credits": return <CreditsSheet onClose={close} />;
+    case "credits": return <CreditsSheet touch={p.touch} onClose={close} />;
     default: return null;
   }
 }
 
 function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void }) {
   const [text, setText] = useState("");
-  const [found, setFound] = useState<{ for: string; hits: Hit[]; failed: boolean } | null>(null);
+  const [found, setFound] = useState<{ for: string; hits: Hit[]; areas: boolean; failed: boolean } | null>(null);
   const q = text.trim();
   useEffect(() => {
     if (q.length < 3) return;
@@ -50,9 +50,9 @@ function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void
       try {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`, { signal: stop.signal });
         if (!res.ok) throw new Error(String(res.status));
-        setFound({ for: q, hits: hitsOf(await res.json()), failed: false });
+        setFound({ for: q, ...landingsOf(await res.json()), failed: false });
       } catch {
-        if (!stop.signal.aborted) setFound({ for: q, hits: [], failed: true });
+        if (!stop.signal.aborted) setFound({ for: q, hits: [], areas: false, failed: true });
       }
     }, 450);
     return () => { clearTimeout(timer); stop.abort(); };
@@ -72,7 +72,7 @@ function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void
             <ul>{current.hits.map((h) => (
               <li key={`${h.lat},${h.lon},${h.name}`}><button type="button" className={row} onClick={() => go(h.lat, h.lon)}><span className="font-medium">{h.name.split(",")[0]}</span><span className="text-[12px] text-muted-foreground">{h.name.split(",").slice(1).join(",").trim()}</span></button></li>
             ))}</ul>
-          ) : <p className="py-2 text-[13px]">{current.failed ? "The search is not answering. Try again in a moment." : "Nothing found. Try the city's name with it."}</p>
+          ) : <p className="py-2 text-[13px]">{current.failed ? "The search is not answering. Try again in a moment." : current.areas ? "That is a whole country or region. Type a city in it." : "Nothing found. Try the city's name with it."}</p>
         ) : q.length >= 3 ? <p className="py-2 text-[13px] text-muted-foreground">Searching</p> : (
           <>
             <h3 className="mt-3 text-[12px] text-muted-foreground">Or start here</h3>
@@ -178,7 +178,7 @@ function HelpSheet({ touch, onClose }: { touch: boolean; onClose: () => void }) 
   );
 }
 
-function CreditsSheet({ onClose }: { onClose: () => void }) {
+function CreditsSheet({ touch, onClose }: { touch: boolean; onClose: () => void }) {
   const credits = useDropUi((s) => s.credits);
   const us = useDropUi((s) => s.us);
   return (
@@ -191,7 +191,7 @@ function CreditsSheet({ onClose }: { onClose: () => void }) {
       {!us && <p className="mt-3 text-[13px] text-muted-foreground">Outside the United States there are no open aerial pictures here, and the heights are coarse.</p>}
       <h3 className="mt-5 text-[13px] font-semibold">What is not real</h3>
       <p className="mt-1 text-[13px]">{LOOKS[3].says} {LOOKS[2].says}</p>
-      <p className="mt-2 text-[12px] text-muted-foreground">Press E to see it in colour. Do not use this for navigation or to judge a building.</p>
+      <p className="mt-2 text-[12px] text-muted-foreground">{touch ? "The eye at the top shows it in colour." : "Press E to see it in colour."} Do not use this for navigation or to judge a building.</p>
     </Sheet>
   );
 }

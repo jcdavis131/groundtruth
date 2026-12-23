@@ -29,7 +29,8 @@ export interface DropState {
   /** Share of the squares within 150 m that are there. */
   loaded: number;
   empty: boolean;
-  level: "measured" | "first" | "none";
+  /** "level": no height service has answered, so the ground is made level until one does. */
+  level: "measured" | "first" | "level" | "none";
 }
 
 export interface TouchState {
@@ -56,7 +57,7 @@ export interface SkyNews {
 }
 
 export type News =
-  | ["phase", { phase: "loading"; step: "engine" | "place" } | { phase: "dive"; us: boolean } | { phase: "play"; street: string | null; found?: boolean; silent?: boolean; empty: boolean }]
+  | ["phase", { phase: "loading"; step: "engine" | "place" } | { phase: "dive"; us: boolean } | { phase: "play"; street: string | null; found?: boolean; silent?: boolean; empty: boolean; /** Out of reach: nothing is up yet for want of them, or it stands on made ground. */ heights?: "none" | "level" }]
   | ["progress", { engine: number }]
   | ["dive", { line: string | null; above: number; cells: number; late: number }]
   | ["state", DropState]

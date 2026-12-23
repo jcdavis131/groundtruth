@@ -58,5 +58,8 @@ describe("small words", () => {
     expect(placeLine({ us: true, empty: true, noStreet: true })).not.toMatch(/are real/);
     // No answer is not the same as an empty place.
     expect(placeLine({ us: true, empty: false, noStreet: true, silent: true })).toMatch(/No map service has answered/);
+    // The map came, the heights did not: the service that is missing is the one that is named.
+    expect(placeLine({ us: true, empty: false, noStreet: true, silent: true, heights: "none" })).toMatch(/^The height service/);
+    expect(placeLine({ us: false, empty: false, noStreet: false, heights: "level" })).toMatch(/No height service.*level ground/);
   });
 });

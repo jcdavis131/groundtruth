@@ -12,7 +12,7 @@ export function Key({ children }: { children: ReactNode }) {
   return <kbd className="hud-kbd inline-block min-w-4 bg-background/60 text-center !text-[11px] leading-4">{children}</kbd>;
 }
 
-/** A panel beside the city, not over it: the game goes on, and closing it gives the keys back. */
+/** A panel under the tools, never over them (./Hud gives it the room): the game goes on, and closing it gives the keys back. */
 export function Sheet({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -26,7 +26,7 @@ export function Sheet({ title, onClose, children, wide = false }: { title: strin
       role="dialog"
       aria-label={title}
       tabIndex={-1}
-      className={`hud-panel pointer-events-auto !absolute z-30 flex flex-col outline-none inset-x-2 bottom-2 max-h-[72dvh] sm:inset-x-auto sm:bottom-auto sm:right-3 sm:top-[68px] sm:max-h-[calc(100dvh-140px)] ${wide ? "sm:w-[min(560px,calc(100vw-24px))]" : "sm:w-[360px]"}`}
+      className={`hud-panel pointer-events-auto !absolute z-30 flex flex-col outline-none inset-x-2 top-2 max-h-[calc(100%-36px)] sm:left-auto sm:right-3 ${wide ? "sm:w-[min(560px,calc(100vw-24px))]" : "sm:w-[360px]"}`}
     >
       <header className="flex items-center justify-between border-b border-border pl-4 pr-1">
         <h2 className="hud-display text-[14px] font-semibold">{title}</h2>
