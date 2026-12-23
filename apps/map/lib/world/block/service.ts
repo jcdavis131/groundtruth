@@ -45,13 +45,27 @@ const PACKED_MOST = 1_900_000;
  */
 export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, forgetS: 900, remembered: 20_000 } as const;
 /**
- * A larger IPv6 network (/48) holds 65,536 home lines, and one person can have all of them: together they may cause
- * as much as this many visitors, and wait in the queue as one who has had the middle one's part.
+ * A larger IPv6 network (/48) holds 65,536 home lines. One person can have all of them, or a city's phones share it.
+ * Together they may cause as much as `times` visitors. In the queue that counts only while they have had more than `part`
+ * of everything that was read lately: then all of them wait as one who has had the middle one's part. So one person
+ * with borrowed lines gets that much of a busy hour and no more, and people on phones wait like everybody else.
  */
-export const NETWORK = { times: 4 } as const;
+export const NETWORK = { times: 4, part: 1 / 8 } as const;
 const COST = { map: 1, single: 0.5, fine: 1, first: 0.25, far: 1 } as const;
 const purses = new Map<string, { left: number; hour: number; got: number; at: number }>();
 const salt = randomBytes(16);
+/** What was read lately for each larger network, and for everybody under "". It fades to a third in `forgetS`. */
+const lately = new Map<string, { read: number; at: number }>();
+const readFor = (who: string, now: number) => {
+  const l = lately.get(who);
+  return l ? l.read * Math.exp((l.at - now) / 1000 / VISITOR.forgetS) : 0;
+};
+function note(who: string, cost: number, now: number) {
+  const read = readFor(who, now) + cost;
+  lately.delete(who);
+  lately.set(who, { read, at: now });
+  if (lately.size > VISITOR.remembered) lately.delete(lately.keys().next().value!);
+}
 
 /**
  * What counts as one visitor. A home line has a whole IPv6 network of 2^64 addresses (/64), so only that half
@@ -111,7 +125,8 @@ function account(name: string, network?: string, kind = ""): Visitor {
     get had() {
       const now = Date.now();
       const first = mine(now, FIRST);
-      return Math.round(Math.max(...mine(now, "").map((p, i) => (p.got + first[i].got) / p.size)));
+      const [own, together = 0] = mine(now, "").map((p, i) => (p.got + first[i].got) / p.size);
+      return Math.round(network && readFor(network, now) > NETWORK.part * readFor("", now) ? Math.max(own, together) : own);
     },
     spend(cost, extra = false) {
       const now = Date.now();
@@ -122,6 +137,8 @@ function account(name: string, network?: string, kind = ""): Visitor {
       }));
       const paid = wait > 0 ? 0 : cost;
       const felt = extra ? 0 : paid;
+      const count = (cost: number, now: number) => ["", ...(network ? [network] : [])].forEach((who) => note(who, cost, now));
+      if (felt) count(felt, now);
       for (const { name, left, hour, got } of all) {
         purses.delete(name);
         purses.set(name, { left: left - paid, hour: hour - paid, got: got + felt, at: now });
@@ -129,6 +146,7 @@ function account(name: string, network?: string, kind = ""): Visitor {
       while (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
       if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
       return () => {
+        if (felt) count(-felt, Date.now());
         for (const { name } of all) {
           const p = purses.get(name);
           if (p) purses.set(name, { ...p, left: p.left + cost, hour: p.hour + cost, got: p.got - (extra ? 0 : cost) });
@@ -488,4 +506,5 @@ export function forgetBlocks() {
   failed.clear();
   crowded.clear();
   purses.clear();
+  lately.clear();
 }

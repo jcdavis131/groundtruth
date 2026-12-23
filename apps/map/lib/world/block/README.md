@@ -171,9 +171,12 @@ first allowance left, so that a horizon never uses up what the next street needs
 question that no service was asked. `429` says when the next one is free, and it is each visitor's own: whoever joins a
 question that somebody else asked first never gets that person's refusal. A visitor is an IPv4 address or an IPv6 network
 of the size one home line has (/64). All lines of one larger network (/48) share a second, coarser allowance, that of 4 visitors,
-and hold at most 8 of the 16 waiting places, because one person can have all 65,536 of them. The first ground has such a
-second allowance too. In the queue, places held by neighbours (the same /48, or the same 256 IPv4 addresses) set a visitor back
-by one for every four of them, so people who share a network are hardly set back and nobody fills the line with borrowed addresses.
+for the first ground too, and hold at most 8 of the 16 waiting places, because one person can have all 65,536 of them.
+
+Phones of one operator share such a network as well, so in the queue it sets nobody back as long as it has had no more than an
+eighth of everything read lately (a quarter of an hour). A network that has had more waits as one visitor who has had a quarter
+of it: in a busy hour one person with borrowed lines gets that eighth and no more. Places held by neighbours (the same /48, or
+the same 256 IPv4 addresses) count too, four of them like one of the visitor's own.
 
 The two older routes `/api/world/scene` and `/api/world/terrain` tell the host's CDN how long a complete answer may be
 repeated (`Vercel-CDN-Cache-Control`, never longer than the server itself would repeat it) only in a build with

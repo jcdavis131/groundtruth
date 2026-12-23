@@ -253,7 +253,7 @@ describe("GET /api/world/block", () => {
     expect((await get("epsg=32614&bx=1300&by=8372", "192.0.2.77")).status).toBe(200);
     vi.setSystemTime(CLOCK + 10 * 60_000);
     expect((await get("epsg=32614&bx=1310&by=8372")).status).toBe(200);
-  });
+  }, 20_000); // it works out the ground of two dozen groups
 
   it("lets one address hold only a small part of the queue, and serves a newcomer at once", async () => {
     noGround();
@@ -314,6 +314,22 @@ describe("GET /api/world/block", () => {
     expect(visitor("2001:db8:4:ffff::1").had).toBeGreaterThan(20); // and it stands behind a newcomer for it
     // One IPv4 address is one visitor, whatever its neighbours do.
     for (let i = 0; i < 200; i++) expect(pays(`198.51.100.${i}`)).toBe(true);
+  });
+
+  it("sets nobody back for sharing a network with others, as on a phone, unless the network has more than its part", () => {
+    const visitor = (ip: string) => visitorOf(new Request("http://x", { headers: { "x-forwarded-for": ip } }));
+    // Sixty people land, six of them on phones of one network.
+    for (let i = 0; i < 54; i++) for (let k = 0; k < 4; k++) visitor(`192.0.2.${i}`).spend(1);
+    for (let i = 0; i < 6; i++) for (let k = 0; k < 4; k++) visitor(`2001:db8:6:${i}::1`).spend(1);
+    expect([visitor("192.0.2.99").had, visitor("2001:db8:6:99::1").had]).toEqual([0, 0]);
+    expect(visitor("2001:db8:6:1::1").had).toBe(4);
+    // One person who goes through the lines of such a network stands behind both, with every new line.
+    for (let i = 0; i < 80; i++) visitor(`2001:db8:7:${i.toString(16)}::1`).spend(1);
+    expect(visitor("2001:db8:7:fff::1").had).toBeGreaterThanOrEqual(80 / NETWORK.times);
+    // Later, when others have had their turn, it is a network like any other again.
+    vi.setSystemTime(CLOCK + 1_800_000);
+    for (let i = 100; i < 200; i++) for (let k = 0; k < 4; k++) visitor(`192.0.2.${i}`).spend(1);
+    expect(visitor("2001:db8:7:fff::1").had).toBe(0);
   });
 
   it("lets a whole network hold only half of the queue, and puts it behind a newcomer", async () => {
