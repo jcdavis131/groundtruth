@@ -14,6 +14,8 @@ const GROUP_M = BLOCK_M * GROUP;
 /** Lowest shore and highest summit on land, with room to spare; the tiles also hold the sea floor. */
 const LOWEST_M = -12_000;
 const HIGHEST_M = 9_000;
+/** Nearer to zero than this, but not zero, is no height: the survey sends 1.18e-38 where it has none. */
+const NOTHING_M = 1e-30;
 
 /** Samples along a side of a square and of its group, metres between them, and what the numbers are. */
 export const GROUND = {
@@ -313,7 +315,7 @@ export function decodeHeightTiff(file: ArrayBuffer, n: number, place: { x: numbe
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < tw && left + c < n; c++) {
         const h = v.getFloat32(start + (r * tw + c) * 4, true);
-        out[(n - 1 - top - r) * n + left + c] = h > LOWEST_M && h < HIGHEST_M && h !== hole ? h : NaN;
+        out[(n - 1 - top - r) * n + left + c] = h > LOWEST_M && h < HIGHEST_M && h !== hole && !(h !== 0 && Math.abs(h) < NOTHING_M) ? h : NaN;
       }
     }
   });

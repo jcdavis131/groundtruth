@@ -32,6 +32,11 @@ describe("decodeHeightTiff", () => {
     const z = decodeHeightTiff(tiff(401, (i, row) => (row === 400 ? [-3.4028234663852886e38, NaN, 9999, 20_000][i] ?? 5 : 5), place, "9999"), 401, place);
     expect([...z.slice(0, 5)]).toEqual([NaN, NaN, NaN, NaN, 5]);
   });
+  it("takes the smallest number there is for a hole, and a real zero for the height of the sea", () => {
+    // The survey sends 1.18e-38 where it has nothing, without a tag that says so.
+    const z = decodeHeightTiff(tiff(401, (i, row) => (row === 400 ? [1.1754943508222875e-38, -1.1754943508222875e-38, 0, 0.01][i] ?? 5 : 5), place), 401, place);
+    expect([...z.slice(0, 5)]).toEqual([NaN, NaN, 0, Math.fround(0.01), 5]);
+  });
   it("reads a tile the service left out (offset 0) as holes, not as the head of the file", () => {
     const place = { x: 600_000, y: 2_300_000, step: 2 };
     const file = tiff(200, () => 7.5, place);
