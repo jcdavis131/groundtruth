@@ -34,7 +34,7 @@ export default function Panels(p: Props) {
     case "notes": return <NotesSheet notes={p.notes} failed={p.notesFailed} onClose={close} game={p.game} />;
     case "settings": return <SettingsSheet {...p} onClose={close} />;
     case "help": return <HelpSheet touch={p.touch} onClose={close} />;
-    case "credits": return <CreditsSheet onClose={close} />;
+    case "credits": return <CreditsSheet touch={p.touch} onClose={close} />;
     default: return null;
   }
 }
@@ -186,7 +186,7 @@ function HelpSheet({ touch, onClose }: { touch: boolean; onClose: () => void }) 
   );
 }
 
-function CreditsSheet({ onClose }: { onClose: () => void }) {
+function CreditsSheet({ touch, onClose }: { touch: boolean; onClose: () => void }) {
   const credits = useDropUi((s) => s.credits);
   const us = useDropUi((s) => s.us);
   return (
@@ -199,7 +199,7 @@ function CreditsSheet({ onClose }: { onClose: () => void }) {
       {!us && <p className="mt-3 text-[13px] text-muted-foreground">Outside the United States there are no open aerial pictures here, and the heights are coarse.</p>}
       <h3 className="mt-5 text-[13px] font-semibold">What is not real</h3>
       <p className="mt-1 text-[13px]">{LOOKS[3].says} {LOOKS[2].says}</p>
-      <p className="mt-2 text-[12px] text-muted-foreground">Press E to see it in colour. Do not use this for navigation or to judge a building.</p>
+      <p className="mt-2 text-[12px] text-muted-foreground">{touch ? "The eye at the top shows it in colour." : "Press E to see it in colour."} Do not use this for navigation or to judge a building.</p>
     </Sheet>
   );
 }

@@ -43,6 +43,7 @@ export default function DropCity({ entry }: { entry: Entry }) {
   const calm = useMedia(CALM);
   const phase = useDropUi((s) => s.phase);
   const sources = useDropUi((s) => s.sources);
+  const lost = useDropUi((s) => s.lost);
   const panel = useDropUi((s) => s.panel);
   const lat = useDropUi((s) => s.state?.lat);
   const lon = useDropUi((s) => s.state?.lon);
@@ -124,21 +125,22 @@ export default function DropCity({ entry }: { entry: Entry }) {
   }, [game]);
 
   return (
-    <main className="fixed inset-0 select-none overflow-hidden bg-background" style={entry.colour ? { backgroundColor: entry.colour } : undefined}>
+    <main className="fixed inset-0 select-none overflow-clip bg-background" style={entry.colour ? { backgroundColor: entry.colour } : undefined}>
       <canvas
         key={runKey(run)}
         ref={canvas}
         tabIndex={0}
-        aria-label="The city. W, A, S and D or the arrow keys move you. H shows all keys."
-        className={`absolute inset-0 size-full touch-none outline-none transition-opacity duration-500 ${phase === "loading" || phase === "failed" ? "opacity-0" : "opacity-100"}`}
+        aria-label={touch ? "The city. Your left thumb walks, your right thumb looks." : "The city. W, A, S and D or the arrow keys move you. H shows all keys."}
+        className={`absolute inset-0 size-full touch-none outline-none transition-opacity duration-500 ${phase === "loading" || phase === "failed" || lost ? "opacity-0" : "opacity-100"}`}
       />
       {phase === "play" ? (
         <>
           <Guard><NoteTags game={game} notes={near} /></Guard>
           {touch && <TouchPad />}
-          <Hud touch={touch} back={back} open={open} pause={pause} game={game} restart={() => restart()} />
-          {/* Keyed by the panel: one that failed does not keep the others shut. */}
-          <Guard key={panel ?? "none"} onFault={() => useDropUi.setState({ panel: null, note: { text: "That panel had a fault and was closed. The city goes on.", at: Date.now() } })}><Panels game={game} notes={near} notesFailed={notesFailed} touch={touch} open={open} back={back} quality={run.quality} restart={restart} /></Guard>
+          <Hud touch={touch} back={back} open={open} pause={pause} game={game} restart={() => restart()}>
+            {/* Keyed by the panel: one that failed does not keep the others shut. */}
+            <Guard key={panel ?? "none"} onFault={() => useDropUi.setState({ panel: null, note: { text: "That panel had a fault and was closed. The city goes on.", at: Date.now() } })}><Panels game={game} notes={near} notesFailed={notesFailed} touch={touch} open={open} back={back} quality={run.quality} restart={restart} /></Guard>
+          </Hud>
         </>
       ) : (
         <Arriving back={back} skip={() => game?.skip()} retry={() => restart()} />

@@ -41,13 +41,20 @@ export function troubleLine(troubles: Trouble[], loaded: number, now: number, on
   if (loaded >= 0.75) return null;
   const kinds = new Set(troubles.filter((t) => now - t.when < Math.max(FRESH_MS, (t.again_s ?? 0) * 1000 + 5000)).map((t) => SERVICE[t.svc]));
   if (kinds.has("map")) return "The map service is busy. The city goes on as soon as it answers; until then you can move in what is here.";
-  if (kinds.has("ground")) return "The height service is slow, so the next streets are late.";
+  if (kinds.has("ground")) return "The height service does not answer, so the next streets are late and their ground is rough.";
   return null;
 }
 
+/** The one line on the picture. Being offline explains whatever else the engine or a service has to say, so it comes first. */
+export function sayLine({ online, engine, trouble, note }: { online: boolean; engine?: string; trouble: string | null; note: string | null }): string | null {
+  return (online ? engine : null) || trouble || note;
+}
+
 /** What to know about this place once, on arrival. */
-export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolean; silent?: boolean }): string | null {
+export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolean; silent?: boolean; heights?: "none" | "level" }): string | null {
+  if (place.silent && place.heights) return "The height service does not answer. The city goes up in a moment, without its hills.";
   if (place.silent) return "No map service has answered, so there is no city around you yet. It goes up as soon as one does.";
+  if (place.heights === "level") return "No height service has answered yet, so the city stands on level ground. Its hills come as soon as one does.";
   if (place.empty) return "Almost nothing is mapped here: there is only the open data's height of the ground. Far out at sea that can look like dry land; it is not.";
   if (place.noStreet) return "There is no street near this spot, so you stand on open ground.";
   if (!place.us) return "The open heights are coarse here: hills are right, small steps are not.";

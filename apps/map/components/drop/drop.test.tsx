@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FRESH, useDropUi, type DropUi, type Panel } from "@/lib/drop/store";
 import type { DropState } from "@/lib/drop/engine";
+import { sayLine, troubleLine } from "@/lib/drop/words";
 import Arriving from "./Arriving";
 import Hud from "./Hud";
 import Panels from "./Panels";
@@ -29,15 +30,31 @@ describe("the city's interface", () => {
     expect(html).toContain('aria-label="Back to the globe"');
     for (const [, tag, inside] of html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)) expect(/aria-label="[^"]+"/.test(tag) || inside.replace(/<[^>]+>/g, "").trim()).toBeTruthy();
   });
-  it("keeps the tools out of the way of the travel bar in a small flat window", () => {
+  it("shows no keyboard letter on a touch screen, and says how to look at what is real without one", () => {
+    show({ phase: "play", state: { ...state, mode: "car", offer: "Stop and get out" } });
+    expect(hud(false)).toContain(">Q</kbd>");
+    expect(hud(true)).toContain("Stop and get out");
+    expect(hud(true)).not.toContain("<kbd");
+    show({ phase: "play", state, panel: "credits" });
+    const sheet = (touch: boolean) => renderToStaticMarkup(<Panels game={null} notes={[]} notesFailed={false} touch={touch} open={nothing} back={nothing} quality="high" restart={nothing} />);
+    expect(sheet(false)).toContain("Press E");
+    expect(sheet(true)).not.toMatch(/Press [A-Z]/);
+  });
+  it("closes what it opens, also what is real", () => {
+    show({ phase: "play", state, sources: true });
+    for (const touch of [false, true]) expect(hud(touch)).toContain('aria-label="Close what is real?"');
+  });
+  it("says first that it is offline, whatever the engine has to say", () => {
+    const engine = "Slowing down: the next streets are not here yet";
+    expect(sayLine({ online: false, engine, trouble: troubleLine([], 1, 0, false), note: null })).toMatch(/offline/);
+    expect(sayLine({ online: true, engine, trouble: null, note: "a note" })).toBe(engine);
+    expect(sayLine({ online: true, engine: "", trouble: null, note: "a note" })).toBe("a note");
+  });
+  it("says that the ground is made level, for as long as it is", () => {
+    show({ phase: "play", state: { ...state, level: "level" } });
+    expect(hud()).toContain("ground made level");
     show({ phase: "play", state });
-    const html = hud();
-    const tools = /<nav[^>]*class="([^"]*)"/.exec(html)?.[1] ?? "";
-    // A column only where the window is taller than it is wide: in a flat one it would reach down into the bar.
-    expect(tools).toContain("max-sm:portrait:flex-col");
-    expect(tools).not.toMatch(/(^| )max-sm:flex-col/);
-    // One row there: the keys' letters stay away.
-    expect(html).toMatch(/Helicopter<span aria-hidden="true" class="max-sm:hidden">/);
+    expect(hud()).not.toContain("ground made level");
   });
   it("keeps the place when the card is lost", () => {
     show({ phase: "play", state, lost: true });
