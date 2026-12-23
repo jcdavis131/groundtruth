@@ -159,8 +159,8 @@ other services meanwhile, or are answered 503 with the time to come back.
 **Ceiling per process, whatever comes in** (`LIMITS` in `sources.ts`): in any hour at most 360 requests each to Dresel Systems
 and VK Maps, 120 to overpass-api.de and 360 to the elevation server; a sixth of that at once, the rest spread evenly.
 One request at a time per map service, 2 s apart. The basis: overpass-api.de asks its users to stay under about 10,000
-requests and 1 GB a day. 120 an hour is 2,880 a day, and at some 200 kB packed for a group 0.6 GB (ESTIMATED). The other
-two publish no number we know of; 360 an hour, one every 10 s, is our own choice, about what one patient user of one lane
+requests and 1 GB a day (its [manual](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), read on 23 December 2026). 120 an hour is 2,880 a day, and at some 200 kB packed for a group 0.6 GB (ESTIMATED). VK Maps
+says that it has no request limit at present, and we know of no number from Dresel Systems; 360 an hour, one every 10 s, is our own choice, about what one patient user of one lane
 can cause. The ceiling holds per process: with several processes at work the services see that many times more. The
 older `/api/world/scene` route keeps its own small count and is not in these numbers.
 
