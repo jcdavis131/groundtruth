@@ -22,7 +22,10 @@ let on: Record<string, Handler>;
 let wide: Record<string, Handler>;
 let stop: () => void;
 const listens = (to: () => Record<string, Handler>) => ({
-  addEventListener: (k: string, f: Handler) => { to()[k] = f; },
+  addEventListener: (k: string, f: Handler) => {
+    const first = to()[k];
+    to()[k] = first ? (e) => { first(e); f(e); } : f;
+  },
   removeEventListener: (k: string) => { delete to()[k]; },
 });
 const body = { tagName: "BODY" };
@@ -123,7 +126,10 @@ describe("zooming in past the map's floor", () => {
     expect(mocks.blocks).toHaveBeenCalledOnce();
     expect(mocks.code).toHaveBeenCalledOnce();
     expect(mocks.dropInAt).not.toHaveBeenCalled();
+    // Three quick notches are not enough for the second one, four are.
     await wheel(3);
+    expect(mocks.dropInAt).not.toHaveBeenCalled();
+    await wheel(4);
     expect(mocks.dropInAt).toHaveBeenCalledExactlyOnceWith(SPOT);
     expect(offer()).toBeNull();
   });
@@ -235,6 +241,54 @@ describe("zooming in past the map's floor", () => {
       expect(mocks.dropInAt, `${apart} ms apart`).not.toHaveBeenCalled();
       await wheel(1, 1);
     }
+  });
+
+  it("nor does one turned as a hand turns it, now a little faster, now a little slower", async () => {
+    // The two rhythms with which the reviewer of 2026-12-23 fell into Porto and Sydney.
+    for (const gaps of [[520, 430, 610, 480, 560, 700, 450, 530, 640], [700, 520, 480, 830, 560, 450, 590, 760]]) {
+      for (let i = 0; i < 40; i++) {
+        on.wheel({ timeStamp: performance.now(), deltaY: -100, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: () => {}, stopImmediatePropagation: () => {} });
+        await vi.advanceTimersByTimeAsync(gaps[i % gaps.length]);
+      }
+      expect(offer()).toMatchObject({ spot: SPOT });
+      expect(mocks.dropInAt).not.toHaveBeenCalled();
+      await wheel(1, 1);
+    }
+  });
+
+  it("Escape takes the line back, once, and what is left of that zoom brings no new one", async () => {
+    const escape = (more: object = {}) => {
+      const prevent = vi.fn();
+      wide.keydown({ key: "Escape", timeStamp: performance.now(), target: body, preventDefault: prevent, ...more });
+      return prevent.mock.calls.length > 0;
+    };
+    const notch = () => on.wheel({ timeStamp: performance.now(), deltaY: -100, deltaMode: 0, ctrlKey: false, clientX: 5, clientY: 5, preventDefault: () => {}, stopImmediatePropagation: () => {} });
+    expect(escape()).toBe(false);
+    await press("+", 100);
+    expect(offer()).not.toBeNull();
+    // A field, a dialog or another mode keeps its own Escape.
+    expect(escape({ target: { closest: () => null } })).toBe(false);
+    expect(offer()).not.toBeNull();
+    expect(escape()).toBe(true);
+    expect(offer()).toBeNull();
+    expect(escape()).toBe(false);
+    await vi.advanceTimersByTimeAsync(GAP_MS + 100);
+    notch();
+    expect(offer()).not.toBeNull();
+    escape();
+    for (let i = 0; i < 8; i++) { await vi.advanceTimersByTimeAsync(40); notch(); }
+    expect(offer()).toBeNull();
+    // The same after a dive that Escape called off in the middle of a zoom.
+    mocks.busy = true;
+    await vi.advanceTimersByTimeAsync(GAP_MS + 100);
+    notch();
+    mocks.busy = false;
+    await vi.advanceTimersByTimeAsync(40);
+    notch();
+    expect(offer()).toBeNull();
+    await vi.advanceTimersByTimeAsync(GAP_MS + 100);
+    notch();
+    expect(offer()).not.toBeNull();
   });
 
   it("so does a mouse whose every notch is a long way", async () => {

@@ -57,9 +57,9 @@ export function atFloor(viewer: CesiumNS.Viewer): boolean {
   return at.height - Math.max(0, groundM(viewer, at) ?? 0) <= lowest * 1.2;
 }
 
-/** Takes the offer back and stops the work behind it. */
+/** Takes the offer back and stops the work behind it. A zoom that is still under way is spent and brings no new one. */
 export function withdraw(): void {
-  push = REST;
+  push = { ...REST, last: push.last };
   clearTimeout(idle);
   clearTimeout(soon);
   work?.abort();
@@ -129,6 +129,8 @@ function zoomed(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: number;
   if (dropInBusy()) {
     // On the way in, zooming out is as good as Escape. While a spot is being picked it is the map's.
     if (px < 0 && useDropIn.getState().phase !== "aiming") cancelDropIn();
+    // What is left of this zoom when the dive is called off is spent.
+    push = { ...REST, last: t };
     return false;
   }
   if (px > 0) return zoomedIn(viewer, px, t, at, fresh);
@@ -162,6 +164,15 @@ function onKey(viewer: CesiumNS.Viewer, e: KeyboardEvent): void {
     if (at.height < 2e7) camera.zoomOut(above * 0.4);
     // Tilted, a step along the view sinks by less than its length, so this never passes the floor.
   } else if (above > lowest) camera.zoomIn(Math.min(above * 0.3, above - lowest));
+}
+
+/** Escape takes the line back, before it means anything else on the map (components/hud/Cockpit.tsx). */
+function onEscape(e: KeyboardEvent): void {
+  if (e.key !== "Escape" || e.defaultPrevented || !useZoomIn.getState().offer || dropInBusy() || !mapIsFree()) return;
+  const on = e.target as HTMLElement;
+  if (on !== document.body && !on.closest?.("canvas, [data-drop-in], [data-zoom-in]")) return;
+  e.preventDefault();
+  withdraw();
 }
 
 /** Listens on the globe's canvas. Returns the way to stop. Does nothing at all when the setting is off. */
@@ -230,14 +241,17 @@ export function watchZoom(viewer: CesiumNS.Viewer): () => void {
   canvas.addEventListener("wheel", onWheel, { capture: true, passive: false });
   window.addEventListener("wheel", onLine, { capture: true, passive: false });
   window.addEventListener("keydown", key);
+  window.addEventListener("keydown", onEscape, true);
   canvas.addEventListener("pointerdown", onDown, true);
   canvas.addEventListener("pointermove", onMove, true);
   for (const end of ["pointerup", "pointercancel"] as const) canvas.addEventListener(end, onUp, true);
   return () => {
     withdraw();
+    push = REST;
     canvas.removeEventListener("wheel", onWheel, true);
     window.removeEventListener("wheel", onLine, true);
     window.removeEventListener("keydown", key);
+    window.removeEventListener("keydown", onEscape, true);
     canvas.removeEventListener("pointerdown", onDown, true);
     canvas.removeEventListener("pointermove", onMove, true);
     for (const end of ["pointerup", "pointercancel"] as const) canvas.removeEventListener(end, onUp, true);

@@ -30,9 +30,9 @@ describe("a push into the city", () => {
   it("one gesture is never enough; a second one is", () => {
     let p = notches(REST, 50, 0);
     expect(p.amount).toBeCloseTo(GESTURE_SHARE, 9);
-    p = notches(p, 2, 50 * 80 + GAP_MS + 1);
+    p = notches(p, 3, 50 * 80 + GAP_MS + 1);
     expect(p.amount).toBeLessThan(1);
-    p = notches(p, 1, 50 * 80 + GAP_MS + 161);
+    p = notches(p, 1, 50 * 80 + GAP_MS + 241);
     expect(p.amount).toBe(1);
     expect(p.since).toBe(0);
   });
@@ -62,6 +62,44 @@ describe("a push into the city", () => {
       }
       expect(p.since).toBe(0);
     }
+  });
+
+  it("an uneven slow hand never goes in: 4,000 of them, 40 notches each, whatever their pace", () => {
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let hand = 0; hand < 4000; hand++) {
+      const mean = 320 + (hand % 15) * 40;
+      let p = REST;
+      let t = 0;
+      for (let i = 0; i < 40; i++) {
+        p = pushIn(p, 100, t, yes);
+        t += mean * (0.65 + 0.7 * random());
+      }
+      expect(p.amount, `about ${mean} ms apart`).toBeLessThan(1);
+    }
+  });
+
+  it("nor does one long notch that arrives in many small events", () => {
+    for (const px of [200, 300, 400, 700]) for (const apart of [650, 900, 2000]) {
+      let p = REST;
+      for (let i = 0; i < 20; i++) for (let k = 0; k < 8; k++) {
+        p = pushIn(p, px / 8, i * apart + k * 14, yes);
+        expect(p.amount, `${px} px, ${apart} ms apart`).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("a quick roll of four notches or a flick on a trackpad goes in once the line is there, after one notch too", () => {
+    for (const apart of [50, 80, 120, 200]) {
+      let p = pushIn(REST, 100, 0, yes);
+      for (let i = 0; i < 4; i++) p = pushIn(p, 100, 2000 + i * apart, yes);
+      expect(p.amount, `${apart} ms apart`).toBe(1);
+      // Full stays full while the line has still to be read.
+      expect(pushIn(p, 1, 2000 + 4 * apart + 500, yes).amount).toBe(1);
+    }
+    let p = pushIn(REST, 40, 0, yes);
+    for (let i = 0; i < 25; i++) p = pushIn(p, 40 * 0.93 ** i, 2000 + i * 16, yes);
+    expect(p.amount).toBe(1);
   });
 
   it("strokes half a second apart are one gesture, strokes 0.7 s apart are two", () => {
