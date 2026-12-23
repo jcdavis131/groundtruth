@@ -44,6 +44,8 @@ const fetcher = vi.fn(async (url: string) => {
   if (url.includes("3DEPElevation")) return fineReply(new URL(url).searchParams);
   throw new Error(`unexpected host ${url}`);
 });
+/** For a test of the queue alone: without tiles no ground is worked out, which is nearly all of the time such a test takes. */
+const noGround = () => { tileReply = async () => new Response("", { status: 404 }); };
 const calls = (part: string) => fetcher.mock.calls.filter(([u]) => u.includes(part)).length;
 
 beforeEach(() => {
@@ -213,6 +215,7 @@ describe("GET /api/world/block", () => {
   });
 
   it("lets one address hold only a small part of the queue, and serves a newcomer at once", async () => {
+    noGround();
     let open: (() => void)[] = [];
     mapReply = () => new Promise((ok) => open.push(() => ok(Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] }))));
     const far = (i: number, from: string) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372`, from);
@@ -231,6 +234,7 @@ describe("GET /api/world/block", () => {
   });
 
   it("counts a home line's IPv6 addresses as one visitor, and an IPv4 address in either spelling", async () => {
+    noGround();
     mapReply = () => new Promise(() => {});
     const far = (i: number, from: string) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372`, from);
     const settled = (p: Promise<Response>) => Promise.race([p.then((r) => r.status), new Promise((r) => setTimeout(() => r("waits"), 50))]);
@@ -298,6 +302,7 @@ describe("GET /api/world/block", () => {
   });
 
   it("lets no network of many addresses fill the queue in front of somebody from elsewhere", async () => {
+    noGround();
     for (const from of [(i: number) => `2001:db8:5:${i}::1`, (i: number) => `203.0.113.${i}`]) {
       forgetBlocks();
       forgetRests();
