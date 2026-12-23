@@ -32,6 +32,8 @@ export const FRESH: DropUi = {
   troubles: [], note: null, panel: null, sources: false, paused: false, lost: false,
 };
 
+export const TRIP_FAILED = "The way there broke off: a file or the map did not come. The connection may have dropped.";
+
 export const useDropUi = create<DropUi>()(() => ({ ...FRESH }));
 
 /** Turns one piece of news into what changes. Pure, so that it can be tested without an engine. */
@@ -52,6 +54,7 @@ export function hear(s: DropUi, [kind, d]: News, now: number): Partial<DropUi> {
     case "credits": return { credits: d.credits, us: d.us };
     // Only the latest of each service, so that the list cannot grow.
     case "trouble": return { troubles: [...s.troubles.filter((t) => t.svc !== d.svc), { ...d, when: now }] };
+    case "failed": return { phase: "failed", failure: TRIP_FAILED, paused: false };
     case "note": return { note: { text: d.text, at: now } };
     case "paused": return { paused: d.paused };
     case "hidden": return {};

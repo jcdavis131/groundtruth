@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { atSunClock, compassWord, districtOf, metres, placeLine, sunClock, troubleLine, weatherLine } from "./words";
 
 describe("trouble", () => {
-  const t = [{ svc: "overpass-de", why: "answered 504", when: 1000 }];
+  const t = [{ svc: "blocks", why: "answered 503", when: 1000 }];
   it("is told only when it can be seen", () => {
     expect(troubleLine(t, 1, 2000)).toBeNull();
     expect(troubleLine(t, 0.3, 2000)).toMatch(/map service is busy/);
     expect(troubleLine(t, 0.3, 60_000)).toBeNull();
+    // The pauses between two questions grow, and the word stays until the next one.
+    expect(troubleLine([{ ...t[0], again_s: 60 }], 0.3, 55_000)).toMatch(/map service is busy/);
     expect(troubleLine([{ svc: "nws", why: "", when: 1000 }], 0.3, 2000)).toBeNull();
     expect(troubleLine([], 1, 0, false)).toMatch(/offline/);
   });

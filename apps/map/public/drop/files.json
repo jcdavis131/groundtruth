@@ -2,20 +2,20 @@
  "about": "What this folder holds. See NOTICE.txt.",
  "files": {
   "NOTICE.txt": {
-   "bytes": 738,
-   "sha256": "8e8d83a476f113dbf54d2642cc3c07e09d18daae0ae0c26561b211ef0b3ea246"
+   "bytes": 7686,
+   "sha256": "4c533d92452cea6a56c193847cd07e32fb4322963575eed199b2fd89a5027bac"
   },
   "core.wasm": {
-   "bytes": 877703,
-   "sha256": "7e2ed491b4e0a8596312d0b8008cdba9a8c510a2a6fe9014aeb6af37a14e14b2"
+   "bytes": 863145,
+   "sha256": "977300b5eb519267c4fe6dfbbd8e8ebb9bcd2ecb8ba602d1339d1fe67361f321"
   },
   "director.wasm": {
-   "bytes": 139030,
-   "sha256": "52ea80b225e15b50803d25563a35f3f1552dbd7fdfb41cb6c45d974f70873976"
+   "bytes": 137844,
+   "sha256": "f66e5d8e601c2f1238b7e070fca9f87de55f31428b4a0d9de24b03682a4a4784"
   },
   "drop.js": {
-   "bytes": 162877,
-   "sha256": "c471038e6f03bb381a6800297c9b4c495f7e5e6ae8c7b0ab5cc434a45bf1bbdf"
+   "bytes": 164710,
+   "sha256": "4ad3ba5ee7d0d8b08d5e22f6d66f78ac8f5b5421c023e200ca7b5af8db2069f0"
   },
   "mason.js": {
    "bytes": 47656,
@@ -26,8 +26,8 @@
    "sha256": "3ff6bb40b2a7c6b99bb062449e35904d74d89fdac81f8cf1ecc3d714b080a39e"
   },
   "scout.wasm": {
-   "bytes": 1261482,
-   "sha256": "ff46f206e416b377eae19bde28dfbd338636cb22c128929a074abfe3b3225adb"
+   "bytes": 1245455,
+   "sha256": "f04687491270b77170a45743260b4c1bcb1f94d067a91220036a1af94b8b4e05"
   }
  }
 }

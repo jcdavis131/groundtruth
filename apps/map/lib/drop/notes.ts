@@ -2,7 +2,7 @@
 // Notes on what stands around the player: Wikipedia articles with a place, through the site's own route.
 // Their text is CC BY-SA 4.0, so a note is always shown with its source and a link.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Spot } from "@/lib/dropin/url";
 import { metresBetween } from "./entry";
 import { hitsOf, listOf } from "./search";
@@ -40,58 +40,112 @@ export function nearNotes(notes: Note[], here: Spot, within = 800): NearNote[] {
 }
 
 const RADIUS_M = 1000;
-const REFRESH_M = 500;
-const REST_MS = 20_000;
+
+export interface Rule {
+  /** A new question is due this far from the last one. */
+  beyondM: number;
+  /** The least time between two questions. */
+  restMs: number;
+  /** The wait before the first. */
+  firstMs: number;
+}
+
+/**
+ * Follows someone and asks about the place they are at when it is time to: a rest runs out while they
+ * move, and the question is about where they are then. Tell it every step; it asks seldom.
+ */
+export function follow(ask: (at: Spot, signal: AbortSignal) => Promise<void>, { beyondM, restMs, firstMs }: Rule): { at(here: Spot): void; stop(): void } {
+  const stop = new AbortController();
+  let here: Spot | null = null;
+  let last: Spot | null = null;
+  let next = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let busy = false;
+  const due = () => !!here && (!last || metresBetween(last, here) > beyondM);
+  const look = () => {
+    if (timer !== undefined || busy || stop.signal.aborted || !due()) return;
+    timer = setTimeout(async () => {
+      timer = undefined;
+      if (!here || !due()) return;
+      last = here;
+      next = Date.now() + restMs;
+      busy = true;
+      try {
+        // Rounded, so that the same corner is the same question for everybody.
+        await ask({ lat: Number(here.lat.toFixed(3)), lon: Number(here.lon.toFixed(3)) }, stop.signal);
+      } finally {
+        busy = false;
+        look();
+      }
+    }, last ? Math.max(0, next - Date.now()) : firstMs);
+  };
+  return {
+    at(place) { here = place; look(); },
+    stop() { clearTimeout(timer); stop.abort(); },
+  };
+}
+
+/** Words about a place count as long as the player has not gone to another part of the world. */
+export const stillHere = (got: { at: Spot } | null, here: Spot | null): boolean => !!got && !!here && metresBetween(got.at, here) < 3000;
+
+interface Answer<T> {
+  at: Spot;
+  got: T | null;
+  /** The last question had no answer; `got` is what was known before. */
+  failed: boolean;
+}
+
+/** The latest answer about where `here` is, null while there is none. `ask` is a function of the module, never a new one. */
+function useFollow<T>(here: Spot | null, ask: (at: Spot, signal: AbortSignal) => Promise<T | null>, rule: Rule): Answer<T> | null {
+  const [answer, setAnswer] = useState<Answer<T> | null>(null);
+  const follower = useRef<ReturnType<typeof follow>>(null);
+  const { beyondM, restMs, firstMs } = rule;
+  useEffect(() => {
+    const f = follow(async (at, signal) => {
+      const got = await ask(at, signal);
+      if (!signal.aborted) setAnswer((was) => (got === null ? { at, got: stillHere(was, at) ? was!.got : null, failed: true } : { at, got, failed: false }));
+    }, { beyondM, restMs, firstMs });
+    follower.current = f;
+    return () => { f.stop(); follower.current = null; };
+  }, [ask, beyondM, restMs, firstMs]);
+  const lat = here?.lat;
+  const lon = here?.lon;
+  useEffect(() => {
+    if (lat !== undefined && lon !== undefined) follower.current?.at({ lat, lon });
+  }, [lat, lon]);
+  return stillHere(answer, here) ? answer : null;
+}
+
+// Null when the route does not answer.
+async function askNotes({ lat, lon }: Spot, signal: AbortSignal): Promise<Note[] | null> {
+  try {
+    const res = await fetch(`/api/wikipedia?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}&radius=${RADIUS_M}&limit=50`, { signal });
+    return res.ok ? readNotes(await res.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function askDistrict({ lat, lon }: Spot, signal: AbortSignal): Promise<string | null> {
+  try {
+    const res = await fetch(`/api/geocode?q=${lat.toFixed(3)},${lon.toFixed(3)}`, { signal });
+    return res.ok ? (hitsOf(await res.json())[0]?.name ?? "") : null;
+  } catch {
+    return null;
+  }
+}
+
+const NONE: Note[] = [];
+const NOTES_RULE: Rule = { beyondM: 500, restMs: 20_000, firstMs: 0 };
+const DISTRICT_RULE: Rule = { beyondM: 400, restMs: 15_000, firstMs: 1500 };
 
 /** The notes around `here`, asked again only after a real move and never in a hurry. */
 export function useNotes(here: Spot | null): { notes: Note[]; failed: boolean } {
-  const [got, setGot] = useState<{ at: Spot; notes: Note[]; failed: boolean; when: number } | null>(null);
-  const due = here && (!got || metresBetween(got.at, here) > REFRESH_M);
-  // Rounded, so that the same corner is the same question for everybody.
-  const lat = due ? here.lat.toFixed(3) : null;
-  const lon = due ? here.lon.toFixed(3) : null;
-  const wait = got ? REST_MS : 0;
-  useEffect(() => {
-    if (lat === null || lon === null) return;
-    const stop = new AbortController();
-    const timer = setTimeout(async () => {
-      const at = { lat: Number(lat), lon: Number(lon) };
-      try {
-        const res = await fetch(`/api/wikipedia?lat=${lat}&lon=${lon}&radius=${RADIUS_M}&limit=50`, { signal: stop.signal });
-        if (!res.ok) throw new Error(String(res.status));
-        const notes = readNotes(await res.json());
-        setGot({ at, notes, failed: false, when: Date.now() });
-      } catch {
-        if (!stop.signal.aborted) setGot((g) => ({ at, notes: g?.notes ?? [], failed: true, when: Date.now() }));
-      }
-    }, wait);
-    return () => { clearTimeout(timer); stop.abort(); };
-  }, [lat, lon, wait]);
-  return { notes: got?.notes ?? [], failed: got?.failed ?? false };
+  const answer = useFollow(here, askNotes, NOTES_RULE);
+  return { notes: answer?.got ?? NONE, failed: answer?.failed ?? false };
 }
 
 /** The geocoder's line for where the player is, asked after 400 m and at most every 15 s. */
 export function useDistrict(here: Spot | null): string | undefined {
-  const [got, setGot] = useState<{ at: Spot; line?: string } | null>(null);
-  const due = here && (!got || metresBetween(got.at, here) > 400);
-  const lat = due ? here.lat.toFixed(3) : null;
-  const lon = due ? here.lon.toFixed(3) : null;
-  const wait = got ? 15_000 : 1500;
-  useEffect(() => {
-    if (lat === null || lon === null) return;
-    const stop = new AbortController();
-    const timer = setTimeout(async () => {
-      const at = { lat: Number(lat), lon: Number(lon) };
-      let line: string | undefined;
-      try {
-        const res = await fetch(`/api/geocode?q=${lat},${lon}`, { signal: stop.signal });
-        if (res.ok) line = hitsOf(await res.json())[0]?.name;
-      } catch {
-        if (stop.signal.aborted) return;
-      }
-      setGot({ at, line });
-    }, wait);
-    return () => { clearTimeout(timer); stop.abort(); };
-  }, [lat, lon, wait]);
-  return got?.line;
+  return useFollow(here, askDistrict, DISTRICT_RULE)?.got || undefined;
 }

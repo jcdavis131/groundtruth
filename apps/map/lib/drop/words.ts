@@ -14,14 +14,13 @@ export interface Trouble {
   svc: string;
   why: string;
   when: number;
+  /** Seconds until the service is asked again. */
+  again_s?: number;
 }
 
 const SERVICE: Record<string, "map" | "ground" | "picture" | "weather" | "aircraft"> = {
   blocks: "map",
   "arxiviq.com": "aircraft",
-  "overpass-dresel": "map",
-  "overpass-de": "map",
-  "overpass-vk": "map",
   "usgs-3dep": "ground",
   "terrain-tiles": "ground",
   "planetary-computer": "picture",
@@ -40,7 +39,7 @@ const FRESH_MS = 25_000;
 export function troubleLine(troubles: Trouble[], loaded: number, now: number, online = true): string | null {
   if (!online) return "You are offline. What is loaded stays, and you can keep walking in it.";
   if (loaded >= 0.75) return null;
-  const kinds = new Set(troubles.filter((t) => now - t.when < FRESH_MS).map((t) => SERVICE[t.svc]));
+  const kinds = new Set(troubles.filter((t) => now - t.when < Math.max(FRESH_MS, (t.again_s ?? 0) * 1000 + 5000)).map((t) => SERVICE[t.svc]));
   if (kinds.has("map")) return "The map service is busy. The city goes on as soon as it answers; until then you can move in what is here.";
   if (kinds.has("ground")) return "The height service is slow, so the next streets are late.";
   return null;

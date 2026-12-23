@@ -63,7 +63,9 @@ export type News =
   | ["touch", TouchState]
   | ["sky", SkyNews]
   | ["credits", { credits: Credit[]; invented: string; us: boolean }]
-  | ["trouble", { svc: string; why: string }]
+  | ["trouble", { svc: string; why: string; again_s?: number }]
+  /** A trip that did not arrive. The city before it is gone; `pose` gives the place that was wanted. */
+  | ["failed", { text: string; lat: number; lon: number }]
   | ["note", { text: string }]
   | ["paused", { paused: boolean }]
   | ["hidden" | "lost", object]
@@ -106,8 +108,9 @@ export interface Seen {
 }
 
 export interface Game {
-  go(lat: number, lon: number, arrival?: Partial<Arrival>): Promise<void>;
-  hop(x: number, y: number): Promise<void> | void;
+  /** Never rejects: a trip that fails is told as news ("failed") and is false here. */
+  go(lat: number, lon: number, arrival?: Partial<Arrival>): Promise<boolean>;
+  hop(x: number, y: number): Promise<boolean> | void;
   travel(how: Travel): boolean;
   act(name: "jump" | "use" | "view" | "assist" | "reset"): void;
   unstick(): void;
@@ -118,6 +121,7 @@ export interface Game {
   /** "day", "now" or a moment. */
   time(t: "day" | "now" | number): void;
   plan(): Plan | null;
+  /** Where the player is, or on the way there and after a failed trip where they wanted to go. */
   pose(): { lat: number; lon: number; hd: number } | null;
   lookingAt(): Seen | null;
   /** Where a place is in the picture, in CSS pixels, or null when it is behind the player. */

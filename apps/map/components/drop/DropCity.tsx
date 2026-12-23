@@ -6,7 +6,7 @@ import { ENGINE_BASE, loadEngine, unfit, type Game } from "@/lib/drop/engine";
 import { wayBack, type Entry } from "@/lib/drop/entry";
 import { FRESH, hear, useDropUi, type Panel } from "@/lib/drop/store";
 import { nearNotes, useNotes } from "@/lib/drop/notes";
-import type { Arrival, Spot } from "@/lib/dropin/url";
+import { firstRun, nextRun, runKey, type Quality } from "@/lib/drop/run";
 import { keyFor } from "@/lib/drop/keys";
 import Arriving from "./Arriving";
 import Guard from "./Guard";
@@ -25,7 +25,6 @@ const useMedia = (query: string) =>
   );
 
 const QUALITY_KEY = "drop-quality";
-export type Quality = "high" | "low";
 function firstQuality(phone: boolean): Quality {
   try {
     const kept = localStorage.getItem(QUALITY_KEY);
@@ -39,7 +38,7 @@ export default function DropCity({ entry }: { entry: Entry }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [game, setGame] = useState<Game | null>(null);
   // What the engine was started with. A new object starts it anew: another quality, or after the card was lost.
-  const [run, setRun] = useState<{ spot: Spot; arrival: Arrival; quality: Quality | null }>({ spot: entry.spot, arrival: entry.arrival, quality: null });
+  const [run, setRun] = useState(() => firstRun(entry));
   const touch = useMedia(COARSE);
   const calm = useMedia(CALM);
   const phase = useDropUi((s) => s.phase);
@@ -89,10 +88,9 @@ export default function DropCity({ entry }: { entry: Entry }) {
   }, [entry, game]);
 
   const restart = useCallback((quality?: Quality) => {
-    const p = game?.pose();
+    const p = game?.pose() ?? null;
     if (quality) try { localStorage.setItem(QUALITY_KEY, quality); } catch { /* storage is off */ }
-    // The canvas keeps the drawing context it once had, so the page gives the engine a new one through `run`.
-    setRun((r) => ({ spot: p ?? r.spot, arrival: p ? { h: 160, hd: p.hd, p: -50 } : r.arrival, quality: quality ?? r.quality }));
+    setRun((r) => nextRun(r, p, quality));
   }, [game]);
 
   const open = useCallback((panel: Panel | null) => {
@@ -128,8 +126,7 @@ export default function DropCity({ entry }: { entry: Entry }) {
   return (
     <main className="fixed inset-0 select-none overflow-hidden bg-background" style={entry.colour ? { backgroundColor: entry.colour } : undefined}>
       <canvas
-        // A canvas whose engine was closed cannot be used again, so another run has another canvas.
-        key={`${run.quality}:${run.spot.lat}:${run.spot.lon}`}
+        key={runKey(run)}
         ref={canvas}
         tabIndex={0}
         aria-label="The city. W, A, S and D or the arrow keys move you. H shows all keys."

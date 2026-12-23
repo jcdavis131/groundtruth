@@ -14,9 +14,7 @@ describe("a build without the setting", () => {
     vi.doMock("./Bar", work);
     const [actions, { default: DropIn, DropLinkButton }, { default: DropInButton }] = await Promise.all([import("@/lib/dropin/actions"), import("./DropIn"), import("./DropInButton")]);
     expect(await actions.workReady).toBeNull();
-    actions.startDropIn("mouse");
-  expect(real.startDropIn).toHaveBeenLastCalledWith("mouse");
-  expect([actions.dropInBusy(), actions.dropInClick({ x: 1, y: 1 }), actions.cityBefore(), actions.takeReturnView(), actions.openShared("?drop=1")]).toEqual([false, false, null, false, false]);
+    expect([actions.dropInBusy(), actions.dropInClick({ x: 1, y: 1 }), actions.cityBefore(), actions.takeReturnView(), actions.openShared("?drop=1")]).toEqual([false, false, null, false, false]);
     const spot = { lat: 1, lon: 1 };
     expect(renderToStaticMarkup(<><DropIn mobile={false} /><DropInButton /><DropLinkButton spot={spot} /></>)).toBe("");
     actions.startDropIn("mouse");
