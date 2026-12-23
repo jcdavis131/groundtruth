@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { blockBox, fromUtm } from "@/lib/world/block/grid";
 import { encode, png, tiff } from "@/lib/world/block/__tests__/files";
 import { forgetBlocks, VISITOR } from "@/lib/world/block/service";
-import { forgetRests } from "@/lib/world/block/sources";
+import { forgetRests, LIMITS } from "@/lib/world/block/sources";
 import { GET, OPTIONS } from "./route";
 
 /** Next's shared cache as far as this route uses it: text by key, nothing kept when the producer throws. */
@@ -210,6 +210,103 @@ describe("GET /api/world/block", () => {
     expect((await get("epsg=32614&bx=1300&by=8372", "192.0.2.77")).status).toBe(200);
     vi.setSystemTime(CLOCK + 10 * 60_000);
     expect((await get("epsg=32614&bx=1310&by=8372")).status).toBe(200);
+  });
+
+  it("lets one address hold only a small part of the queue, and serves a newcomer at once", async () => {
+    let open: (() => void)[] = [];
+    mapReply = () => new Promise((ok) => open.push(() => ok(Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] }))));
+    const far = (i: number, from: string) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372`, from);
+    const greedy = Array.from({ length: 12 }, (_, i) => far(i, "192.0.2.1"));
+    const refused = await Promise.all(greedy.slice(LIMITS.mapEach));
+    expect(refused.map((r) => r.status)).toEqual(Array(12 - LIMITS.mapEach).fill(429));
+    expect(refused[0].headers.get("cache-control")).toBe("no-store");
+    expect(Number(refused[0].headers.get("retry-after"))).toBeLessThanOrEqual(5);
+    // Everybody else still finds a place, and comes before the greedy one's second question.
+    const others = Array.from({ length: LIMITS.mapWaiting - LIMITS.mapEach }, (_, i) => far(100 + i, `198.51.100.${i}`));
+    const extra = await far(200, "198.51.100.200");
+    expect(extra.status).toBe(503);
+    const wait = setInterval(() => { open.forEach((f) => f()); open = []; }, 5);
+    expect((await Promise.all([...greedy.slice(0, LIMITS.mapEach), ...others])).every((r) => r.status === 200)).toBe(true);
+    clearInterval(wait);
+  });
+
+  it("counts a home line's IPv6 addresses as one visitor, and an IPv4 address in either spelling", async () => {
+    mapReply = () => new Promise(() => {});
+    const far = (i: number, from: string) => get(`epsg=32614&bx=${1000 + i * 2}&by=8372`, from);
+    const settled = (p: Promise<Response>) => Promise.race([p.then((r) => r.status), new Promise((r) => setTimeout(() => r("waits"), 50))]);
+    const line = Array.from({ length: LIMITS.mapEach }, (_, i) => settled(far(i, `2001:db8:1:2:${i + 1}::${i}`)));
+    expect(await Promise.all(line)).toEqual(Array(LIMITS.mapEach).fill("waits"));
+    expect(await settled(far(20, "2001:DB8:1:2::ffff"))).toBe(429);
+    expect(await settled(far(21, "2001:0db8:0001:0002:a:b:c:d"))).toBe(429);
+    expect(await settled(far(22, "2001:db8:1:3::1"))).toBe("waits");
+    forgetRests();
+    forgetBlocks();
+    for (let i = 0; i < LIMITS.mapEach; i++) void far(40 + i, "192.0.2.5");
+    expect(await settled(far(60, "::ffff:192.0.2.5"))).toBe(429);
+  });
+
+  it.each(["", "1"])("gives nobody the refusal of the visitor who asked first (shared cache: %s)", async (host) => {
+    vi.stubEnv("VERCEL", host);
+    for (let i = 0; i < VISITOR.most; i++) expect((await get(`epsg=32614&bx=${1000 + i * 2}&by=8372&stage=fine`, "192.0.2.1")).status).toBe(200);
+    const [poor, rich, poorToo] = await Promise.all([get(`${HERE}&stage=fine`, "192.0.2.1"), get(`${HERE}&stage=fine`, "192.0.2.2"), get("epsg=32614&bx=1553&by=8372&stage=fine", "192.0.2.1")]);
+    expect([poor.status, rich.status]).toEqual([429, 200]);
+    expect([200, 429]).toContain(poorToo.status);
+    expect((await get(`${HERE}&stage=fine`, "192.0.2.1")).status).toBe(200); // built by now: free
+  });
+
+  it("gives one address a share of the hour, not the whole of it", async () => {
+    let good = 0;
+    for (let i = 0; i < 360; i++) {
+      vi.setSystemTime(CLOCK + i * 10_000);
+      if ((await get(`epsg=32614&bx=${200 + (i % 600) * 2}&by=${8372 + 2 * Math.floor(i / 600)}&stage=fine`)).status === 200) good++;
+    }
+    expect(good).toBeGreaterThan(100);
+    expect(good).toBeLessThanOrEqual(VISITOR.hourMost + 3600 * VISITOR.hourPerSecond + 1);
+  });
+
+  it("does not believe a survey picture without one height for long", async () => {
+    vi.stubEnv("VERCEL", "1");
+    fineReply = async (query) => {
+      const [x, , , y] = query.get("bbox")!.split(",").map(Number);
+      return new Response(tiff(401, () => -999999, { x, y, step: 2 }, "-999999"));
+    };
+    const r = await get(`${HERE}&stage=fine`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
+    const { data, caveats } = await r.json();
+    expect(data).toMatchObject({ status: "partial", gaps: [{ what: "ground", why: "source" }], ground: { status: "none", cm: null } });
+    expect(caveats.join(" ")).toContain("Keep the first ground");
+    expect([...shared.keys()]).toEqual([]);
+    expect((await (await get(`${HERE}&stage=first`)).json()).data.ground).toMatchObject({ status: "ready", source: "aws-terrain-tiles" });
+    // Not asked again at once, but asked again.
+    await get(`${HERE}&stage=fine`);
+    expect(calls("3DEPElevation")).toBe(1);
+    vi.setSystemTime(CLOCK + 3_700_000);
+    fineReply = async (query) => {
+      const [x, , , y] = query.get("bbox")!.split(",").map(Number);
+      return new Response(tiff(401, () => 140, { x, y, step: 2 }));
+    };
+    expect((await (await get(`${HERE}&stage=fine`)).json()).data).toMatchObject({ status: "ready", ground: { status: "ready" } });
+  });
+
+  it("marks an old copy of the map and keeps it for an hour only", async () => {
+    vi.stubEnv("VERCEL", "1");
+    mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: "2026-10-01T00:00:00Z" }, elements: [house] });
+    const r = await get(HERE);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
+    const { data, provenance } = await r.json();
+    expect(data).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "source", note: expect.stringMatching(/old copy.*2026-10-01/) }], osm: { elements: [{ id: 1 }] } });
+    expect(provenance[0].releasedAt).toBe("2026-10-01T00:00:00Z");
+    expect([...shared.keys()].filter((k) => k.includes("map/"))).toEqual([]);
+  });
+
+  it("refuses a copy that is years old and says why", async () => {
+    mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: "2019-01-01T00:00:00Z" }, elements: [house] });
+    const r = await failing(HERE);
+    expect(r.status).toBe(502);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect((await r.json()).error).toMatch(/2019-01-01.*too old/);
   });
 
   it("lists the next squares without asking anybody", async () => {

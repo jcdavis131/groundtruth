@@ -16,11 +16,17 @@ describe("buildMapQuery", () => {
   it("asks for what a street needs, in one box, with the publisher's own limits", () => {
     const q = buildMapQuery(boxAround(G.epsg, X0, Y0, 800));
     for (const s of ["building:part", "nwr[building]", "natural=tree", "waterway", "highway", "street_lamp", "coastline", "out geom qt", "[timeout:", "[maxsize:"]) expect(q).toContain(s);
+    // What the city engine asked for itself while each visitor's browser still went to the map services.
+    for (const s of ["subway", "monorail", "quay", "lighthouse", "storage_tank", "place=square", "fountain", "dock", "basin", "reservoir", "allotments", "track", "mud", "shingle"]) expect(q).toContain(s);
     expect(q).toMatch(/\[bbox:30\.\d{6},-97\.\d{6},30\.\d{6},-97\.\d{6}\]/);
   });
 });
 
 describe("readMapReply", () => {
+  it("keeps the tags that tell a square, a bank and a cutting", () => {
+    const tags = { place: "square", embankment: "yes", cutting: "yes" };
+    expect(readMapReply(reply([way(1, { ...tags, phone: "1" }, ring(0, 0, 9))])).elements[0].tags).toEqual(tags);
+  });
   it("keeps the element shape and drops what the city does not use", () => {
     const { elements, observedAt } = readMapReply(reply([
       way(1, { building: "yes", height: "12", "addr:housenumber": "5", "contact:phone": "+1", owner: "x", name: "Cafe" , amenity: "cafe" }, ring(10, 10, 20)),

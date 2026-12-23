@@ -39,6 +39,7 @@ beforeEach(() => {
   fetcher.mockImplementation(async (url, init) => sourceResponse(url, init));
   vi.stubGlobal("fetch", fetcher);
   vi.stubEnv("VERCEL", "");
+  vi.stubEnv("DROP_IN", "1");
   vi.setSystemTime(CLOCK);
 });
 
@@ -49,6 +50,14 @@ afterEach(() => {
 });
 
 describe("GET /api/world/scene", () => {
+  it("tells the CDN nothing in a build without Drop in", async () => {
+    vi.stubEnv("DROP_IN", "");
+    const response = await GET(request("lon=-85.7655&lat=38.2805"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.has("vercel-cdn-cache-control")).toBe(false);
+  });
+
   it("returns one anonymous licensed scene while coalescing identical requests", async () => {
     const req = () => request("lon=-85.7645&lat=38.2805");
     const [response, simultaneous] = await Promise.all([GET(req()), GET(req())]);

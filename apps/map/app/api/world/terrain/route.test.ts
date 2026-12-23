@@ -37,6 +37,7 @@ const sources: typeof fetch = async (url, init) => {
 };
 
 beforeEach(() => {
+  vi.stubEnv("DROP_IN", "1");
   vi.setSystemTime(CLOCK);
   fetcher.mockReset();
   fetcher.mockImplementation(sources);
@@ -46,9 +47,18 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("GET /api/world/terrain", () => {
+  it("tells the CDN nothing in a build without Drop in", async () => {
+    vi.stubEnv("DROP_IN", "");
+    const reply = await region(-86.3);
+    expect((await reply.json() as Enveloped<SceneTerrain>).data.status).toBe("ready");
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(reply.headers.has("vercel-cdn-cache-control")).toBe(false);
+  });
+
   it("validates requests, provides CORS and avoids publisher calls outside coverage", async () => {
     const invalid = await GET(request("lat=40&lon=90&radius=0"));
     expect(invalid.status).toBe(400);

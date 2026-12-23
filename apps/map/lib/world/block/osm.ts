@@ -11,23 +11,22 @@ const QUERY_MEMORY = 128 * 1024 * 1024;
 export const MAX_MAP_BYTES = 3_500_000;
 const MAX_TAG = 120;
 
-// What a city is built from. The first lines are the question the city builder was written for; the last
-// two add the shore, piers, runways and bare ground that the sea, the air and the open land need.
+// What a city is built from: all that the city page draws, so that no visitor's browser has to ask a map
+// service itself. Shore, piers, runways and bare ground are for the sea, the air and the open land.
 const WANTED = [
   'nwr[building][building!~"^(no|demolished|razed|proposed)$"];',
   'wr["building:part"]["building:part"!="no"];',
   'way[highway][highway!~"^(proposed|razed|abandoned|corridor|elevator)$"];',
-  'way[railway~"^(rail|light_rail|tram)$"];',
+  'way[railway~"^(rail|light_rail|tram|subway|narrow_gauge|monorail|funicular)$"][tunnel!=yes];',
   "node[natural=tree];",
-  'way[natural~"^(water|tree_row|wood|scrub|grassland|sand|beach|wetland)$"];',
-  'rel[natural~"^(water|wood)$"](if:count_members()<200);',
-  'way[waterway~"^(river|stream|canal|riverbank)$"];',
-  'wr[landuse~"^(grass|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard|flowerbed)$"];',
-  'wr[leisure~"^(park|garden|pitch|playground|golf_course|swimming_pool)$"];',
-  "way[amenity=parking];",
+  'way[natural~"^(water|tree_row|wood|scrub|grassland|heath|bare_rock|glacier|sand|beach|shingle|scree|mud|wetland|coastline|cliff)$"];',
+  'rel[natural~"^(water|wood|sand|beach|wetland|scrub)$"](if:count_members()<200);',
+  'way[waterway~"^(river|stream|canal|riverbank|dock)$"];',
+  'wr[landuse~"^(grass|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard|vineyard|allotments|flowerbed|basin|reservoir)$"];',
+  'wr[leisure~"^(park|garden|pitch|playground|golf_course|swimming_pool|track)$"];',
+  'wr[man_made~"^(pier|breakwater|groyne|quay|bridge|tower|chimney|water_tower|lighthouse|silo|storage_tank)$"];',
+  'wr[place=square];way[amenity~"^(parking|fountain)$"];way[aeroway~"^(runway|taxiway|apron)$"];',
   'node[highway~"^(street_lamp|traffic_signals|stop|bus_stop)$"];',
-  'way[natural~"^(coastline|heath|bare_rock|shingle|scree|glacier|cliff)$"];',
-  'way[man_made~"^(pier|breakwater|groyne)$"];way[aeroway~"^(runway|taxiway|apron)$"];way[landuse=vineyard];',
 ].join("");
 
 export function buildMapQuery([w, s, e, n]: Box): string {
@@ -46,7 +45,7 @@ const TAGS = new Set([
   "parking:lane:right", "parking:lane:both", "busway", "lit", "shelter", "bench", "bus", "tram", "access", "motor_vehicle", "vehicle", "motorcar", "foot", "bicycle", "horse", "boat", "motorboat", "ship",
   "railway", "gauge", "electrified", "usage", "tracks", "natural", "water", "waterway", "intermittent", "seasonal", "tidal", "salt", "wetland", "depth", "landuse", "leisure", "sport", "golf", "garden:type", "crop",
   "trees", "species", "species:en", "genus", "taxon", "leaf_type", "leaf_cycle", "diameter_crown", "circumference", "denotation", "lamp_type", "lamp_mount", "support", "light:colour", "light:count",
-  "man_made", "floating", "aeroway", "runway", "capacity", "wikidata", "wikipedia",
+  "man_made", "place", "embankment", "cutting", "floating", "aeroway", "runway", "capacity", "wikidata", "wikipedia",
 ]);
 const HOMES = new Set(["house", "detached", "semidetached_house", "semi", "terrace", "bungalow", "farm", "cabin", "static_caravan", "residential", "houseboat"]);
 const PUBLIC = ["amenity", "shop", "office", "craft", "tourism", "historic", "heritage", "leisure", "healthcare", "wikidata"];

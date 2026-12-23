@@ -1,3 +1,4 @@
+import { dropInOn } from "@/lib/dropin/setting";
 import { freshForS, keepAtEdge } from "@/lib/liveWorld/edge";
 import { parseSceneWindow } from "@/lib/liveWorld/scene";
 import { SCENE_BUILDINGS_CACHED_NOTE, SCENE_BUILDINGS_UNAVAILABLE_NOTE, SCENE_CACHED_NOTE } from "@/lib/liveWorld/sceneNotices";
@@ -16,7 +17,8 @@ export async function GET(request: Request) {
 
   try {
     const scene = await loadWorldScene(parsed.window);
-    const complete = !scene.data.notes.some((note) => NOT_KEPT.includes(note));
+    // The CDN header belongs to Drop in: a build without it answers exactly as before.
+    const complete = dropInOn() && !scene.data.notes.some((note) => NOT_KEPT.includes(note));
     return keepAtEdge(ok(scene.data, scene), complete, freshForS(scene.provenance, SCENE_TTL_MS));
   } catch (error) {
     if (error instanceof SceneSourceError) return withCors(Response.json({ error: error.message }, { status: error.status }));

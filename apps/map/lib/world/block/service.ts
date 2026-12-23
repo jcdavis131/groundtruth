@@ -2,7 +2,8 @@
 //   the CDN        one address per square and stage, a week, then a month of "serve it and refresh behind"
 //   this process   whole groups of 2 x 2 squares, so three neighbours of every new square are ready
 //   Next's cache   the same groups, packed, shared by all server instances (on the host only)
-// Only good answers are kept. A failure is remembered for a few seconds, as a failure.
+// Only good answers are kept that long. An answer that may be better tomorrow (an old copy of the map, a survey
+// without one height) stays an hour, and a failure is remembered for a few seconds, as a failure.
 
 import { createHash, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
@@ -19,36 +20,62 @@ const unzip = promisify(gunzip);
 
 export const KEEP_S = 7 * 86_400;
 export const STALE_S = 30 * 86_400;
+/** For an answer that is usable but doubtful. */
+export const BRIEF_S = 3_600;
 const MEMORY_BYTES = 96 * 1024 * 1024;
 const FAILED_MS = 8_000;
 /** How long one service's word alone stands for an empty place in this process. */
 const UNSURE_MS = 30_000;
+const KEEP_MS = KEEP_S * 1000;
+const BRIEF_MS = BRIEF_S * 1000;
 /** Next refuses entries above 2 MB, its own wrapping included. */
 const PACKED_MOST = 1_900_000;
 
 // ------------------------------------------------------------------------------------ one visitor
 
-/** New work one visitor may cause: a full arrival at once, then what a car or a plane needs. Kept answers cost nothing. */
-export const VISITOR = { most: 24, perSecond: 0.25, remembered: 5_000 } as const;
+/**
+ * New work one visitor may cause: a full arrival at once, then what a car or a plane needs, and over an hour no
+ * more than a share of what the services are asked in all. Kept answers cost nothing.
+ */
+export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, remembered: 5_000 } as const;
 const COST = { map: 1, single: 0.5, fine: 1, first: 0.25 } as const;
-const purses = new Map<string, { left: number; at: number }>();
+const purses = new Map<string, { left: number; hour: number; at: number }>();
 const salt = randomBytes(16);
 
-export interface Visitor { spend(cost: number): void }
+/**
+ * What counts as one visitor. A home line has a whole IPv6 network of 2^64 addresses (/64), so only that half
+ * of the address counts; an IPv4 address written the IPv6 way is the IPv4 address.
+ */
+export function visitorName(address: string): string {
+  const a = address.trim().toLowerCase().replace(/^\[|\]$|%.*$/g, "");
+  if (!a.includes(":")) return a;
+  const v4 = /^(?:0*:)*:?(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+  if (v4) return v4[1];
+  const [head, tail] = a.split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) groups.push(...Array(Math.max(0, 8 - groups.length - (tail ? tail.split(":").length : 0))).fill("0"), ...(tail ? tail.split(":") : []));
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
+export interface Visitor { name: string; spend(cost: number): void }
 /** The address is hashed with a secret of this process, held in memory only and never logged. */
 export function visitorOf(request: Request): Visitor {
   const address = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
-  const key = createHash("sha256").update(salt).update(address.split(",")[0].trim()).digest("base64").slice(0, 16);
+  const name = createHash("sha256").update(salt).update(visitorName(address.split(",")[0])).digest("base64").slice(0, 16);
   return {
+    name,
     spend(cost) {
       const now = Date.now();
-      const old = purses.get(key);
-      const left = old ? Math.min(VISITOR.most, old.left + ((now - old.at) / 1000) * VISITOR.perSecond) : VISITOR.most;
-      const ok = left >= cost;
-      purses.delete(key);
-      purses.set(key, { left: ok ? left - cost : left, at: now });
+      const old = purses.get(name);
+      const past = old ? (now - old.at) / 1000 : 0;
+      const left = old ? Math.min(VISITOR.most, old.left + past * VISITOR.perSecond) : VISITOR.most;
+      const hour = old ? Math.min(VISITOR.hourMost, old.hour + past * VISITOR.hourPerSecond) : VISITOR.hourMost;
+      const wait = Math.max((cost - left) / VISITOR.perSecond, (cost - hour) / VISITOR.hourPerSecond);
+      const paid = wait > 0 ? 0 : cost;
+      purses.delete(name);
+      purses.set(name, { left: left - paid, hour: hour - paid, at: now });
       if (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
-      if (!ok) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil((cost - left) / VISITOR.perSecond));
+      if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
     },
   };
 }
@@ -73,33 +100,44 @@ function keep(key: string, value: unknown, bytes: number, ms: number) {
   }
 }
 
-interface Keeper<T> { bytes: (v: T) => number; good: (v: T) => boolean; pack: (v: T) => Promise<string>; unpack: (s: string) => Promise<T> }
+interface Keeper<T> { bytes: (v: T) => number; /** How long the value may stand, in ms; only KEEP_S is shared between processes. */ life: (v: T) => number; pack: (v: T) => Promise<string>; unpack: (s: string) => Promise<T> }
 class NotKept<T> extends Error {
   constructor(readonly value: T) {
     super("not kept");
   }
 }
 
+/** A visitor over budget is that visitor's own matter; everybody else may still ask. */
+const ownMatter = (error: unknown) => error instanceof BlockError && error.status === 429;
+
 /** The value from memory, from the cache all instances share, or from `make`; one `make` at a time per key. */
 async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Promise<T> {
-  const now = Date.now();
-  const here = memory.get(key);
-  if (here && here.until > now) {
-    memory.delete(key);
-    memory.set(key, here);
-    return here.value as T;
+  for (;;) {
+    const now = Date.now();
+    const here = memory.get(key);
+    if (here && here.until > now) {
+      memory.delete(key);
+      memory.set(key, here);
+      return here.value as T;
+    }
+    const bad = failed.get(key);
+    if (bad && bad.until > now) throw bad.error;
+    const same = coming.get(key) as Promise<T> | undefined;
+    if (!same) break;
+    try {
+      return await same;
+    } catch (error) {
+      // Whoever asked first was turned away, not the question: the next one asks it on their own account.
+      if (!ownMatter(error)) throw error;
+    }
   }
-  const bad = failed.get(key);
-  if (bad && bad.until > now) throw bad.error;
-  const same = coming.get(key) as Promise<T> | undefined;
-  if (same) return same;
   const run = (async () => {
     let value: T;
     if (process.env.VERCEL === "1") {
       // What the closure holds is not part of Next's key, so the key itself is named beside the version.
       const shared = unstable_cache(async () => {
         const made = await make();
-        const packed = k.good(made) ? await k.pack(made) : "";
+        const packed = k.life(made) === KEEP_MS ? await k.pack(made) : "";
         if (!packed || packed.length > PACKED_MOST) throw new NotKept(made);
         return packed;
       }, ["world-block-1", key], { revalidate: KEEP_S });
@@ -114,15 +152,14 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
         }
       }
     } else value = await make();
-    keep(key, value, k.bytes(value), k.good(value) ? KEEP_S * 1000 : UNSURE_MS);
+    keep(key, value, k.bytes(value), k.life(value));
     return value;
   })();
   coming.set(key, run);
   try {
     return await run;
   } catch (error) {
-    // A visitor over budget is that visitor's own matter; everybody else may still ask.
-    if (error instanceof BlockError && error.status !== 429) {
+    if (error instanceof BlockError && !ownMatter(error)) {
       failed.set(key, { error, until: Date.now() + FAILED_MS });
       if (failed.size > 500) failed.delete(failed.keys().next().value!);
     }
@@ -135,11 +172,11 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
 // --------------------------------------------------------------------------------- map and ground
 
 interface Square { elements: string; count: number; dropped: number }
-interface MapGroup extends Pick<MapAnswer, "observedAt" | "service" | "url" | "at" | "sure"> { squares: Square[] }
+interface MapGroup extends Pick<MapAnswer, "observedAt" | "service" | "url" | "at" | "sure" | "old"> { squares: Square[] }
 
 const mapKeeper: Keeper<MapGroup> = {
   bytes: (v) => v.squares.reduce((s, q) => s + q.elements.length * 2, 200),
-  good: (v) => v.sure,
+  life: (v) => (v.old ? BRIEF_MS : v.sure ? KEEP_MS : UNSURE_MS),
   pack: async (v) => (await zip(JSON.stringify(v))).toString("base64"),
   unpack: async (s) => JSON.parse((await unzip(Buffer.from(s, "base64"))).toString()) as MapGroup,
 };
@@ -152,7 +189,7 @@ function squareOf(answer: MapAnswer, b: BlockId): Square {
   const { elements, dropped } = cutMap(answer.elements, b);
   return { elements: JSON.stringify(elements), count: elements.length, dropped };
 }
-const facts = ({ observedAt, service, url, at, sure }: MapAnswer) => ({ observedAt, service, url, at, sure });
+const facts = ({ observedAt, service, url, at, sure, old }: MapAnswer) => ({ observedAt, service, url, at, sure, old });
 
 async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square: Square }> {
   const g = groupOf(b);
@@ -161,8 +198,7 @@ async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square
   if (!crowded.has(name)) {
     try {
       const from = await recall(`map/${name}`, mapKeeper, async () => {
-        who.spend(COST.map);
-        const a = await askMap(boxAround(g.epsg, g.gx * GROUP * BLOCK_M, g.gy * GROUP * BLOCK_M, GROUP * BLOCK_M));
+        const a = await askMap(boxAround(g.epsg, g.gx * GROUP * BLOCK_M, g.gy * GROUP * BLOCK_M, GROUP * BLOCK_M), who.name, () => who.spend(COST.map));
         return { ...facts(a), squares: [0, 1, 2, 3].map((k) => squareOf(a, { epsg: g.epsg, bx: g.gx * GROUP + (k % GROUP), by: g.gy * GROUP + Math.floor(k / GROUP) })) };
       });
       return { from, square: from.squares[qy * GROUP + qx] };
@@ -173,8 +209,7 @@ async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square
     }
   }
   const from = await recall(`square/${b.epsg}/${b.bx}/${b.by}`, mapKeeper, async () => {
-    who.spend(COST.single);
-    const a = await askMap(blockBox(b));
+    const a = await askMap(blockBox(b), who.name, () => who.spend(COST.single));
     return { ...facts(a), squares: [squareOf(a, b)] };
   });
   return { from, square: from.squares[0] };
@@ -184,7 +219,8 @@ interface Ground { net: HeightNet; at: number; url: string }
 const HOLE = -2_147_483_648;
 const groundKeeper: Keeper<Ground> = {
   bytes: (v) => v.net.z.byteLength + 200,
-  good: () => true,
+  // "No data" everywhere can be the sea or the land next door, and it can be a survey that is out of order.
+  life: (v) => (v.net.z.some((h) => !Number.isNaN(h)) ? KEEP_MS : BRIEF_MS),
   // Differences along each row, in centimetres: small numbers, which pack well.
   pack: async ({ net: { n, z }, at, url }) => {
     const d = new Int32Array(z.length);
@@ -213,15 +249,16 @@ const groundKeeper: Keeper<Ground> = {
   },
 };
 
-async function groundOf(b: BlockId, stage: GroundStage, who: Visitor): Promise<{ ground: BlockGround; from: Ground | null }> {
+async function groundOf(b: BlockId, stage: GroundStage, who: Visitor): Promise<{ ground: BlockGround; from: Ground | null; blank?: boolean }> {
   const g = groupOf(b);
   const side = GROUP * BLOCK_M;
   if (stage === "fine" && !surveyed(boxAround(g.epsg, g.gx * side, g.gy * side, side))) return { ground: noGround("fine"), from: null };
-  const from = await recall(`${stage}/${groupName(g)}`, groundKeeper, () => {
-    who.spend(COST[stage]);
-    return stage === "first" ? askFirstGround(g) : askFineGround(g);
+  const from = await recall(`${stage}/${groupName(g)}`, groundKeeper, async () => {
+    if (stage === "fine") return askFineGround(g, who.name, () => who.spend(COST.fine));
+    who.spend(COST.first);
+    return askFirstGround(g);
   });
-  return { ground: cutGround(from.net, stage, b.bx - g.gx * GROUP, b.by - g.gy * GROUP, blockBox(b)), from };
+  return { ground: cutGround(from.net, stage, b.bx - g.gx * GROUP, b.by - g.gy * GROUP, blockBox(b)), from, blank: groundKeeper.life(from) !== KEEP_MS };
 }
 
 // -------------------------------------------------------------------------------------- the reply
@@ -254,6 +291,12 @@ export async function buildBlock(b: BlockId, stage: Stage, who: Visitor): Promis
   const gaps: Gap[] = [];
   const receipts: Provenance[] = [];
   const caveats: string[] = [];
+  /** Seconds this reply may be kept. */
+  let life: number = KEEP_S;
+  const gap = (what: Gap["what"], why: Gap["why"], note: string, most: number) => {
+    gaps.push({ what, why, note });
+    life = Math.min(life, most);
+  };
   let map: Awaited<ReturnType<typeof mapOf>> | null = null;
   let height: Awaited<ReturnType<typeof groundOf>> | null = null;
   if (stage === "block") {
@@ -265,20 +308,21 @@ export async function buildBlock(b: BlockId, stage: Stage, who: Visitor): Promis
     ground.catch(() => {});
     map = await mapOf(b, who);
     height = await ground;
-    if (!height) gaps.push({ what: "ground", why: "source", note: "The terrain tiles did not load. Ask stage=first again." });
-    if (map.square.dropped) gaps.push({ what: "map", why: "limit", note: `${map.square.dropped} trees, lamps or areas were left out: the square is too full for one reply.` });
-    if (!map.from.sure && !map.square.count) gaps.push({ what: "map", why: "source", note: "One map service says that nothing is here; no second one could confirm it." });
+    if (!height) gap("ground", "source", "The terrain tiles did not load. Ask stage=first again.", 0);
+    if (map.square.dropped) gap("map", "limit", `${map.square.dropped} trees, lamps or areas were left out: the square is too full for one reply.`, KEEP_S);
+    if (map.from.old) gap("map", "source", `This is an old copy of the map, dated ${map.from.observedAt.slice(0, 10)}; no service had a newer one. What was built or changed since is not in it.`, BRIEF_S);
+    if (!map.from.sure && !map.square.count) gap("map", "source", "One map service says that nothing is here; no second one could confirm it.", 0);
     receipts.push(provenance(SOURCES.map, {
       kind: "published", upstreamUrl: map.from.url, retrievedAt: iso(map.from.at), releasedAt: map.from.observedAt,
       notes: [`Elements that touch the square, whole, read through ${map.from.service}. Addresses, owners and contacts are left out.`],
     }));
     caveats.push("OpenStreetMap is made by volunteers: heights, trees and entrances are missing in many places.");
   } else height = await groundOf(b, stage, who);
+  if (height?.blank) gap("ground", "source", "The survey sent only \"no data\" for this place, which can be true or a fault of the day.", BRIEF_S);
   if (height?.from) receipts.push(groundReceipt(stage === "fine" ? "fine" : "first", height.from));
   if (height?.ground.status === "partial") caveats.push("The heights have holes, given as null.");
-  if (height?.ground.status === "none") caveats.push("The fine survey does not cover this square. Keep the first ground.");
+  if (height?.ground.status === "none") caveats.push("The fine survey has no heights for this square. Keep the first ground.");
 
-  const waiting = gaps.some((q) => q.why === "source");
   const body = JSON.stringify({
     data: {
       schema: "arxiviq.block/1", ...b, origin: [b.bx * BLOCK_M, b.by * BLOCK_M], sizeM: BLOCK_M, bbox: blockBox(b), stage,
@@ -291,7 +335,7 @@ export async function buildBlock(b: BlockId, stage: Stage, who: Visitor): Promis
   return {
     // The elements are kept as text; putting them in as text saves reading and writing them again.
     body: map ? body.replace(JSON.stringify(HOLD), () => map.square.elements) : body,
-    cacheControl: waiting ? "no-store" : `public, max-age=3600, s-maxage=${KEEP_S}, stale-while-revalidate=${STALE_S}`,
+    cacheControl: !life ? "no-store" : life < KEEP_S ? `public, max-age=300, s-maxage=${life}` : `public, max-age=3600, s-maxage=${life}, stale-while-revalidate=${STALE_S}`,
   };
 }
 

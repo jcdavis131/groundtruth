@@ -6,8 +6,13 @@
 // whole answer wins and the other request is dropped. An empty answer is believed only when a second
 // service agrees. A service that fails rests, longer each time, or as long as it asks; when all have
 // failed a question once, it goes round one more time, because their gateways often fail for a second only.
+// A copy of the map that is months old is used only when nobody has a newer one, and one from years ago never.
 //
 // Elevation server: two lanes, one more try after a failure, the same rest.
+//
+// These are free services, most of them run by volunteers. Whatever comes in, this process asks each no more
+// than a fixed number of times an hour, and one visitor holds only a few of the waiting places. The numbers
+// and where they come from: README.md, "Load".
 
 import { source } from "@/lib/provenance/sources";
 import { CONUS_TERRAIN_BOUNDS } from "@/lib/liveWorld/terrain";
@@ -38,17 +43,31 @@ export const LIMITS = {
   mapTotalMs: 44_000,
   /** A question waits this long for a service that rests. */
   mapPatienceMs: 6_000,
-  mapWaiting: 12,
+  mapWaiting: 16,
+  /** Waiting places one address may hold. A landing touches four groups. */
+  mapEach: 4,
+  /** Questions to each map service in any hour. */
+  mapHour: { dresel: 360, vk: 360, de: 120 },
+  /** Older than this, a copy of the map is used only when nobody has a newer one, and is marked. */
+  mapOldMs: 30 * 86_400_000,
+  /** Older than this it is refused: too much has been built since. */
+  mapOldestMs: 365 * 86_400_000,
+  /** With an old copy in hand, how much longer to look for a newer one. */
+  oldWaitMs: 8_000,
   mapBytes: 16 * 1024 * 1024,
   fineTryMs: 26_000,
   fineTotalMs: 48_000,
   fineLanes: 2,
   fineWaiting: 8,
+  fineEach: 4,
+  fineHour: 360,
   fineBytes: 2 * 1024 * 1024,
   tileMs: 8_000,
   tileBytes: 512 * 1024,
   /** The first rest after a failure; three times as long after each further one. */
   restMs: 4_000,
+  /** The shortest rest after "too many requests", when the service names no time. */
+  restRefusedMs: 60_000,
   restMostMs: 5 * 60_000,
 } as const;
 
@@ -85,32 +104,74 @@ async function ask(name: string, url: string, init: RequestInit, signal: AbortSi
   throw new UpstreamError(name, res.status, `${name} answered ${res.status}`, retryAfterMs(res));
 }
 
-/** A service that failed is left alone for a while. */
+const HOUR_MS = 3_600_000;
+
+/** A service that failed is left alone for a while, and one that has given its share of the hour until that is over. */
 class Rest {
   until = 0;
   private fails = 0;
+  private asked: number[] = [];
+  constructor(private readonly hourMost: number) {}
+  /** Notes one request that goes out now. */
+  spend() {
+    this.asked.push(Date.now());
+  }
+  private inHour() {
+    const since = Date.now() - HOUR_MS;
+    while (this.asked[0] <= since) this.asked.shift();
+    return this.asked.length;
+  }
+  /** When the service may be asked again; not later than now means at once. */
+  openAt() {
+    return this.inHour() >= this.hourMost ? Math.max(this.until, this.asked[0] + HOUR_MS + 1) : this.until;
+  }
+  /** Room for a request that is a convenience, not a need. */
+  spare() {
+    return this.inHour() < this.hourMost / 2;
+  }
   good() {
     this.fails = 0;
   }
   bad(error: unknown) {
-    const own = Math.min(LIMITS.restMostMs, LIMITS.restMs * 3 ** Math.min(this.fails++, 5));
+    const least = error instanceof UpstreamError && error.status === 429 ? LIMITS.restRefusedMs : 0;
+    const own = Math.max(least, Math.min(LIMITS.restMostMs, LIMITS.restMs * 3 ** Math.min(this.fails++, 5)));
     const asked = error instanceof UpstreamError ? Math.min(error.retryAfterMs ?? 0, RETRY_AFTER_CAP_MS) : 0;
     this.until = Math.max(this.until, Date.now() + Math.max(own, asked));
   }
-  clear() {
+  clear(hour = true) {
     this.until = this.fails = 0;
+    if (hour) this.asked = [];
+  }
+  clearHour() {
+    this.asked = [];
   }
 }
 
+const BUSY_YOURS = "You already have several new squares on the way. Ask again when one has come.";
+
 // ---------------------------------------------------------------------------------------- the map
 
-export interface MapAnswer extends MapReply { service: string; url: string; at: number; /** False: nothing is there, says one service alone. */ sure: boolean }
+export interface MapAnswer extends MapReply {
+  service: string;
+  url: string;
+  at: number;
+  /** False: an old copy, or nothing is there and one service alone says so. */
+  sure: boolean;
+  /** The copy is older than LIMITS.mapOldMs, and nobody had a newer one. */
+  old: boolean;
+}
+
+/** The service's copy of the map is not today's. */
+class AgeError extends MapError {}
 
 interface Lane { busy: boolean; rest: Rest }
-const lanes: Record<MapService, Lane> = { dresel: { busy: false, rest: new Rest() }, vk: { busy: false, rest: new Rest() }, de: { busy: false, rest: new Rest() } };
+const lane = (s: MapService): Lane => ({ busy: false, rest: new Rest(LIMITS.mapHour[s]) });
+const lanes: Record<MapService, Lane> = { dresel: lane("dresel"), vk: lane("vk"), de: lane("de") };
 
 interface Job {
   box: Box;
+  /** Whose question it is: an opaque name for one address. */
+  owner: string;
   order: MapService[];
   tried: Set<MapService>;
   running: Map<MapService, AbortController>;
@@ -119,6 +180,7 @@ interface Job {
   round: number;
   errors: unknown[];
   empty: MapAnswer | null;
+  old: MapAnswer | null;
   end: (settle: () => void) => void;
   resolve: (a: MapAnswer) => void;
   reject: (e: Error) => void;
@@ -135,8 +197,11 @@ const secondsUntil = (t: number) => Math.max(5, Math.ceil((t - Date.now()) / 100
 
 function giveUp(job: Job) {
   job.end(() => {
-    if (job.empty) return job.resolve(job.empty);
-    const next = secondsUntil(Math.min(...job.order.map((s) => lanes[s].rest.until)));
+    const spare = job.old?.elements.length ? job.old : (job.empty ?? job.old);
+    if (spare) return job.resolve(spare);
+    const next = secondsUntil(Math.min(...job.order.map((s) => lanes[s].rest.openAt())));
+    const aged = job.errors.findLast((e) => e instanceof AgeError);
+    if (aged) return job.reject(new BlockError(502, (aged as AgeError).message, next));
     if (job.errors.some((e) => e instanceof MapError && e.tooBig)) return job.reject(new BlockError(504, "This square is too much for one question to the map services.", next, true));
     const refused = job.errors.every((e) => e instanceof UpstreamError && e.status === 429);
     const late = job.errors.some((e) => (e instanceof UpstreamError && e.status === 504) || (e instanceof DOMException && e.name === "TimeoutError"));
@@ -154,6 +219,7 @@ async function tryMap(job: Job, service: MapService) {
   job.running.set(service, stop);
   job.lastStart = Date.now();
   lane.busy = true;
+  lane.rest.spend();
   const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(LIMITS.mapTryMs)]);
   try {
     const reply = await polite(gate, 2_000, 60_000, async () => {
@@ -172,10 +238,18 @@ async function tryMap(job: Job, service: MapService) {
       }
       return readMapReply(raw);
     });
+    const age = Date.now() - Date.parse(reply.observedAt);
+    if (age > LIMITS.mapOldestMs || age < -86_400_000) {
+      throw new AgeError(`The map services only have a copy dated ${reply.observedAt.slice(0, 10)}, ${age < 0 ? "which cannot be" : "too old to pass for today's map"}.`);
+    }
     lane.rest.good();
-    const answer: MapAnswer = { ...reply, service: name, url, at: Date.now(), sure: true };
+    const answer: MapAnswer = { ...reply, service: name, url, at: Date.now(), sure: true, old: age > LIMITS.mapOldMs };
+    if (answer.old) {
+      const better = !job.old || (reply.elements.length ? !job.old.elements.length || reply.observedAt > job.old.observedAt : false);
+      if (better) job.old = { ...answer, sure: false };
+      setTimeout(() => giveUp(job), LIMITS.oldWaitMs);
+    } else if (reply.elements.length || job.empty) job.end(() => job.resolve(answer));
     // A broken copy of the map also says "nothing here", and says it quickly.
-    if (reply.elements.length || job.empty) job.end(() => job.resolve(answer));
     else job.empty = { ...answer, sure: false };
   } catch (error) {
     if (!stop.signal.aborted) {
@@ -192,26 +266,44 @@ async function tryMap(job: Job, service: MapService) {
   }
 }
 
-/** Gives free lanes work: waiting questions first, in order, then a second service to slow ones. */
+/** The questions in the order they are served: everybody's first one before anybody's second. */
+function inTurn(): Job[] {
+  const mine = new Map<string, number>();
+  const line = [...jobs].map((job) => {
+    const turn = mine.get(job.owner) ?? 0;
+    mine.set(job.owner, turn + 1);
+    return { job, turn };
+  });
+  return line.sort((a, b) => a.turn - b.turn).map(({ job }) => job);
+}
+
+/** Gives free lanes work: waiting questions first, in turn, then a second service to slow ones. */
 function pump() {
   const now = Date.now();
   const start = (job: Job) => {
-    if (!job.running.size && job.tried.size === job.order.length && !job.empty && !job.round++) job.tried.clear();
+    const race = job.running.size > 0;
+    if (!race && job.tried.size === job.order.length && !job.empty && !job.old && !job.round++) job.tried.clear();
     const left = job.order.filter((s) => !job.tried.has(s));
-    const free = left.find((s) => !lanes[s].busy && lanes[s].rest.until <= now);
+    const free = left.find((s) => !lanes[s].busy && lanes[s].rest.openAt() <= now && (!race || lanes[s].rest.spare()));
     if (free) return void tryMap(job, free);
-    if (job.running.size) return;
+    if (race) return;
     // Everybody left is resting: worth a short wait, not a long one.
-    const soon = Math.min(...left.map((s) => (lanes[s].busy ? now : lanes[s].rest.until)));
+    const soon = Math.min(...left.map((s) => Math.max(lanes[s].busy ? now : 0, lanes[s].rest.openAt())));
     if (soon > now + LIMITS.mapPatienceMs || soon > job.endsAt - 5_000) giveUp(job);
   };
-  for (const job of jobs) if (!job.running.size) start(job);
-  for (const job of jobs) if (job.running.size === 1 && job.tried.size === 1 && !job.round && now - job.lastStart >= LIMITS.raceAfterMs) start(job);
+  const line = inTurn();
+  for (const job of line) if (!job.running.size) start(job);
+  for (const job of line) if (jobs.has(job) && job.running.size === 1 && job.tried.size === 1 && !job.round && now - job.lastStart >= LIMITS.raceAfterMs) start(job);
 }
 
-/** Everything mapped in a box, from the first service that gives a whole answer. */
-export function askMap(box: Box): Promise<MapAnswer> {
-  if (jobs.size >= LIMITS.mapWaiting) return Promise.reject(new BlockError(503, "Too many new squares are being built. Try again shortly.", 10));
+/**
+ * Everything mapped in a box, from the first service that gives a whole answer. `pay` runs once the question
+ * has its place in the queue, and turns it away by throwing.
+ */
+export async function askMap(box: Box, owner = "", pay = () => {}): Promise<MapAnswer> {
+  if ([...jobs].filter((job) => job.owner === owner).length >= LIMITS.mapEach) throw new BlockError(429, BUSY_YOURS, 3);
+  if (jobs.size >= LIMITS.mapWaiting) throw new BlockError(503, "Too many new squares are being built. Try again shortly.", 10);
+  pay();
   return new Promise((resolve, reject) => {
     const tick = setInterval(pump, 500);
     const late = setTimeout(() => {
@@ -219,7 +311,7 @@ export function askMap(box: Box): Promise<MapAnswer> {
       giveUp(job);
     }, LIMITS.mapTotalMs);
     const job: Job = {
-      box, order: mapOrder(box), tried: new Set(), running: new Map(), lastStart: 0, endsAt: Date.now() + LIMITS.mapTotalMs, round: 0, errors: [], empty: null, resolve, reject,
+      box, owner, order: mapOrder(box), tried: new Set(), running: new Map(), lastStart: 0, endsAt: Date.now() + LIMITS.mapTotalMs, round: 0, errors: [], empty: null, old: null, resolve, reject,
       end(settle) {
         if (!jobs.delete(job)) return;
         clearInterval(tick);
@@ -261,15 +353,17 @@ export async function askFirstGround(g: GroupId): Promise<GroundAnswer> {
   }
 }
 
-const usgs = { active: 0, waiting: [] as (() => void)[], rest: new Rest() };
+const usgs = { active: [] as string[], waiting: [] as { owner: string; go: () => void }[], rest: new Rest(LIMITS.fineHour) };
 
-export async function askFineGround(g: GroupId): Promise<GroundAnswer> {
-  const resting = () => new BlockError(503, "The elevation service is resting. Try again shortly.", secondsUntil(usgs.rest.until));
-  if (usgs.rest.until > Date.now()) throw resting();
+export async function askFineGround(g: GroupId, owner = "", pay = () => {}): Promise<GroundAnswer> {
+  const resting = () => new BlockError(503, "The elevation service is resting. Try again shortly.", secondsUntil(usgs.rest.openAt()));
+  if (usgs.rest.openAt() > Date.now()) throw resting();
+  if ([...usgs.active, ...usgs.waiting.map((w) => w.owner)].filter((o) => o === owner).length >= LIMITS.fineEach) throw new BlockError(429, BUSY_YOURS, 5);
   if (usgs.waiting.length >= LIMITS.fineWaiting) throw new BlockError(503, "The elevation service is busy. Try again shortly.", 15);
+  pay();
   const ends = Date.now() + LIMITS.fineTotalMs;
-  if (usgs.active >= LIMITS.fineLanes) await new Promise<void>((go) => usgs.waiting.push(go));
-  else usgs.active++;
+  if (usgs.active.length < LIMITS.fineLanes) usgs.active.push(owner);
+  else await new Promise<void>((go) => usgs.waiting.push({ owner, go }));
   const { query, place } = fineRequest(g);
   // A plain address, not a form: the publisher's own edge keeps the answer, also one that came too late for us.
   const url = `${EXPORT_URL}?${query}`;
@@ -277,7 +371,8 @@ export async function askFineGround(g: GroupId): Promise<GroundAnswer> {
   let refused: UpstreamError | null = null;
   try {
     for (let tries = 0; !refused && tries < 3 && ends - Date.now() > 2_000; tries++) {
-      if (usgs.rest.until > Date.now()) throw resting();
+      if (usgs.rest.openAt() > Date.now()) throw resting();
+      usgs.rest.spend();
       const signal = AbortSignal.timeout(Math.min(LIMITS.fineTryMs, ends - Date.now()));
       try {
         const net = await polite("usgs-block-ground", 500, 60_000, async () => {
@@ -296,18 +391,29 @@ export async function askFineGround(g: GroupId): Promise<GroundAnswer> {
       }
     }
     usgs.rest.bad(refused);
-    throw new BlockError(slow ? 504 : 502, "The elevation service did not answer for this square.", secondsUntil(usgs.rest.until));
+    throw new BlockError(slow ? 504 : 502, "The elevation service did not answer for this square.", secondsUntil(usgs.rest.openAt()));
   } finally {
-    const next = usgs.waiting.shift();
-    if (next) next();
-    else usgs.active--;
+    usgs.active.splice(usgs.active.indexOf(owner), 1);
+    // Somebody who has nothing on the way comes before somebody who has.
+    const [next] = usgs.waiting.splice(Math.max(0, usgs.waiting.findIndex((w) => !usgs.active.includes(w.owner))), 1);
+    if (next) {
+      usgs.active.push(next.owner);
+      next.go();
+    }
   }
 }
 
-/** For tests: forget every rest, as a new server process would. */
-export function forgetRests() {
-  for (const l of Object.values(lanes)) l.rest.clear();
-  usgs.rest.clear();
+/** For tests: a new server process (`hour` false: the hour's count stays). Questions still on their way are dropped. */
+export function forgetRests(hour = true) {
+  for (const job of jobs) job.end(() => job.reject(new BlockError(503, "Forgotten.", 1)));
+  for (const l of Object.values(lanes)) {
+    l.busy = false;
+    l.rest.clear(hour);
+  }
+  usgs.rest.clear(hour);
+}
+export function forgetHours() {
+  for (const l of Object.values(lanes)) l.rest.clearHour();
 }
 
 export const SOURCES = { map: source("openstreetmap"), first: source("aws-terrain-tiles"), fine: source("usgs-3dep") };

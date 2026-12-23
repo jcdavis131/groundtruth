@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boxAround } from "./grid";
-import { askFineGround, askMap, BlockError, forgetRests, LIMITS, mapOrder } from "./sources";
+import { askFineGround, askMap, BlockError, forgetHours, forgetRests, LIMITS, mapOrder } from "./sources";
 import { tiff } from "./__tests__/files";
 
 vi.mock("@/lib/server/upstream", async (importOriginal) => {
@@ -19,7 +19,8 @@ const asked = () => fetcher.mock.calls.map(([u]) => new URL(u).host);
 const silent = (init: RequestInit) => new Promise<Response>((_ok, no) => init.signal!.addEventListener("abort", () => no(init.signal!.reason)));
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  // A fixed day: the age of a map copy counts.
+  vi.useFakeTimers({ now: Date.parse(AT) + 3_600_000 });
   fetcher.mockReset();
   vi.stubGlobal("fetch", fetcher);
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -82,6 +83,107 @@ describe("askMap", () => {
     expect(asked().filter((h) => h.includes("dresel"))).toHaveLength(1);
   });
 
+  it("leaves a service alone for a minute after a 429 that names no time", async () => {
+    fetcher.mockImplementation(async (url) => (url.includes("dresel") ? new Response("x", { status: 429 }) : answer(tree(3))));
+    await askMap(AUSTIN);
+    await vi.advanceTimersByTimeAsync(58_000);
+    await askMap(AUSTIN);
+    expect(asked().filter((h) => h.includes("dresel"))).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await askMap(AUSTIN);
+    expect(asked().filter((h) => h.includes("dresel"))).toHaveLength(2);
+  });
+
+  it("rests longer after each further 504, up to five minutes", async () => {
+    fetcher.mockImplementation(async (url) => (url.includes("dresel") ? new Response("x", { status: 504 }) : answer(tree(3))));
+    const times: number[] = [];
+    for (let s = 0; s < 1_500; s += 2) {
+      const before = asked().filter((h) => h.includes("dresel")).length;
+      await askMap(AUSTIN);
+      if (asked().filter((h) => h.includes("dresel")).length > before) times.push(s);
+      // Only the back-off is looked at here, not the hour's ceiling of the other service.
+      if (s % 200 === 0) forgetHours();
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+    const gaps = times.slice(1).map((t, i) => t - times[i]);
+    expect(gaps.slice(0, 4)).toEqual([4, 12, 36, 108]);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(302);
+    expect(gaps.at(-1)).toBeGreaterThanOrEqual(300);
+  });
+
+  it("asks no service more often in an hour than its ceiling, whatever comes in", async () => {
+    fetcher.mockImplementation(async () => answer(tree(3)));
+    let refused = 0;
+    for (let i = 0; i < 700; i++) {
+      const p = askMap(NANTES).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(4_000);
+      const r = await p;
+      if (r instanceof BlockError) {
+        expect(r).toMatchObject({ status: 503, retryAfterS: expect.any(Number) });
+        refused++;
+      }
+      if (i === 699) break;
+    }
+    const n = (host: string) => asked().filter((h) => h === host).length;
+    expect(n("maps.vk.com")).toBe(LIMITS.mapHour.vk);
+    expect(n("overpass-api.de")).toBe(LIMITS.mapHour.de);
+    expect(refused).toBe(700 - LIMITS.mapHour.vk - LIMITS.mapHour.de);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    await expect(askMap(NANTES)).resolves.toMatchObject({ sure: true });
+  });
+
+  it("does not race once a service has given half of its hour", async () => {
+    fetcher.mockImplementation(async () => answer(tree(3)));
+    for (let i = 0; i < LIMITS.mapHour.de / 2; i++) {
+      fetcher.mockImplementation(async (url) => (url.includes("vk") ? new Response("", { status: 502 }) : answer(tree(3))));
+      forgetRests(false);
+      await askMap(NANTES);
+    }
+    forgetRests(false);
+    fetcher.mockReset();
+    fetcher.mockImplementation(async (url, init) => (url.includes("vk") ? silent(init) : answer(tree(3))));
+    const p = askMap(NANTES).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(LIMITS.raceAfterMs + 5_000);
+    expect(asked()).toEqual(["maps.vk.com"]);
+    await vi.advanceTimersByTimeAsync(LIMITS.mapTotalMs);
+    expect(await p).toMatchObject({ status: 504 });
+  });
+
+  it("takes turns between visitors, so one with many questions does not hold up the rest", async () => {
+    const order: string[] = [];
+    fetcher.mockImplementation(async () => { await new Promise((r) => setTimeout(r, 1_000)); return answer(tree(5)); });
+    const go = (who: string) => askMap(NANTES, who).then(() => order.push(who));
+    const all = [...Array.from({ length: LIMITS.mapEach }, () => go("many")), go("one"), go("two")];
+    await expect(askMap(NANTES, "many")).rejects.toMatchObject({ status: 429, retryAfterS: 3 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await Promise.all(all);
+    expect(order.indexOf("one")).toBeLessThanOrEqual(2);
+    expect(order.indexOf("two")).toBeLessThan(order.lastIndexOf("many"));
+  });
+
+  it("looks for a newer copy when the first is old, and takes the old one only when there is none", async () => {
+    const old = (...elements: unknown[]) => Response.json({ osm3s: { timestamp_osm_base: "2026-09-01T00:00:00Z" }, elements });
+    vi.setSystemTime(Date.parse(AT) + 3_600_000);
+    fetcher.mockImplementation(async (url) => (url.includes("dresel") ? old(tree(1)) : answer(tree(2))));
+    expect(await askMap(AUSTIN)).toMatchObject({ service: "VK Maps", sure: true, old: false });
+    fetcher.mockImplementation(async (url, init) => (url.includes("dresel") ? old(tree(1)) : silent(init)));
+    const p = askMap(AUSTIN);
+    await vi.advanceTimersByTimeAsync(LIMITS.oldWaitMs + 100);
+    expect(await p).toMatchObject({ service: "Dresel Systems", sure: false, old: true, elements: [{ id: 1 }] });
+  });
+
+  it("does not take a copy from the future or from years ago", async () => {
+    for (const at of ["2019-01-01T00:00:00Z", "2031-01-01T00:00:00Z"]) {
+      forgetRests();
+      vi.setSystemTime(Date.parse(AT));
+      fetcher.mockReset();
+      fetcher.mockImplementation(async () => Response.json({ osm3s: { timestamp_osm_base: at }, elements: [tree(1)] }));
+      const p = askMap(NANTES).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await p).toMatchObject({ status: 502, message: expect.stringContaining(at.slice(0, 10)) });
+    }
+  });
+
   it("believes in an empty place only when two services say so", async () => {
     fetcher.mockImplementation(async (url) => (url.includes("dresel") ? answer() : answer(tree(4))));
     expect((await askMap(AUSTIN)).elements).toHaveLength(1);
@@ -128,9 +230,9 @@ describe("askMap", () => {
       open.set(url, open.get(url)! - 1);
       return answer(tree(5));
     });
-    const all = Array.from({ length: LIMITS.mapWaiting }, () => askMap(AUSTIN));
+    const all = Array.from({ length: LIMITS.mapWaiting }, (_, i) => askMap(AUSTIN, `visitor ${i}`));
     await expect(askMap(AUSTIN)).rejects.toMatchObject({ status: 503 });
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     await Promise.all(all);
     expect(most).toBe(1);
     expect(fetcher).toHaveBeenCalledTimes(LIMITS.mapWaiting);
@@ -142,6 +244,27 @@ describe("askMap", () => {
     await vi.advanceTimersByTimeAsync(LIMITS.mapTotalMs + 1);
     expect(await p).toMatchObject({ status: 504 });
   });
+});
+
+describe("askFineGround for many", () => {
+  const G = (i: number) => ({ epsg: 32614, gx: 776 + i, gy: 4186 });
+  it("lets one address hold a few places and stays under its hour", async () => {
+    fetcher.mockImplementation(async () => { await new Promise((ok) => setTimeout(ok, 1_000)); return new Response("", { status: 429 }); });
+    const mine = Array.from({ length: LIMITS.fineEach }, (_, i) => askFineGround(G(i), "many").catch((e: unknown) => e));
+    await expect(askFineGround(G(9), "many")).rejects.toMatchObject({ status: 429 });
+    const other = askFineGround(G(10), "one").catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(200_000);
+    await Promise.all([...mine, other]);
+    forgetRests();
+    fetcher.mockReset();
+    fetcher.mockImplementation(async (url) => {
+      const [x, , , y] = new URL(url).searchParams.get("bbox")!.split(",").map(Number);
+      return new Response(tiff(401, () => 150, { x, y, step: 2 }));
+    });
+    let good = 0;
+    for (let i = 0; i < LIMITS.fineHour + 5; i++) await askFineGround(G(i), `v${i}`).then(() => good++, (e) => expect(e).toMatchObject({ status: 503 }));
+    expect(good).toBe(LIMITS.fineHour);
+  }, 20_000);
 });
 
 describe("askFineGround", () => {
