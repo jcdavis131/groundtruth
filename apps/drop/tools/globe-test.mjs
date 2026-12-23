@@ -1,11 +1,11 @@
 // The whole way: opens the map over a city, presses "Drop in", and waits to stand on the street.
-//   node tools/globe-test.mjs <map address> <out dir> [lat] [lon]
+//   node tools/globe-test.mjs <map address> <out dir> [lat] [lon] [width] [height]
 import { mkdirSync } from "node:fs";
 import { launch } from "./browser.mjs";
-const [base, out, lat = "30.2672", lon = "-97.7431"] = process.argv.slice(2);
+const [base, out, lat = "30.2672", lon = "-97.7431", width = "1280", height = "720"] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const browser = await launch();
-const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })).newPage();
+const page = await (await browser.newContext({ viewport: { width: Number(width), height: Number(height) }, deviceScaleFactor: 1 })).newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 const note = {};
@@ -16,14 +16,15 @@ try {
   const took = () => { const ms = Date.now() - t; t = Date.now(); return ms; };
   await page.goto(`${base}/?lat=${lat}&lon=${lon}&h=6000&p=-60`, { waitUntil: "domcontentloaded", timeout: 240_000 });
   const button = page.getByRole("button", { name: /^Drop in: / });
-  await button.waitFor({ timeout: 240_000 });
-  note.buttonMs = took();
-  // A first visit opens with a welcome box over the map.
+  // A first visit opens with a welcome box, and nothing behind it can be reached until it is closed.
   const close = page.getByRole("dialog").getByRole("button", { name: /close/i }).first();
-  if (await close.isVisible()) await close.click({ timeout: 60_000 });
+  await close.or(button).first().waitFor({ timeout: 60_000 });
+  if (await close.isVisible()) await close.click({ timeout: 30_000 });
+  await button.waitFor({ timeout: 60_000 });
+  note.buttonMs = took();
   await page.waitForTimeout(8000);
   await shot("1-globe");
-  await button.click({ timeout: 120_000 });
+  await button.click({ timeout: 30_000 });
   await page.getByText("Dropping in").first().waitFor({ timeout: 60_000 }).catch(() => { note.sawDive = false; });
   await page.waitForURL(/\/drop\/index\.html/, { timeout: 240_000 });
   note.diveMs = took();

@@ -1,6 +1,7 @@
 "use client";
 
 import { Link2 } from "lucide-react";
+import CityButton from "@/components/dropin/CityButton";
 import { setPanel } from "@/lib/personas/actions";
 import { CatalogLink, ExampleChips, SiteSearch } from "./FrontDoor";
 import { PROOF_LINE } from "@/lib/seo/base";
@@ -30,6 +31,7 @@ export default function TopBar() {
         <p className="hud-panel px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">{PROOF_LINE}</p>
       </div>
       <noscript><CatalogLink className="hud-panel pointer-events-auto mt-1 w-fit" /></noscript>
+      <CityButton mobile={false} />
     </header>
   );
 }

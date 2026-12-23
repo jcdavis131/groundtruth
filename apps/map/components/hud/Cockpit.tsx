@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
-import CityButton from "@/components/dropin/CityButton";
 import DropIn from "@/components/dropin/DropIn";
 import { cancelDropIn, dropInBusy } from "@/lib/dropin/actions";
 import { useDrive } from "@/lib/store/drive";
@@ -245,7 +244,6 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
         className={driveActive ? "pointer-events-none absolute inset-0 z-30 opacity-0" : "contents"}>
       <HudFrame />
       {!embed && <TitleCard />}
-      {!embed && <CityButton mobile={mobile} />}
       {embed ? (
         <EmbedBadge />
       ) : mobile ? (

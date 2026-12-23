@@ -200,12 +200,14 @@ impl City {
 
     fn free(&self, p: F2, floor: f32, r: f32) -> bool {
         let keep = (r - 1e-3).max(0.0);
-        self.slots.iter().all(|s| {
-            s.wall_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
-                let w = &s.walls[k as usize];
-                w.top <= floor || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
-            }) && s.solid_at(p, floor).is_none()
-        })
+        // Most places asked about in a row of buildings are inside one, and that is the quicker question.
+        self.slots.iter().all(|s| s.solid_at(p, floor).is_none())
+            && self.slots.iter().all(|s| {
+                s.wall_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
+                    let w = &s.walls[k as usize];
+                    w.top <= floor || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
+                })
+            })
     }
 
     fn straight_out<'a>(&'a self, p: F2, floor: f32, r: f32) -> Option<F2> {

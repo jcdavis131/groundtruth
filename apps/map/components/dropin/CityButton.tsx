@@ -1,6 +1,6 @@
 "use client";
 // The visible way in: a button that shows up over a US city and drops in at the middle of the
-// view. Tools and What's here have the other ways (./DropInButton.tsx).
+// view. It is the last row of the top bar, so that no other row can lie over it. Tools and What's here have the other ways (./DropInButton.tsx).
 
 import { Footprints } from "lucide-react";
 import { useEffect } from "react";
@@ -29,19 +29,16 @@ function Follow({ mobile }: { mobile: boolean }) {
   // A tall phone sheet covers the button, and focus must not land underneath it.
   const covered = mobile && sheet === "tall" && panels.length > 0;
   if (busy || driving || worldOpen || covered) return null;
-  return <OfferButton offer={offer} mobile={mobile} onDrop={dropInAt} />;
+  return <OfferButton offer={offer} onDrop={dropInAt} />;
 }
 
-export function OfferButton({ offer, mobile, onDrop }: { offer: DropOffer; mobile: boolean; onDrop: (spot: Spot) => void }) {
+export function OfferButton({ offer, onDrop }: { offer: DropOffer; onDrop: (spot: Spot) => void }) {
   if (offer.state !== "ready") return null;
   const [lon, lat] = offer.target;
   return (
-    <div
-      className={`desk-hud-only pointer-events-none absolute inset-x-0 z-20 flex justify-center ${mobile ? "top-[calc(max(8px,env(safe-area-inset-top))_+_54px)]" : "top-[76px]"}`}
-    >
+    <div className="desk-hud-only pointer-events-none mt-1.5 flex justify-center">
       <button
         type="button"
-        data-hud-occluder
         onClick={() => onDrop({ lat, lon })}
         aria-label="Drop in: walk the city at the middle of the view"
         title="Walk or drive the city at the middle of the view"
