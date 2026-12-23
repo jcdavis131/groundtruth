@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import path from "node:path";
+import { breakwaterOrigin, breakwaterRewrites } from "./lib/dropin/setting";
 
 // Cesium pulls @spz-loader/core (Gaussian-splat decoder with ~250 KB of
 // WebAssembly inlined as a JS string) into the client bundle. Turbopack's
@@ -10,6 +11,12 @@ import path from "node:path";
 const SPZ_STUB = "./lib/vendor/spz-loader-stub.ts";
 
 const nextConfig: NextConfig = {
+  // "Drop in" (lib/dropin/setting.ts): BREAKWATER_ORIGIN serves the game at /breakwater. The
+  // browser gets a yes or nothing, never the origin.
+  env: { BREAKWATER_DROP_IN: breakwaterOrigin(process.env.BREAKWATER_ORIGIN) ? "1" : "" },
+  async rewrites() {
+    return breakwaterRewrites(process.env.BREAKWATER_ORIGIN);
+  },
   // app/global-not-found.tsx: the app has two root layouts, so an unmatched
   // URL needs its own themed 404 rather than the framework's white default.
   experimental: {

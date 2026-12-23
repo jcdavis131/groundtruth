@@ -5,6 +5,8 @@ import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
+import DropIn from "@/components/dropin/DropIn";
+import { cancelDropIn, dropInBusy } from "@/lib/dropin/actions";
 import { useDrive } from "@/lib/store/drive";
 import HudFrame from "./HudFrame";
 import TopBar from "./TopBar";
@@ -200,9 +202,10 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
         // Live world's own keyboard handler pauses it. Its explicit Exit button closes it.
         if (useLiveWorldSession.getState().open) return;
         const st = useGlobe.getState();
-        // First Escape leaves a play mode; then a measure tool (the shape
+        // First Escape leaves drop-in or a play mode; then a measure tool (the shape
         // stays); the next one deselects.
-        if (useFieldTrip.getState().open) closeFieldTrip();
+        if (dropInBusy()) cancelDropIn();
+        else if (useFieldTrip.getState().open) closeFieldTrip();
         else if (usePlay.getState().mode !== "off") usePlay.getState().setMode("off");
         else if (st.measure.mode !== "off") st.setMeasure({ mode: "off" });
         else st.select(null);
@@ -252,6 +255,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             className="mobile-stack pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 px-2"
             style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom))" }}
           >
+            <DropIn mobile />
             <MobileSheet>
               <LiveWorldPanel />
               <FieldTripPanel />
@@ -288,6 +292,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       ) : (
         <>
           <TopBar />
+          <DropIn mobile={false} />
           {layersOpen && <LayerPanel />}
           {/* The right column mirrors the layer column: same width, same top, same
               gutter, and it scrolls as one when a dossier runs past the frame.

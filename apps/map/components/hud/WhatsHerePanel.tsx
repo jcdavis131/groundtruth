@@ -4,6 +4,7 @@
 // the globe, or from ⌘K for the camera target.
 
 import { Crosshair, Droplets, Landmark, MapPin, MessageCircleQuestionMark, X } from "lucide-react";
+import DropInButton from "@/components/dropin/DropInButton";
 import { useHere, closeHere, hereNearest, type HereState, type SurveyAnswer } from "@/lib/whatshere/here";
 import { useGlobe } from "@/lib/store/globe";
 import { flyTo, flyToSelection } from "@/lib/globe/camera";
@@ -79,6 +80,11 @@ export default function WhatsHerePanel() {
         <button type="button" onClick={() => startFieldTrip({ lon: pick.lon, lat: pick.lat })} className="flex min-h-11 w-full items-center justify-center gap-2 border border-primary/50 px-3 text-[12px] text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
           <MapPin className="size-3.5" /> Start field trip here
         </button>
+        <DropInButton
+          spot={{ lat: pick.lat, lon: pick.lon }}
+          iconClassName="size-3.5 shrink-0"
+          className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 border border-primary/50 px-3 text-[12px] text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        />
       </div>
 
       {jev && (

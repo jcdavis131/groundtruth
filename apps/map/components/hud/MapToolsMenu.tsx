@@ -3,6 +3,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { Activity, Bell, CalendarDays, ChevronDown, CircleStop, Compass, Crosshair, Droplets, Ellipsis, Gamepad2, Home, Landmark, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Sun, Table2, Zap, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
+import DropInButton from "@/components/dropin/DropInButton";
 import PlayToggles from "@/components/play/PlayToggles";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
@@ -258,6 +259,11 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
               </section>
               <section aria-label="Map controls and play modes" className="mt-1 grid grid-cols-2 gap-x-1 border-t border-border pt-1">
+                <DropInButton className={menuItemStyle} onSelect={() => {
+                  // The drop-in bar takes the focus.
+                  transfersFocus.current = true;
+                  setOpen(false);
+                }} />
                 <ToolItem id="map-live-world-trigger" icon={Gamepad2} aria-pressed={worldOpen} onClick={() => {
                   transfersFocus.current = true;
                   run(() => {
