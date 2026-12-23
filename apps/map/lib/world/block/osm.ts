@@ -17,7 +17,7 @@ export const MAX_MAP_BYTES = 3_500_000;
 const MAX_TAG = 120;
 /** From this many members on, a water comes by its lines near the box and not whole. */
 export const GREAT = 200;
-/** How far round the box those lines are asked for, and how much of that each square gets: a bridge has to know the water it crosses. */
+/** How far round the box those lines are asked for, and how much of that each square gets: a bridge has to know the water it crosses. The coast is treated the same. */
 const WIDE_M = 1_250;
 const ROUND_M = 1_200;
 
@@ -29,7 +29,7 @@ const WANTED = [
   'way[highway][highway!~"^(proposed|razed|abandoned|corridor|elevator)$"];',
   'way[railway~"^(rail|light_rail|tram|subway|narrow_gauge|monorail|funicular)$"][tunnel!=yes];',
   "node[natural=tree];",
-  'way[natural~"^(water|tree_row|wood|scrub|grassland|heath|bare_rock|glacier|sand|beach|shingle|scree|mud|wetland|coastline|cliff)$"];',
+  'way[natural~"^(water|tree_row|wood|scrub|grassland|heath|bare_rock|glacier|sand|beach|shingle|scree|mud|wetland|cliff)$"];',
   `rel[natural~"^(water|wood|sand|beach|wetland|scrub)$"](if:count_members()<${GREAT});`,
   'way[waterway~"^(river|stream|canal|riverbank|dock)$"];',
   'wr[landuse~"^(grass|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard|vineyard|allotments|flowerbed|basin|reservoir)$"];',
@@ -62,7 +62,7 @@ export function greatQuery(box: Box, around = 0): string {
 export function buildMapQuery(box: Box): string {
   const at = degrees(box);
   return [
-    `[out:json][timeout:${QUERY_SECONDS}][maxsize:${QUERY_MEMORY}];(${WANTED.map((q) => q.replace(/(\(if:[^;]*)?;/g, (_, only = "") => `${at}${only};`)).join("")});out geom qt;`,
+    `[out:json][timeout:${QUERY_SECONDS}][maxsize:${QUERY_MEMORY}];(${WANTED.map((q) => q.replace(/(\(if:[^;]*)?;/g, (_, only = "") => `${at}${only};`)).join("")}way[natural=coastline]${degrees(widened(box, WIDE_M))};);out geom qt;`,
     greatQuery(box, WIDE_M),
   ].join("");
 }
@@ -266,6 +266,7 @@ export function cutMap(elements: MapElement[], b: BlockId, maxBytes = MAX_MAP_BY
     return [(u * f - v * d) / det, (v * a - u * c) / det];
   };
   const EDGE = 1 + 1e-6;
+  const AROUND = 1 + (2 * ROUND_M) / BLOCK_M;
   /** Does the segment enter the square? Clips it against the four sides. */
   const enters = ([x0, y0]: Flat, [x1, y1]: Flat, edge = EDGE) => {
     let [lo, hi] = [0, 1];
@@ -317,7 +318,7 @@ export function cutMap(elements: MapElement[], b: BlockId, maxBytes = MAX_MAP_BY
       let cut = false;
       for (let i = 1; i < m.geometry.length; i++) {
         const [a, b] = [lines[k][i - 1], lines[k][i]];
-        if (!a || !b || !enters(a, b, 1 + (2 * ROUND_M) / BLOCK_M)) cut = true;
+        if (!a || !b || !enters(a, b, AROUND)) cut = true;
         else {
           if (cut && geometry.length) geometry.push(null);
           if (cut || !geometry.length) geometry.push(m.geometry[i - 1]);
@@ -329,7 +330,20 @@ export function cutMap(elements: MapElement[], b: BlockId, maxBytes = MAX_MAP_BY
     });
     return inside || members.length ? { ...rest, members, inside } : null;
   };
-  const mine = elements.flatMap((e) => (e.type !== "node" && e.at ? (nearby(e) ?? []) : touches(e) ? e : []));
+  /**
+   * The coast as this square needs it: also the lines beside it, for a line that ends just outside says nothing about
+   * the water without the one that goes on from there; and of each only the stretch from where it comes near to where it leaves.
+   */
+  const coast = (e: MapElement & { type: "way" }): MapElement[] => {
+    const l = e.geometry.map(local);
+    const near = l.flatMap((q, i) => (i && enters(l[i - 1], q, AROUND) ? [i] : []));
+    return near.length ? [{ ...e, geometry: e.geometry.slice(near[0] - 1, near.at(-1)! + 1) }] : [];
+  };
+  const mine = elements.flatMap((e) => {
+    if (e.type !== "node" && e.at) return nearby(e) ?? [];
+    if (e.type === "way" && e.tags.natural === "coastline" && !e.tags.man_made) return coast(e);
+    return touches(e) ? e : [];
+  });
   const sizes = mine.map((e) => Buffer.byteLength(JSON.stringify(e)) + 1);
   let left = maxBytes - 2 - sizes.reduce((s, n) => s + n, 0);
   if (left >= 0) return { elements: mine, dropped: 0 };

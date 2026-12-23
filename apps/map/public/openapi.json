@@ -4411,6 +4411,13 @@
                         },
                         "fy": {
                           "type": "integer"
+                        },
+                        "water": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "description": "Skyline only, an estimate: which points of an n by n grid every stepM metres lie in water (bits) and which of those have the level of the sea (tide), one bit a point, row by row from the south-west corner, lowest bit first, as base64. An empty string means none; null means the map does not tell."
                         }
                       },
                       "additionalProperties": true

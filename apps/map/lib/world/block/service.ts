@@ -14,7 +14,7 @@ import { cutFar, FAR_EDGE_M, TALL_M, type FarSquare } from "./far";
 import { BLOCK_M, blockBox, boxAround, FAR_GROUP, FAR_M, farBox, farGroupOf, GROUP, groupOf, type BlockId, type FarId, type GroupId, type Stage } from "./grid";
 import { cutGround, GROUND, noGround, surveyed, type BlockGround, type GroundStage, type HeightNet } from "./ground";
 import { cutMap } from "./osm";
-import { WET_M, WET_N, wetSquares } from "./shore";
+import { WET_M, WET_N, wetSquares, type Wet } from "./shore";
 import { askFar, askFineGround, askFirstGround, askMap, BlockError, SOURCES, type Asker, type MapAnswer } from "./sources";
 
 const zip = promisify(gzip);
@@ -371,11 +371,11 @@ export async function buildBlock(b: BlockId, stage: Stage, who: Visitor): Promis
 
 // ------------------------------------------------------------------------------------ the skyline
 
-interface FarGroup extends Omit<MapAnswer, "elements" | "unsaid"> { squares: (Omit<FarSquare, "things"> & { things: string; count: number; wet: string | null })[] }
+interface FarGroup extends Omit<MapAnswer, "elements" | "unsaid"> { squares: (Omit<FarSquare, "things"> & { things: string; count: number; wet: Wet | null })[] }
 const FAR_KEEP_MS = FAR_KEEP_S * 1000;
 const farKeeper: Keeper<FarGroup> = {
   ...packed, most: FAR_KEEP_S,
-  bytes: (v) => v.squares.reduce((s, q) => s + (q.things.length + (q.wet?.length ?? 0)) * 2, 200),
+  bytes: (v) => v.squares.reduce((s, q) => s + (q.things.length + (q.wet ? q.wet.bits.length + q.wet.tide.length : 0)) * 2, 200),
   life: (v) => (v.sure ? FAR_KEEP_MS : BRIEF_MS),
 };
 
@@ -418,7 +418,7 @@ export async function buildFar(f: FarId, who: Visitor): Promise<BlockReply> {
     data: {
       schema: "arxiviq.block-far/1", ...f, origin: [f.fx * FAR_M, f.fy * FAR_M], sizeM: FAR_M, bbox: farBox(f),
       status: gaps.length ? "partial" : "ready", gaps, observedAt: from.observedAt, tallM: TALL_M, unitM: 0.1,
-      water: square.wet === null ? null : { stepM: WET_M, n: WET_N, bits: square.wet }, things: THINGS,
+      water: square.wet === null ? null : { stepM: WET_M, n: WET_N, ...square.wet }, things: THINGS,
     },
     provenance: [provenance(SOURCES.map, {
       kind: "published", upstreamUrl: from.url, retrievedAt: iso(from.at), releasedAt: from.observedAt,

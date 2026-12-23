@@ -105,6 +105,37 @@ describe("cutMap", () => {
   });
 });
 
+describe("the coast", () => {
+  const COAST = { natural: "coastline" };
+  const line = (id: number, ...l: [number, number][]) => way(id, COAST, l.map(([x, y]) => p(x, y)));
+  const cut = (list: unknown[], bx = 0, by = 0) => cutMap(readMapReply(reply(list)).elements, { epsg: G.epsg, bx: G.gx * 2 + bx, by: G.gy * 2 + by }).elements;
+  it("is asked for as far round the group as the great waters", () => {
+    const wide = /way\[natural=coastline\]\((30\.\d+),(-97\.\d+),(30\.\d+),(-97\.\d+)\);/.exec(buildMapQuery(boxAround(G.epsg, X0, Y0, 800)))!.slice(1).map(Number);
+    const [w, s, e, n] = boxAround(G.epsg, X0, Y0, 800);
+    expect((s - wide[0]) * 110_900).toBeGreaterThan(1200);
+    expect((wide[2] - n) * 110_900).toBeGreaterThan(1200);
+    expect(wide[1]).toBeLessThan(w);
+    expect(wide[3]).toBeGreaterThan(e);
+  });
+  // Seen at the mouth of the East River: the one line that touched a square ended 56 m outside it, the next one was
+  // left out because it only touched the neighbour, and the river bed was dry.
+  it("comes with the lines beside a square, so that none ends before the next one goes on", () => {
+    expect(ids(cut([line(1, [-300, 200], [200, 200], [200, 440]), line(2, [200, 440], [900, 440]), line(3, [1700, 200], [1700, 900]), line(4, [-300, 440], [-300, 441])]))).toEqual(["w1", "w2", "w4"]);
+  });
+  it("is sent only as far as a square needs it", () => {
+    const long = line(1, ...Array.from({ length: 101 }, (_, i): [number, number] => [-20_100 + i * 400, 100]));
+    const [e] = cut([long]);
+    expect(e.type === "way" && e.geometry.length).toBe(9);
+    expect(e.type === "way" && e.geometry[0]).toEqual(long.geometry[47]);
+    const island = way(2, COAST, ring(100, 100, 900));
+    expect(cut([island])).toMatchObject([{ geometry: island.geometry }]);
+  });
+  it("leaves a line that is something else as well whole", () => {
+    const pier = way(1, { ...COAST, man_made: "pier" }, [p(-9000, 100), p(-8000, 100), p(200, 100)]);
+    expect(cut([pier])).toMatchObject([{ geometry: pier.geometry }]);
+  });
+});
+
 describe("water with hundreds of members", () => {
   // A harbour 3 km long over the north half of the group, with an island in the north-east square. The service gives
   // its shore line by line, no line whole round the water, and says separately what the group's middle lies in.
