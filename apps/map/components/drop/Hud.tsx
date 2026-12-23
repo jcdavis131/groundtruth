@@ -41,7 +41,7 @@ export default function Hud({ touch, back, open, pause, game, restart, children 
               <p className="hud-display line-clamp-2 break-words text-[14px] font-semibold leading-5">{state?.street ?? "Off the street"}</p>
               <div className="flex text-[12px] leading-4 text-muted-foreground">
                 {state && <span className="shrink-0">facing {compassWord(state.heading)}</span>}
-                {district && <span data-may-cut className="min-w-0 truncate">{state && " · "}{district}</span>}
+                {district && <span data-may-cut className="min-w-0 truncate">{state && "\u00a0· "}{district}</span>}
               </div>
             </div>
           </div>
