@@ -57,9 +57,18 @@ export default function Carry() {
         soon = undefined;
       } else soon ??= setTimeout(show, SETTLE_MS);
     };
-    const off = useDropUi.subscribe(look);
-    const late = setTimeout(show, PATIENCE_MS);
+    let off = () => {};
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      off = useDropUi.subscribe(look);
+      late = setTimeout(show, PATIENCE_MS);
+      look(useDropUi.getState());
+    };
+    // Opened ahead, out of sight, nothing is drawn yet and nobody waits: the clock starts when it is shown.
+    if ((document as { prerendering?: boolean }).prerendering) document.addEventListener("prerenderingchange", arm, { once: true });
+    else arm();
     return () => {
+      document.removeEventListener("prerenderingchange", arm);
       off();
       clearTimeout(soon);
       clearTimeout(late);
