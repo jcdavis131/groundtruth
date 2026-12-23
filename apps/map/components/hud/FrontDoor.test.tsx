@@ -4,8 +4,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import manifest from "@/app/manifest";
-import { BASE_DESCRIPTION, BASE_METADATA, PROMISE } from "@/lib/seo/base";
-import { CatalogLink, SiteSearch } from "./FrontDoor";
+import { BASE_DESCRIPTION, BASE_METADATA, PROMISE, PROOF_LINE } from "@/lib/seo/base";
+import { CatalogLink, EXAMPLE_QUERIES, ExampleChips, SiteSearch } from "./FrontDoor";
 import MobileTopBar from "./MobileTopBar";
 import TopBar from "./TopBar";
 
@@ -50,7 +50,7 @@ describe("the front door in the server HTML", () => {
 });
 
 describe("the promise", () => {
-  it("is the description everywhere and says what eye is for", () => {
+  it("is the description everywhere and says what the Atlas is for", () => {
     expect(BASE_DESCRIPTION).toBe(PROMISE);
     expect(PROMISE).toMatch(/record/i);
     expect(PROMISE).toMatch(/cite|source/i);
@@ -59,5 +59,25 @@ describe("the promise", () => {
     expect(BASE_METADATA.twitter?.description).toBe(PROMISE);
     expect(manifest().description).toBe(PROMISE);
     for (const s of [PROMISE, JSON.stringify(manifest())]) expect(s).not.toMatch(/spy satellite/i);
+  });
+
+  it("uses one name: no unexplained internal codename in the promise", () => {
+    expect(PROMISE).not.toMatch(/\beye\b/i);
+    expect(PROMISE).toMatch(/^Ask about a US place/);
+  });
+
+  it("the proof line is a real dated example, never a live claim", () => {
+    expect(PROOF_LINE).toMatch(/Open-Meteo Marine/);
+    expect(PROOF_LINE).toMatch(/as of \d{1,2} \w{3} \d{4}/);
+    expect(PROOF_LINE).toMatch(/missing means missing/i);
+    expect(PROOF_LINE).not.toMatch(/\blive\b/i);
+  });
+});
+
+describe("example chips", () => {
+  it("offer real starting points as buttons", () => {
+    const html = renderToStaticMarkup(<ExampleChips />);
+    for (const q of EXAMPLE_QUERIES) expect(html).toContain(q);
+    expect(html.match(/<button/g)).toHaveLength(EXAMPLE_QUERIES.length);
   });
 });

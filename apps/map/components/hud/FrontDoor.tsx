@@ -60,3 +60,25 @@ export function CatalogLink({ className = "" }: { className?: string }) {
     </a>
   );
 }
+
+/** Real starting points, so first value is one tap instead of a blank field. */
+export const EXAMPLE_QUERIES = ["Austin, Texas", "Travis County, Texas", "earthquakes"] as const;
+
+export function ExampleChips({ className = "" }: { className?: string }) {
+  const setSearchOpen = useGlobe((s) => s.setSearchOpen);
+  return (
+    <div className={`flex min-w-0 items-center gap-1.5 ${className}`} aria-label="Example searches">
+      <span className="hud-label shrink-0 text-[9px]">Try</span>
+      {EXAMPLE_QUERIES.map((q) => (
+        <button
+          key={q}
+          type="button"
+          onClick={() => setSearchOpen(true, q)}
+          className="hud-btn min-h-9 shrink-0 px-2.5 text-[12px] focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          {q}
+        </button>
+      ))}
+    </div>
+  );
+}

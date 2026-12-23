@@ -2,7 +2,8 @@
 
 import { Link2 } from "lucide-react";
 import { setPanel } from "@/lib/personas/actions";
-import { CatalogLink, SiteSearch } from "./FrontDoor";
+import { CatalogLink, ExampleChips, SiteSearch } from "./FrontDoor";
+import { PROOF_LINE } from "@/lib/seo/base";
 import MapToolsMenu, { MapAction, MapBrand, MapLayersButton, MapRoleButton, SiteModeChoice } from "./MapToolsMenu";
 
 export function fmtUtc(ms: number): string {
@@ -23,6 +24,10 @@ export default function TopBar() {
           <MapAction mobile={false} icon={Link2} title="Copy a link to this view" onClick={() => setPanel("share", true)}>Share</MapAction>
           <MapToolsMenu mobile={false} />
         </nav>
+      </div>
+      <div className="pointer-events-auto mt-1.5 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+        <ExampleChips className="hud-panel px-2 py-1" />
+        <p className="hud-panel px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">{PROOF_LINE}</p>
       </div>
       <noscript><CatalogLink className="hud-panel pointer-events-auto mt-1 w-fit" /></noscript>
     </header>

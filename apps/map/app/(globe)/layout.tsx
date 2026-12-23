@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "../globals.css";
 import { Providers } from "../providers";
 import EyeAnalytics from "@/components/analytics/EyeAnalytics";
-import { BASE_METADATA, BASE_DESCRIPTION } from "@/lib/seo/base";
+import { BASE_METADATA, BASE_DESCRIPTION, absoluteUrl } from "@/lib/seo/base";
 import { fontVariables } from "@/lib/fonts";
 
 // A bare string, not a template: the globe is the home route and its rendered
@@ -11,10 +11,16 @@ export const metadata: Metadata = {
   ...BASE_METADATA,
   title: "Embedding Atlas",
   description: BASE_DESCRIPTION,
+  alternates: { canonical: absoluteUrl("/") },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#ffffff",
+  // Browser chrome matches the shell in each scheme (paper / night-board),
+  // not a fixed white. ThemeToggle keeps the meta in step after a flip.
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#c9c3b4" },
+    { media: "(prefers-color-scheme: dark)", color: "#161719" },
+  ],
   // Both schemes are supported; the pre-paint script below picks the stored one.
   colorScheme: "light dark",
   width: "device-width",
