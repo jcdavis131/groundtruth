@@ -10,7 +10,7 @@ export interface Place extends Spot {
 }
 
 export const PLACES: readonly Place[] = [
-  { city: "Austin", at: "Congress Avenue and 6th Street", lat: 30.26826, lon: -97.74286, hd: 16 },
+  { city: "Austin", at: "Congress and 6th", lat: 30.26826, lon: -97.74286, hd: 16 },
   { city: "New York", at: "Times Square", lat: 40.758, lon: -73.9855, hd: 29 },
   { city: "San Francisco", at: "Union Square", lat: 37.788, lon: -122.4075, hd: 350 },
   { city: "Chicago", at: "Michigan Avenue at the river", lat: 41.8887, lon: -87.6244, hd: 0 },

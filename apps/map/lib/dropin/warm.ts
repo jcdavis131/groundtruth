@@ -4,6 +4,7 @@
 // visitor has pressed Drop in or pushed the zoom past its floor, and nothing is fetched twice.
 
 import { BLOCK_M, nearBlocks, parseBlockRequest, toUtm, utmZone, type BlockId } from "@/lib/world/block/grid";
+import { ESRI_IMAGERY_URL } from "@/lib/globe/imagery";
 import { DROP_PATH } from "./setting";
 import type { Spot } from "./url";
 
@@ -84,6 +85,35 @@ export async function warmBlocks(spot: Spot, signal: AbortSignal): Promise<boole
     void next();
   }
   return ready && !signal.aborted;
+}
+
+/** The map's own pictures of the ground the last view shows, by web-mercator level: coarse to fine, 2 by 2 and then 3 by 3. */
+export function groundTiles(spot: Spot): string[] {
+  if (Math.abs(spot.lat) > 85) return [];
+  const lat = (spot.lat * Math.PI) / 180;
+  const u = (spot.lon + 180) / 360;
+  const v = (1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2;
+  const urls: string[] = [];
+  for (const [z, wide] of [[12, 2], [14, 2], [16, 3], [17, 3], [18, 3]]) {
+    const n = 2 ** z;
+    const from = (k: number) => Math.floor(k * n - (wide - 1) / 2);
+    for (let y = from(v); y < from(v) + wide; y++)
+      for (let x = from(u); x < from(u) + wide; x++)
+        if (y >= 0 && y < n) urls.push(ESRI_IMAGERY_URL.replace("{z}", String(z)).replace("{y}", String(y)).replace("{x}", String((x + n) % n)));
+  }
+  return urls;
+}
+
+/** Asks for them before the camera is there, four at a time. The globe finds them in the browser's cache. */
+export function warmGround(spot: Spot, signal: AbortSignal): void {
+  const urls = groundTiles(spot);
+  const next = async (): Promise<void> => {
+    const url = urls.shift();
+    if (!url || signal.aborted) return;
+    await fetchOnce(url, "low", signal);
+    return next();
+  };
+  for (let i = 0; i < 4; i++) void next();
 }
 
 const REST_MS = 350;

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   blocks: vi.fn(),
   code: vi.fn(),
   hover: vi.fn(),
+  tiles: vi.fn(),
   arm: vi.fn(),
   disarm: vi.fn(async () => {}),
 }));
@@ -34,7 +35,7 @@ vi.mock("@/lib/globe/cesium", () => ({
 vi.mock("@/lib/globe/camera", () => ({ flyTo: mocks.flyTo, stopFollowing: vi.fn() }));
 vi.mock("@/lib/globe/registry", () => ({ getRenderer: () => undefined, allFeatures: () => [], allRenderers: () => [] }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ stop: mocks.stopTeleport }) } }));
-vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, afterHover: vi.fn() }));
+vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, warmGround: mocks.tiles, afterHover: vi.fn() }));
 vi.mock("./back", () => ({ armBack: mocks.arm, disarmBack: mocks.disarm }));
 
 import { aimMoved, cancelDropIn, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startDropIn, takeReturnView } from "./actions";
@@ -77,9 +78,10 @@ function globe(at: P3 = [-74, 40.7, 60_000], pitch = -80) {
   };
   return {
     camera,
+    imageryLayers: { length: 0 },
     scene: {
       canvas: { clientWidth: 800, clientHeight: 600 },
-      globe: { show: true, pick: () => hit, ellipsoid: {}, getHeight: () => ground },
+      globe: { show: true, tilesLoaded: true, pick: () => hit, ellipsoid: { minimumRadius: 6.36e6 }, lightingFadeOutDistance: 1.2e5, lightingFadeInDistance: 3.5e5, getHeight: () => ground },
       screenSpaceCameraController: { enableInputs: true },
       preUpdate: event(), postRender: event(),
     },
@@ -209,6 +211,16 @@ describe("dropping in", () => {
     dropInAt(NYC);
     await draw(25, left);
     expect(left()).toBe(true);
+  });
+
+  it("waits a moment for a sharp picture, not longer", async () => {
+    g.scene.globe.tilesLoaded = false;
+    dropInAt(NYC);
+    await draw(20, left);
+    const slow = clock;
+    expect(left()).toBe(true);
+    expect(useDropIn.getState().late).toBe(false);
+    expect(slow).toBeLessThan(1000 + 12_000);
   });
 
   it("stays on the map and says so when there is no city page to go to", async () => {
@@ -342,6 +354,7 @@ describe("dropping in", () => {
       expect(useDropIn.getState()).toEqual(IDLE);
       expect(signal.aborted).toBe(true);
       expect(g.scene.screenSpaceCameraController.enableInputs).toBe(true);
+      expect(g.scene.globe.lightingFadeOutDistance).toBe(1.2e5);
       expect(g.scene.preUpdate.heard.size + g.scene.postRender.heard.size).toBe(0);
       await draw(10);
       expect(left()).toBe(false);

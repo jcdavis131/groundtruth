@@ -21,11 +21,12 @@ import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import { armBack, disarmBack } from "./back";
+import { daybreak } from "./light";
 import { divePath, Fall, LAST_FALL, type CameraView } from "./path";
 import { dropInOn } from "./setting";
 import { aimWith, begin, cancel, choose, fail, hold, IDLE, land, miss, useDropIn, type Aim } from "./store";
 import { dropInUrl, linkSpot, overview, readDropLink, validSpot, type Arrival, type Spot } from "./url";
-import { afterHover, warmBlocks, warmCode, warmHover } from "./warm";
+import { afterHover, warmBlocks, warmCode, warmGround, warmHover } from "./warm";
 
 /** Where the dive ends: this high above the spot, looking down at it. */
 export const DIVE_HEIGHT_M = 300;
@@ -34,6 +35,8 @@ const DIVE_PITCH_DEG = -55;
 const FIX_BELOW_M = 3000;
 /** A city that takes longer than this is waited for on its own page, which can say what is missing. */
 const PATIENCE_S = 9;
+/** The last picture should be sharp, but a slow image server does not keep anybody in the air. */
+const SHARP_S = 1.5;
 /** Pointing at a spot from higher up says little about where someone will land. */
 const HOVER_BELOW_M = 8000;
 
@@ -285,6 +288,8 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
     gone = !ok;
   });
   void warmCode().then((ok) => { page = ok; });
+  warmGround(spot, stop.signal);
+  const light = daybreak(viewer);
 
   const inputs = scene.screenSpaceCameraController;
   const free = inputs.enableInputs;
@@ -296,8 +301,11 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
     stop.abort();
     for (const off of offs) off();
     inputs.enableInputs = free;
+    light.end();
     prepare(null);
   }
+
+  const come = () => (ready && (scene.globe.tilesLoaded || waited > SHARP_S)) || gone || waited > PATIENCE_S;
 
   /** Before each picture: the camera goes on. */
   function move() {
@@ -310,15 +318,16 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
       return;
     }
     if (after > 0) after -= Math.min(dt, 0.1);
-    else if (!jump) fall.step(dt, page !== false && (ready || gone || waited > PATIENCE_S));
-    const waiting = jump ? !ready && !gone : fall.holding;
+    else if (!jump) fall.step(dt, page !== false && come());
+    const waiting = jump ? !come() : fall.holding;
     if (waiting) waited += Math.min(dt, 1);
-    useDropIn.setState((s) => hold(s, waiting && waited > 0.6));
+    useDropIn.setState((s) => hold(s, waiting && !ready && waited > 0.6));
     const v = path.pose(fall.t);
     camera.setView({
       destination: C.Cartesian3.fromDegrees(v.lon, v.lat, v.height),
       orientation: { heading: C.Math.toRadians(v.heading), pitch: C.Math.toRadians(v.pitch), roll: 0 },
     });
+    light.at(v.height - ground);
     stood = C.Cartesian3.clone(camera.positionWC, stood ?? undefined);
   }
 
@@ -334,7 +343,7 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
       // Nothing to go to: say so on the map, and let the visitor pick again.
       endDive();
       useDropIn.setState(fail);
-    } else if (url && fall.landed && (!jump || ready || gone || waited > PATIENCE_S)) {
+    } else if (url && fall.landed && (!jump || come())) {
       const state = land(useDropIn.getState());
       if (state.phase !== "leaving") return;
       useDropIn.setState(state);

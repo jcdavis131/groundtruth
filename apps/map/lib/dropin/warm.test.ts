@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { afterHover, blocksAround, forgetWarm, warmBlocks, warmCode, warmHover } from "./warm";
+import { afterHover, blocksAround, forgetWarm, groundTiles, warmBlocks, warmCode, warmGround, warmHover } from "./warm";
 
 const AUSTIN = { lat: 30.26826, lon: -97.74286 };
 const asked: Array<{ url: string; init: RequestInit & { priority?: string } }> = [];
@@ -94,6 +94,24 @@ describe("the blocks of a landing", () => {
     expect(await ready).toBe(false);
     await vi.advanceTimersByTimeAsync(5000);
     expect(asked).toHaveLength(2);
+  });
+});
+
+describe("the ground of the last view", () => {
+  it("is asked for coarse to fine round the spot, from the map's own source, and stops with the dive", async () => {
+    const urls = groundTiles(AUSTIN);
+    expect(urls).toHaveLength(2 * 4 + 3 * 9);
+    // Congress and 6th in the usual tile grid.
+    expect(urls).toContain("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/18/107928/59897");
+    const stop = new AbortController();
+    answer = () => new Promise(() => {});
+    warmGround(AUSTIN, stop.signal);
+    expect(asked).toHaveLength(4);
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(asked).toHaveLength(4);
+    expect(groundTiles({ lat: 89, lon: 0 })).toEqual([]);
+    expect(groundTiles({ lat: 10, lon: 179.9999 }).every((u) => !/-|NaN/.test(u.split("/tile/")[1]))).toBe(true);
   });
 });
 

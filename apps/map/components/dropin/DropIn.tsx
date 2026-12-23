@@ -53,6 +53,8 @@ function words({ phase, aim, trouble, late }: DropInState): { title: string; hin
   return { title: "Where to?", hint: trouble ? PROBLEM[trouble] : HINT[aim] };
 }
 
+/** On a phone the clock makes room, so that the target in the middle stays in sight. */
+const ROOM = ".mobile-stack:has([data-drop-in]) > .map-timeline { display: none }";
 /** On the way down the picture belongs to the city: everything but the bar and the map's credits steps aside. */
 const CLEAR = `:is([data-hud-occluder]:not([data-drop-in]):not(.mobile-stack), .mobile-stack > :not([data-drop-in]), .hud-corner, .frame-tick, .reticle, .vignette, .scanlines) { opacity: 0 !important; visibility: hidden !important; transition: opacity .35s, visibility 0s .35s; }`;
 
@@ -161,11 +163,9 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
   if (!active) return <><ZoomInLine mobile={mobile} /><StartButton mobile={mobile} /></>;
   const { title, hint } = words(state);
   const button = `inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-md border px-4 text-[13px] font-medium ${FOCUS}`;
-  const chip = `shrink-0 whitespace-nowrap rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent ${mobile ? "min-h-11" : "min-h-8"} ${FOCUS}`;
-  const [first, ...rest] = PLACES;
   return (
     <>
-      {!aiming && <style>{CLEAR}</style>}
+      <style>{aiming ? ROOM : CLEAR}</style>
       {centred && (
         <div data-drop-target aria-hidden="true" className="pointer-events-none fixed inset-0 z-20 grid place-items-center">
           <svg viewBox="0 0 40 40" className="size-16" dangerouslySetInnerHTML={{ __html: RINGS }} />
@@ -178,35 +178,40 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
         aria-label="Drop in"
         aria-describedby="drop-in-status"
         tabIndex={-1}
-        className={`hud-panel pointer-events-auto z-40 flex gap-3 p-3 outline-none ${aiming ? "flex-col" : "items-center justify-between py-1.5 pr-1.5"} ${mobile ? "" : `absolute left-1/2 top-[76px] -translate-x-1/2 ${aiming ? "w-[400px]" : "w-[280px]"}`}`}
+        className={`hud-panel pointer-events-auto z-40 p-3 outline-none ${aiming ? "" : "flex items-center justify-between gap-6 py-1.5 pr-1.5"} ${mobile ? "" : `absolute bottom-[76px] left-1/2 -translate-x-1/2 ${aiming ? "w-[660px] max-w-[calc(100vw-24px)]" : "w-[280px]"}`}`}
         // The city page's own line grows out of this one where the browser fades between pages.
         style={phase === "leaving" ? { viewTransitionName: "line" } : undefined}
       >
-        <div id="drop-in-status" role="status">
-          <p className={`hud-display font-semibold text-foreground ${aiming ? "text-base" : "text-[13px]"}`}>{title}</p>
-          {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
-        </div>
-        <div className={aiming ? "flex gap-2 [&>*]:flex-1" : ""}>
-          {centred && (
-            <button ref={confirm} type="button" aria-describedby="drop-in-status" onClick={confirmCentre} className={`${button} border-primary bg-primary text-primary-foreground hover:bg-primary/90`}>
-              Drop in here
+        <div className={aiming && !mobile ? "flex items-center justify-between gap-4" : "contents"}>
+          <div id="drop-in-status" role="status">
+            <p className={`hud-display font-semibold text-foreground ${aiming ? "text-base" : "text-[13px]"}`}>{title}</p>
+            {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
+          </div>
+          <div className={aiming ? `flex shrink-0 gap-2 ${mobile ? "mt-2 [&>*]:flex-1" : ""}` : ""}>
+            {centred && (
+              <button ref={confirm} type="button" aria-describedby="drop-in-status" onClick={confirmCentre} className={`${button} border-primary bg-primary text-primary-foreground hover:bg-primary/90`}>
+                Drop in here
+              </button>
+            )}
+            <button type="button" onClick={cancelDropIn} className={`${button} text-foreground hover:bg-accent ${aiming ? "border-border" : "border-transparent"}`}>
+              Cancel{!mobile && <span className="hud-kbd ml-2" aria-hidden="true">Esc</span>}
             </button>
-          )}
-          <button type="button" onClick={cancelDropIn} className={`${button} text-foreground hover:bg-accent ${aiming ? "border-border" : "border-transparent"}`}>
-            Cancel{!mobile && <span className="hud-kbd ml-2" aria-hidden="true">Esc</span>}
-          </button>
+          </div>
         </div>
         {aiming && (
-          <div role="group" aria-label="Or start here" className="border-t border-border pt-3">
-            <button type="button" onClick={() => dropInAt(first, first.hd)} className={`flex min-h-11 w-full items-center gap-3 rounded-md border border-primary/50 px-3 text-left hover:bg-primary/10 ${FOCUS}`}>
-              <span className="text-[13px] font-semibold text-foreground">{first.city}</span>
-              <span className="truncate text-[12px] text-muted-foreground">{first.at}</span>
-            </button>
-            <div className={`mt-2 flex gap-1.5 ${mobile ? "-mx-3 overflow-x-auto px-3 py-0.5 [scrollbar-width:none]" : "flex-wrap"}`}>
-              {rest.map((p) => (
-                <button key={p.city} type="button" title={p.at} onClick={() => dropInAt(p, p.hd)} className={chip}>{p.city}</button>
-              ))}
-            </div>
+          <div role="group" aria-label="Or start here" className={`mt-2.5 flex gap-1.5 ${mobile ? "-mx-3 overflow-x-auto px-3 py-0.5 [scrollbar-width:none]" : "flex-wrap"}`}>
+            {PLACES.map((p, i) => (
+              <button
+                key={p.city}
+                type="button"
+                title={p.at}
+                onClick={() => dropInAt(p, p.hd)}
+                className={`shrink-0 whitespace-nowrap rounded-md border px-3 text-[13px] text-foreground ${mobile ? "min-h-11" : "min-h-8"} ${i ? "border-border hover:bg-accent" : "border-primary/60 bg-primary/10 font-semibold hover:bg-primary/20"} ${FOCUS}`}
+              >
+                {p.city}
+                {i === 0 && <span className="ml-2 font-normal text-muted-foreground">{p.at}</span>}
+              </button>
+            ))}
           </div>
         )}
       </section>

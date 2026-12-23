@@ -69,16 +69,16 @@ describe("the drop-in controls", () => {
 
   it("offers Austin first and a dozen more cities while a spot is being picked", () => {
     show(useDropIn, begin(IDLE, "mouse", "/"));
-    expect(bar()).toMatch(/Austin.*Congress Avenue and 6th Street.*New York.*Sydney/);
+    expect(bar()).toMatch(/Austin.*Congress and 6th.*New York.*Sydney/);
     show(useDropIn, choose(begin(IDLE, "mouse", "/"), SPOT));
     expect(bar()).not.toContain("Austin");
   });
 
   it("clears the picture on the way down, never while aiming", () => {
     show(useDropIn, begin(IDLE, "mouse", "/"));
-    expect(bar()).not.toContain("<style>");
+    expect(bar()).not.toContain("opacity");
     show(useDropIn, choose(begin(IDLE, "mouse", "/"), SPOT));
-    expect(bar()).toContain("<style>");
+    expect(bar()).toContain("opacity");
   });
 
   it("says what a further zoom does, with a way to go and a way to stay", () => {
