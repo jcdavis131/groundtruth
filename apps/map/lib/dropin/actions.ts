@@ -33,6 +33,10 @@ export const DIVE_HEIGHT_M = 300;
 const DIVE_PITCH_DEG = -55;
 /** Below this the last view is fixed: the ground is known well enough, and the city page can start on it. */
 const FIX_BELOW_M = 3000;
+/** A better height of the ground that differs by less than this share of the camera's height is taken up softly, on the way. */
+const SOFT = 0.03;
+/** The city's link names the ground's height; it is written anew only when that was wrong by more than this. */
+const GROUND_OFF_M = 10;
 /** A city that takes longer than this is waited for on its own page, which can say what is missing. */
 const PATIENCE_S = 9;
 /** The last picture should be sharp, but a slow image server does not keep anybody in the air. */
@@ -264,7 +268,8 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
     pitch: Math.max(-90, Math.min(0, C.Math.toDegrees(camera.pitch))),
   };
   const heading = (((headingDeg ?? from.heading) % 360) + 360) % 360;
-  const ground = Math.max(0, groundM(viewer, spot) ?? 0);
+  // The heights of the ground may come late, or roughly first and right later: `follow` keeps this up to date.
+  let ground = Math.max(0, groundM(viewer, spot) ?? 0);
   // Someone who is lower already goes on down from there, never up again.
   const h = Math.min(DIVE_HEIGHT_M, Math.max(60, (from.height - ground) * 0.8));
   const path = divePath(from, diveEnd(spot, heading, ground, h), ground);
@@ -279,6 +284,7 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
   let gone = false;
   let page: boolean | null = null;
   let url: string | null = null;
+  let told = 0;
   let waited = 0;
   let last = performance.now();
   let stood: CesiumNS.Cartesian3 | null = null;
@@ -309,6 +315,16 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
 
   const come = () => (ready && (scene.globe.tilesLoaded || waited > SHARP_S)) || gone || waited > PATIENCE_S;
 
+  /** The ground as the map draws it now. True when the way was made with another height; from here on it has this one. */
+  function follow(): boolean {
+    const now = Math.max(0, groundM(viewer, spot) ?? ground);
+    const by = Math.abs(now - ground);
+    if (by < 0.5) return false;
+    path.raise(now, fall.t, by > SOFT * (path.pose(fall.t).height - ground));
+    ground = now;
+    return true;
+  }
+
   /** Before each picture: the camera goes on. */
   function move() {
     const now = performance.now();
@@ -324,6 +340,7 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
     const waiting = jump ? !come() : fall.holding;
     if (waiting) waited += Math.min(dt, 1);
     useDropIn.setState((s) => hold(s, waiting && !ready && waited > 0.6));
+    follow();
     const v = path.pose(fall.t);
     camera.setView({
       destination: C.Cartesian3.fromDegrees(v.lon, v.lat, v.height),
@@ -335,17 +352,18 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
 
   /** After each picture: its colours can be read now, and only now. */
   function look() {
-    if (!url && path.pose(fall.t).height - ground < FIX_BELOW_M) {
-      const g = Math.max(0, groundM(viewer, spot) ?? ground);
-      path.raise(g, fall.t);
-      url = dropInUrl(spot, handover(viewer, spot, diveEnd(spot, heading, g, h), g), useDropIn.getState().back);
+    // A picture in which the ground has just moved is not the last one: the camera goes with it in the next.
+    const moved = follow();
+    if (url ? Math.abs(ground - told) > GROUND_OFF_M : path.pose(fall.t).height - ground < FIX_BELOW_M) {
+      url = dropInUrl(spot, handover(viewer, spot, diveEnd(spot, heading, ground, h), ground), useDropIn.getState().back);
+      told = ground;
       prepare(url);
     }
     if (page === false) {
       // Nothing to go to: say so on the map, and let the visitor pick again.
       endDive();
       useDropIn.setState(fail);
-    } else if (url && fall.landed && (!jump || come())) {
+    } else if (url && !moved && fall.landed && (!jump || come())) {
       const state = land(useDropIn.getState());
       if (state.phase !== "leaving") return;
       useDropIn.setState(state);

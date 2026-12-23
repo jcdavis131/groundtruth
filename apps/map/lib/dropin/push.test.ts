@@ -37,6 +37,22 @@ describe("a push into the city", () => {
     expect(p.since).toBe(0);
   });
 
+  it("a wheel turned slowly, or one spinning freely, never goes in however long it goes on", () => {
+    for (const apart of [260, 400, 550, 700, 1000, 2000]) {
+      let p = REST;
+      for (let i = 0; i < 60; i++) {
+        p = pushIn(p, 100, i * apart, yes);
+        expect(p.amount).toBeLessThan(0.75);
+      }
+      expect(p.amount).toBeGreaterThanOrEqual(GESTURE_SHARE);
+      // And one that began above the floor stays spent while it goes on.
+      if (apart > GAP_MS) continue;
+      p = REST;
+      for (let i = 0; i < 40; i++) p = pushIn(p, 100, i * apart, () => i > 5);
+      expect(p.amount).toBe(0);
+    }
+  });
+
   it("starts over when the map has moved off the floor between gestures", () => {
     const p = pushIn(notches(REST, 4, 0), 100, 5000, no);
     expect(p).toMatchObject({ amount: 0, since: null });

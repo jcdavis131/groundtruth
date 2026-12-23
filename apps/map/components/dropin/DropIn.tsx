@@ -240,15 +240,16 @@ function StartButton({ mobile }: { mobile: boolean }) {
 function ZoomInLine({ mobile }: { mobile: boolean }) {
   const offer = useZoomIn((s) => s.offer);
   if (!offer) return null;
-  const button = `inline-flex min-h-11 shrink-0 items-center px-2 text-[13px] ${FOCUS}`;
+  // Only the buttons take the pointer: in a low window the line lies under the hand, and what the hand does is the map's.
+  const button = `pointer-events-auto inline-flex min-h-11 shrink-0 items-center px-2 text-[13px] ${FOCUS}`;
   return (
     <section
       data-zoom-in
       data-hud-occluder
       aria-label="Zoom into the city"
-      className={`hud-panel pointer-events-auto z-40 flex items-center gap-2 overflow-hidden px-3 ${mobile ? "relative" : "absolute bottom-[76px] left-1/2 w-max max-w-[min(92vw,460px)] -translate-x-1/2"}`}
+      className={`hud-panel pointer-events-none z-40 flex items-center gap-2 overflow-hidden px-3 ${mobile ? "relative" : "absolute bottom-[76px] left-1/2 w-max max-w-[min(92vw,460px)] -translate-x-1/2"}`}
     >
-      <p role="status" className="min-w-0 flex-1 py-2 pr-4 text-[13px] text-foreground">Keep zooming to drop in</p>
+      <p role="status" className="min-w-0 flex-1 py-2 pr-4 text-[13px] text-foreground">Zoom in once more to drop in</p>
       <button type="button" onClick={goIn} className={`${button} font-medium text-primary hover:underline`}>Drop in</button>
       <button type="button" onClick={withdraw} className={`${button} text-muted-foreground hover:text-foreground`}>Stay</button>
       <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary" style={{ transform: `scaleX(${offer.push})` }} />

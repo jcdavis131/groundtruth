@@ -6,16 +6,18 @@
 // A push counts when:
 //   - the gesture itself began at that floor, so arriving in one long scroll, or on a trackpad's
 //     momentum, is spent;
-//   - it adds up to PUSH_PX. One gesture gives at most GESTURE_SHARE of that, so it always takes a
-//     second deliberate one, after the map has said what is about to happen;
+//   - it adds up to PUSH_PX. One gesture gives at most GESTURE_SHARE of that, and so do all before the
+//     last one together, so it always takes a second deliberate one, after the map has said what is
+//     about to happen. A rest of GAP_MS parts them: a wheel turned slowly, or one spinning freely, stays
+//     one gesture, and single notches with longer rests between them only ever show the line;
 //   - MIN_MS have passed since the first, time enough to read a line and stop.
 // Zooming out, touching the map, or doing nothing for IDLE_MS takes it all back.
 
 /** Wheel distance to go in, about seven notches of a mouse wheel. */
 export const PUSH_PX = 700;
 export const GESTURE_SHARE = 0.6;
-/** Events this close together are one gesture. */
-export const GAP_MS = 250;
+/** Events this close together are one gesture. Notches of a slowly turned wheel come up to half a second apart. */
+export const GAP_MS = 600;
 export const MIN_MS = 900;
 export const IDLE_MS = 6000;
 /** Doubling the distance between two fingers is worth this much wheel. */
@@ -27,12 +29,13 @@ export interface Push {
   /** When the first counted gesture began; null while nothing counts. */
   since: number | null;
   last: number;
-  /** Whether this gesture began at the floor, and what it has given. */
+  /** Whether this gesture began at the floor, what it has given, and what those before it had. */
   counts: boolean;
   given: number;
+  before: number;
 }
 
-export const REST: Push = { amount: 0, since: null, last: -Infinity, counts: false, given: 0 };
+export const REST: Push = { amount: 0, since: null, last: -Infinity, counts: false, given: 0, before: 0 };
 
 /** One zoom-in event. `fresh` forces a new gesture (two fingers set down); `atFloor` is asked only when one begins. */
 export function pushIn(p: Push, px: number, t: number, atFloor: () => boolean, fresh = false): Push {
@@ -40,9 +43,9 @@ export function pushIn(p: Push, px: number, t: number, atFloor: () => boolean, f
   const begins = fresh || t - p.last > GAP_MS;
   const counts = begins ? atFloor() : p.counts;
   if (!counts) return { ...REST, last: t };
-  const given = begins ? 0 : p.given;
-  const give = Math.min(px / PUSH_PX, GESTURE_SHARE - given);
-  return { amount: Math.min(1, p.amount + give), since: p.since ?? t, last: t, counts, given: given + give };
+  const before = begins ? Math.min(p.amount, GESTURE_SHARE) : p.before;
+  const given = Math.min((begins ? 0 : p.given) + px / PUSH_PX, GESTURE_SHARE);
+  return { amount: Math.min(1, before + given), since: p.since ?? t, last: t, counts, given, before };
 }
 
 /** A wheel event's zoom in pixels of a plain wheel, positive for in. */
