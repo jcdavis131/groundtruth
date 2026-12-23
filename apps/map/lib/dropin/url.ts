@@ -1,11 +1,11 @@
-// The link that opens the game at a spot. Its names are the permalink's own (lib/globe/share.ts):
+// The link that opens the street at a spot, in the page this app serves or in the game (./setting). Its names are the permalink's own (lib/globe/share.ts):
 //
-//   /breakwater/?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=%2F%3Flat%3D...
+//   /drop/index.html?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=%2F%3Flat%3D...
 //
 // lat and lon are the spot, h the camera's height above it in metres, hd and p the camera's
 // heading and pitch in degrees, and from the map view to come back to: a path on this site.
 
-import { GAME_PATH } from "./setting";
+import { dropInPath } from "./setting";
 
 export interface Spot {
   lat: number;
@@ -38,7 +38,7 @@ export function safeReturnPath(raw: string | null | undefined): string {
 /** Five decimals (about 1 m), without a "-0". */
 const degrees = (n: number) => (Math.abs(n) < 5e-6 ? 0 : n).toFixed(5);
 
-/** The game's link for a spot, or null when the spot is not a place on Earth. */
+/** The link for a spot, or null when the spot is not a place on Earth. */
 export function dropInUrl(spot: Spot | null, view: Arrival, back: string): string | null {
   if (!validSpot(spot)) return null;
   const q = new URLSearchParams({ lat: degrees(spot.lat), lon: degrees(spot.lon) });
@@ -46,5 +46,5 @@ export function dropInUrl(spot: Spot | null, view: Arrival, back: string): strin
   if (Number.isFinite(view.hd)) q.set("hd", String((((Math.round(view.hd) % 360) + 360) % 360)));
   if (Number.isFinite(view.p)) q.set("p", String(Math.round(Math.min(0, Math.max(-90, view.p))) || 0));
   // encodeURIComponent, not URLSearchParams: a space in a path must not come back as "+".
-  return `${GAME_PATH}/?${q}&from=${encodeURIComponent(safeReturnPath(back))}`;
+  return `${dropInPath()}?${q}&from=${encodeURIComponent(safeReturnPath(back))}`;
 }

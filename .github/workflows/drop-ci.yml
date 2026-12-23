@@ -1,0 +1,59 @@
+# The drop-in page's checks, on every pull request and push to master that
+# touches its Rust engine (apps/drop) or the page (apps/map/public/drop):
+# the engine's tests, that the committed drop.wasm belongs to the committed
+# source (hashes only, it is not built again here), and the tests of the
+# page's requests, against a server on 127.0.0.1. The browser tests
+# (page-test.mjs page, look-test.mjs) are not run here: see apps/drop/README.md.
+# Read-only: it needs no secrets and writes nothing.
+name: drop-ci
+
+on:
+  pull_request:
+    paths:
+      - "apps/drop/**"
+      - "apps/map/public/drop/**"
+      - ".github/workflows/drop-ci.yml"
+  push:
+    branches: [master]
+    paths:
+      - "apps/drop/**"
+      - "apps/map/public/drop/**"
+      - ".github/workflows/drop-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drop-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: apps/drop
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: the engine file belongs to this source
+        run: node tools/engine-hash.mjs
+
+      - name: tests of the page's requests
+        run: |
+          npm ci --prefix tools --ignore-scripts
+          node tools/page-test.mjs net
+
+      - name: tests of the engine
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          cargo +1.100.0 test --release --locked

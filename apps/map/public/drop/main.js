@@ -1,0 +1,693 @@
+// Joins the engine (drop.wasm), the renderer (look.js), the network and the controls, and runs the frame loop.
+import { createNet, loadWasm, NetError } from "./net.js";
+import { createInput } from "./input.js";
+
+const MODELS = [0, 1, 2, 3, 10];
+const WORDS = ["Walking", "Driving", "Flying"];
+const MPH = 2.236936;
+const EXAMPLE = "?lat=30.2672&lon=-97.7431";
+const $ = (id) => document.getElementById(id);
+
+/** The place in the address, or null. Heading in degrees (`hd`, the map's own name for it, or `heading`), NaN for "along the street". `from` is only ever a path on this site. */
+export function readAddress(search) {
+  const q = new URLSearchParams(search);
+  const number = (name) => { const v = q.get(name); return v == null || v.trim() === "" ? NaN : Number(v); };
+  const [lat, lon] = [number("lat"), number("lon")];
+  if (!(Math.abs(lat) <= 80 && Math.abs(lon) <= 180)) return null;
+  const from = q.get("from");
+  return { lat, lon, heading: number(q.has("heading") ? "heading" : "hd") % 360, from: from && /^\/(?![/\\])[^\\\s]*$/.test(from) ? from : null };
+}
+
+/** The globe's own address form (lib/globe/share.ts there): place, camera height, heading and tilt. */
+export function mapAddress({ lat, lon, heading, from = null }) {
+  const url = new URL(from ?? "/", "https://x.invalid");
+  const set = (k, v) => url.searchParams.set(k, v);
+  set("lat", lat.toFixed(5));
+  set("lon", lon.toFixed(5));
+  set("h", "2500");
+  set("hd", String(Math.round((((heading || 0) % 360) + 360) % 360) % 360));
+  set("p", "-55");
+  // Dots in a path can fold into "//", which would name another site.
+  return url.pathname.replace(/^\/+/, "/") + url.search;
+}
+
+/** Hours by the sun at a longitude, 0..24. */
+export const sunHour = (unix, lon) => (((unix / 3600 + lon / 15) % 24) + 24) % 24;
+/** The moment, on the same sun day, when it is `hour` there. */
+export const atSunHour = (unix, lon, hour) => unix + (hour - sunHour(unix, lon)) * 3600;
+const clock = (hour) => { const m = Math.floor(hour * 60 + 1e-6) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+
+const POINTS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+export const pointName = (degrees) => POINTS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8];
+
+/**
+ * Picks the drawing scale from the time between frames. Slow for about half a second: smaller.
+ * Steady for four seconds: larger, but a size that proved too slow is not tried again for 30 seconds, then a minute, and so on.
+ * Frames held near 30 a second whatever the size (a phone saving power) are no reason to blur the picture: the size goes back.
+ */
+export function createScaler({ min = 0.5, max = 1, slowMs = 21, fineMs = 17.8 } = {}) {
+  let [scale, average, slow, fine, ceiling, ceilingLeft, hold] = [max, 16.7, 0, 0, Infinity, 0, 30_000];
+  let [limit, before, averageBefore] = [slowMs, 0, 0];
+  return {
+    get scale() { return scale; },
+    feed(ms) {
+      if (!(ms > 0) || ms > 250) return scale;
+      average += (ms - average) * 0.1;
+      if (ceilingLeft > 0 && (ceilingLeft -= ms) <= 0) ceiling = Infinity;
+      slow = average > limit ? slow + ms : 0;
+      fine = average < fineMs ? fine + ms : 0;
+      if (slow > 500 && before && average > 28 && average < 36 && average > averageBefore * 0.9) {
+        [scale, limit, ceiling, ceilingLeft, before] = [before, 40, Infinity, 0, 0];
+        [slow, fine] = [0, 0];
+      } else if (slow > 500 && scale > min) {
+        [before, averageBefore] = [scale, average];
+        [ceiling, ceilingLeft, hold] = [scale, hold, Math.min(480_000, hold * 2)];
+        scale = Math.max(min, scale * Math.min(0.9, Math.max(0.6, Math.sqrt(16.7 / average))));
+        [slow, fine, average] = [0, 0, 16.7];
+      } else if (fine > 4000) {
+        const next = Math.min(max, scale * 1.12);
+        [fine, limit, before] = [0, slowMs, 0];
+        if (next < ceiling) scale = next;
+      }
+      return scale;
+    },
+  };
+}
+
+/** Plain calls over the wasm exports. Every view is made again once the memory has grown or moved. */
+export function createEngine(wasm) {
+  const text = new TextDecoder();
+  let [buffer, u8, i32, u32, f32, f64] = [null];
+  const fresh = () => {
+    if (wasm.memory.buffer !== buffer) {
+      buffer = wasm.memory.buffer;
+      [u8, i32, u32, f32, f64] = [new Uint8Array(buffer), new Int32Array(buffer), new Uint32Array(buffer), new Float32Array(buffer), new Float64Array(buffer)];
+      uniforms = movers = null;
+    }
+  };
+  let [uniforms, movers, uniformsAt, moversAt, moverBytes] = [null, null, -1, -1, -1];
+  const message = () => { const [ptr, len] = [wasm.message_ptr() >>> 0, wasm.message_len()]; fresh(); return text.decode(u8.subarray(ptr, ptr + len)); };
+  const keys = (ptr) => {
+    fresh();
+    const at = ptr >>> 2;
+    const found = [];
+    for (let i = 0; i < i32[at]; i++) found.push([i32[at + 1 + i * 2], i32[at + 2 + i * 2]]);
+    return found;
+  };
+  const put = (bytes) => { const ptr = wasm.alloc(bytes.length) >>> 0; fresh(); u8.set(bytes, ptr); return ptr; };
+  const mesh = (ptr) => {
+    fresh();
+    const [v, bytes, i, count] = u32.subarray(ptr >>> 2, (ptr >>> 2) + 4);
+    return { vertices: u8.subarray(v, v + bytes), indices: u32.subarray(i >>> 2, (i >>> 2) + count) };
+  };
+  if (wasm.abi() !== 1) throw new Error("The page and its engine are from different versions. Reload the page.");
+  return {
+    open(lat, lon, heading, unix) { if (wasm.open(lat, lon, heading, unix)) throw new Error(message()); },
+    setTime: (unix) => wasm.set_time(unix),
+    wanted: () => keys(wasm.wanted()),
+    toDrop: () => keys(wasm.to_drop()),
+    request(cx, cy) {
+      const at = wasm.request(cx, cy) >>> 3;
+      fresh();
+      const v = Array.from(f64.subarray(at, at + 11));
+      return { lat: v[0], lon: v[1], radius: v[2], bounds: v.slice(3, 7), box: v.slice(7, 11) };
+    },
+    /** `use` gets views into the engine's memory; they are only good until it returns. */
+    addCell(cx, cy, scene, terrain, use) {
+      const a = put(scene);
+      const b = terrain ? put(terrain) : 0;
+      const failed = wasm.cell_add(cx, cy, a, scene.length, b, terrain ? terrain.length : 0);
+      const why = failed ? message() : "";
+      wasm.release(a, scene.length);
+      if (terrain) wasm.release(b, terrain.length);
+      if (failed) throw new Error(why);
+      try { use(mesh(wasm.mesh())); } finally { wasm.mesh_done?.(); }
+    },
+    removeCell: (cx, cy) => wasm.cell_remove(cx, cy),
+    models: () => MODELS.map((kind) => { const m = mesh(wasm.model(kind)); return { kind, vertices: m.vertices.slice(), indices: m.indices.slice() }; }),
+    stars() { const at = wasm.stars() >>> 2; fresh(); const [ptr, count] = [u32[at], u32[at + 1]]; return new Float32Array(buffer.slice(ptr, ptr + count * 20)); },
+    status() { wasm.status(); return JSON.parse(message()); },
+    /** Moves the world on and fills `into` with what the renderer draws from. */
+    advance(dt, input, aspect, into) {
+      wasm.step(dt, input.buttons, input.ahead, input.side, input.yaw, input.pitch, input.up);
+      const u = wasm.frame(aspect) >>> 0;
+      const m = wasm.movers() >>> 2;
+      fresh();
+      if (!uniforms || u !== uniformsAt) { uniforms = new Float32Array(buffer, u, 80); uniformsAt = u; }
+      const [ptr, count] = [u32[m], u32[m + 1]];
+      if (!movers || ptr !== moversAt || count * 32 !== moverBytes) { [moversAt, moverBytes] = [ptr, count * 32]; movers = new Uint8Array(buffer, count ? ptr : 0, moverBytes); }
+      into.u = uniforms;
+      // Kept as numbers: the view dies when a later call grows the memory.
+      into.x = uniforms[56];
+      into.y = uniforms[57];
+      into.mode = uniforms[39];
+      into.movers = movers;
+      into.moverCount = count;
+    },
+  };
+}
+
+const later = (kind) => Math.min(300_000, 15_000 * 2 ** kind);
+const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+/** "2024-07-02", or "2024-07-02 to 2024-08-21" where the pieces differ. */
+const span = (days) => { const all = [...days].sort(); return all[0] === all.at(-1) ? all[0] : `${all[0]} to ${all.at(-1)}`; };
+const say = (node, words) => { if (node.textContent !== words) node.textContent = words; };
+
+/** Starts the page. The engine, renderer and network can be passed in by tests. */
+export async function start({ search = location.search, wasm = null, createLook = null, net = null } = {}) {
+  const view = $("view");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const small = matchMedia("(pointer: coarse)").matches || (navigator.deviceMemory ?? 8) <= 4;
+  const place = readAddress(search);
+  const back = (at) => { for (const a of document.querySelectorAll("[data-back]")) a.href = mapAddress(at); };
+  const tell = (words) => say($("live"), words);
+
+  // Arrival view
+  const arrival = { over: false };
+  const step = (name, state, words) => {
+    const item = $(`step-${name}`);
+    item.dataset.state = state;
+    say(item.lastElementChild, words);
+  };
+  const stopped = (words, { retry = null, flat = null } = {}) => {
+    say($("arrival-message"), words);
+    for (const [id, act] of [["retry", retry], ["flat", flat]]) {
+      $(id).hidden = !act;
+      $(id).onclick = act && (() => { say($("arrival-message"), ""); $("retry").hidden = $("flat").hidden = true; act(); });
+    }
+  };
+  const over = (error) => {
+    for (const li of document.querySelectorAll("#steps li")) if (li.dataset.state !== "done") { li.dataset.state = "failed"; say(li.lastElementChild, "Not loaded"); }
+    stopped(error, { retry: () => location.reload() });
+    return null;
+  };
+
+  if (!place) {
+    $("steps").hidden = true;
+    say($("arrival-place"), "No place chosen");
+    say($("arrival-message"), "The address needs a latitude and a longitude. Choose a place on the map, or start in Austin, Texas.");
+    const austin = Object.assign(document.createElement("a"), { className: "key strong", href: EXAMPLE, textContent: "Drop into Austin" });
+    $("arrival-buttons").prepend(austin);
+    return null;
+  }
+  back(place);
+  say($("arrival-place"), `${Math.abs(place.lat).toFixed(4)}° ${place.lat < 0 ? "south" : "north"}, ${Math.abs(place.lon).toFixed(4)}° ${place.lon < 0 ? "west" : "east"}`);
+  for (const name of ["streets", "heights", "photo"]) step(name, "wait", "Waiting for the engine");
+
+  const gl = view.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance" });
+  if (!gl) return over("This browser cannot draw the city: it has no WebGL 2, or graphics are switched off in its settings.");
+
+  let engine;
+  let look;
+  const newLook = () => {
+    const made = createLook(gl, { quality: small ? "low" : "medium", reducedMotion: calm.matches });
+    made.setModels(engine.models());
+    made.setStars(engine.stars());
+    return made;
+  };
+  try {
+    const [exports, make] = await Promise.all([
+      wasm ?? loadWasm(new URL("./drop.wasm", import.meta.url)).then((i) => i.exports),
+      createLook ?? import("./look.js").then((m) => m.createLook),
+    ]);
+    createLook = make;
+    engine = createEngine(exports);
+    engine.open(place.lat, place.lon, place.heading, Date.now() / 1000);
+    look = newLook();
+  } catch (error) {
+    console.error(error);
+    // Our own errors are plain sentences; the browser's are not.
+    return over(error instanceof NetError || error.name === "Error" ? error.message : "The city engine did not load. Check the connection and try again.");
+  }
+
+  // Cells: key "cx,cy" -> its record, from first asked for to dropped.
+  const cells = new Map();
+  let centre = null;
+  let flat = false;
+  let redo = [];
+  const facts = { osm: new Set(), heights: null, heightGaps: false, unmeasured: false, cutShort: false, photo: new Set(), sky: null };
+  const count = (state) => { let n = 0; for (const c of cells.values()) if (c.state === state) n++; return n; };
+
+  const progress = (p) => {
+    if (arrival.over) return;
+    // The photo has no key; until the centre is in, only its photo is asked for.
+    if (p.key && centre && p.key !== centre.ask) return;
+    if (!["streets", "heights", "photo"].includes(p.step)) return;
+    const source = { streets: "OpenStreetMap", heights: "USGS", photo: "USDA photos" }[p.step];
+    if (p.state === "start") step(p.step, "busy", p.step === "streets" ? "Asking OpenStreetMap. A place nobody has visited lately can take half a minute." : `Asking ${source}`);
+    if (p.state === "part") step(p.step, "busy", `${p.done} of ${p.total} pieces`);
+    if (p.state === "wait") step(p.step, "busy", `${p.kind === "busy" ? "The source is busy" : p.kind === "offline" ? "No connection" : p.kind === "timeout" ? "No answer yet" : "The source had an error"}. Trying again in ${Math.max(1, Math.round(p.waitMs / 1000))} s (try ${p.attempt + 1} of ${p.tries})`);
+    if (p.state === "failed") step(p.step, "failed", p.message);
+    if (p.state === "done") step(p.step, "done", p.outside ? "Not measured here, so the ground is flat" : p.none ? "None here, as over open water: drawn flat" : p.cached ? "Kept from your last visit" : p.missing ? "Loaded, with gaps" : "Loaded");
+  };
+  net ??= createNet({ api: "", onProgress: progress });
+
+  async function load(cell) {
+    cell.state = "asking";
+    cell.stop = new AbortController();
+    try {
+      const reply = await net.cell({ lat: cell.lat, lon: cell.lon, radius: cell.radius, flat, fresh: cell.fresh }, cell.stop.signal);
+      cell.fresh = false;
+      if (reply.about.heights === "failed") {
+        cell.reply = null;
+        // The first cell fixes the height of the whole visit, so it is never guessed.
+        if (!arrival.over) return stopCentre(cell, "Streets are in, but ground heights did not answer.", true);
+        // Without heights this cell would sit at the wrong level beside its neighbours: ask again later.
+        cell.state = "failed";
+        cell.again = performance.now() + Math.max(reply.about.retryAfterMs, later(cell.tries++));
+        return notice("Some ground heights are not answering, so part of the city is missing. Trying again.", true);
+      }
+      cell.reply = reply;
+      cell.state = "ready";
+    } catch (error) {
+      if (cell.stop.signal.aborted) return;
+      if (!(error instanceof NetError)) console.error(error);
+      const words = error instanceof NetError ? error.message : "The streets could not be read.";
+      if (cell === centre && !arrival.over) return stopCentre(cell, `The streets here did not load. ${words}`, false);
+      cell.state = "failed";
+      cell.again = performance.now() + Math.max(error.retryAfterMs ?? 0, later(cell.tries++));
+      notice("Part of the city ahead did not load. Trying again.", true);
+    }
+  }
+  async function renew(cell) {
+    cell.renewing = true;
+    cell.stop = new AbortController();
+    try {
+      const reply = await net.cell({ lat: cell.lat, lon: cell.lon, radius: cell.radius, flat }, cell.stop.signal);
+      // Taken only when it is better than what stands there.
+      if (!reply.about.buildingsFailed && (reply.terrain || !cell.reply.terrain)) { cell.reply = reply; cell.state = "ready"; }
+    } catch (error) {
+      if (cell.stop.signal.aborted) return;
+      if (!(error instanceof NetError)) console.error(error);
+      cell.again = Math.max(cell.again, performance.now() + (error.retryAfterMs ?? 0));
+    } finally { cell.renewing = false; }
+    if (cell.state === "in") cell.again = Math.max(cell.again, performance.now() + later(cell.tries++));
+  }
+  function stopCentre(cell, words, canBeFlat) {
+    cell.state = "stopped";
+    if (!canBeFlat && $("step-heights").dataset.state === "busy") step("heights", "wait", "Waiting for the streets");
+    const go = () => { cell.state = "new"; };
+    stopped(words, { retry: go, flat: canBeFlat ? () => { flat = true; step("heights", "done", "Left out: the ground is flat"); notice("Ground heights did not load, so the ground is flat here."); go(); } : null });
+  }
+
+  async function loadPhoto(cell, size) {
+    cell.photo = "asking";
+    cell.photoStop = new AbortController();
+    try {
+      const picture = await net.aerial(cell.bounds, cell.photoStop.signal, { size });
+      cell.picture = picture;
+      cell.photoSize = size;
+      cell.photo = "ready";
+      for (const date of picture.dates) facts.photo.add(date);
+    } catch (error) {
+      if (cell.photoStop.signal.aborted) { cell.photo = "none"; return; }
+      cell.photo = error.status === 404 ? "never" : "failed";
+      cell.photoAgain = performance.now() + Math.max(error.retryAfterMs ?? 0, later(cell.photoTries++));
+      if (!(error instanceof NetError)) console.error(error);
+      if (!facts.photo.size) facts.photoTrouble = error.message;
+    }
+  }
+
+  /** At most one of these a frame: they are the only long calls. */
+  function heavyWork() {
+    if (redo.length) {
+      const cell = redo.pop();
+      if (cell.state === "in") put(cell);
+      return true;
+    }
+    for (const cell of cells.values()) {
+      if (cell.state !== "ready" || (!arrival.over && cell !== centre)) continue;
+      try {
+        put(cell);
+        cell.reply.keep?.();
+        cell.state = "in";
+        cell.standing = true;
+        cell.lacking = cell.reply.about.buildingsFailed;
+        cell.again = performance.now() + later(cell.tries);
+        learn(cell.reply.about);
+        if (cell === centre && !arrival.over) land(cell);
+      } catch (error) {
+        console.error(error);
+        cell.reply = null;
+        // The reply may be in the cache by now: the next try must not get it from there.
+        cell.fresh = true;
+        if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
+        if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
+        else { cell.state = "failed"; cell.again = performance.now() + later(cell.tries++); }
+      }
+      return true;
+    }
+    for (const cell of cells.values()) {
+      if (cell.photo === "ready" && cell.state === "in") { showPhoto(cell); return true; }
+    }
+    return false;
+  }
+  function put(cell) {
+    // Replacing a cell: take the old one out, but never down to none, or the engine lands the player again.
+    if (cell.standing && [...cells.values()].some((c) => c !== cell && c.standing)) engine.removeCell(cell.cx, cell.cy);
+    engine.addCell(cell.cx, cell.cy, cell.reply.scene, cell.reply.terrain, (mesh) => look.addCell(cell.key, { ...mesh, box: cell.box }));
+    if (cell.photo === "in") [cell.photo, cell.photoSize] = ["none", 0];
+  }
+  function showPhoto(cell) {
+    look.setAerial(cell.key, cell.picture.bitmap);
+    cell.picture.bitmap.close?.();
+    cell.picture = null;
+    cell.photo = "in";
+  }
+
+  function forget(cell) {
+    cell.stop?.abort();
+    cell.photoStop?.abort();
+    cell.picture?.bitmap.close?.();
+    cells.delete(cell.key);
+  }
+
+  const [fullPhoto, farPhoto] = small ? [1024, 512] : [2048, 1024];
+  function stream(now) {
+    for (const [cx, cy] of engine.toDrop()) {
+      const cell = cells.get(`${cx},${cy}`);
+      engine.removeCell(cx, cy);
+      if (cell) { look.removeCell(cell.key); forget(cell); }
+    }
+    const wanted = engine.wanted();
+    const names = new Set(wanted.map(([cx, cy]) => `${cx},${cy}`));
+    for (const cell of [...cells.values()]) if (!cell.standing && cell !== centre && !names.has(cell.key)) forget(cell);
+    // Streets that came without their buildings: ask again, and swap the cell when they arrive.
+    for (const cell of cells.values()) if (arrival.over && cell.state === "in" && cell.lacking && !cell.renewing && now >= cell.again && count("asking") < 2) renew(cell);
+    for (const [cx, cy] of wanted) {
+      const key = `${cx},${cy}`;
+      let cell = cells.get(key);
+      if (!cell) {
+        const r = engine.request(cx, cy);
+        cell = { key, cx, cy, ...r, ask: `${r.lat},${r.lon},${r.radius}`, state: "new", tries: 0, again: 0, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cells.set(key, cell);
+        centre ??= cell;
+      }
+      if (!arrival.over && cell !== centre) break;
+      if (cell.state === "failed" && now >= cell.again) cell.state = "new";
+      if (cell.state === "new" && count("asking") < 2) load(cell);
+    }
+    if (passing && ![...cells.values()].some((c) => (c.tries > 0 && c.state !== "in") || c.lacking)) { passing = false; $("notice").hidden = true; }
+    let asking = 0;
+    for (const cell of cells.values()) if (cell.photo === "asking") asking++;
+    if (asking) return;
+    // The cell underfoot gets the sharp photo, the rest a lighter one.
+    let best = null;
+    for (const cell of cells.values()) {
+      if (!arrival.over ? cell !== centre : cell.state !== "in") continue;
+      if (cell.photo === "failed" && now >= cell.photoAgain) cell.photo = "none";
+      const here = cell === centre && !arrival.over || inside(cell.box);
+      const size = here ? fullPhoto : farPhoto;
+      const due = cell.photo === "none" || (cell.photo === "in" && here && cell.photoSize < size);
+      if (due && (!best || here)) best = { cell, size };
+    }
+    if (best) loadPhoto(best.cell, best.size);
+  }
+  const inside = ([w, s, e, n]) => scene.x >= w && scene.x < e && scene.y >= s && scene.y < n;
+
+  function learn(about) {
+    for (const date of [about.osmDate, about.buildingsDate]) if (date) facts.osm.add(date.slice(0, 10));
+    if (about.heights === "partial") facts.heightGaps = true;
+    if (about.heights === "none") facts.unmeasured = true;
+    if (about.cutShort && !facts.cutShort) { facts.cutShort = true; notice("This place has more buildings or streets than the source sends at once, so some mapped ones are missing."); setTimeout(() => { if ($("notice").firstElementChild.textContent.startsWith("This place has more")) $("notice").hidden = true; }, 12_000); }
+    if (!facts.heights || !["flat", "none"].includes(about.heights)) facts.heights = about;
+    if (about.heights === "outside") {
+      flat = true;
+      notice(about.noBuildings || about.buildingsFailed ? "Outside the contiguous US: ground heights and buildings are missing here, so the ground is flat." : "Outside the contiguous US: ground heights are missing, so the ground is flat. Building outlines are only where they are mapped.");
+    } else if (about.buildingsFailed) notice("Some building outlines have not loaded yet. Asking again.", true);
+    else if (about.noRoads && about.noBuildings && !arrival.over) notice("No streets or buildings are mapped here.");
+  }
+
+  // Messages
+  const closed = new Set();
+  let passing = false;
+  /** Stays until closed, or for a passing trouble until it is over. The same words are not shown again once closed. */
+  const notice = (words, forNow = false) => {
+    if (closed.has(words)) return;
+    passing = forNow;
+    say($("notice").firstElementChild, words);
+    $("notice").hidden = false;
+  };
+  $("notice-close").onclick = () => {
+    closed.add($("notice").firstElementChild.textContent);
+    $("notice").hidden = true; view.focus({ preventScroll: true });
+  };
+  let hintLeft = 0;
+  const hint = (words, seconds, label = "", act = null) => {
+    say($("hint").firstElementChild, words);
+    $("hint-do").hidden = !act;
+    say($("hint-do"), label);
+    $("hint-do").onclick = act;
+    $("hint").classList.remove("gone");
+    hintLeft = seconds;
+  };
+  $("hint").classList.add("gone");
+
+  function land() {
+    arrival.over = true;
+    // Nobody who asked for less motion is flown down from the sky.
+    if (calm.matches) for (let i = 0; i < 48; i++) engine.advance(0.1, still, wide / Math.max(1, high), scene);
+    document.body.classList.remove("arriving");
+    $("arrival").classList.add("gone");
+    $("arrival").inert = true;
+    view.focus({ preventScroll: true });
+    tell("You are on the street.");
+    const s = engine.status();
+    const dark = s.sunAltitude < -4;
+    const keys = touching ? "Left stick walks. Drag anywhere else to look." : "W A S D to walk. Click to look around with the mouse, Esc lets go. H shows all controls.";
+    if (dark) hint(`It is night here now. ${keys}`, 14, "Show it by day", () => { setHour(10); view.focus({ preventScroll: true }); });
+    else hint(keys, 9);
+  }
+
+  // Panels
+  const panels = ["time", "info", "help"];
+  const show = (name) => {
+    for (const p of panels) {
+      const open = p === name;
+      if ($(p).hidden === !open) continue;
+      $(p).hidden = !open;
+      $(`${p}-button`).setAttribute("aria-expanded", String(open));
+    }
+    if (!name) return;
+    input.free();
+    if (name === "info") fillInfo();
+    ($(name).querySelector("input") ?? $(name).querySelector("button")).focus({ preventScroll: true });
+  };
+  const toggle = (name) => { const open = !$(name).hidden; show(open ? null : name); if (open) view.focus({ preventScroll: true }); };
+  for (const p of panels) {
+    $(`${p}-button`).onclick = () => toggle(p);
+    $(p).querySelector("[data-close]").onclick = () => { show(null); $(`${p}-button`).focus({ preventScroll: true }); };
+  }
+
+  let touching = false;
+  const touch = () => { if (touching) return; touching = true; $("touch").hidden = false; document.body.classList.add("touching"); };
+  if (matchMedia("(hover: none) and (pointer: coarse)").matches) touch();
+  const pads = Object.fromEntries([...document.querySelectorAll("#pads button")].map((b) => [b.dataset.do, b]));
+  const input = createInput({
+    view, stick: $("stick"), knob: $("knob"), buttons: Object.values(pads), onTouch: touch,
+    onKey: (name) => { if (name !== "escape") { if (arrival.over) toggle(name); } else if (panels.some((p) => !$(p).hidden)) { show(null); view.focus({ preventScroll: true }); } },
+    onLock: (locked) => { if (locked) hint("Move the mouse to look. Esc lets go of it.", 4); },
+  });
+
+  document.addEventListener("keydown", (event) => document.body.classList.toggle("tabbing", event.key === "Tab"));
+
+  // Time of day
+  let live = true;
+  const here = { lat: place.lat, lon: place.lon, heading: place.heading || 0, unix: Date.now() / 1000 };
+  function setHour(hour) {
+    live = false;
+    // Whole seconds, rounded up, or 18:30 would read 18:29.
+    here.unix = Math.ceil(atSunHour(here.unix, here.lon, hour));
+    engine.setTime(here.unix);
+    showTime();
+    $("hint").classList.add("gone");
+  }
+  $("hour").oninput = () => setHour(Number($("hour").value));
+  $("live-button").onclick = () => { live = true; here.unix = Date.now() / 1000; engine.setTime(here.unix); showTime(); $("hour").focus(); };
+  function showTime() {
+    const hour = sunHour(here.unix, here.lon);
+    say($("clock"), clock(hour));
+    say($("clock-note"), live ? "sun time" : "changed by you");
+    $("now").classList.toggle("changed", !live);
+    say($("hour-text"), clock(hour));
+    if (document.activeElement !== $("hour") || live) $("hour").value = String(hour);
+    $("hour").setAttribute("aria-valuetext", `${clock(hour)}${live ? ", live" : ", changed by you"}`);
+    say($("time-state"), live ? "Live: the sky is as it is there now." : "Changed by you: this is not the sky there now.");
+    $("live-button").disabled = live;
+  }
+
+  // Weather
+  let skyAt = -Infinity;
+  async function loadSky() {
+    skyAt = performance.now();
+    try {
+      const sky = await net.weather(here.lat, here.lon);
+      facts.sky = sky;
+      Object.assign(scene.weather, { cloud: sky.cloud, wet: sky.wet, visibilityM: sky.visibilityM, wind: sky.wind });
+      say($("sky"), `${sky.words}${sky.tempC == null ? "" : `, ${Math.round(sky.tempC * 1.8 + 32)} °F`}`);
+      say($("sky-source"), `Weather: ${sky.source}`);
+    } catch (error) {
+      if (!(error instanceof NetError)) console.error(error);
+      skyAt = performance.now() - 540_000;
+      // An older report stays up with its own time in the info panel.
+      if (!facts.sky) { say($("sky"), "Weather not available"); say($("sky-source"), "Sky drawn partly cloudy"); }
+    }
+  }
+
+  const told = { sky: undefined, live: true };
+  function fillInfo() {
+    say($("osm-date"), facts.osm.size ? `Map data ${facts.osm.size > 1 ? "dated" : "as of"} ${span(facts.osm)}.` : "The source gave no date.");
+    say($("osm-gaps"), facts.cutShort ? "Some buildings are not mapped, and here some mapped buildings or streets are left out: the source sends at most 1,200 buildings and 800 streets for a block of about 1 km." : "Some buildings are not mapped.");
+    const h = facts.heights;
+    const measured = h && ["ready", "partial"].includes(h.heights);
+    $("heights-source").hidden = Boolean(h) && !measured && h.heights !== "stale";
+    say($("heights-date"), !h ? "Not loaded yet." : h.heights === "none" ? "USGS has none here, as over open water. The ground is drawn flat at sea level." : h.heights === "outside" ? "Missing: heights cover the contiguous US only. The ground is flat." : h.heights === "flat" ? "Did not load. The ground is flat." : `Read ${h.heightsFetchedAt ? day(h.heightsFetchedAt) : "on an unknown date"}; survey dates are not published.${facts.heightGaps ? " Some heights are missing." : ""}${facts.unmeasured ? " Where USGS has none, as over open water, the ground is drawn flat, level with the lowest ground measured nearby, or at sea level when none was measured yet." : ""}`);
+    const p = facts.photo.size > 0;
+    $("photo-source").hidden = !p && Boolean(facts.photoTrouble);
+    say($("photo-date"), p ? `Taken ${span(facts.photo)}.` : facts.photoTrouble ? `No photo: ${facts.photoTrouble}` : "Not loaded yet.");
+    const box = $("weather-source");
+    const s = facts.sky;
+    if (told.sky === s && told.live === live) { /* unchanged: leave its link alone */ } else if (!s) say(box, "Not available. The sky is drawn partly cloudy.");
+    else {
+      const name = s.source === "Open-Meteo" ? Object.assign(document.createElement("a"), { href: "https://open-meteo.com/", target: "_blank", rel: "noopener", textContent: "Open-Meteo" }) : s.station ? `${s.source}, station ${s.station}` : s.source;
+      box.replaceChildren(name, `${s.source === "Open-Meteo" ? ", CC BY 4.0" : ""}. ${s.time ? `${s.time.slice(0, 10)} ${s.time.slice(11, 16)} UTC` : "No time given"}.${s.cloudKnown ? "" : " Cloud not reported; drawn partly cloudy."}${live ? "" : " It is not changed with the time you chose."}`);
+    }
+    [told.sky, told.live] = [s, live];
+    const b = engine.status();
+    say($("heights-known"), b.buildings ? `Mapped, as metres or as a number of floors, for ${b.heightsKnown.toLocaleString("en-US")} of the ${b.buildings.toLocaleString("en-US")} buildings loaded.` : "No buildings are loaded here.");
+  }
+
+  // Compass strip, 1.6 px to a degree, wide enough to turn past either end.
+  const NAMES = { 0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW" };
+  for (let d = -90; d <= 450; d += 45) {
+    const mark = document.createElement("span");
+    const name = NAMES[((d % 360) + 360) % 360];
+    mark.textContent = name;
+    if (name.length === 1) mark.className = "main";
+    mark.style.left = `${d * 1.6}px`;
+    $("strip").append(mark);
+  }
+
+  let [hudAt, mode, savedAt, liveAt] = [0, 0, 0, 0];
+  function showHud(now) {
+    if (now - hudAt < 200) return;
+    hudAt = now;
+    const s = engine.status();
+    [here.lat, here.lon, here.unix, here.heading] = [s.lat, s.lon, s.unix, facing];
+    showTime();
+    mode = scene.mode;
+    input.mode = mode;
+    say($("mode"), WORDS[mode]);
+    say($("speed"), String(Math.round(Math.abs(s.speed) * MPH)));
+    $("compass").setAttribute("aria-label", `Compass: facing ${pointName(facing)}`);
+    say(pads.hold, mode === 2 ? "Up" : mode === 1 ? "Brake" : "Jump");
+    pads.sink.hidden = mode !== 2;
+    pads.run.hidden = mode === 1;
+    say(pads.action, mode === 1 ? "Get out" : "Car");
+    pads.action.classList.toggle("ready", s.nearCar);
+    $("near").hidden = touching || !s.nearCar;
+    if (!$("info").hidden) fillInfo();
+    if (now - savedAt > 5000) {
+      savedAt = now;
+      back({ ...here, from: place.from });
+      const url = new URL(location.href);
+      url.searchParams.set("lat", here.lat.toFixed(5));
+      url.searchParams.set("lon", here.lon.toFixed(5));
+      url.searchParams.set("heading", String(Math.round(facing) % 360));
+      if (url.href !== location.href) history.replaceState(null, "", url);
+    }
+    // Steps are cut short after a stall, so the engine's clock falls behind a little.
+    if (live && now - liveAt > 60_000) { liveAt = now; engine.setTime(Date.now() / 1000); }
+  }
+  let [facing, stripAt] = [0, NaN];
+  function turnCompass() {
+    // Row four of the view-projection points where the camera looks.
+    facing = ((Math.atan2(scene.u[3], scene.u[7]) * 180) / Math.PI + 360) % 360;
+    const at = Math.round(facing * 16) / 10;
+    if (at !== stripAt) { stripAt = at; $("strip").style.transform = `translateX(${-at}px)`; }
+  }
+
+  // Frame loop
+  const still = { buttons: 0, ahead: 0, side: 0, yaw: 0, pitch: 0, up: 0 };
+  const scene = { u: null, x: NaN, y: NaN, mode: 0, movers: null, moverCount: 0, weather: { cloud: 0.3, wet: 0, visibilityM: 30_000, wind: 0 }, width: 0, height: 0 };
+  const scaler = createScaler({ min: small ? 0.45 : 0.4 });
+  let [last, streamAt, skip, handle, frames, lost, faults, dead] = [performance.now(), 0, 0, 0, 0, false, 0, false];
+
+  let [wide, high] = [view.clientWidth, view.clientHeight];
+  new ResizeObserver(() => { [wide, high] = [view.clientWidth, view.clientHeight]; }).observe(view);
+  function fit() {
+    const ratio = Math.min(devicePixelRatio || 1, small ? 1.5 : 2) * scaler.scale;
+    // Steps of 8 pixels, so a small change of scale does not make new buffers.
+    const [w, h] = [Math.max(16, Math.round((wide * ratio) / 8) * 8), Math.max(16, Math.round((high * ratio) / 8) * 8)];
+    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+    scene.width = w;
+    scene.height = h;
+  }
+
+  function tick(now) {
+    handle = requestAnimationFrame(tick);
+    try {
+      frame(now);
+      faults = 0;
+    } catch (error) {
+      console.error(error);
+      // An engine that has trapped fails at every call from then on.
+      if (++faults >= 3) giveUp();
+    }
+  }
+  function giveUp() {
+    dead = true;
+    pause();
+    // One of these replies may be what stopped it: a reload must not read them back.
+    net.drop?.([...cells.values()]);
+    for (const cell of cells.values()) forget(cell);
+    const words = "The city engine stopped.";
+    if (!arrival.over) return over(words);
+    tell(words);
+    hint(words, Infinity, "Reload", () => location.reload());
+  }
+  function frame(now) {
+    const ms = now - last;
+    last = now;
+    const dt = Math.min(0.1, Math.max(0, ms / 1000));
+    if (skip > 0) skip--; else scaler.feed(ms);
+    fit();
+    // Read while waiting too, so that keys pressed then are not acted on at landing.
+    const given = input.read(dt);
+    engine.advance(dt, arrival.over ? given : still, wide / Math.max(1, high), scene);
+    // Drawn before any other engine call: those may grow the memory and empty the views in `scene`.
+    look.draw(scene);
+    if (arrival.over) { turnCompass(); showHud(now); }
+    frames++;
+    // Loading work is not the drawing's fault: those frames do not count against the scale.
+    if (heavyWork()) skip = 2;
+    if (now - streamAt > 250) { streamAt = now; stream(now); }
+    if (now - skyAt > 600_000) loadSky();
+    if (hintLeft > 0 && (hintLeft -= dt) <= 0) $("hint").classList.add("gone");
+  }
+  const run = () => { if (!handle && !lost && !dead && !document.hidden) { last = performance.now(); skip = 2; handle = requestAnimationFrame(tick); } };
+  const pause = () => { cancelAnimationFrame(handle); handle = 0; };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return pause();
+    if (live && !dead) engine.setTime(Date.now() / 1000);
+    run();
+  });
+  view.addEventListener("webglcontextlost", (event) => { event.preventDefault(); lost = true; pause(); look.dispose(); notice("The graphics card dropped the picture. Bringing it back."); });
+  view.addEventListener("webglcontextrestored", () => {
+    try {
+      look = newLook();
+    } catch (error) {
+      console.error(error);
+      return notice("The picture could not be brought back. Reload the page.");
+    }
+    // The engine still has every cell; only the graphics copies are gone. They return one a frame, the one underfoot first.
+    redo = [...cells.values()].filter((c) => c.state === "in").sort((a, b) => inside(a.box) - inside(b.box));
+    for (const c of cells.values()) if (c.photo === "in") { c.photo = "none"; c.photoSize = 0; }
+    lost = false;
+    $("notice").hidden = true;
+    run();
+  });
+  run();
+
+  return { stats: () => ({ frames, scale: scaler.scale, width: view.width, height: view.height, cells: count("in"), arrived: arrival.over, live, facing, ...look.stats() }), status: () => engine.status(), input };
+}

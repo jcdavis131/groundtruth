@@ -19,6 +19,8 @@ import { useMobile } from "@/lib/mobile/store";
 import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
+import { canDropAt } from "./city";
+import { spotAt, toSpot } from "./ground";
 import { dropInOn } from "./setting";
 import { aimWith, begin, cancel, choose, IDLE, land, miss, useDropIn, type Aim } from "./store";
 import { dropInUrl, validSpot, type Spot } from "./url";
@@ -52,27 +54,6 @@ export function knownSpot(): Spot | null {
   return here ? { lat: here.lat, lon: here.lon } : null;
 }
 
-function toSpot(at: CesiumNS.Cartesian3): Spot | null {
-  const C = getCesium();
-  const c = C.Cartographic.fromCartesian(at);
-  if (!c) return null;
-  const spot = { lat: C.Math.toDegrees(c.latitude), lon: C.Math.toDegrees(c.longitude) };
-  return validSpot(spot) ? spot : null;
-}
-
-/** The ground under a point of the canvas, or null beside the globe. */
-function spotAt(position: { x: number; y: number }): Spot | null {
-  const viewer = getViewer();
-  if (!viewer) return null;
-  const { camera, scene } = viewer;
-  const at = position as CesiumNS.Cartesian2;
-  // With Google's 3D tiles on the globe is hidden, and what the visitor sees is the tiles.
-  const tiles = !scene.globe.show && scene.pickPositionSupported ? scene.pickPosition(at) : undefined;
-  const ray = camera.getPickRay(at);
-  const hit = tiles || (ray && scene.globe.pick(ray, scene)) || camera.pickEllipsoid(at, scene.globe.ellipsoid);
-  return hit ? toSpot(hit) : null;
-}
-
 /** Height of the ground (or of the 3D tiles that stand for it), as far as it has loaded. */
 function groundM({ scene }: CesiumNS.Viewer, spot: Spot): number | undefined {
   const at = getCesium().Cartographic.fromDegrees(spot.lon, spot.lat);
@@ -101,7 +82,7 @@ function parkOthers() {
 export function startDropIn(aim: Aim): void {
   if (!dropInOn() || !getViewer() || dropInBusy()) return;
   const spot = knownSpot();
-  if (spot) {
+  if (spot && canDropAt(spot)) {
     dropInAt(spot);
     return;
   }
@@ -119,7 +100,7 @@ function backPath(): string {
 export function dropInAt(spot: Spot | null): void {
   if (!dropInOn() || !getViewer()) return;
   const before = useDropIn.getState();
-  const next = choose(before, spot, before.phase === "idle" ? backPath() : before.back);
+  const next = choose(before, spot && canDropAt(spot) ? spot : null, before.phase === "idle" ? backPath() : before.back);
   if (next === before) return;
   if (next.phase === "diving" && before.phase === "idle") parkOthers();
   useDropIn.setState(next);
@@ -147,7 +128,7 @@ export function dropInClick(position: { x: number; y: number }): boolean {
   if (!dropInBusy()) return false;
   if (phase() !== "aiming") return true;
   const spot = spotAt(position);
-  if (!spot) useDropIn.setState(miss);
+  if (!spot || !canDropAt(spot)) useDropIn.setState(miss);
   // A finger covers the spot it taps, so a tap brings it under the target instead.
   else if (pointer === "touch") centreOn(spot);
   else dropInAt(spot);

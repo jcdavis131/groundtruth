@@ -1,0 +1,669 @@
+//! People on foot. They keep to the pavements, turn at corners, look before they cross, step round
+//! each other and the player, and run from a car that comes at them.
+//!
+//! Written afresh; the walking graph and the rule that legs never outrun a held-back body follow
+//! the same owner's crates/nantes-life/src/people.rs at commit 6d39514.
+
+use crate::cars::{Block, Pose, SEEN, SIZE, Sight, Traffic};
+use crate::math::*;
+use crate::net::{KERB, NONE, Net, PAVEMENT, Way, in_street};
+use uni_city::City;
+
+pub const MOST: usize = 120;
+/// How far the page swings a leg each way from the hip, radians: by `SWING * sin(phase * TAU)`.
+const SWING: f32 = 0.52;
+/// Ground covered in one whole stride, two steps, at any speed: four times how far a foot reaches (0.4969 is the sine of `SWING`).
+pub const STRIDE: f32 = 4.0 * crate::model::HIP * 0.4969;
+const FAR: f32 = 210.0;
+const BODY: f32 = 0.27;
+
+/// Where on the pavements someone is heading: the end `at_b` of an edge, on its right (1) or left (-1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Corner {
+    edge: u32,
+    at_b: bool,
+    side: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Leg {
+    /// Along a pavement, the way of travel being a to b (1) or b to a (-1).
+    Along { edge: u32, side: f32, way: f32 },
+    /// To a corner of another street, then along it or across it.
+    Round { to: Corner, cross: bool },
+    /// Waiting at the kerb.
+    Wait { from: Corner },
+    /// Over the road to the far kerb.
+    Over { to: Corner },
+}
+
+#[derive(Clone, Debug)]
+pub struct Person {
+    pub id: u32,
+    pub paint: u32,
+    leg: Leg,
+    s: f32,
+    /// Where on the width of the pavement, metres from the kerb.
+    inset: f32,
+    pub pace: f32,
+    pub vel: P2,
+    phase: f32,
+    goal: P2,
+    waited: f32,
+    stuck: f32,
+    /// On the carriageway without meaning to be.
+    astray: bool,
+    /// Touching a wall.
+    walled: bool,
+    /// Height of what they stand on.
+    top: f32,
+    fright: f32,
+    run: P2,
+    pub was: Pose,
+    pub now: Pose,
+    pub was_phase: f32,
+}
+
+impl Person {
+    pub fn phase(&self) -> f32 {
+        self.phase
+    }
+    pub fn at(&self) -> P2 {
+        flat(self.now.pos)
+    }
+    pub fn in_road(&self) -> bool {
+        matches!(self.leg, Leg::Over { .. }) || self.fright > 0.0 || self.astray
+    }
+    pub fn scared(&self) -> bool {
+        self.fright > 0.0
+    }
+}
+
+/// The player as the others see them.
+#[derive(Clone, Copy, Debug)]
+pub struct Other {
+    pub at: P3,
+    pub vel: P2,
+    /// Which way the car they drive points, and its kind.
+    pub car: Option<(P2, u8)>,
+}
+impl Other {
+    fn body(&self) -> Option<(P2, f32, f32, f32)> {
+        self.car.map(|(nose, kind)| (flat(self.at), heading(nose), SIZE[kind as usize][0] * 0.5, SIZE[kind as usize][1] * 0.5))
+    }
+    /// Will the car they drive be on the way from `a` to `b` within `need` seconds?
+    fn comes(&self, a: P3, b: P2, need: f32) -> bool {
+        if self.car.is_none() || len(self.vel) < 0.5 || (self.at[2] - a[2]).abs() > 3.0 {
+            return false;
+        }
+        let over = sub(b, flat(a));
+        let steps = (need * 5.0) as u32;
+        (0..=steps).any(|i| {
+            let p = add(flat(self.at), mul(self.vel, i as f32 * 0.2));
+            let k = (dot(sub(p, flat(a)), over) / dot(over, over).max(0.01)).clamp(0.0, 1.0);
+            dist(p, add(flat(a), mul(over, k))) < 1.8 + 0.1 * len(self.vel)
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct People {
+    pub list: Vec<Person>,
+    push: Vec<P2>,
+    part: Vec<P2>,
+    near: Vec<(u32, f32)>,
+    near_at: P2,
+    metres: f32,
+    next_id: u32,
+    tick: u32,
+    pub fresh: bool,
+}
+
+/// The phase to draw for one that grows evenly with the ground walked. The page's swing is a sine, under which a planted
+/// foot would slide; this makes the foot pass back beneath the body exactly as fast as the body moves on.
+pub fn gait(phase: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let quarter = phase.rem_euclid(1.0) * 4.0;
+    let reach = if quarter < 1.0 {
+        quarter
+    } else if quarter < 3.0 {
+        2.0 - quarter
+    } else {
+        quarter - 4.0
+    };
+    let turn = ((reach * SWING.sin()).asin() / SWING).clamp(-1.0, 1.0).asin() / TAU;
+    (if (1.0..3.0).contains(&quarter) { 0.5 - turn } else { turn }).rem_euclid(1.0)
+}
+
+fn spot(net: &Net, c: Corner, inset: f32) -> P2 {
+    net.beside(c.edge, net.corner(c.edge, c.at_b), c.side, inset)
+}
+fn open(net: &Net, edge: u32, side: f32) -> bool {
+    net.edges[edge as usize].walk[usize::from(side < 0.0)]
+}
+
+impl People {
+    pub fn new() -> Self {
+        People { near_at: [f32::MAX; 2], fresh: true, ..Default::default() }
+    }
+
+    /// Finds everyone a pavement again after the streets changed. Nobody moves.
+    pub fn rebuilt(&mut self, net: &Net) {
+        self.near_at = [f32::MAX; 2];
+        for p in &mut self.list {
+            let q = p.at();
+            let mut best: Option<(f32, Leg, f32)> = None;
+            for (i, e) in net.edges.iter().enumerate().filter(|(_, e)| !e.inner && (e.walk[0] || e.walk[1])) {
+                let b = &net.paths[e.centre as usize].bounds;
+                let m = e.half + 14.0;
+                if q[0] < b[0] - m || q[0] > b[2] + m || q[1] < b[1] - m || q[1] > b[3] + m {
+                    continue;
+                }
+                let i = i as u32;
+                let (s, _) = net.nearest(e.centre, q);
+                let s = s.clamp(net.corner(i, false), net.corner(i, true));
+                for side in [1.0, -1.0] {
+                    let off = dist(q, net.beside(i, s, side, p.inset));
+                    if open(net, i, side) && best.is_none_or(|b| off < b.0) {
+                        let way = if dot(facing(p.now.heading), net.along(e.centre, s)) >= 0.0 { 1.0 } else { -1.0 };
+                        best = Some((off, Leg::Along { edge: i, side, way }, s));
+                    }
+                }
+            }
+            p.astray = p.in_road();
+            if let Some((_, leg, s)) = best {
+                p.leg = leg;
+                p.s = s;
+            } else {
+                p.leg = Leg::Along { edge: NONE, side: 1.0, way: 1.0 };
+            }
+        }
+    }
+
+    /// At a corner: where next? `crossed` after coming over a road.
+    fn choose(net: &Net, at: Corner, crossed: bool, rng: &mut Rng) -> Leg {
+        let e = &net.edges[at.edge as usize];
+        let ends = &net.junctions[if at.at_b { e.b } else { e.a } as usize].ends;
+        let n = ends.len();
+        let Some(k) = ends.iter().position(|x| x.edge == at.edge && x.at_b == at.at_b) else {
+            return Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } };
+        };
+        // Looking out along the street, is one on its right?
+        let outward = at.side * if at.at_b { -1.0 } else { 1.0 };
+        let (me, next) = (ends[k], ends[if outward > 0.0 { (k + 1) % n } else { (k + n - 1) % n }]);
+        // The same corner seen from the neighbour's side is on the other hand.
+        let there = Corner { edge: next.edge, at_b: next.at_b, side: -outward * if next.at_b { -1.0 } else { 1.0 } };
+        let came = heading(mul(facing(me.heading), -1.0));
+        let class = |c: u32| net.edges[c as usize].class;
+        let mut picks = [(0.0f32, Leg::Wait { from: at }); 4];
+        if n > 1 {
+            let ahead = 1.0 + 1.5 * turn(came, next.heading).cos().max(-0.5);
+            if open(net, next.edge, there.side) {
+                picks[0] = (if crossed { 1.4 } else { ahead }, Leg::Round { to: there, cross: false });
+            }
+            if n > 2 && class(next.edge) != 0 && net.edges[next.edge as usize].cross[next.at_b as usize] && !net.edges[next.edge as usize].tunnel {
+                picks[1] = (if class(next.edge) == 4 { 2.0 } else { 0.9 }, Leg::Round { to: there, cross: true });
+            }
+        }
+        if !crossed && class(at.edge) != 0 && e.cross[at.at_b as usize] && (n > 2 || n == 1) {
+            picks[2] = (if n == 1 { 0.6 } else { 0.35 }, Leg::Wait { from: at });
+        }
+        if crossed && open(net, at.edge, at.side) {
+            picks[3] = (1.0, Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } });
+        }
+        let total: f32 = picks.iter().map(|p| p.0).sum();
+        if total <= 0.0 {
+            return Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } };
+        }
+        let mut x = rng.unit() * total;
+        for (w, leg) in picks {
+            x -= w;
+            if w > 0.0 && x < 0.0 {
+                return leg;
+            }
+        }
+        Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } }
+    }
+
+    fn enter(p: &mut Person, net: &Net, leg: Leg) {
+        p.leg = leg;
+        p.waited = 0.0;
+        if let Leg::Along { edge, way, .. } = leg {
+            p.s = net.corner(edge, way < 0.0);
+        }
+    }
+
+    /// Follows the way, and says where to aim and how fast.
+    fn think(p: &mut Person, net: &Net, traffic: &Traffic, other: &Other, rng: &mut Rng, look: bool, dt: f32) -> (P2, f32) {
+        let q = p.at();
+        for _ in 0..3 {
+            match p.leg {
+                Leg::Along { edge, side, way } => {
+                    let Some(e) = net.edges.get(edge as usize) else { return (q, 0.0) };
+                    let d = net.along(e.centre, p.s);
+                    let l = net.paths[e.centre as usize].len;
+                    p.s = (p.s + dot(sub(q, flat(net.at(e.centre, p.s))), d)).clamp(0.0, l);
+                    let end = net.corner(edge, way > 0.0);
+                    if (end - p.s) * way < 0.4 {
+                        let next = Self::choose(net, Corner { edge, at_b: way > 0.0, side }, false, rng);
+                        Self::enter(p, net, next);
+                        continue;
+                    }
+                    let to = if way > 0.0 { (p.s + 2.2).min(end) } else { (p.s - 2.2).max(end) };
+                    return (net.beside(edge, to, side, p.inset), p.pace);
+                }
+                Leg::Round { to, cross } => {
+                    let g = spot(net, to, if cross { KERB } else { p.inset });
+                    if dist(q, g) < 0.6 {
+                        let next =
+                            if cross { Leg::Wait { from: to } } else { Leg::Along { edge: to.edge, side: to.side, way: if to.at_b { -1.0 } else { 1.0 } } };
+                        Self::enter(p, net, next);
+                        continue;
+                    }
+                    return (g, p.pace);
+                }
+                Leg::Wait { from } => {
+                    let g = spot(net, from, KERB);
+                    if dist(q, g) > 0.9 {
+                        return (g, p.pace);
+                    }
+                    p.waited += dt;
+                    let e = &net.edges[from.edge as usize];
+                    let far = Corner { side: -from.side, ..from };
+                    let need = (2.0 * e.half + 1.0) / p.pace;
+                    let to = spot(net, far, KERB);
+                    if p.waited > 0.5 && look && !other.comes(p.now.pos, to, need + 1.5) && traffic.may_cross(net, p.now.pos, to, need, p.waited) {
+                        p.leg = Leg::Over { to: far };
+                        p.waited = 0.0;
+                        continue;
+                    }
+                    return (q, 0.0);
+                }
+                Leg::Over { to } => {
+                    let g = spot(net, to, KERB);
+                    if dist(q, g) < 0.6 {
+                        let next = Self::choose(net, to, true, rng);
+                        Self::enter(p, net, next);
+                        continue;
+                    }
+                    return (g, p.pace * 1.12);
+                }
+            }
+        }
+        (q, 0.0)
+    }
+
+    pub fn step(&mut self, net: &Net, city: &City, traffic: &Traffic, other: Other, rng: &mut Rng, dt: f32) {
+        self.tick = self.tick.wrapping_add(1);
+        let n = self.list.len();
+        self.push.clear();
+        self.push.resize(n, [0.0; 2]);
+        self.part.clear();
+        self.part.resize(n, [0.0; 2]);
+        // Pass on the right: whoever would meet leans aside early, whoever touches is parted.
+        for i in 0..n {
+            for k in 0..i {
+                let (a, b) = (&self.list[i], &self.list[k]);
+                let d = [b.now.pos[0] - a.now.pos[0], b.now.pos[1] - a.now.pos[1]];
+                if d[0].abs() > 3.5 || d[1].abs() > 3.5 {
+                    continue;
+                }
+                let l = len(d);
+                let u = if l > 1e-3 { mul(d, 1.0 / l) } else { facing(i as f32) };
+                let mut force = [0.0; 2];
+                if l < 4.0 * BODY {
+                    force = mul(u, -(4.0 * BODY - l) * 2.2);
+                }
+                if l < 0.52 {
+                    let d = mul(u, (0.52 - l) * 0.2);
+                    self.part[i] = sub(self.part[i], d);
+                    self.part[k] = add(self.part[k], d);
+                }
+                let closing = dot(sub(a.vel, b.vel), u);
+                if closing > 0.3 && l < 3.5 {
+                    let miss = cross(u, sub(a.vel, b.vel)) / closing * l;
+                    if miss.abs() < 2.6 * BODY {
+                        // Seen from a, step to its right unless it is already passing on the left.
+                        let hand = if miss < -0.12 { -1.0 } else { 1.0 };
+                        force = add(force, mul(right(u), hand * 0.9 * (1.0 - l / 3.6)));
+                    }
+                }
+                self.push[i] = add(self.push[i], force);
+                self.push[k] = sub(self.push[k], force);
+            }
+        }
+        let v = len(other.vel);
+        for i in 0..n {
+            let mut p = std::mem::replace(&mut self.list[i], Person { paint: 0, ..blank() });
+            p.was = p.now;
+            p.was_phase = p.phase;
+            let q = p.at();
+            let look = (self.tick + p.id).is_multiple_of(5);
+            let (goal, speed) = Self::think(&mut p, net, traffic, &other, rng, look, dt);
+            p.goal = goal;
+            let to = sub(goal, q);
+            let l = len(to);
+            let mut want = if l > 0.05 { mul(to, speed * (l * 2.0).min(1.0) / l) } else { [0.0; 2] };
+            let mut lean = self.push[i];
+            let from = sub(q, flat(other.at));
+            let gap = len(from);
+            if (other.at[2] - p.now.pos[2]).abs() < 2.5 {
+                if other.car.is_some() {
+                    let d = unit(other.vel);
+                    let (ahead, aside) = (dot(from, d), dot(from, right(d)));
+                    if v > 4.0 && ahead > -2.0 && ahead < 6.0 + v * 1.6 && aside.abs() < 4.5 {
+                        p.fright = 1.6;
+                        let hand = if aside.abs() > 0.3 {
+                            aside.signum()
+                        } else if i % 2 == 0 {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        p.run = unit(add(mul(right(d), hand), mul(d, 0.35)));
+                    }
+                } else if gap < 3.6 && gap > 1e-3 {
+                    // Make way: to the side the player is not heading for, away from the road.
+                    let u = mul(from, 1.0 / gap);
+                    let toward = dot(sub(other.vel, p.vel), u);
+                    if toward > 0.2 || gap < 0.9 {
+                        let f = if v > 0.3 { unit(other.vel) } else { unit(mul(p.vel, -1.0)) };
+                        let mut hand = if cross(f, from) > 0.0 { -1.0 } else { 1.0 };
+                        if let Leg::Along { edge, side, .. } = p.leg
+                            && let Some(e) = net.edges.get(edge as usize)
+                            && cross(f, from).abs() < 0.35 * gap
+                        {
+                            let inland = mul(right(net.along(e.centre, p.s)), side);
+                            hand = if dot(right(f), inland) > 0.0 { 1.0 } else { -1.0 };
+                        }
+                        lean = add(lean, mul(right(f), hand * (2.4 * (1.0 - gap / 3.8)).min(1.3)));
+                    }
+                    if gap < 0.8 {
+                        lean = add(lean, mul(u, (0.8 - gap) * 4.0));
+                    }
+                }
+            }
+            if p.fright > 0.0 {
+                p.fright -= dt;
+                want = mul(p.run, 4.4);
+                lean = mul(lean, 0.3);
+            }
+            let l = len(lean);
+            if l > 1.3 {
+                lean = mul(lean, 1.3 / l);
+            }
+            want = add(want, lean);
+            let most = if p.fright > 0.0 { 4.6 } else { (speed * 1.15).max(0.9) };
+            let l = len(want);
+            if l > most {
+                want = mul(want, most / l);
+            }
+            let give = (dt * if p.fright > 0.0 { 9.0 } else { 5.0 }).min(1.0);
+            p.vel = add(p.vel, mul(sub(want, p.vel), give));
+            if len(p.vel) < 0.04 {
+                p.vel = [0.0; 2];
+            }
+            let mut shove = self.part[i];
+            if other.car.is_none() && gap < 0.55 && gap > 1e-3 && (other.at[2] - p.now.pos[2]).abs() < 2.0 {
+                shove = add(shove, mul(from, (0.55 - gap) * 0.4 / gap));
+            }
+            let l = len(shove);
+            let shove = if l > 0.05 { mul(shove, 0.05 / l) } else { shove };
+            let mut to = add(add(q, mul(p.vel, dt)), shove);
+            // The kerb holds anyone who is not crossing or running for it.
+            if p.fright <= 0.0
+                && let Leg::Along { edge, side, .. } = p.leg
+                && let Some(e) = net.edges.get(edge as usize)
+            {
+                let out = mul(right(net.along(e.centre, p.s)), side);
+                let off = dot(sub(to, flat(net.at(e.centre, p.s))), out) - e.half;
+                if (-1.5..0.25).contains(&off) {
+                    to = add(to, mul(out, (0.25 - off).min(2.0 * dt)));
+                } else if off > PAVEMENT - 0.2 {
+                    to = sub(to, mul(out, (off - PAVEMENT + 0.2).min(0.6 * dt)));
+                }
+            }
+            // Round cars rather than through them.
+            let cars = traffic.cars.iter().map(|c| (c.body(), c.now.pos[2])).chain(traffic.parked.iter().map(|c| (c.body(), c.pose.pos[2])));
+            for (b, z) in cars.chain(other.body().map(|b| (b, other.at[2]))) {
+                let d = sub(to, b.0);
+                if (z - p.now.pos[2]).abs() > 2.5 || d[0].abs() > 7.0 || d[1].abs() > 7.0 {
+                    continue;
+                }
+                let f = facing(b.1);
+                let (x, y) = (dot(d, right(f)), dot(d, f));
+                let (ox, oy) = (b.3 + BODY - x.abs(), b.2 + BODY - y.abs());
+                if ox > 0.0 && oy > 0.0 {
+                    let step = 3.0 * dt;
+                    if ox < oy {
+                        let slide = dot(sub(goal, to), f).signum();
+                        to = add(to, add(mul(right(f), x.signum() * ox.min(step)), mul(f, slide * 0.7 * dt)));
+                    } else {
+                        let slide = dot(sub(goal, to), right(f)).signum();
+                        to = add(to, add(mul(f, y.signum() * oy.min(step)), mul(right(f), slide * 0.7 * dt)));
+                    }
+                }
+            }
+            if (self.tick + p.id).is_multiple_of(4) || p.fright > 0.0 || p.stuck > 0.2 || p.walled {
+                let free = city.push_out(to[0], to[1], p.now.pos[2], BODY);
+                let d = sub(free, to);
+                let l = len(d);
+                p.walled = l > 1e-3;
+                if l.is_finite() {
+                    to = add(to, if l > 0.06 { mul(d, 0.06 / l) } else { d });
+                }
+            }
+            let went = sub(to, q);
+            let l = len(went);
+            let most = if p.fright > 0.0 { 0.2 } else { 0.1 };
+            if l > most {
+                to = add(q, mul(went, most / l));
+            }
+            let went = sub(to, q);
+            let real = mul(went, 1.0 / dt);
+            // Held back is held back: legs must not run ahead of the body.
+            p.vel = add(p.vel, mul(sub(real, p.vel), 0.5));
+            let going = len(real);
+            let wanted = speed > 0.1 && p.fright <= 0.0;
+            p.stuck = if wanted && dot(real, unit(sub(goal, q))) < 0.25 * speed { p.stuck + dt } else { (p.stuck - dt).max(0.0) };
+            if p.stuck > 2.5 {
+                p.stuck = 0.0;
+                p.inset = rng.range(0.4, PAVEMENT - 0.5);
+                if let Leg::Along { edge, side, way } = p.leg {
+                    if rng.unit() < 0.6 {
+                        p.leg = Leg::Along { edge, side, way: -way };
+                    }
+                } else if let Leg::Over { to } = p.leg {
+                    // Cannot get there: back to the kerb it came from.
+                    p.leg = Leg::Over { to: Corner { side: -to.side, ..to } };
+                } else if let Leg::Round { to, .. } = p.leg {
+                    p.leg = Leg::Round { to, cross: false };
+                    if !open(net, to.edge, to.side) {
+                        p.leg = Self::back(net, p.now.pos, p.leg);
+                    }
+                }
+            }
+            if going > 0.25 {
+                let t = turn(p.now.heading, heading(real));
+                p.now.heading += t.clamp(-7.0 * dt, 7.0 * dt);
+            }
+            if going > 0.12 {
+                p.phase = (p.phase + going * dt / STRIDE).rem_euclid(1.0);
+            } else {
+                // Feet together.
+                let rest = (p.phase * 2.0).round() * 0.5;
+                p.phase += (rest - p.phase).clamp(-0.6 * dt, 0.6 * dt);
+            }
+            // What is underfoot changes slowly, except at a kerb.
+            let round = matches!(p.leg, Leg::Round { .. });
+            if round || (self.tick + p.id).is_multiple_of(4) {
+                let top = city.surface(to[0], to[1], p.now.pos[2]).unwrap_or(p.top);
+                if round && p.now.pos[2] - top > 1.0 {
+                    // The corner is cut over the edge of a bridge: stay up here.
+                    to = q;
+                    p.leg = Self::back(net, p.now.pos, p.leg);
+                } else {
+                    p.top = top;
+                }
+                // Whoever stands waiting at a kerb is not in the way.
+                p.astray = false;
+                if !matches!(p.leg, Leg::Over { .. }) && p.waited == 0.0 {
+                    p.astray = in_street(city, to, p.now.pos[2]);
+                }
+            }
+            let z = p.top;
+            let z = p.now.pos[2] + (z - p.now.pos[2]).clamp(-1.2 * dt - 0.2 * going * dt, 1.2 * dt + going * dt);
+            p.now.pos = [to[0], to[1], z];
+            self.list[i] = p;
+        }
+        self.come_and_go(net, city, traffic, Sight { at: other.at }, rng);
+    }
+
+    /// Gives up on a corner that cannot be reached.
+    fn back(net: &Net, at: P3, leg: Leg) -> Leg {
+        let q = flat(at);
+        let mut best = (f32::MAX, leg);
+        for (i, e) in net.edges.iter().enumerate().filter(|(_, e)| !e.inner) {
+            for (k, side) in [(0, 1.0), (1, -1.0)] {
+                if e.walk[k] {
+                    let s = net.nearest(e.centre, q).0;
+                    let d = dist(q, net.beside(i as u32, s, side, 1.0));
+                    if d < best.0 && (net.at(e.centre, s)[2] - at[2]).abs() < 2.0 {
+                        best = (d, Leg::Along { edge: i as u32, side, way: 1.0 });
+                    }
+                }
+            }
+        }
+        best.1
+    }
+
+    fn come_and_go(&mut self, net: &Net, city: &City, traffic: &Traffic, sight: Sight, rng: &mut Rng) {
+        self.list.retain(|p| {
+            let d = sight.far(p.now.pos);
+            d < FAR + 15.0 && !(matches!(p.leg, Leg::Along { edge: NONE, .. }) && d > SEEN + 5.0)
+        });
+        if dist(self.near_at, flat(sight.at)) > 20.0 {
+            self.near_at = flat(sight.at);
+            self.near.clear();
+            let mut sum = 0.0;
+            for (i, e) in net.edges.iter().enumerate().filter(|(_, e)| !e.inner && (e.walk[0] || e.walk[1])) {
+                let p = &net.paths[e.centre as usize];
+                let [w, s, a, n] = p.bounds;
+                let d = [(w - self.near_at[0]).max(self.near_at[0] - a).max(0.0), (s - self.near_at[1]).max(self.near_at[1] - n).max(0.0)];
+                if len(d) < FAR && p.way == Way::Centre {
+                    sum += p.len * f32::from(u8::from(e.walk[0]) + u8::from(e.walk[1])) * if e.class == 3 { 0.7 } else { 1.0 };
+                    self.near.push((i as u32, sum));
+                }
+            }
+            self.metres = sum;
+        }
+        let want = ((self.metres / 28.0) as usize).min(MOST);
+        if self.fresh && self.metres > 0.0 {
+            self.fresh = false;
+            for _ in 0..want * 5 {
+                self.arrive(net, city, traffic, sight, rng, want, true);
+            }
+        }
+        for _ in 0..2 {
+            self.arrive(net, city, traffic, sight, rng, want, false);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn arrive(&mut self, net: &Net, city: &City, traffic: &Traffic, sight: Sight, rng: &mut Rng, want: usize, first: bool) {
+        if self.list.len() >= want || self.near.is_empty() {
+            return;
+        }
+        let x = rng.unit() * self.metres;
+        let edge = self.near[self.near.partition_point(|l| l.1 <= x).min(self.near.len() - 1)].0;
+        let e = &net.edges[edge as usize];
+        let side = if e.walk[0] && (!e.walk[1] || rng.unit() < 0.5) { 1.0 } else { -1.0 };
+        let (a, b) = (net.corner(edge, false), net.corner(edge, true));
+        let (s, inset) = (rng.range(a, b.max(a + 0.1)), rng.range(0.5, PAVEMENT - 0.4));
+        let way = if rng.unit() < 0.5 { 1.0 } else { -1.0 };
+        let at = net.beside(edge, s, side, inset);
+        // From the street's own height, so that a pavement on a bridge is found up there.
+        let Some(top) = city.surface(at[0], at[1], net.at(e.centre, s)[2]) else { return };
+        let pos = [at[0], at[1], top];
+        let d = sight.far(pos);
+        if d > FAR || d < if first { 7.0 } else { 15.0 } {
+            return;
+        }
+        let free = city.push_out(at[0], at[1], pos[2], BODY);
+        if dist(free, at) > 0.05 || city.inside_building(at[0], at[1]).is_some() || self.list.iter().any(|p| dist(p.at(), at) < 1.2) {
+            return;
+        }
+        if traffic.cars.iter().map(|c| c.body()).chain(traffic.parked.iter().map(|c| c.body())).any(|b| overlap(b, (at, 0.0, 0.5, 0.5)) > 0.0) {
+            return;
+        }
+        if !first && d < SEEN && !sight.hidden(city, pos, 0.5, 1.7) {
+            return;
+        }
+        const CLOTHES: [[u8; 3]; 14] = [
+            [42, 58, 92],
+            [198, 196, 188],
+            [112, 36, 42],
+            [58, 66, 62],
+            [226, 222, 212],
+            [88, 112, 134],
+            [168, 118, 62],
+            [36, 38, 44],
+            [132, 146, 118],
+            [180, 84, 66],
+            [96, 76, 110],
+            [208, 178, 96],
+            [70, 118, 122],
+            [150, 152, 158],
+        ];
+        let [r, gr, b] = CLOTHES[rng.below(CLOTHES.len())];
+        let f = mul(net.along(e.centre, s), way);
+        let pace = (1.34 + 0.13 * (rng.unit() + rng.unit() + rng.unit() - 1.5) * 1.6).clamp(1.1, 1.6);
+        let now = Pose { pos, heading: heading(f), pitch: 0.0 };
+        let phase = rng.unit();
+        self.list.push(Person {
+            id: self.next_id,
+            paint: u32::from_le_bytes([r, gr, b, 255]),
+            leg: Leg::Along { edge, side, way },
+            s,
+            inset,
+            pace,
+            vel: mul(f, pace),
+            phase,
+            top,
+            was: now,
+            now,
+            was_phase: phase,
+            ..blank()
+        });
+        self.next_id += 1;
+    }
+
+    /// Everyone drivers must look out for.
+    pub fn blocks(&self, out: &mut Vec<Block>) {
+        out.extend(self.list.iter().filter(|p| p.in_road()).map(|p| Block { at: p.at(), z: p.now.pos[2], r: BODY, vel: p.vel }));
+    }
+}
+
+fn blank() -> Person {
+    Person {
+        id: 0,
+        paint: 0,
+        leg: Leg::Along { edge: NONE, side: 1.0, way: 1.0 },
+        s: 0.0,
+        inset: 1.0,
+        pace: 1.3,
+        vel: [0.0; 2],
+        phase: 0.0,
+        goal: [0.0; 2],
+        waited: 0.0,
+        stuck: 0.0,
+        astray: false,
+        walled: false,
+        top: 0.0,
+        fright: 0.0,
+        run: [0.0; 2],
+        was: Pose::default(),
+        now: Pose::default(),
+        was_phase: 0.0,
+    }
+}

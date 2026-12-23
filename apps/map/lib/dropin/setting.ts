@@ -1,13 +1,16 @@
-// Drop in: the hand-off from the globe to the game at /breakwater.
+// Drop in: the hand-off from the globe to the street.
 //
-// One server-side setting turns it on: BREAKWATER_ORIGIN, the https origin (no path) that serves
-// the built game. next.config.ts reads it when the app starts or builds, so a change needs a new
-// build. Unset or invalid means no rewrite and no button. The browser never learns the origin:
-// next.config.ts hands it BREAKWATER_DROP_IN, "1" or empty, from the same reading, so the button
-// and the rewrite are always on or off together.
+// By default it opens the page this app serves itself at /drop (public/drop). One server-side
+// setting sends it to the separate game at /breakwater instead: BREAKWATER_ORIGIN, the https
+// origin (no path) that serves the built game. next.config.ts reads it when the app starts or
+// builds, so a change needs a new build. Unset or invalid means no rewrite and the page. The
+// browser never learns the origin: next.config.ts hands it BREAKWATER_DROP_IN, "1" for the game
+// or "page", from the same reading, so the link and the rewrite always agree.
 
 /** Where the game is served on this site; the origin serves it at the same path. */
 export const GAME_PATH = "/breakwater";
+/** The page this app serves. Named in full: a folder in public/ has no index of its own. */
+export const PAGE_PATH = "/drop/index.html";
 
 /** The setting as an origin, or null when it is unset or anything but a plain https origin. */
 export function breakwaterOrigin(raw: string | undefined): string | null {
@@ -32,5 +35,15 @@ export function breakwaterRewrites(raw: string | undefined): Array<{ source: str
 
 /** Whether this build offers "Drop in". Next replaces the variable with its value at build time. */
 export function dropInOn(): boolean {
+  return process.env.BREAKWATER_DROP_IN === "1" || process.env.BREAKWATER_DROP_IN === "page";
+}
+
+/** The page has streets and ground heights for the contiguous US only; the game takes any spot on Earth. */
+export function dropInAnywhere(): boolean {
   return process.env.BREAKWATER_DROP_IN === "1";
+}
+
+/** What "Drop in" opens in this build. */
+export function dropInPath(): string {
+  return dropInAnywhere() ? `${GAME_PATH}/` : PAGE_PATH;
 }

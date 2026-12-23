@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { breakwaterOrigin, breakwaterRewrites, dropInOn } from "./setting";
+import { breakwaterOrigin, breakwaterRewrites, dropInOn, dropInPath } from "./setting";
 
 const ORIGIN = "https://game.example.com";
 
@@ -56,11 +56,11 @@ describe("next.config", () => {
     return (await import("../../next.config")).default;
   }
 
-  it("adds nothing when the setting is unset or invalid", async () => {
+  it("opens the page this app serves when the setting is unset or invalid, with no rewrite", async () => {
     for (const raw of [undefined, "", "http://game.example.com", `${ORIGIN}/breakwater`]) {
       const c = await config(raw);
       expect(await c.rewrites?.()).toEqual([]);
-      expect(c.env).toEqual({ BREAKWATER_DROP_IN: "" });
+      expect(c.env).toEqual({ BREAKWATER_DROP_IN: "page" });
     }
   });
 
@@ -76,7 +76,10 @@ describe("next.config", () => {
       vi.stubEnv("BREAKWATER_DROP_IN", v);
       expect(dropInOn()).toBe(false);
     }
-    vi.stubEnv("BREAKWATER_DROP_IN", "1");
-    expect(dropInOn()).toBe(true);
+    for (const [v, path] of [["1", "/breakwater/"], ["page", "/drop/index.html"]]) {
+      vi.stubEnv("BREAKWATER_DROP_IN", v);
+      expect(dropInOn()).toBe(true);
+      expect(dropInPath()).toBe(path);
+    }
   });
 });

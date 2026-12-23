@@ -92,6 +92,28 @@ describe("dropping in", () => {
     expect(flights).toHaveLength(0);
   });
 
+  it("opens the page this app serves, and only over the contiguous US, which is all it has", () => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
+    dropInAt({ lat: 51.5136, lon: -0.089 });
+    expect(useDropIn.getState()).toEqual(IDLE);
+    startDropIn("mouse");
+    hit = [-0.089, 51.5136];
+    expect(dropInClick({ x: 10, y: 10 })).toBe(true);
+    expect(useDropIn.getState()).toMatchObject({ phase: "aiming", missed: true });
+    expect(flights).toHaveLength(0);
+    hit = [NYC.lon, NYC.lat];
+    dropInClick({ x: 10, y: 10 });
+    flights[0].complete();
+    expect(assign.mock.calls[0][0]).toMatch(/^\/drop\/index\.html\?lat=40\.75856&lon=-73\.98553&/);
+  });
+
+  it("lets the visitor pick when the place on screen has no streets to open", () => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
+    useHere.getState().set({ lat: 48.8566, lon: 2.3522 } as never);
+    startDropIn("mouse");
+    expect(useDropIn.getState().phase).toBe("aiming");
+  });
+
   it("leaves clicks to the map until it is started", () => {
     expect(dropInClick({ x: 1, y: 1 })).toBe(false);
   });

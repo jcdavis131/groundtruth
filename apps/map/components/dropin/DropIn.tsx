@@ -1,10 +1,10 @@
 "use client";
-// The drop-in bar and target: "Pick a spot to play", then the dive, then the game's page.
+// The drop-in bar and target: "Pick a spot to play", then the dive, then the street's page.
 // Renders nothing unless the build has it on and the visitor started it.
 
 import { useEffect, useRef } from "react";
 import { cancelDropIn, confirmCentre, notePointer, nudge, restoreDropIn } from "@/lib/dropin/actions";
-import { dropInOn } from "@/lib/dropin/setting";
+import { dropInAnywhere, dropInOn } from "@/lib/dropin/setting";
 import { useDropIn, type Aim, type DropInState } from "@/lib/dropin/store";
 import { useDesk } from "@/lib/desk/store";
 import { useAscend } from "@/lib/fabric/strataClient";
@@ -41,10 +41,12 @@ const HINT: Record<Aim, string> = {
   keys: "Arrow keys move the map. Plus and minus zoom.",
 };
 
+const MISSED = () => dropInAnywhere() ? "That is not on the globe. Try again." : "Only the contiguous US has streets here so far. Try again.";
+
 function words({ phase, aim, missed }: DropInState): { title: string; hint: string } {
   if (phase === "diving") return { title: "Dropping in", hint: "" };
-  if (phase === "leaving") return { title: "Opening the game", hint: "" };
-  return { title: "Pick a spot to play", hint: missed ? "That is not on the globe. Try again." : HINT[aim] };
+  if (phase === "leaving") return { title: "Opening the street", hint: "" };
+  return { title: "Pick a spot to play", hint: missed ? MISSED() : aim === "mouse" && !dropInAnywhere() ? "Click a place in the contiguous US." : HINT[aim] };
 }
 
 /** Another mode that takes the click or the camera ends this one, as starting this one ends them. */
