@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boxAround } from "./grid";
-import { askFineGround, askMap, BlockError, forgetHours, forgetRests, LIMITS, mapOrder } from "./sources";
+import { askFar, askFineGround, askMap, BlockError, forgetHours, forgetRests, LIMITS, mapOrder } from "./sources";
 import { tiff } from "./__tests__/files";
 
 vi.mock("@/lib/server/upstream", async (importOriginal) => {
@@ -286,6 +286,96 @@ describe("askMap", () => {
     const p = askMap(NANTES).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(LIMITS.mapTotalMs + 1);
     expect(await p).toMatchObject({ status: 504 });
+  });
+});
+
+describe("askFar", () => {
+  const FAR = boxAround(32630, 604_000, 5_228_000, 4_000);
+  const tower = { type: "way", id: 1, tags: { building: "yes", height: "60" }, geometry: [[0, 0], [1, 0], [1, 1], [0, 0]].map(([x, y]) => ({ lat: 47.2 + y / 1e3, lon: -1.55 + x / 1e3 })) };
+  const street = { type: "way", id: 2 };
+  /** Which question a call carried. */
+  const what = (i: number) => (String(fetcher.mock.calls[i][1].body).includes("tree") ? "map" : "far");
+  const slow = (ms: number) => async (_u: string, init: RequestInit) => {
+    await new Promise<void>((ok, no) => { const t = setTimeout(ok, ms); init.signal!.addEventListener("abort", () => { clearTimeout(t); no(init.signal!.reason); }); });
+    return String(init.body).includes("tree") ? answer(tree(5)) : answer(street, tower);
+  };
+
+  it("asks one service once, however slow it is, and believes in a place without towers", async () => {
+    fetcher.mockImplementation(slow(12_000));
+    const p = askFar(FAR, visitor("a"));
+    await vi.advanceTimersByTimeAsync(12_100);
+    expect(await p).toMatchObject({ sure: true, elements: [{ id: 1 }] });
+    fetcher.mockImplementation(async () => answer(street));
+    expect(await askFar(FAR, visitor("a"))).toMatchObject({ sure: true, elements: [] });
+    fetcher.mockImplementation(async () => answer());
+    expect(await askFar(FAR, visitor("a"))).toMatchObject({ sure: false, elements: [] });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  it("waits until no landing waits, and never takes the last free service", async () => {
+    fetcher.mockImplementation(slow(5_000));
+    const maps = [0, 1, 2].map((i) => askMap(NANTES, visitor(`m${i}`)));
+    const far = askFar(FAR, visitor("f"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect([what(0), what(1)]).toEqual(["map", "map"]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await Promise.all(maps);
+    expect(await far).toMatchObject({ elements: [{ id: 1 }] });
+    const kinds = fetcher.mock.calls.map((_, i) => what(i));
+    expect(kinds.indexOf("far")).toBeGreaterThanOrEqual(3);
+    expect(kinds.filter((k) => k === "far")).toHaveLength(1);
+  });
+  it("gives its service back to a landing at once and goes on afterwards", async () => {
+    fetcher.mockImplementation(slow(6_000));
+    const far = askFar(FAR, visitor("f"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(what(0)).toBe("far");
+    const maps = [0, 1].map((i) => askMap(NANTES, visitor(`m${i}`)));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetcher.mock.calls.map((_, i) => what(i))).toEqual(["far", "map", "map"]);
+    expect(fetcher.mock.calls[0][1].signal!.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await Promise.all(maps);
+    expect(await far).toMatchObject({ elements: [{ id: 1 }] });
+    // The service did nothing wrong: it is not left alone for that.
+    expect(what(fetcher.mock.calls.length - 1)).toBe("far");
+  });
+  it("does not go on for ever where landings keep coming, and gives the price back only if nobody was asked", async () => {
+    let paid = 0;
+    const pay = () => { paid++; return () => { paid--; }; };
+    fetcher.mockImplementation(slow(9_000));
+    let stop = false;
+    const crowd = (async () => { for (let i = 0; !stop; i++) { void askMap(NANTES, visitor(`c${i}`)).catch(() => {}); await new Promise((r) => setTimeout(r, 3_000)); } })();
+    await vi.advanceTimersByTimeAsync(7_000);
+    const far = askFar(FAR, visitor("f"), pay).catch((e: BlockError) => e);
+    expect(paid).toBe(1);
+    await vi.advanceTimersByTimeAsync(LIMITS.farPatienceMs + 1_000);
+    expect(await far).toMatchObject({ status: 503, retryAfterS: expect.any(Number) });
+    expect(paid).toBe(0);
+    stop = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await crowd;
+  });
+  it("has places of its own, one for each visitor, and none in the queue of the landings", async () => {
+    fetcher.mockImplementation(slow(5_000));
+    const all = Array.from({ length: LIMITS.farWaiting }, (_, i) => askFar(FAR, visitor(`f${i}`)).catch(() => {}));
+    await expect(askFar(FAR, visitor("f0"))).rejects.toMatchObject({ status: 429 });
+    await expect(askFar(FAR, visitor("more"))).rejects.toMatchObject({ status: 503 });
+    const landings = Array.from({ length: LIMITS.mapWaiting }, (_, i) => askMap(NANTES, visitor(`m${i}`)).then(() => 1, () => 0));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await Promise.all(landings)).reduce((a: number, b) => a + b, 0)).toBe(LIMITS.mapWaiting);
+    await Promise.all(all);
+  });
+  it("keeps half of each service's share for the landings", async () => {
+    fetcher.mockImplementation(async (_u, init) => (String(init.body).includes("tree") ? answer(tree(5)) : answer(street, tower)));
+    let got = 0;
+    for (let i = 0; i < 200; i++) await Promise.race([askFar(FAR, visitor("f")).then(() => { got++; }), vi.advanceTimersByTimeAsync(LIMITS.farPatienceMs + 500)]).catch(() => {});
+    const most = Object.values(LIMITS.mapHour).reduce((a: number, b) => a + b, 0);
+    expect(got).toBeLessThan(most);
+    expect(await askMap(NANTES, visitor("landing"))).toMatchObject({ sure: true });
+  });
+  it("says when a square is too much for one question", async () => {
+    fetcher.mockImplementation(async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [], remark: "runtime error: Query timed out in \"query\"" }));
+    await expect(askFar(FAR, visitor("f"))).rejects.toMatchObject({ status: 504, tooBig: true });
   });
 });
 

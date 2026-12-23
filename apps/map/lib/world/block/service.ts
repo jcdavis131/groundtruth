@@ -10,16 +10,19 @@ import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import { unstable_cache } from "next/cache";
 import { provenance, type Provenance } from "@/lib/provenance/types";
-import { BLOCK_M, blockBox, boxAround, GROUP, groupOf, type BlockId, type GroupId, type Stage } from "./grid";
+import { cutFar, FAR_EDGE_M, TALL_M, type FarSquare } from "./far";
+import { BLOCK_M, blockBox, boxAround, FAR_GROUP, FAR_M, farBox, farGroupOf, GROUP, groupOf, type BlockId, type FarId, type GroupId, type Stage } from "./grid";
 import { cutGround, GROUND, noGround, surveyed, type BlockGround, type GroundStage, type HeightNet } from "./ground";
 import { cutMap } from "./osm";
-import { askFineGround, askFirstGround, askMap, BlockError, SOURCES, type Asker, type MapAnswer } from "./sources";
+import { askFar, askFineGround, askFirstGround, askMap, BlockError, SOURCES, type Asker, type MapAnswer } from "./sources";
 
 const zip = promisify(gzip);
 const unzip = promisify(gunzip);
 
 export const KEEP_S = 7 * 86_400;
 export const STALE_S = 30 * 86_400;
+/** A skyline changes slowly, and nobody stands in it. */
+export const FAR_KEEP_S = 28 * 86_400;
 /** For an answer that is usable but doubtful. */
 export const BRIEF_S = 3_600;
 const MEMORY_BYTES = 96 * 1024 * 1024;
@@ -38,7 +41,7 @@ const PACKED_MOST = 1_900_000;
  * more than a share of what the services are asked in all. Kept answers cost nothing.
  */
 export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, forgetS: 900, remembered: 5_000 } as const;
-const COST = { map: 1, single: 0.5, fine: 1, first: 0.25 } as const;
+const COST = { map: 1, single: 0.5, fine: 1, first: 0.25, far: 1 } as const;
 const purses = new Map<string, { left: number; hour: number; got: number; at: number }>();
 const salt = randomBytes(16);
 
@@ -57,8 +60,8 @@ export function visitorName(address: string): string {
   return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-/** `spend` gives back a way to return the price. */
-export interface Visitor extends Asker { spend(cost: number): () => void }
+/** `spend` gives back a way to return the price. `extra`: a convenience, paid only from the better half of the purse and not held against the visitor in the queue. */
+export interface Visitor extends Asker { spend(cost: number, extra?: boolean): () => void }
 /** The address is hashed with a secret of this process, held in memory only and never logged. */
 export function visitorOf(request: Request): Visitor {
   const address = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
@@ -78,18 +81,20 @@ export function visitorOf(request: Request): Visitor {
     get had() {
       return Math.round(purseAt(Date.now()).got);
     },
-    spend(cost) {
+    spend(cost, extra = false) {
       const now = Date.now();
       const purse = purseAt(now);
-      const wait = Math.max((cost - purse.left) / VISITOR.perSecond, (cost - purse.hour) / VISITOR.hourPerSecond);
+      const [least, leastHour] = extra ? [VISITOR.most / 2, VISITOR.hourMost / 2] : [0, 0];
+      const wait = Math.max((cost + least - purse.left) / VISITOR.perSecond, (cost + leastHour - purse.hour) / VISITOR.hourPerSecond);
       const paid = wait > 0 ? 0 : cost;
+      const felt = extra ? 0 : paid;
       purses.delete(name);
-      purses.set(name, { left: purse.left - paid, hour: purse.hour - paid, got: purse.got + paid, at: now });
+      purses.set(name, { left: purse.left - paid, hour: purse.hour - paid, got: purse.got + felt, at: now });
       if (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
       if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
       return () => {
         const mine = purses.get(name);
-        if (mine) purses.set(name, { ...mine, left: mine.left + cost, hour: mine.hour + cost, got: mine.got - cost });
+        if (mine) purses.set(name, { ...mine, left: mine.left + cost, hour: mine.hour + cost, got: mine.got - (extra ? 0 : cost) });
       };
     },
   };
@@ -115,7 +120,7 @@ function keep(key: string, value: unknown, bytes: number, ms: number) {
   }
 }
 
-interface Keeper<T> { bytes: (v: T) => number; /** How long the value may stand, in ms; only KEEP_S is shared between processes. */ life: (v: T) => number; pack: (v: T) => Promise<string>; unpack: (s: string) => Promise<T> }
+interface Keeper<T> { bytes: (v: T) => number; /** The longest a value stands, in seconds. */ most: number; /** How long this one may stand, in ms; only what stands longest is shared between processes. */ life: (v: T) => number; pack: (v: T) => Promise<string>; unpack: (s: string) => Promise<T> }
 class NotKept<T> extends Error {
   constructor(readonly value: T) {
     super("not kept");
@@ -152,10 +157,10 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
       // What the closure holds is not part of Next's key, so the key itself is named beside the version.
       const shared = unstable_cache(async () => {
         const made = await make();
-        const packed = k.life(made) === KEEP_MS ? await k.pack(made) : "";
+        const packed = k.life(made) === k.most * 1000 ? await k.pack(made) : "";
         if (!packed || packed.length > PACKED_MOST) throw new NotKept(made);
         return packed;
-      }, ["world-block-1", key], { revalidate: KEEP_S });
+      }, ["world-block-2", key], { revalidate: k.most });
       try {
         value = await k.unpack(await shared());
       } catch (error) {
@@ -187,24 +192,31 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
 // --------------------------------------------------------------------------------- map and ground
 
 interface Square { elements: string; count: number; dropped: number }
-interface MapGroup extends Pick<MapAnswer, "observedAt" | "service" | "url" | "at" | "sure" | "old"> { squares: Square[] }
+interface MapGroup extends Omit<MapAnswer, "elements"> { squares: Square[] }
 
+const packed = {
+  pack: async (v: unknown) => (await zip(JSON.stringify(v))).toString("base64"),
+  unpack: async (s: string) => JSON.parse((await unzip(Buffer.from(s, "base64"))).toString()),
+};
 const mapKeeper: Keeper<MapGroup> = {
+  ...packed, most: KEEP_S,
   bytes: (v) => v.squares.reduce((s, q) => s + q.elements.length * 2, 200),
   life: (v) => (v.old ? BRIEF_MS : v.sure ? KEEP_MS : UNSURE_MS),
-  pack: async (v) => (await zip(JSON.stringify(v))).toString("base64"),
-  unpack: async (s) => JSON.parse((await unzip(Buffer.from(s, "base64"))).toString()) as MapGroup,
 };
 
 const groupName = (g: GroupId) => `${g.epsg}/${g.gx}/${g.gy}`;
 /** Groups that were too much for one question, asked by the square from then on. */
 const crowded = new Set<string>();
+function crowd(name: string) {
+  crowded.add(name);
+  if (crowded.size > 1_000) crowded.delete(crowded.values().next().value!);
+}
 
 function squareOf(answer: MapAnswer, b: BlockId): Square {
   const { elements, dropped } = cutMap(answer.elements, b);
   return { elements: JSON.stringify(elements), count: elements.length, dropped };
 }
-const facts = ({ observedAt, service, url, at, sure, old }: MapAnswer) => ({ observedAt, service, url, at, sure, old });
+const facts = ({ elements: _, ...rest }: MapAnswer) => rest;
 
 async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square: Square }> {
   const g = groupOf(b);
@@ -219,8 +231,7 @@ async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square
       return { from, square: from.squares[qy * GROUP + qx] };
     } catch (error) {
       if (!(error instanceof BlockError) || !error.tooBig) throw error;
-      crowded.add(name);
-      if (crowded.size > 1_000) crowded.delete(crowded.values().next().value!);
+      crowd(name);
     }
   }
   const from = await recall(`square/${b.epsg}/${b.bx}/${b.by}`, mapKeeper, async () => {
@@ -233,6 +244,7 @@ async function mapOf(b: BlockId, who: Visitor): Promise<{ from: MapGroup; square
 interface Ground { net: HeightNet; at: number; url: string }
 const HOLE = -2_147_483_648;
 const groundKeeper: Keeper<Ground> = {
+  most: KEEP_S,
   bytes: (v) => v.net.z.byteLength + 200,
   // "No data" everywhere can be the sea or the land next door, and it can be a survey that is out of order.
   life: (v) => (v.net.z.some((h) => !Number.isNaN(h)) ? KEEP_MS : BRIEF_MS),
@@ -326,11 +338,13 @@ export async function buildBlock(b: BlockId, stage: Stage, who: Visitor): Promis
     if (!height) gap("ground", "source", "The terrain tiles did not load. Ask stage=first again.", 0);
     if (map.square.dropped) gap("map", "limit", `${map.square.dropped} trees, lamps or areas were left out: the square is too full for one reply.`, KEEP_S);
     if (map.from.old) gap("map", "source", `This is an old copy of the map, dated ${map.from.observedAt.slice(0, 10)}; no service had a newer one. What was built or changed since is not in it.`, BRIEF_S);
+    if (map.from.unsaid) gap("map", "source", "A large water near here is left out: the map service gave its shore but not on which side the water is.", BRIEF_S);
     if (!map.from.sure && !map.square.count) gap("map", "source", "One map service says that nothing is here; no second one could confirm it.", 0);
     receipts.push(provenance(SOURCES.map, {
       kind: "published", upstreamUrl: map.from.url, retrievedAt: iso(map.from.at), releasedAt: map.from.observedAt,
       notes: [`Elements that touch the square, whole, read through ${map.from.service}. Addresses, owners and contacts are left out.`],
     }));
+    if (map.square.elements.includes('"inside":')) caveats.push("Waters of 200 and more members come as their shore lines within 1200 m and whether the square's middle lies in them (inside). That is worked out here, from the service's word for the middle of the group and the lines between.");
     caveats.push("OpenStreetMap is made by volunteers: heights, trees and entrances are missing in many places.");
   } else height = await groundOf(b, stage, who);
   if (height?.blank) gap("ground", "source", "The survey sent only \"no data\" for this place, which can be true or a fault of the day.", BRIEF_S);
@@ -351,6 +365,68 @@ export async function buildBlock(b: BlockId, stage: Stage, who: Visitor): Promis
     // The elements are kept as text; putting them in as text saves reading and writing them again.
     body: map ? body.replace(JSON.stringify(HOLD), () => map.square.elements) : body,
     cacheControl: !life ? "no-store" : life < KEEP_S ? `public, max-age=300, s-maxage=${life}` : `public, max-age=3600, s-maxage=${life}, stale-while-revalidate=${STALE_S}`,
+  };
+}
+
+// ------------------------------------------------------------------------------------ the skyline
+
+interface FarGroup extends Omit<MapAnswer, "elements" | "unsaid"> { squares: (Omit<FarSquare, "things"> & { things: string; count: number })[] }
+const FAR_KEEP_MS = FAR_KEEP_S * 1000;
+const farKeeper: Keeper<FarGroup> = {
+  ...packed, most: FAR_KEEP_S,
+  bytes: (v) => v.squares.reduce((s, q) => s + q.things.length * 2, 200),
+  life: (v) => (v.sure ? FAR_KEEP_MS : BRIEF_MS),
+};
+
+async function farOf(f: FarId, who: Visitor): Promise<{ from: FarGroup; square: FarGroup["squares"][number] }> {
+  const g = farGroupOf(f);
+  const side = FAR_GROUP * FAR_M;
+  const [i, j] = [f.fx - g.gx * FAR_GROUP, f.fy - g.gy * FAR_GROUP];
+  const read = async (x: number, y: number, size: number): Promise<FarGroup> => {
+    const { elements, unsaid: _, ...rest } = await askFar(boxAround(g.epsg, x - FAR_EDGE_M, y - FAR_EDGE_M, size + 2 * FAR_EDGE_M), who, () => who.spend(COST.far, true));
+    return { ...rest, squares: cutFar(elements, g).squares.map(({ things, ...s }) => ({ ...s, things: JSON.stringify(things), count: things.length })) };
+  };
+  const name = `far/${groupName(g)}`;
+  if (!crowded.has(name)) {
+    try {
+      const from = await recall(name, farKeeper, () => read(g.gx * side, g.gy * side, side));
+      return { from, square: from.squares[j * FAR_GROUP + i] };
+    } catch (error) {
+      if (!(error instanceof BlockError) || !error.tooBig) throw error;
+      crowd(name);
+    }
+  }
+  const from = await recall(`farsquare/${f.epsg}/${f.fx}/${f.fy}`, farKeeper, async () => {
+    const all = await read(f.fx * FAR_M, f.fy * FAR_M, FAR_M);
+    return { ...all, squares: [all.squares[j * FAR_GROUP + i]] };
+  });
+  return { from, square: from.squares[0] };
+}
+
+const THINGS = "\u0000things";
+
+export async function buildFar(f: FarId, who: Visitor): Promise<BlockReply> {
+  const { from, square } = await farOf(f, who);
+  const gaps: Gap[] = [];
+  if (square.dropped) gaps.push({ what: "map", why: "limit", note: `${square.dropped} buildings of up to ${square.below} m were left out: the square is too full for one reply.` });
+  if (from.old) gaps.push({ what: "map", why: "source", note: `This is an old copy of the map, dated ${from.observedAt.slice(0, 10)}.` });
+  else if (!from.sure) gaps.push({ what: "map", why: "source", note: "The map service knows neither a tower nor a street here; no second one was asked." });
+  const body = JSON.stringify({
+    data: {
+      schema: "arxiviq.block-far/1", ...f, origin: [f.fx * FAR_M, f.fy * FAR_M], sizeM: FAR_M, bbox: farBox(f),
+      status: gaps.length ? "partial" : "ready", gaps, observedAt: from.observedAt, tallM: TALL_M, unitM: 0.1, things: THINGS,
+    },
+    provenance: [provenance(SOURCES.map, {
+      kind: "published", upstreamUrl: from.url, retrievedAt: iso(from.at), releasedAt: from.observedAt,
+      notes: [`Buildings, building parts and towers mapped with a height or floors that reach ${TALL_M} m, each with all its parts, read through ${from.service}. Outlines are rounded to a decimetre. Names and addresses are left out.`],
+    })],
+    generatedAt: iso(Date.now()),
+    caveats: ["OpenStreetMap is made by volunteers: a tower without a height or a number of floors on the map is not in this list."],
+  });
+  const life = from.sure ? FAR_KEEP_S : BRIEF_S;
+  return {
+    body: body.replace(JSON.stringify(THINGS), () => square.things),
+    cacheControl: life < FAR_KEEP_S ? `public, max-age=300, s-maxage=${life}` : `public, max-age=86400, s-maxage=${life}, stale-while-revalidate=${STALE_S}`,
   };
 }
 

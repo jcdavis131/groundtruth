@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { blockBox, fromUtm } from "@/lib/world/block/grid";
 import { encode, png, tiff } from "@/lib/world/block/__tests__/files";
-import { forgetBlocks, VISITOR } from "@/lib/world/block/service";
+import { forgetBlocks, VISITOR, visitorOf } from "@/lib/world/block/service";
 import { forgetRests, LIMITS } from "@/lib/world/block/sources";
 import { GET, OPTIONS } from "./route";
 
@@ -100,6 +100,32 @@ describe("GET /api/world/block", () => {
       { source: { id: "aws-terrain-tiles" }, kind: "estimate", inputs: [{ sourceId: "aws-terrain-tiles" }] },
     ]);
     expect(generatedAt).toBe(new Date(CLOCK).toISOString());
+  });
+
+  it("tells each square of a great harbour where the water is, and keeps it like any map", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const harbour = { type: "relation", id: 7, tags: { natural: "water", name: "Long Harbour" } };
+    mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [
+      house, { type: "area", id: 3_600_000_007, tags: harbour.tags }, { type: "area", id: 3_600_000_009 }, harbour,
+      { type: "way", id: 8, nodes: [1], geometry: [at(-1_600, 300), at(2_600, 300)] },
+    ] });
+    for (const [q, inside] of [[HERE, false], ["epsg=32614&bx=1553&by=8373", true]] as const) {
+      const r = await get(q);
+      const { data, caveats } = await r.json();
+      expect(r.headers.get("cache-control")).toContain("s-maxage=604800");
+      expect(data.status).toBe("ready");
+      expect(data.osm.elements.at(-1)).toMatchObject({ type: "relation", id: 7, inside, members: [{ type: "way", ref: 8, geometry: [at(-1_600, 300), at(2_600, 300)] }] });
+      expect(data.osm.elements.at(-1)).not.toHaveProperty("at");
+      expect(caveats.join(" ")).toContain("inside");
+    }
+    expect(calls("interpreter")).toBe(1);
+  });
+
+  it("says so for an hour when nobody knows on which side of a great shore the water is", async () => {
+    mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house, { type: "relation", id: 7, tags: { natural: "water" } }, { type: "way", id: 8, geometry: [at(-1_600, 300), at(2_600, 300)] }] });
+    const r = await get(HERE);
+    expect((await r.json()).data).toMatchObject({ status: "partial", gaps: [{ what: "map", why: "source", note: expect.stringContaining("which side") }] });
+    expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
   });
 
   it("asks the public services once for four squares and any number of visitors", async () => {
@@ -307,6 +333,73 @@ describe("GET /api/world/block", () => {
     expect(r.status).toBe(502);
     expect(r.headers.get("cache-control")).toBe("no-store");
     expect((await r.json()).error).toMatch(/2019-01-01.*too old/);
+  });
+
+  describe("the skyline", () => {
+    const FAR = "epsg=32614&fx=310&fy=1674";
+    const box = (x: number, y: number, w: number) => [at(x, y), at(x + w, y), at(x + w, y + w), at(x, y + w), at(x, y)];
+    const tower = { type: "way", id: 21, tags: { building: "office", height: "150", name: "The Tower", "addr:street": "Private Road" }, geometry: box(100, 100, 40) };
+    const next = { type: "way", id: 22, tags: { building: "yes", "building:levels": "20" }, geometry: box(2_100, 100, 40) };
+    const farReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [{ type: "way", id: 2 }, tower, next] });
+
+    it("comes in decimetres with its source, one question for four squares, and stays four weeks", async () => {
+      vi.stubEnv("VERCEL", "1");
+      mapReply = farReply;
+      const r = await get(FAR);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("access-control-allow-origin")).toBe("*");
+      expect(r.headers.get("cache-control")).toBe("public, max-age=86400, s-maxage=2419200, stale-while-revalidate=2592000");
+      const text = await r.text();
+      expect(text).not.toMatch(/Private Road|The Tower/);
+      const { data, provenance } = JSON.parse(text);
+      // The house grid of these tests begins at 620800, 3348800: 800 m east and north of this square's corner.
+      expect(data).toMatchObject({ schema: "arxiviq.block-far/1", epsg: 32614, fx: 310, fy: 1674, origin: [620_000, 3_348_000], sizeM: 2_000, status: "ready", gaps: [], observedAt: AT, tallM: 28, unitM: 0.1 });
+      expect(data.things).toEqual([{ id: "w21", tags: { building: "office", height: "150" }, line: [9_000, 9_000, 400, 0, 0, 400, -400, 0] }]);
+      expect(provenance).toMatchObject([{ source: { id: "openstreetmap" }, kind: "published", releasedAt: AT }]);
+      expect((await (await get("epsg=32614&fx=311&fy=1674")).json()).data.things).toMatchObject([{ id: "w22" }]);
+      forgetBlocks(); // another process, three weeks later
+      vi.setSystemTime(CLOCK + 21 * 86_400_000);
+      expect((await get(FAR)).status).toBe(200);
+      expect(calls("interpreter")).toBe(1);
+      expect(calls("terrarium")).toBe(0);
+    });
+    it("is empty without doubt where the map knows a street, and in doubt for an hour where it knows nothing", async () => {
+      mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [{ type: "way", id: 2 }] });
+      expect((await (await get(FAR)).json()).data).toMatchObject({ status: "ready", things: [] });
+      mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [] });
+      const r = await get("epsg=32614&fx=340&fy=1674");
+      expect((await r.json()).data).toMatchObject({ status: "partial", things: [] });
+      expect(r.headers.get("cache-control")).toBe("public, max-age=300, s-maxage=3600");
+      expect(calls("interpreter")).toBe(2);
+    });
+    it("asks by the square when four are too much, and fails as a failure", async () => {
+      let n = 0;
+      mapReply = async () => (n++ ? farReply() : Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [], remark: "runtime error: Query run out of memory" }));
+      expect((await (await get(FAR)).json()).data.things).toHaveLength(1);
+      expect(calls("interpreter")).toBe(2);
+      mapReply = async () => new Response("", { status: 500 });
+      const r = await failing("epsg=32614&fx=340&fy=1674");
+      expect(r.status).toBe(502);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+    });
+    it("is paid only from the better half of a visitor's purse, and leaves the visitor's place in the queue alone", async () => {
+      mapReply = farReply;
+      let last = 200;
+      let got = 0;
+      for (; last === 200 && got < 60; got++) last = (await get(`epsg=32614&fx=${200 + got * 2}&fy=1674`)).status;
+      expect(last).toBe(429);
+      expect(got - 1).toBe(VISITOR.most / 2);
+      mapReply = async () => Response.json({ osm3s: { timestamp_osm_base: AT }, elements: [house] });
+      expect((await get(HERE)).status).toBe(200);
+      expect(visitorOf(new Request("http://x", { headers: { "x-forwarded-for": "192.0.2.1" } })).had).toBeLessThanOrEqual(2);
+    });
+    it("does not exist while Drop in is off, and takes only its own spelling", async () => {
+      expect((await get("epsg=32614&fx=310&fy=1674&stage=far")).status).toBe(400);
+      expect((await get("epsg=32614&fx=310&fy=1674&bx=1")).status).toBe(400);
+      vi.stubEnv("DROP_IN", "");
+      expect((await get(FAR)).status).toBe(404);
+      expect(fetcher).not.toHaveBeenCalled();
+    });
   });
 
   it("lists the next squares without asking anybody", async () => {
