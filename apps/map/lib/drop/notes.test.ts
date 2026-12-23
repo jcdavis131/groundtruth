@@ -5,10 +5,10 @@ const a = { title: "Texas State Capitol", lat: 30.2747, lon: -97.7404, extract: 
 
 describe("notes on real buildings", () => {
   it("keeps articles with a place and a proper link", () => {
-    expect(readNotes([a, { ...a, lat: undefined }, { ...a, url: "javascript:alert(1)" }, { ...a, url: "https://evil.test/wikipedia.org/" }, null])).toEqual([
+    expect(readNotes({ source: "Wikipedia", cacheAge: 0, data: [a, { ...a, lat: undefined }, { ...a, url: "javascript:alert(1)" }, { ...a, url: "https://evil.test/wikipedia.org/" }, null] })).toEqual([
       { title: a.title, lat: a.lat, lon: a.lon, text: "The capitol.", url: a.url },
     ]);
-    expect(readNotes({ error: "x" })).toEqual([]);
+    expect(() => readNotes({ error: "x" })).toThrow();
   });
   it("sorts by distance and says where", () => {
     const l = nearNotes([{ ...a, text: "" }, { ...a, title: "East", text: "", lat: 30.27, lon: -97.739 }], { lat: 30.27, lon: -97.7404 });

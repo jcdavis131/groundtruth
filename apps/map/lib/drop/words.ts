@@ -50,7 +50,7 @@ export function troubleLine(troubles: Trouble[], loaded: number, now: number, on
 export function placeLine(place: { us: boolean; empty: boolean; noStreet: boolean }): string | null {
   if (place.empty) return "Almost nothing is mapped here. The ground and its height are real; the rest is simply not on the map yet.";
   if (place.noStreet) return "There is no street near this spot, so you stand on open ground.";
-  if (!place.us) return "Outside the United States the open heights are coarse and there are no open aerial pictures: hills are right, small steps are not.";
+  if (!place.us) return "The open heights are coarse here: hills are right, small steps are not.";
   return null;
 }
 

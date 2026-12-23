@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import type { Spot } from "@/lib/dropin/url";
 import { metresBetween } from "./entry";
+import { hitsOf, listOf } from "./search";
 
 export interface Note extends Spot {
   title: string;
@@ -12,10 +13,9 @@ export interface Note extends Spot {
   url: string;
 }
 
-/** Reads the route's reply; what is not a note is left out. */
+/** Reads the route's reply; what is not a note is left out. Another shape throws. */
 export function readNotes(json: unknown): Note[] {
-  if (!Array.isArray(json)) return [];
-  return json.flatMap((a) => {
+  return listOf(json).flatMap((a) => {
     if (typeof a?.title !== "string" || !Number.isFinite(a.lat) || !Number.isFinite(a.lon)) return [];
     if (typeof a.url !== "string" || !/^https:\/\/[a-z-]+\.wikipedia\.org\//.test(a.url)) return [];
     return [{ title: a.title, text: typeof a.extract === "string" ? a.extract : "", url: a.url, lat: a.lat, lon: a.lon }];
@@ -85,8 +85,7 @@ export function useDistrict(here: Spot | null): string | undefined {
       let line: string | undefined;
       try {
         const res = await fetch(`/api/geocode?q=${lat},${lon}`, { signal: stop.signal });
-        const hits: unknown = res.ok ? await res.json() : null;
-        if (Array.isArray(hits) && typeof hits[0]?.name === "string") line = hits[0].name;
+        if (res.ok) line = hitsOf(await res.json())[0]?.name;
       } catch {
         if (stop.signal.aborted) return;
       }

@@ -201,7 +201,7 @@ function FirstHelp({ touch, open }: { touch: boolean; open: (p: Panel) => void }
   useEffect(() => { if (done) try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* storage is off */ } }, [done]);
   if (!on || moved || busy) return null;
   return (
-    <section aria-label="How to move" className="hud-panel pointer-events-auto !absolute bottom-[112px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
+    <section aria-label="How to move" className="hud-panel pointer-events-auto !absolute bottom-[84px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
       <h2 className="hud-display text-[15px] font-semibold">You are here</h2>
       {touch ? (
         <p className="mt-1 text-[13px] text-muted-foreground">Left thumb walks, right thumb looks. Travel gives you a car, a helicopter, a plane.</p>

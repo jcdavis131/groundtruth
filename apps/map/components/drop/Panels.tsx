@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { Game } from "@/lib/drop/engine";
 import { HELP, TOUCH_HELP } from "@/lib/drop/keys";
 import type { NearNote } from "@/lib/drop/notes";
+import { hitsOf, type Hit } from "@/lib/drop/search";
 import { useDropUi, type Panel } from "@/lib/drop/store";
 import { atSunClock, compassWord, LOOKS, metres, sunClock, weatherLine } from "@/lib/drop/words";
 import { DropLinkButton } from "@/components/dropin/DropIn";
@@ -38,8 +39,6 @@ export default function Panels(p: Props) {
   }
 }
 
-interface Hit { name: string; lat: number; lon: number }
-
 function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void }) {
   const [text, setText] = useState("");
   const [found, setFound] = useState<{ for: string; hits: Hit[]; failed: boolean } | null>(null);
@@ -51,9 +50,7 @@ function SearchSheet({ game, onClose }: { game: Game | null; onClose: () => void
       try {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`, { signal: stop.signal });
         if (!res.ok) throw new Error(String(res.status));
-        const json: unknown = await res.json();
-        const hits = Array.isArray(json) ? json.filter((h) => typeof h?.name === "string" && Number.isFinite(h.lat) && Number.isFinite(h.lon)) : [];
-        setFound({ for: q, hits, failed: false });
+        setFound({ for: q, hits: hitsOf(await res.json()), failed: false });
       } catch {
         if (!stop.signal.aborted) setFound({ for: q, hits: [], failed: true });
       }
