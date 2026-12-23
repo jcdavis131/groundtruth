@@ -53,6 +53,9 @@ describe("small words", () => {
     expect(placeLine({ us: true, empty: false, noStreet: false })).toBeNull();
     expect(placeLine({ us: false, empty: false, noStreet: false })).toMatch(/coarse/);
     expect(placeLine({ us: true, empty: true, noStreet: true })).toMatch(/nothing is mapped/);
+    // Out at sea the heights are a dry plain: nobody is told that this is real.
+    expect(placeLine({ us: true, empty: true, noStreet: true })).toMatch(/at sea/);
+    expect(placeLine({ us: true, empty: true, noStreet: true })).not.toMatch(/are real/);
     // No answer is not the same as an empty place.
     expect(placeLine({ us: true, empty: false, noStreet: true, silent: true })).toMatch(/No map service has answered/);
   });
