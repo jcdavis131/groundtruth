@@ -21,7 +21,7 @@ import { useMobile } from "@/lib/mobile/store";
 import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
-import { armBack, disarmBack } from "./back";
+import { armBack, disarmBack, leaveFor } from "./back";
 import { daybreak } from "./light";
 import { divePath, Fall, LAST_FALL, type CameraView } from "./path";
 import { opensCity } from "./city";
@@ -366,7 +366,7 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
       if (state.phase !== "leaving") return;
       useDropIn.setState(state);
       for (const off of offs) off();
-      void leave(url, state.back, () => current === mine);
+      leave(url);
     }
   }
 }
@@ -439,18 +439,14 @@ function prepare(url: string | null) {
   document.head.append(rules);
 }
 
-async function leave(url: string, back: string, wanted: () => boolean) {
-  // Back from the city returns to the view the visitor left, in one step.
-  await disarmBack();
-  if (!wanted() || phase() !== "leaving") return;
-  setAddress(back);
-  // A full page load: the city is its own document, without the map behind it.
+/** A full page load: the city is its own document, without the map behind it. Back from there returns to the view the visitor left, in one step. */
+function leave(url: string) {
   try {
     window.sessionStorage.setItem(BEEN_KEY, "1");
   } catch {
     /* no storage: a first visitor may be asked who they are on the way back */
   }
-  window.location.assign(url);
+  leaveFor(url);
 }
 
 function setAddress(path: string) {

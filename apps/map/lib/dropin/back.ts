@@ -1,7 +1,7 @@
 "use client";
 // The browser's Back button while Drop in is on: it ends Drop in, as Escape does, and does not leave
-// the site. One extra step in the tab's history stands for "Drop in is on". It is taken out again
-// before the city's page opens, so that Back from there returns to the map in one step.
+// the site. One extra step in the tab's history stands for "Drop in is on". The city's page takes
+// that step's place, so that Back from there returns to the map in one step.
 
 const MARK = "dropIn";
 /** A browser that lost our step must not keep the visitor waiting. */
@@ -24,6 +24,7 @@ function popped(e: PopStateEvent) {
 function stop() {
   onBack = null;
   window.removeEventListener("popstate", popped);
+  window.removeEventListener("pagehide", stop);
 }
 
 /** Puts the step in. `path` is the view to come back to: the address shows it for as long as Drop in is on. */
@@ -38,6 +39,21 @@ export function armBack(path: string, then: () => void): void {
   }
   onBack = then;
   window.addEventListener("popstate", popped);
+}
+
+/**
+ * Opens the city's page in the place of the step. Nothing is waited for: a step taken back first
+ * would, in a slow browser, come after the page was asked for and call it off (seen from 450 ms on).
+ * Until the page is gone the step stays armed: Back, or Escape through disarmBack, still ends Drop in.
+ */
+export function leaveFor(url: string): void {
+  if (!onBack || !marked(window.history.state)) {
+    window.location.assign(url);
+    return;
+  }
+  // A page the browser brings back from its cache starts anew.
+  window.addEventListener("pagehide", stop, { once: true });
+  window.location.replace(url);
 }
 
 /** Takes the step out again. Resolves when the address is the map's own. */
