@@ -292,15 +292,17 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
   const light = daybreak(viewer);
 
   const inputs = scene.screenSpaceCameraController;
-  const free = inputs.enableInputs;
+  const { enableInputs, enableCollisionDetection } = inputs;
   inputs.enableInputs = false;
+  // It keeps the camera above the map's lowest height, which this passes on purpose; the way is clear of the ground by itself.
+  inputs.enableCollisionDetection = false;
   camera.cancelFlight();
   const offs = [scene.preUpdate.addEventListener(move), scene.postRender.addEventListener(look)];
 
   function end() {
     stop.abort();
     for (const off of offs) off();
-    inputs.enableInputs = free;
+    Object.assign(inputs, { enableInputs, enableCollisionDetection });
     light.end();
     prepare(null);
   }

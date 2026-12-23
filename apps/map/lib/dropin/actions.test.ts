@@ -82,7 +82,7 @@ function globe(at: P3 = [-74, 40.7, 60_000], pitch = -80) {
     scene: {
       canvas: { clientWidth: 800, clientHeight: 600 },
       globe: { show: true, tilesLoaded: true, pick: () => hit, ellipsoid: { minimumRadius: 6.36e6 }, lightingFadeOutDistance: 1.2e5, lightingFadeInDistance: 3.5e5, getHeight: () => ground },
-      screenSpaceCameraController: { enableInputs: true },
+      screenSpaceCameraController: { enableInputs: true, enableCollisionDetection: true },
       preUpdate: event(), postRender: event(),
     },
   };
@@ -255,6 +255,8 @@ describe("dropping in", () => {
   it("goes on down from where a low camera is, not up to 300 m first", async () => {
     mocks.viewer = g = globe([NYC.lon, NYC.lat, 125], -50);
     dropInAt(NYC);
+    // The map keeps its camera above 120 m, and would lift this one.
+    expect(g.scene.screenSpaceCameraController.enableCollisionDetection).toBe(false);
     await draw(10, left);
     expect(Math.max(...setView.mock.calls.map(([v]) => v.destination[2]))).toBeLessThan(140);
     expect(opened().searchParams.get("h")).toBe("100");
@@ -354,6 +356,7 @@ describe("dropping in", () => {
       expect(useDropIn.getState()).toEqual(IDLE);
       expect(signal.aborted).toBe(true);
       expect(g.scene.screenSpaceCameraController.enableInputs).toBe(true);
+      expect(g.scene.screenSpaceCameraController.enableCollisionDetection).toBe(true);
       expect(g.scene.globe.lightingFadeOutDistance).toBe(1.2e5);
       expect(g.scene.preUpdate.heard.size + g.scene.postRender.heard.size).toBe(0);
       await draw(10);
