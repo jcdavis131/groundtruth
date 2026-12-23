@@ -160,6 +160,9 @@ class Rest {
 /** Whose question it is: an opaque name for one address, and how much new work it has caused lately. */
 export interface Asker { name: string; had: number }
 const NOBODY: Asker = { name: "", had: 0 };
+/** Takes the price of a question, or turns it away by throwing. What it gives back returns the price. */
+type Pay = () => () => void;
+const FREE: Pay = () => () => {};
 
 const BUSY_YOURS = "You already have several new squares on the way. Ask again when one has come.";
 
@@ -190,6 +193,7 @@ interface Job {
   order: MapService[];
   tried: Set<MapService>;
   running: Map<MapService, AbortController>;
+  /** When it last went to a service; 0 while it only waits. */
   lastStart: number;
   endsAt: number;
   round: number;
@@ -220,7 +224,7 @@ function giveUp(job: Job) {
     if (job.errors.some((e) => e instanceof MapError && e.tooBig)) return job.reject(new BlockError(504, "This square is too much for one question to the map services.", next, true));
     const refused = job.errors.every((e) => e instanceof UpstreamError && e.status === 429);
     const late = job.errors.some((e) => (e instanceof UpstreamError && e.status === 504) || (e instanceof DOMException && e.name === "TimeoutError"));
-    if (refused || !job.tried.size) job.reject(new BlockError(503, "The public map services are resting. Try again shortly.", next));
+    if (refused || !job.lastStart) job.reject(new BlockError(503, "The public map services are resting. Try again shortly.", next));
     else if (late) job.reject(new BlockError(504, "The public map services were too slow for this square.", next));
     else job.reject(new BlockError(502, "The public map services could not answer for this square.", next));
   });
@@ -305,17 +309,17 @@ function pump() {
 
 /**
  * Everything mapped in a box, from the first service that gives a whole answer. `pay` runs once the question
- * has its place in the queue, and turns it away by throwing.
+ * has its place in the queue; a question that no service was ever asked gets its price back.
  */
-export async function askMap(box: Box, owner: Asker = NOBODY, pay = () => {}): Promise<MapAnswer> {
+export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE): Promise<MapAnswer> {
   const mine = [...jobs].filter((job) => job.owner === owner.name).length;
   if (mine >= LIMITS.mapEach) throw new BlockError(429, BUSY_YOURS, 3);
   const turn = owner.had + mine;
   const full = () => new BlockError(503, "Too many new squares are being built. Try again shortly.", 10);
   // A full queue still takes a landing, in the place of a question that waits for somebody who has had more.
-  const last = jobs.size < LIMITS.mapWaiting ? null : inTurn().findLast((job) => !job.tried.size);
+  const last = jobs.size < LIMITS.mapWaiting ? null : inTurn().findLast((job) => !job.lastStart);
   if (last === undefined || (last && last.turn <= turn)) throw full();
-  pay();
+  const giveBack = pay();
   last?.end(() => last.reject(full()));
   return new Promise((resolve, reject) => {
     const tick = setInterval(pump, 500);
@@ -330,6 +334,7 @@ export async function askMap(box: Box, owner: Asker = NOBODY, pay = () => {}): P
         clearInterval(tick);
         clearTimeout(late);
         for (const stop of job.running.values()) stop.abort();
+        if (!job.lastStart) giveBack();
         settle();
       },
     };
@@ -368,12 +373,12 @@ export async function askFirstGround(g: GroupId): Promise<GroundAnswer> {
 
 const usgs = { active: [] as string[], waiting: [] as { owner: Asker; go: () => void }[], rest: new Rest(LIMITS.fineHour) };
 
-export async function askFineGround(g: GroupId, owner: Asker = NOBODY, pay = () => {}): Promise<GroundAnswer> {
+export async function askFineGround(g: GroupId, owner: Asker = NOBODY, pay = FREE): Promise<GroundAnswer> {
   const resting = () => new BlockError(503, "The elevation service is resting. Try again shortly.", secondsUntil(usgs.rest.openAt()));
   if (usgs.rest.openAt() > Date.now()) throw resting();
   if ([...usgs.active, ...usgs.waiting.map((w) => w.owner.name)].filter((o) => o === owner.name).length >= LIMITS.fineEach) throw new BlockError(429, BUSY_YOURS, 5);
   if (usgs.waiting.length >= LIMITS.fineWaiting) throw new BlockError(503, "The elevation service is busy. Try again shortly.", 15);
-  pay();
+  const giveBack = pay();
   const ends = Date.now() + LIMITS.fineTotalMs;
   if (usgs.active.length < LIMITS.fineLanes) usgs.active.push(owner.name);
   else await new Promise<void>((go) => usgs.waiting.push({ owner, go }));
@@ -384,7 +389,10 @@ export async function askFineGround(g: GroupId, owner: Asker = NOBODY, pay = () 
   let refused: UpstreamError | null = null;
   try {
     for (let tries = 0; !refused && tries < 3 && ends - Date.now() > 2_000; tries++) {
-      if (usgs.rest.openAt() > Date.now()) throw resting();
+      if (usgs.rest.openAt() > Date.now()) {
+        if (!tries) giveBack();
+        throw resting();
+      }
       usgs.rest.spend();
       const signal = AbortSignal.timeout(Math.min(LIMITS.fineTryMs, ends - Date.now()));
       try {

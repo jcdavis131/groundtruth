@@ -173,6 +173,25 @@ describe("askMap", () => {
     expect(ends.filter((e) => e === "came")).toHaveLength(LIMITS.mapWaiting - 1);
   });
 
+  it("returns the price of a question that no service was asked", async () => {
+    let paid = 0;
+    const pay = () => { paid++; return () => { paid--; }; };
+    fetcher.mockImplementation(async () => { await new Promise((r) => setTimeout(r, 1_000)); return answer(tree(5)); });
+    const there = Array.from({ length: LIMITS.mapWaiting }, (_, i) => askMap(NANTES, visitor(`${i}`, 4), pay).catch(() => {}));
+    void askMap(NANTES, visitor("new"));
+    expect(paid).toBe(LIMITS.mapWaiting - 1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await Promise.all(there);
+    expect(paid).toBe(LIMITS.mapWaiting - 1);
+    fetcher.mockImplementation(async () => new Response("", { status: 429 }));
+    const refused = askMap(NANTES, visitor("a"), pay).catch(() => {});
+    await vi.advanceTimersByTimeAsync(10_000);
+    await refused;
+    expect(paid).toBe(LIMITS.mapWaiting);
+    await askMap(NANTES, visitor("b"), pay).catch(() => {}); // all are resting
+    expect(paid).toBe(LIMITS.mapWaiting);
+  });
+
   it("looks for a newer copy when the first is old, and takes the old one only when there is none", async () => {
     const old = (...elements: unknown[]) => Response.json({ osm3s: { timestamp_osm_base: "2026-09-01T00:00:00Z" }, elements });
     vi.setSystemTime(Date.parse(AT) + 3_600_000);

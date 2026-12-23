@@ -57,7 +57,8 @@ export function visitorName(address: string): string {
   return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-export interface Visitor extends Asker { spend(cost: number): void }
+/** `spend` gives back a way to return the price. */
+export interface Visitor extends Asker { spend(cost: number): () => void }
 /** The address is hashed with a secret of this process, held in memory only and never logged. */
 export function visitorOf(request: Request): Visitor {
   const address = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
@@ -84,6 +85,10 @@ export function visitorOf(request: Request): Visitor {
       purses.set(name, { left: purse.left - paid, hour: purse.hour - paid, at: now });
       if (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
       if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
+      return () => {
+        const mine = purses.get(name);
+        if (mine) purses.set(name, { ...mine, left: mine.left + cost, hour: mine.hour + cost });
+      };
     },
   };
 }

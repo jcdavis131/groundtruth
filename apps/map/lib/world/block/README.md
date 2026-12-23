@@ -106,9 +106,10 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 | 502, 504 `{ error, retryAfterS }` | the sources failed or were too slow | `no-store` |
 
 A visitor may cause 24 new readings at once and then one every 4 s, and over a longer time 96 and then one every 25 s (a group
-of the map or the fine ground is one, the first ground a quarter). Squares already built cost nothing. `429` says when the
-next one is free, and it is each visitor's own: whoever joins a question that somebody else asked first never gets that
-person's refusal. A visitor is an IPv4 address or an IPv6 network of the size one home line has (/64).
+of the map or the fine ground is one, the first ground a quarter). Squares already built cost nothing, and neither does a
+question that no service was asked. `429` says when the next one is free, and it is each visitor's own: whoever joins a
+question that somebody else asked first never gets that person's refusal. A visitor is an IPv4 address or an IPv6 network
+of the size one home line has (/64).
 
 The two older routes `/api/world/scene` and `/api/world/terrain` tell the host's CDN how long a complete answer may be
 repeated (`Vercel-CDN-Cache-Control`, never longer than the server itself would repeat it) only in a build with
