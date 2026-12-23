@@ -113,3 +113,31 @@ The map and both grounds are read in groups of 2 x 2 squares (800 m), so a new p
 In the area where the site already uses Dresel Systems' copy that service is asked first and VK Maps after 3 s of silence;
 elsewhere VK Maps first, then overpass-api.de. Each has one question of ours at a time per server process. A square too
 crowded for its group is asked alone.
+
+## Measured, 23 December 2026
+
+The handler called in one process against the real services, one question at a time with pauses, nothing remembered at
+the start. Sizes are gzip. One run each, on a shared machine: these are samples, not promises.
+The services themselves had met some of these questions less than an hour before, so they may have answered from
+their own memory: certainly the fine ground of San Francisco and Miami, whose 1 s is not a cold time.
+
+| City | First ground | Map, cold | Read through | Elements / buildings | Map reply | Fine ground, cold |
+|---|---|---|---|---|---|---|
+| Austin | 0.3 s | 6.4 s | Dresel Systems | 466 / 107 | 27 kB | 12.6 s, 41 kB |
+| Manhattan | 0.5 s | 14.9 s | VK Maps | 442 / 157 | 33 kB | 14.9 s, 55 kB |
+| San Francisco | 0.6 s | 7.8 s | Dresel Systems | 575 / 84 | 42 kB | 1.4 s, 39 kB |
+| Miami | 0.3 s | 5.4 s | Dresel Systems | 386 / 123 | 27 kB | 1.0 s, 35 kB |
+| Boulder | 0.2 s | 4.1 s | Dresel Systems | 666 / 117 | 37 kB | 12.0 s, 49 kB |
+| Paris | 0.3 s | 13.8 s | VK Maps | 1347 / 242 | 122 kB | none |
+| Tokyo | 0.4 s | 11.4 s | VK Maps | 635 / 191 | 51 kB | none |
+| Sydney | 0.2 s | 25.9 s | VK Maps | 772 / 87 | 60 kB | none |
+| Sao Paulo | 0.3 s | 11.1 s | VK Maps | 487 / 372 | 58 kB | none |
+| Nantes | 0.6 s | 13.3 s | VK Maps | 1172 / 245 | 74 kB | none |
+
+Asked again, or its neighbour in the same group: 0 to 12 ms. Over HTTP from a production build, five cities in the
+United States: map cold 2.4 to 13.3 s, again 8 to 80 ms.
+
+The public services fail often. Sao Paulo and Nantes got errors (502, 503, 504) on the first run, when VK Maps and
+overpass-api.de failed together, and answered on a later one; the row shows the later one. 3DEP gave up on some groups
+after 10 s and answered the same address on a later call. The page must expect an error, wait `retryAfterS` and ask again.
+What the CDN keeps has not been measured: that needs a deployment.
