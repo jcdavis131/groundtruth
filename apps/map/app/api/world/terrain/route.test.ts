@@ -37,7 +37,7 @@ const sources: typeof fetch = async (url, init) => {
 };
 
 beforeEach(() => {
-  vi.stubEnv("DROP_IN", "1");
+  vi.stubEnv("BREAKWATER_DROP_IN", "city");
   vi.setSystemTime(CLOCK);
   fetcher.mockReset();
   fetcher.mockImplementation(sources);
@@ -52,7 +52,7 @@ afterEach(() => {
 
 describe("GET /api/world/terrain", () => {
   it("tells the CDN nothing in a build without Drop in", async () => {
-    vi.stubEnv("DROP_IN", "");
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
     const reply = await region(-86.3);
     expect((await reply.json() as Enveloped<SceneTerrain>).data.status).toBe("ready");
     expect(reply.headers.get("cache-control")).toBe("no-store");

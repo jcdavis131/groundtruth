@@ -1,20 +1,22 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { begin, choose, fail, hold, IDLE, land, miss, useDropIn } from "@/lib/dropin/store";
+import { useOffer } from "@/lib/dropin/offer";
 import { useZoomIn } from "@/lib/dropin/zoomIn";
 import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import WhatsHerePanel from "@/components/hud/WhatsHerePanel";
-import { aimFor } from "./aim";
-import DropIn, { DropLinkButton, keyAction } from "./Bar";
-import DropInButton from "./Button";
+import DropIn, { keyAction } from "./Bar";
+import { aimFor } from "./DropIn";
+import DropInButton from "./DropInButton";
+import DropLinkButton from "./LinkButton";
 
 // What the panels of the map take is loaded late; here they get the real thing at once.
-vi.mock("./DropIn", () => import("./Bar"));
-vi.mock("./DropInButton", () => import("./Button"));
+vi.mock("./Door", async () => ({ default: (await import("./Bar")).default, DropLinkButton: (await import("./LinkButton")).default }));
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };
+const ABROAD = { lat: 51.5136, lon: -0.089 };
 
 // Static markup reads a zustand store's first state, so a test writes there and puts it back.
 const undo: Array<() => void> = [];
@@ -27,9 +29,9 @@ function show<T extends object>(store: { getInitialState: () => T }, patch: Part
 
 const bar = () => renderToStaticMarkup(<DropIn mobile={false} />);
 
-describe("the drop-in controls", () => {
+describe("the drop-in controls of a build with the city page", () => {
   beforeEach(() => {
-    vi.stubEnv("DROP_IN", "1");
+    vi.stubEnv("BREAKWATER_DROP_IN", "city");
     show(useGlobe, { ready: true });
   });
   afterEach(() => {
@@ -37,13 +39,19 @@ describe("the drop-in controls", () => {
     for (const back of undo.splice(0).reverse()) back();
   });
 
-  it("are not there when the setting is off, in the menu, on the map or in What's here", () => {
-    show(useHere, { pick: { ...SPOT, seq: 1, parts: {} } });
-    expect(renderToStaticMarkup(<WhatsHerePanel />)).toContain("Drop in here");
-    vi.stubEnv("DROP_IN", "");
+  it("are not there in a build without it: no line on the map, no link and no way in at a place abroad", () => {
+    show(useHere, { pick: { ...ABROAD, seq: 1, parts: {} } });
+    expect(renderToStaticMarkup(<WhatsHerePanel />)).toMatch(/Drop in here.*Copy drop-in link/);
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
     show(useDropIn, begin(IDLE, "touch", "/"));
-    expect(renderToStaticMarkup(<DropInButton />)).toBe("");
-    expect(renderToStaticMarkup(<WhatsHerePanel />)).not.toContain("Drop in");
+    expect(renderToStaticMarkup(<WhatsHerePanel />)).not.toMatch(/drop.in/i);
+    expect(bar()).toBe("");
+  });
+
+  it("offer one button at a time: over a US city the one in the top bar", () => {
+    show(useOffer, { offer: { state: "outside" } });
+    expect(bar()).toContain("Drop in</button>");
+    show(useOffer, { offer: { state: "ready", target: [-97.7431, 30.2672] } });
     expect(bar()).toBe("");
   });
 
@@ -96,7 +104,7 @@ describe("the drop-in controls", () => {
   it("offers a link for others at a real place", () => {
     expect(renderToStaticMarkup(<DropLinkButton spot={SPOT} />)).toContain("Copy drop-in link");
     expect(renderToStaticMarkup(<DropLinkButton spot={{ lat: 95, lon: 0 }} />)).toBe("");
-    vi.stubEnv("DROP_IN", "");
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
     expect(renderToStaticMarkup(<DropLinkButton spot={SPOT} />)).toBe("");
   });
 

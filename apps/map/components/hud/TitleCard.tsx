@@ -9,7 +9,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useGlobe } from "@/lib/store/globe";
-import { PROMISE } from "@/lib/seo/base";
+import { PROMISE, PROOF_LINE } from "@/lib/seo/base";
 
 export const GLOBE_ERROR_EVENT = "atlas:globe-error";
 
@@ -68,6 +68,7 @@ export default function TitleCard() {
         <p className="tc-3 max-w-[46ch] text-[12px] leading-relaxed text-foreground/80 sm:text-[13px]">
           {PROMISE}
         </p>
+        <p className="tc-3 mt-2 max-w-[52ch] text-[11px] leading-relaxed text-muted-foreground">{PROOF_LINE}</p>
         <div className="tc-4 hud-label mt-8 flex items-center gap-3 text-[9px]">
           {error ? (
             <>

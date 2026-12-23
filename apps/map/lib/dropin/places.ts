@@ -1,7 +1,7 @@
 // Good places to land first, for someone who has none in mind: open to the public, and different
 // from each other. `hd` is the way the camera looks on arrival, degrees from north.
 
-import type { Spot } from "./url";
+import type { Spot } from "./cityUrl";
 
 export interface Place extends Spot {
   city: string;

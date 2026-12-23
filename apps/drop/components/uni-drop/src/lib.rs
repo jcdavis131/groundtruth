@@ -1,0 +1,383 @@
+//! Joins the city, the sky, the player and the traffic. `Drop` is plain Rust; `abi` is what the page calls.
+//! See INTERFACES.md for the layout of everything handed over.
+#[cfg(target_arch = "wasm32")]
+mod abi;
+mod view;
+
+use std::collections::HashMap;
+use uni_city::{Cell, CellKey, City, Frame, Mesh, mesh_cell, parse_cell};
+use uni_frames::{AU_M, Instant, Site, V3, dot, norm, scale, sub, unit};
+use uni_life::{Life, Mover};
+use uni_play::{Car, Eye, Input, Mode, Player, World};
+
+pub const UNIFORMS: usize = 80;
+/// Naked-eye stars, five f32 each: J2000 unit vector, Hipparcos magnitude, B-V colour. Built from data/hipparcos_bright.csv.
+pub static STARS: &[u8] = include_bytes!("../stars.bin");
+pub const MODELS: [u8; 5] = [0, 1, 2, 3, 10];
+
+const KEEP_M: f32 = 1700.0;
+const WANT_M: f32 = 800.0;
+const NEAR: f32 = 0.12;
+const FAR: f32 = 9000.0;
+const PAVEMENT: f32 = 2.2;
+
+pub mod button {
+    pub const RUN: u32 = 1;
+    pub const JUMP: u32 = 2;
+    pub const BRAKE: u32 = 4;
+    pub const ACTION: u32 = 8;
+    pub const CAMERA: u32 = 16;
+    pub const FLY: u32 = 32;
+}
+
+/// The city as the player at height `z` meets it: a bridge deck only counts for someone who can step on to it.
+struct Streets<'a> {
+    city: &'a City,
+    z: f32,
+}
+
+impl World for Streets<'_> {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> { self.city.surface(x, y, self.z) }
+    fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] { self.city.push_out(x, y, z, radius) }
+    fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
+}
+
+/// The street to land on: near the point asked for, on the ground, and not on a scrap cut off from the rest.
+fn landing_street(cell: &Cell) -> Option<([f32; 2], f32, f32)> {
+    const CUT_OFF_M: f32 = 400.0;
+    let mut group: HashMap<i64, i64> = HashMap::new();
+    fn root(group: &mut HashMap<i64, i64>, mut n: i64) -> i64 {
+        while let Some(&up) = group.get(&n) {
+            if up == n { break; }
+            let over = group.get(&up).copied().unwrap_or(up);
+            group.insert(n, over);
+            n = up;
+        }
+        group.entry(n).or_insert(n);
+        n
+    }
+    let open = |r: &&uni_city::Road| !r.bridge && !r.tunnel && (1..=3).contains(&r.class) && r.points.len() == r.nodes.len();
+    for r in cell.roads.iter().filter(open) {
+        for n in r.nodes.windows(2) {
+            let (a, b) = (root(&mut group, n[0]), root(&mut group, n[1]));
+            group.insert(a, b);
+        }
+    }
+    let mut length: HashMap<i64, f32> = HashMap::new();
+    let run = |p: &[[f32; 3]]| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]);
+    for r in cell.roads.iter().filter(open) {
+        if let Some(&n) = r.nodes.first() { *length.entry(root(&mut group, n)).or_default() += r.points.windows(2).map(run).sum::<f32>(); }
+    }
+    let longest = length.values().copied().fold(0.0, f32::max);
+    let mut best: Option<(f32, [f32; 2], f32, f32)> = None;
+    for r in cell.roads.iter().filter(open) {
+        let Some(&n) = r.nodes.first() else { continue };
+        if length.get(&root(&mut group, n)).copied().unwrap_or(0.0) < CUT_OFF_M.min(longest) { continue; }
+        for p in r.points.windows(2) {
+            let (d, n) = ([p[1][0] - p[0][0], p[1][1] - p[0][1]], run(p));
+            if n < 0.01 { continue; }
+            let t = (-(p[0][0] * d[0] + p[0][1] * d[1]) / (n * n)).clamp(0.0, 1.0);
+            let at = [p[0][0] + d[0] * t, p[0][1] + d[1] * t];
+            let away = at[0].hypot(at[1]);
+            if best.is_none_or(|b| away < b.0) { best = Some((away, at, d[0].atan2(d[1]), r.half_width)); }
+        }
+    }
+    best.filter(|b| b.0 < 700.0).map(|(_, at, heading, half)| (at, heading, half))
+}
+
+/// Directions in local axes (east, north, up) for one minute at one place.
+#[derive(Clone, Copy, Debug)]
+pub struct Sky {
+    pub sun: V3,
+    pub moon: V3,
+    pub moon_lit: f64,
+    /// J2000 to local, column major.
+    pub stars: [f64; 9],
+}
+
+pub fn sky(site: Site, at: Instant) -> Result<Sky, String> {
+    let me = site.j2000(at);
+    let sun = scale(uni_bodies::earth(at)?, -AU_M);
+    let moon = scale(uni_bodies::moon(at), 1000.0);
+    let look = |v: V3| unit(site.enu(sub(v, me), at));
+    // Angle at the Moon between the Sun and Earth.
+    let (to_sun, to_earth) = (unit(sub(sun, moon)), unit(scale(moon, -1.0)));
+    let mut stars = [0.0; 9];
+    for (i, axis) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().enumerate() {
+        stars[i * 3..i * 3 + 3].copy_from_slice(&site.enu(axis, at));
+    }
+    debug_assert!(norm(me) > 6.3e6);
+    Ok(Sky { sun: look(sun), moon: look(moon), moon_lit: 0.5 * (1.0 + dot(to_sun, to_earth)), stars })
+}
+
+pub struct Drop {
+    frame: Frame,
+    city: City,
+    life: Life,
+    player: Player,
+    /// Heading asked for in the address; none means along the street.
+    heading: Option<f32>,
+    placed: bool,
+    landing_z: f32,
+    unix_s: f64,
+    clock: f64,
+    held: u32,
+    sky: Sky,
+    sky_at: f64,
+    movers: Vec<Mover>,
+    pub uniforms: [f32; UNIFORMS],
+}
+
+impl Drop {
+    pub fn open(lat: f64, lon: f64, heading: f64, unix_s: f64) -> Result<Self, String> {
+        let site = Site::new(lat, lon, 0.0)?;
+        if lat.abs() > 80.0 { return Err("places above 80 degrees latitude are not supported".into()); }
+        if !unix_s.is_finite() { return Err("the time is not a number".into()); }
+        let key = CellKey::at(lat, lon);
+        let seed = (key.cx as u32).wrapping_mul(0x9E37_79B9) ^ (key.cy as u32).wrapping_mul(0x85EB_CA6B);
+        let heading = heading.is_finite().then(|| heading.to_radians() as f32);
+        Ok(Self {
+            frame: Frame { lat0: lat, lon0: lon, z0: 0.0 },
+            city: City::default(),
+            life: Life::new(seed),
+            player: Player::new([0.0; 3], heading.unwrap_or(0.0)),
+            heading,
+            placed: false,
+            landing_z: 0.0,
+            unix_s,
+            clock: 0.0,
+            held: 0,
+            sky: sky(site, Instant::from_unix(unix_s))?,
+            sky_at: 0.0,
+            movers: Vec::with_capacity(256),
+            uniforms: [0.0; UNIFORMS],
+        })
+    }
+
+    pub fn city(&self) -> &City { &self.city }
+    pub fn player(&self) -> &Player { &self.player }
+    pub fn sky(&self) -> &Sky { &self.sky }
+    pub fn placed(&self) -> bool { self.placed }
+
+    fn place(&self) -> [f64; 2] {
+        let [lon, lat] = self.frame.to_geo([self.player.pos[0] as f64, self.player.pos[1] as f64]);
+        [lat, lon]
+    }
+    fn key_at(&self, x: f32, y: f32) -> CellKey {
+        let [lon, lat] = self.frame.to_geo([x as f64, y as f64]);
+        CellKey::at(lat, lon)
+    }
+    /// Distance from a point to a cell's box, metres.
+    fn away(&self, key: CellKey, x: f32, y: f32) -> f32 {
+        let [w, s, e, n] = key.bounds();
+        let (a, b) = (self.frame.to_local(w, s), self.frame.to_local(e, n));
+        let d = |v: f32, lo: f64, hi: f64| (lo as f32 - v).max(v - hi as f32).max(0.0);
+        d(x, a[0], b[0]).hypot(d(y, a[1], b[1]))
+    }
+    /// Cell box in local metres: west, south, east, north.
+    pub fn cell_box(&self, key: CellKey) -> [f32; 4] {
+        let [w, s, e, n] = key.bounds();
+        let (a, b) = (self.frame.to_local(w, s), self.frame.to_local(e, n));
+        [a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32]
+    }
+
+    /// Cells not yet loaded, most urgent first: where the player is, then where they are heading.
+    pub fn wanted(&self) -> Vec<CellKey> {
+        let p = self.player.pos;
+        let here = self.key_at(p[0], p[1]);
+        let v = self.velocity();
+        let ahead = [p[0] + v[0] * 12.0, p[1] + v[1] * 12.0];
+        let mut found: Vec<(f32, CellKey)> = Vec::new();
+        for i in -2..=2 {
+            for j in -2..=2 {
+                for from in [[p[0], p[1]], ahead] {
+                    let key = self.key_at(from[0] + i as f32 * 0.5 * WANT_M, from[1] + j as f32 * 0.5 * WANT_M);
+                    if self.city.cell(key).is_some() || found.iter().any(|f| f.1 == key) { continue; }
+                    let rank = if key == here { -1.0 } else { self.away(key, p[0], p[1]).min(self.away(key, ahead[0], ahead[1]) + 60.0) };
+                    if rank < WANT_M { found.push((rank, key)); }
+                }
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|f| f.1).collect()
+    }
+    pub fn to_drop(&self) -> Vec<CellKey> {
+        let p = self.player.pos;
+        self.city.cells().map(|c| c.key).filter(|&k| self.away(k, p[0], p[1]) > KEEP_M).collect()
+    }
+
+    /// Adds a cell and returns its mesh.
+    pub fn cell_add(&mut self, key: CellKey, scene: &[u8], terrain: Option<&[u8]>) -> Result<Mesh, String> {
+        let first = self.city.cells().next().is_none();
+        let cell = parse_cell(&mut self.frame, key, scene, terrain)?;
+        self.city.add(cell);
+        self.life.cells_changed(&self.city);
+        let mesh = mesh_cell(self.city.cell(key).ok_or("the cell was not kept")?, &self.city);
+        if first || !self.placed { self.land(); }
+        Ok(mesh)
+    }
+    pub fn cell_remove(&mut self, key: CellKey) {
+        self.city.remove(key);
+        self.life.cells_changed(&self.city);
+    }
+
+    fn streets(&self) -> Streets<'_> { Streets { city: &self.city, z: if self.player.arriving() { self.landing_z } else { self.player.pos[2] } } }
+
+    /// Puts the player on the pavement of the nearest street once there is ground under them.
+    fn land(&mut self) {
+        let Some(ground) = self.city.ground(0.0, 0.0) else { return };
+        let (mut spot, mut along) = ([0.0f32, 0.0], None);
+        let [lon, lat] = self.frame.to_geo([0.0, 0.0]);
+        if let Some((at, heading, half)) = self.city.cell(CellKey::at(lat, lon)).and_then(landing_street) {
+            let side = half + 0.5 * PAVEMENT;
+            let right = [heading.cos(), -heading.sin()];
+            // The side of the street that the chosen point is on, unless a building stands there.
+            let sign = if right[0] * at[0] + right[1] * at[1] > 0.0 { -1.0 } else { 1.0 };
+            let place = |s: f32| [at[0] + right[0] * side * s, at[1] + right[1] * side * s];
+            let free = |p: [f32; 2]| {
+                let q = self.city.push_out(p[0], p[1], ground, 0.35);
+                (q[0] - p[0]).hypot(q[1] - p[1]) < 0.3
+            };
+            spot = [sign, -sign].map(place).into_iter().find(|&p| free(p)).unwrap_or(at);
+            along = Some(heading);
+        }
+        let z = self.city.ground(spot[0], spot[1]).unwrap_or(ground);
+        let free = self.city.push_out(spot[0], spot[1], z, 0.35);
+        let low = self.city.ground(free[0], free[1]).unwrap_or(z);
+        let z = self.city.surface(free[0], free[1], low + 0.2).unwrap_or(low);
+        self.landing_z = z;
+        self.player = Player::new([free[0], free[1], z], self.heading.or(along).unwrap_or(0.0));
+        self.player.arrive(260.0);
+        self.placed = true;
+    }
+
+    fn velocity(&self) -> [f32; 2] {
+        let (speed, heading) = match &self.player.car {
+            Some(car) => (car.speed, car.heading),
+            None => (self.player.speed, self.player.heading),
+        };
+        [heading.sin() * speed, heading.cos() * speed]
+    }
+
+    pub fn set_time(&mut self, unix_s: f64) {
+        if unix_s.is_finite() {
+            self.unix_s = unix_s - self.clock;
+            self.sky_at = f64::NEG_INFINITY;
+        }
+    }
+    pub fn now(&self) -> f64 { self.unix_s + self.clock }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&mut self, dt: f32, buttons: u32, ahead: f32, side: f32, yaw: f32, pitch: f32, up: f32) {
+        let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
+        self.clock += dt as f64;
+        let pressed = buttons & !self.held;
+        self.held = buttons;
+        if self.clock - self.sky_at > 2.0 {
+            let [lat, lon] = self.place();
+            if let Ok(s) = Site::new(lat, lon, 0.0).and_then(|site| sky(site, Instant::from_unix(self.now()))) { self.sky = s; }
+            self.sky_at = self.clock;
+        }
+        if !self.placed { return; }
+        let on = |bit| buttons & bit != 0;
+        let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let input = Input {
+            ahead: clean(ahead).clamp(-1.0, 1.0), side: clean(side).clamp(-1.0, 1.0), yaw: clean(yaw), pitch: clean(pitch), up: clean(up).clamp(-1.0, 1.0),
+            run: on(button::RUN), jump: on(button::JUMP), brake: on(button::BRAKE),
+            action: pressed & button::ACTION != 0, camera: pressed & button::CAMERA != 0, fly: pressed & button::FLY != 0,
+        };
+        // Never walk off the loaded world: the edge holds until the next cell is in.
+        let before = (self.player.pos, self.player.car);
+        if input.action { self.door(); }
+        let z = self.streets().z;
+        self.player.step(&Streets { city: &self.city, z }, &input, dt);
+        if self.city.ground(self.player.pos[0], self.player.pos[1]).is_none() {
+            self.player.pos = before.0;
+            self.player.speed = 0.0;
+            if let (Some(car), Some(old)) = (self.player.car.as_mut(), before.1) { *car = Car { speed: 0.0, ..old }; }
+        }
+        self.life.step(&self.city, self.player.pos, self.velocity(), self.player.car.is_some(), dt);
+        self.gather();
+    }
+
+    /// Get into the nearest free car, or out of this one.
+    fn door(&mut self) {
+        if self.player.car.is_some() {
+            let z = self.streets().z;
+            if let Some(car) = self.player.leave(&Streets { city: &self.city, z }) { self.life.give_car(as_mover(&car)); }
+        } else if let Some(m) = self.life.take_car(self.player.pos, 4.5) {
+            self.player.enter(Car { pos: m.pos, heading: m.heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: m.phase, paint: m.paint, kind: m.kind as u8 });
+        }
+    }
+
+    fn gather(&mut self) {
+        self.movers.clear();
+        self.movers.extend_from_slice(self.life.movers());
+        let p = &self.player;
+        // Squeezed against a wall, the camera would look out from inside the body.
+        if p.hide_body(&self.streets()) { return; }
+        match &p.car {
+            Some(car) => self.movers.push(as_mover(car)),
+            None if matches!(p.mode, Mode::Walk) && !p.arriving() => {
+                self.movers.push(Mover { pos: p.pos, heading: p.heading, pitch: 0.0, kind: 10.0, paint: 0xFF_5A_3C_2E, phase: p.stride })
+            }
+            _ => {}
+        }
+    }
+    pub fn movers(&self) -> &[Mover] { &self.movers }
+
+    pub fn eye(&self) -> Eye {
+        if self.placed { self.player.eye(&self.streets()) } else { Eye { pos: [0.0, 0.0, 300.0], heading: self.heading.unwrap_or(0.0), pitch: -0.6, fov: 1.1 } }
+    }
+
+    pub fn draw(&mut self, aspect: f32) -> &[f32; UNIFORMS] {
+        let aspect = if aspect.is_finite() { aspect.clamp(0.2, 6.0) } else { 1.6 };
+        let eye = self.eye();
+        let (view, inverse) = view::camera(&eye, aspect, NEAR, FAR);
+        let f = |v: V3| [v[0] as f32, v[1] as f32, v[2] as f32];
+        let u = &mut self.uniforms;
+        let p = self.player.pos;
+        u[..16].copy_from_slice(&view);
+        u[16..19].copy_from_slice(&eye.pos);
+        u[19] = (self.clock % 86_400.0) as f32;
+        u[20..23].copy_from_slice(&f(self.sky.sun));
+        u[23] = self.sky.sun[2].asin() as f32;
+        u[24..27].copy_from_slice(&f(self.sky.moon));
+        u[27] = self.sky.moon_lit as f32;
+        for (to, from) in u[28..37].iter_mut().zip(self.sky.stars) { *to = from as f32; }
+        u[37] = NEAR;
+        u[38] = FAR;
+        u[39] = match self.player.mode { Mode::Walk => 0.0, Mode::Drive => 1.0, Mode::Fly => 2.0 };
+        u[40..56].copy_from_slice(&inverse);
+        u[56..59].copy_from_slice(&p);
+        u[59] = f32::from(u8::from(self.player.first_person));
+        // By night the Moon casts the shadows.
+        let light = if self.sky.sun[2] > -0.02 || self.sky.moon[2] < 0.02 { f(self.sky.sun) } else { f(self.sky.moon) };
+        u[60..76].copy_from_slice(&view::shadow(light, p, 160.0, 2048.0));
+        u[76] = eye.fov;
+        &self.uniforms
+    }
+
+    pub fn status(&self) -> String {
+        let [lat, lon] = self.place();
+        let (mut known, mut total) = (0, 0);
+        for c in self.city.cells() {
+            known += c.known_heights as usize;
+            total += c.buildings.len();
+        }
+        let mode = match self.player.mode { Mode::Walk => "walk", Mode::Drive => "drive", Mode::Fly => "fly" };
+        let speed = self.player.car.map_or(self.player.speed, |c| c.speed);
+        let can_enter = self.player.car.is_none() && self.life.movers().iter().any(|m| {
+            m.kind < 10.0 && (m.pos[2] - self.player.pos[2]).abs() < 2.5 && (m.pos[0] - self.player.pos[0]).hypot(m.pos[1] - self.player.pos[1]) < 4.5
+        });
+        format!(
+            r#"{{"placed":{},"mode":"{mode}","speed":{speed:.2},"heading":{:.4},"lat":{lat:.6},"lon":{lon:.6},"z":{:.2},"cells":{},"heightsKnown":{known},"buildings":{total},"nearCar":{can_enter},"sunAltitude":{:.3},"unix":{:.0}}}"#,
+            self.placed, self.player.heading, self.player.pos[2] + self.frame.z0, self.city.cells().count(), self.sky.sun[2].asin().to_degrees(), self.now()
+        )
+    }
+    pub fn cell_notes(&self, key: CellKey) -> Option<&Cell> { self.city.cell(key) }
+}
+
+fn as_mover(car: &Car) -> Mover {
+    Mover { pos: car.pos, heading: car.heading, pitch: car.pitch, kind: car.kind as f32, paint: car.paint, phase: car.wheel }
+}

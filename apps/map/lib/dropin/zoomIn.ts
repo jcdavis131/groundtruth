@@ -14,12 +14,14 @@ import { useTeleport } from "@/lib/live/teleportStore";
 import { usePlay } from "@/lib/play/store";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
-import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion, spotAt } from "./work";
+import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion } from "./work";
+import { spotAt } from "./ground";
 import { GESTURE_SHARE, IDLE_MS, MIN_MS, PINCH_PX, PUSH_PX, pushIn, REST, wheelPx, type Push } from "./push";
-import { dropInOn } from "./setting";
+import { opensCity } from "./city";
+import { cityOn } from "./setting";
 import { useDropIn } from "./store";
-import type { Spot } from "./url";
-import { warmBlocks, warmCode } from "./warm";
+import type { Spot } from "./cityUrl";
+import { warmBlocks, warmCode } from "./cityWarm";
 
 export interface Offer {
   spot: Spot;
@@ -96,8 +98,10 @@ function zoomedIn(viewer: CesiumNS.Viewer, px: number, t: number, at: { x: numbe
     if (!spot) return false;
     useZoomIn.setState({ offer: { spot, push: push.amount } });
     work = new AbortController();
-    void warmBlocks(spot, work.signal);
-    void warmCode();
+    if (opensCity(spot)) {
+      void warmBlocks(spot, work.signal);
+      void warmCode();
+    }
   }
   // Lets go when nothing more comes.
   clearTimeout(idle);
@@ -148,7 +152,7 @@ function onKey(viewer: CesiumNS.Viewer, e: KeyboardEvent): void {
 
 /** Listens on the globe's canvas. Returns the way to stop. Does nothing at all when the setting is off. */
 export function watchZoom(viewer: CesiumNS.Viewer): () => void {
-  if (!dropInOn()) return () => {};
+  if (!cityOn()) return () => {};
   const { canvas } = viewer.scene;
   const fingers = new Map<number, { x: number; y: number }>();
   let span = 0;

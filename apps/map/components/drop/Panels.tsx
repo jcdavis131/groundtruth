@@ -8,7 +8,7 @@ import type { NearNote } from "@/lib/drop/notes";
 import { hitsOf, type Hit } from "@/lib/drop/search";
 import { useDropUi, type Panel } from "@/lib/drop/store";
 import { atSunClock, compassWord, LOOKS, metres, sunClock, weatherLine } from "@/lib/drop/words";
-import { DropLinkButton } from "@/components/dropin/DropIn";
+import DropLinkButton from "@/components/dropin/LinkButton";
 import { PLACES } from "@/lib/dropin/places";
 import type { Quality } from "@/lib/drop/run";
 import MapSheet from "./MapSheet";

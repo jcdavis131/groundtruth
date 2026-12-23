@@ -1,14 +1,14 @@
 "use client";
-// Drop in on the map: the button, then "Where to?" with a target and a few places to start, then the
-// fall with everything else out of the picture. Renders nothing unless the build has it on.
+// Drop in on the map in a build with the page for any city: the button, then "Where to?" with a target and a few places to start, then the
+// fall with everything else out of the picture. ./Door takes it in place of ./DropIn.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { aimMoved, cancelDropIn, confirmCentre, dropInAt, notePointer, nudge, restoreDropIn } from "@/lib/dropin/work";
 import { PLACES } from "@/lib/dropin/places";
-import { dropInOn } from "@/lib/dropin/setting";
+import { useOffer } from "@/lib/dropin/offer";
+import { cityOn } from "@/lib/dropin/setting";
 import { useDropIn, type Aim, type DropInState } from "@/lib/dropin/store";
 import { goIn, useZoomIn, watchZoom, withdraw } from "@/lib/dropin/zoomIn";
-import { dropLink, type Spot } from "@/lib/dropin/url";
 import { useDesk } from "@/lib/desk/store";
 import { useAscend } from "@/lib/fabric/strataClient";
 import { useStrata } from "@/lib/fabric/strataStore";
@@ -20,9 +20,7 @@ import { useTeleport } from "@/lib/live/teleportStore";
 import { usePlay } from "@/lib/play/store";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
-import DropInButton from "./Button";
-
-export { DropInButton };
+import DropInButton from "./DropInButton";
 
 /** The target, drawn dark under light so it shows on snow and on night. */
 const RINGS = `<g fill="none" stroke-linecap="round"><g stroke="#000" stroke-opacity=".65" stroke-width="4"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g><g stroke="#fff" stroke-width="2"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g></g><circle cx="20" cy="20" r="2.5" fill="#ff8a3d" stroke="#000" stroke-opacity=".65"/>`;
@@ -49,10 +47,10 @@ const PROBLEM = {
   failed: "The city did not open. Try again in a moment, or somewhere else.",
 };
 
-function words({ phase, aim, trouble, late }: DropInState): { title: string; hint: string } {
+function words({ phase, aim, missed, failed, late }: DropInState): { title: string; hint: string } {
   if (phase === "diving") return { title: late ? "Waiting for the city" : "Dropping in", hint: "" };
   if (phase === "leaving") return { title: "Dropping in", hint: "" };
-  return { title: "Where to?", hint: trouble ? PROBLEM[trouble] : HINT[aim] };
+  return { title: "Where to?", hint: failed ? PROBLEM.failed : missed ? PROBLEM.missed : HINT[aim] };
 }
 
 /** On a phone the clock makes room, so that the target in the middle stays in sight. */
@@ -78,7 +76,7 @@ function watchOthers(): () => void {
 
 export default function DropIn({ mobile }: { mobile: boolean }) {
   const embed = useGlobe((s) => s.embed);
-  return dropInOn() && !embed ? <DropInLayer mobile={mobile} /> : null;
+  return cityOn() && !embed ? <DropInLayer mobile={mobile} /> : null;
 }
 
 function DropInLayer({ mobile }: { mobile: boolean }) {
@@ -221,16 +219,17 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
   );
 }
 
-/** The way in, on the map itself, while nothing else has the map. */
+/** The way in, on the map itself, while nothing else has the map. Over a US city there is one already, in the top bar (./CityButton). */
 function StartButton({ mobile }: { mobile: boolean }) {
   const offered = useZoomIn((s) => s.offer != null);
+  const over = useOffer((s) => s.offer.state === "ready");
   const touring = useGlobe((s) => s.tour.active || s.measure.mode !== "off");
   const playing = usePlay((s) => s.mode !== "off");
   const teleporting = useTeleport((s) => s.active);
   const ascending = useAscend((s) => s.active);
   const desk = useDesk((s) => s.mode === "desk");
   const panels = useOpenPanels().length > 0;
-  if (offered || touring || playing || teleporting || ascending || desk || (mobile && panels)) return null;
+  if (offered || over || touring || playing || teleporting || ascending || desk || (mobile && panels)) return null;
   return (
     <DropInButton
       className={`pointer-events-auto z-30 inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-primary bg-primary px-5 text-[14px] font-semibold text-primary-foreground shadow-[0_10px_30px_-10px_rgba(0,0,0,.8)] hover:bg-primary/90 ${FOCUS} ${mobile ? "self-center" : "absolute bottom-[76px] left-1/2 -translate-x-1/2"}`}
@@ -256,21 +255,5 @@ function ZoomInLine({ mobile }: { mobile: boolean }) {
       <button type="button" onClick={withdraw} className={`${button} text-muted-foreground hover:text-foreground`}>Stay</button>
       <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary" style={{ transform: `scaleX(${offer.push})` }} />
     </section>
-  );
-}
-
-/** Copies a link that lands others in the same spot. */
-export function DropLinkButton({ spot, className = "" }: { spot: Spot; className?: string }) {
-  const [said, setSaid] = useState<string | null>(null);
-  const link = dropInOn() ? dropLink(spot) : null;
-  if (!link) return null;
-  const copy = () => {
-    const url = window.location.origin + link;
-    navigator.clipboard.writeText(url).then(() => setSaid("Link copied"), () => setSaid(url));
-  };
-  return (
-    <button type="button" onClick={copy} title="Whoever opens it drops in at this spot" className={className}>
-      <span role="status" className="select-text break-all">{said ?? "Copy drop-in link"}</span>
-    </button>
   );
 }

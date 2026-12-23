@@ -20,14 +20,24 @@ export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://eye.jcamd.c
 export const SITE_NAME = "Embedding Atlas";
 
 /**
- * The promise: what eye is for, in one sentence. It is the meta, Open Graph,
+ * The promise: what the Atlas is for, in one sentence. It is the meta, Open Graph,
  * Twitter and manifest description, the title card's line and the home page's
  * search label, so a stranger and a crawler read the same thing.
  */
 export const PROMISE =
-  "Ask eye about a US place and get a cited, dated public record: where it comes from, when it was read, and what it leaves out.";
+  "Ask about a US place and get a cited, dated public record: where it comes from, when it was read, and what it leaves out.";
 
 export const BASE_DESCRIPTION = PROMISE;
+
+/**
+ * One real, dated example for the front door, so the promise shows its
+ * working instead of only asserting it. The date is the ocean-currents
+ * bundle's own as-of (lib/flows/data/currents.json, Open-Meteo Marine);
+ * it is printed with the line, so if the bundle moves on the line reads
+ * as dated, never as live. Update it when the bundle is refreshed.
+ */
+export const PROOF_LINE =
+  "Example dated record: ocean currents from Open-Meteo Marine, as of 23 Dec 2026, 10:30 UTC. Sources are named on every record; missing means missing.";
 
 /**
  * Join SITE_URL with a site-relative path. Accepts a path with or without the
@@ -46,7 +56,7 @@ export const BASE_METADATA: Metadata = {
   metadataBase: new URL(SITE_URL),
   applicationName: SITE_NAME,
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Atlas" },
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: SITE_NAME },
   icons: {
     icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/favicon.ico" }],
     apple: "/apple-touch-icon.png",

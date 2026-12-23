@@ -1,17 +1,175 @@
 "use client";
-// Drop in's bar and its link button as the rest of the map uses them. What they are is in ./Bar; a
-// build without the setting (lib/dropin/setting.ts) has no trace of it (see lib/dropin/actions.ts).
+// The drop-in bar and target: "Pick a spot to play", then the dive, then the street's page.
+// Renders nothing unless the build has it on and the visitor started it.
 
-import dynamic from "next/dynamic";
-import type { Spot } from "@/lib/dropin/url";
+import { useEffect, useRef } from "react";
+import { cancelDropIn, confirmCentre, notePointer, nudge, restoreDropIn } from "@/lib/dropin/actions";
+import { dropInAnywhere, dropInOn } from "@/lib/dropin/setting";
+import { useDropIn, type Aim, type DropInState } from "@/lib/dropin/store";
+import { useDesk } from "@/lib/desk/store";
+import { useAscend } from "@/lib/fabric/strataClient";
+import { useStrata } from "@/lib/fabric/strataStore";
+import { useFieldTrip } from "@/lib/fieldtrip/store";
+import { getViewer } from "@/lib/globe/cesium";
+import { useLiveWorldSession } from "@/lib/liveWorld/session";
+import { useTeleport } from "@/lib/live/teleportStore";
+import { usePlay } from "@/lib/play/store";
+import { useDrive } from "@/lib/store/drive";
+import { useGlobe } from "@/lib/store/globe";
 
-const Bar = process.env.DROP_IN === "1" ? dynamic(() => import("./Bar")) : null;
-const Link = process.env.DROP_IN === "1" ? dynamic(() => import("./Bar").then((m) => m.DropLinkButton)) : null;
+/** The target, drawn dark under light so it shows on snow and on night. */
+const RINGS = `<g fill="none" stroke-linecap="round"><g stroke="#000" stroke-opacity=".65" stroke-width="4"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g><g stroke="#fff" stroke-width="2"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g></g><circle cx="20" cy="20" r="2.5" fill="#ff8a3d" stroke="#000" stroke-opacity=".65"/>`;
+const CURSOR = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${RINGS}</svg>`)}") 20 20, crosshair`;
 
-export default function DropIn({ mobile }: { mobile: boolean }) {
-  return Bar && <Bar mobile={mobile} />;
+/** Touch screens and the keyboard aim with the middle of the map; a click's `detail` is 0 when a key made it. */
+export function aimFor(coarse: boolean, detail: number): Aim {
+  if (coarse) return "touch";
+  return detail === 0 ? "keys" : "mouse";
 }
 
-export function DropLinkButton(props: { spot: Spot; className?: string }) {
-  return Link && <Link {...props} />;
+const KEYS: Record<string, Parameters<typeof nudge>[0]> = {
+  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", "+": "in", "=": "in", "-": "out", _: "out",
+};
+
+export function keyAction(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): Parameters<typeof nudge>[0] | null {
+  return e.ctrlKey || e.metaKey || e.altKey ? null : (KEYS[e.key] ?? null);
+}
+
+const HINT: Record<Aim, string> = {
+  mouse: "Click anywhere, land or sea.",
+  touch: "Move the map until the target is on your spot.",
+  keys: "Arrow keys move the map. Plus and minus zoom.",
+};
+
+const MISSED = () => dropInAnywhere() ? "That is not on the globe. Try again." : "Only the contiguous US has streets here so far. Try again.";
+
+function words({ phase, aim, missed }: DropInState): { title: string; hint: string } {
+  if (phase === "diving") return { title: "Dropping in", hint: "" };
+  if (phase === "leaving") return { title: "Opening the street", hint: "" };
+  return { title: "Pick a spot to play", hint: missed ? MISSED() : aim === "mouse" && !dropInAnywhere() ? "Click a place in the contiguous US." : HINT[aim] };
+}
+
+/** Another mode that takes the click or the camera ends this one, as starting this one ends them. */
+function watchOthers(): () => void {
+  const offs = [
+    usePlay.subscribe((s) => { if (s.mode !== "off") cancelDropIn(); }),
+    useFieldTrip.subscribe((s) => { if (s.open) cancelDropIn(); }),
+    useTeleport.subscribe((s) => { if (s.active) cancelDropIn(); }),
+    useAscend.subscribe((s) => { if (s.active) cancelDropIn(); }),
+    useLiveWorldSession.subscribe((s) => { if (s.open) cancelDropIn(); }),
+    useDesk.subscribe((s) => { if (s.mode === "desk") cancelDropIn(); }),
+    useDrive.subscribe((s) => { if (s.active) cancelDropIn(); }),
+    useStrata.subscribe((s) => { if (s.picking) cancelDropIn(); }),
+    useGlobe.subscribe((s) => { if (s.tour.active || s.measure.mode !== "off") cancelDropIn(); }),
+  ];
+  return () => { for (const off of offs) off(); };
+}
+
+export default function DropIn({ mobile }: { mobile: boolean }) {
+  return dropInOn() ? <DropInLayer mobile={mobile} /> : null;
+}
+
+function DropInLayer({ mobile }: { mobile: boolean }) {
+  const state = useDropIn();
+  const { phase, aim } = state;
+  const active = phase !== "idle";
+  const aiming = phase === "aiming";
+  const centred = aiming && aim !== "mouse";
+  const bar = useRef<HTMLElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+
+  // The browser's Back button can bring this page back as it was left, mid-hand-off.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) restoreDropIn(); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
+
+  useEffect(() => (active ? watchOthers() : undefined), [active]);
+
+  // Focus comes to the bar, and goes back to where it was (or to Tools) on cancel.
+  useEffect(() => {
+    if (!active) return;
+    const opener = document.activeElement as HTMLElement | null;
+    bar.current?.focus({ preventScroll: true });
+    return () => {
+      // Only if the focus went away with the bar: someone who moved on keeps their place.
+      if (document.activeElement && document.activeElement !== document.body) return;
+      opener?.focus({ preventScroll: true });
+      if (document.activeElement !== opener) document.getElementById("map-tools-trigger")?.focus({ preventScroll: true });
+    };
+  }, [active]);
+  useEffect(() => {
+    if (aiming && aim === "keys") confirm.current?.focus({ preventScroll: true });
+  }, [aiming, aim]);
+  // The dive takes the button under the focus away; the focus stays on the bar, by Cancel.
+  useEffect(() => {
+    if (active && !aiming && document.activeElement === document.body) bar.current?.focus({ preventScroll: true });
+  }, [active, aiming]);
+
+  useEffect(() => {
+    const canvas = getViewer()?.scene.canvas;
+    if (!active || !canvas) return;
+    canvas.style.cursor = aiming ? CURSOR : "progress";
+    const onDown = (e: PointerEvent) => notePointer(e.pointerType);
+    canvas.addEventListener("pointerdown", onDown, true);
+    return () => {
+      canvas.style.cursor = "";
+      canvas.removeEventListener("pointerdown", onDown, true);
+    };
+  }, [active, aiming]);
+
+  useEffect(() => {
+    if (!aiming) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      // Keys belong to the map only while the focus is on it, on the bar or nowhere.
+      const at = e.target as HTMLElement;
+      if (at !== document.body && !at.closest?.("canvas, [data-drop-in]")) return;
+      const action = keyAction(e);
+      if (action) nudge(action);
+      else if (e.key === "Enter" && at.tagName !== "BUTTON" && useDropIn.getState().aim !== "mouse") confirmCentre();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [aiming]);
+
+  if (!active) return null;
+  const { title, hint } = words(state);
+  const button = "inline-flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-md border px-4 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  return (
+    <>
+      {centred && (
+        <div data-drop-target aria-hidden="true" className="pointer-events-none fixed inset-0 z-20 grid place-items-center">
+          <svg viewBox="0 0 40 40" className="size-16" dangerouslySetInnerHTML={{ __html: RINGS }} />
+        </div>
+      )}
+      <section
+        ref={bar}
+        data-drop-in
+        data-hud-occluder
+        aria-label="Drop in"
+        aria-describedby="drop-in-status"
+        tabIndex={-1}
+        className={`hud-panel pointer-events-auto z-40 flex flex-col gap-2 p-3 outline-none ${mobile ? "" : "absolute left-1/2 top-[76px] w-[340px] -translate-x-1/2"}`}
+      >
+        <div id="drop-in-status" role="status">
+          <p className="hud-display text-base font-semibold text-foreground">{title}</p>
+          {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
+        </div>
+        <div className="flex gap-2">
+          {centred && (
+            <button ref={confirm} type="button" aria-describedby="drop-in-status" onClick={confirmCentre} className={`${button} border-primary bg-primary text-primary-foreground hover:bg-primary/90`}>
+              Drop in here
+            </button>
+          )}
+          <button type="button" onClick={cancelDropIn} className={`${button} border-border text-foreground hover:bg-accent`}>
+            Cancel{!mobile && <span className="hud-kbd ml-2" aria-hidden="true">Esc</span>}
+          </button>
+        </div>
+      </section>
+    </>
+  );
 }

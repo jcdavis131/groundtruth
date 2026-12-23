@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ENGINE_URL, unfit } from "./engine";
 
-const dir = join(__dirname, "../../public/drop");
+const dir = join(__dirname, "../../public/city");
 const names = readdirSync(dir).sort();
 const list = JSON.parse(readFileSync(join(dir, "files.json"), "utf8")).files as Record<string, { bytes: number; sha256: string }>;
 
@@ -36,7 +36,7 @@ describe("the engine's folder", () => {
       expect([n, files.filter((f) => !/\/(cargo\/registry|rustc)\/|^library\//.test(f))]).toEqual([n, []]);
     }
   });
-  it("has a new address for a new build", () => expect(ENGINE_URL).toBe(`/drop/drop.js?v=${list["drop.js"].sha256.slice(0, 12)}`));
+  it("has a new address for a new build", () => expect(ENGINE_URL).toBe(`/city/drop.js?v=${list["drop.js"].sha256.slice(0, 12)}`));
 });
 
 describe("what the browser must have", () => {

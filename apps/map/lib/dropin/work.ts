@@ -1,6 +1,7 @@
 "use client";
-// Drop in: what the button, the click, the keys and the landing do. The states are in ./store, the
-// way of the camera in ./path, the links in ./url, what is fetched meanwhile in ./warm, the Back
+// Drop in, in a build with the page for any city: what the button, the click, the keys and the landing
+// do, for both pages. ./actions does the same in every other build. The states are in ./store, the
+// way of the camera in ./path, the links in ./cityUrl, what is fetched meanwhile in ./cityWarm, the Back
 // button in ./back, the setting in ./setting.
 
 import type * as CesiumNS from "cesium";
@@ -23,10 +24,13 @@ import { useHere } from "@/lib/whatshere/here";
 import { armBack, disarmBack } from "./back";
 import { daybreak } from "./light";
 import { divePath, Fall, LAST_FALL, type CameraView } from "./path";
-import { DROP_PATH, dropInOn } from "./setting";
+import { opensCity } from "./city";
+import { spotAt, toSpot } from "./ground";
+import { CITY_PATH, cityOn } from "./setting";
 import { aimWith, begin, cancel, choose, fail, hold, IDLE, land, miss, useDropIn, type Aim } from "./store";
-import { dropInUrl, linkSpot, overview, readDropLink, validSpot, type Arrival, type Spot } from "./url";
-import { afterHover, warmBlocks, warmCode, warmGround, warmHover } from "./warm";
+import { cityUrl, linkSpot, overview, readDropLink, validSpot, type Arrival, type Spot } from "./cityUrl";
+import { dropInUrl } from "./url";
+import { afterHover, warmBlocks, warmCode, warmGround, warmHover } from "./cityWarm";
 
 /** Where the dive ends: this high above the spot, looking down at it. */
 export const DIVE_HEIGHT_M = 300;
@@ -50,7 +54,7 @@ export function reducedMotion(): boolean {
 
 const phase = () => useDropIn.getState().phase;
 
-/** True while drop-in owns the globe's clicks. Always false when the setting is off. */
+/** True while drop-in owns the globe's clicks. */
 export function dropInBusy(): boolean {
   return phase() !== "idle";
 }
@@ -66,27 +70,6 @@ export function knownSpot(): Spot | null {
   }
   const here = useHere.getState().pick;
   return here ? { lat: here.lat, lon: here.lon } : null;
-}
-
-function toSpot(at: CesiumNS.Cartesian3): Spot | null {
-  const C = getCesium();
-  const c = C.Cartographic.fromCartesian(at);
-  if (!c) return null;
-  const spot = { lat: C.Math.toDegrees(c.latitude), lon: C.Math.toDegrees(c.longitude) };
-  return validSpot(spot) ? spot : null;
-}
-
-/** The ground under a point of the canvas, or null beside the globe. */
-export function spotAt(position: { x: number; y: number }): Spot | null {
-  const viewer = getViewer();
-  if (!viewer) return null;
-  const { camera, scene } = viewer;
-  const at = position as CesiumNS.Cartesian2;
-  // With Google's 3D tiles on the globe is hidden, and what the visitor sees is the tiles.
-  const tiles = !scene.globe.show && scene.pickPositionSupported ? scene.pickPosition(at) : undefined;
-  const ray = camera.getPickRay(at);
-  const hit = tiles || (ray && scene.globe.pick(ray, scene)) || camera.pickEllipsoid(at, scene.globe.ellipsoid);
-  return hit ? toSpot(hit) : null;
 }
 
 /** Height of the ground (or of the 3D tiles that stand for it), as far as it has loaded. */
@@ -115,7 +98,7 @@ function parkOthers() {
 
 /** "Drop in": dive to the place already on screen, or let the visitor pick a spot. */
 export function startDropIn(aim: Aim): void {
-  if (!dropInOn() || !getViewer() || dropInBusy()) return;
+  if (!cityOn() || !getViewer() || dropInBusy()) return;
   const spot = knownSpot();
   if (spot) {
     dropInAt(spot);
@@ -133,9 +116,9 @@ function backPath(): string {
   return `/${shareQuery(currentShare())}`;
 }
 
-/** Dive to a spot and open the city there, looking along `headingDeg` if given. A bad spot changes nothing. */
+/** Dive to a spot and open its page there (./city says which), looking along `headingDeg` if given. A bad spot changes nothing. */
 export function dropInAt(spot: Spot | null, headingDeg?: number): void {
-  if (!dropInOn() || !getViewer()) return;
+  if (!cityOn() || !getViewer()) return;
   const before = useDropIn.getState();
   const next = choose(before, spot, before.phase === "idle" ? backPath() : before.back);
   if (next === before) return;
@@ -148,7 +131,7 @@ export function dropInAt(spot: Spot | null, headingDeg?: number): void {
 
 /** A shared link opens in space and drops in by itself. True when it took the opening move. */
 export function openShared(search: string): boolean {
-  const spot = dropInOn() && getViewer() ? readDropLink(search) : null;
+  const spot = cityOn() && getViewer() ? readDropLink(search) : null;
   if (!spot || dropInBusy()) return false;
   // Back from the city leads to the map right above it.
   const back = overview(spot, spot.hd);
@@ -165,7 +148,10 @@ export function aimMoved(position?: { x: number; y: number }): void {
   const { camera, scene: { canvas } } = viewer;
   if (camera.positionCartographic.height > HOVER_BELOW_M) return;
   const at = position ?? { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
-  warmHover(() => (phase() === "aiming" ? spotAt(new (getCesium().Cartesian2)(at.x, at.y)) : null));
+  warmHover(() => {
+    const spot = phase() === "aiming" ? spotAt(new (getCesium().Cartesian2)(at.x, at.y)) : null;
+    return spot && opensCity(spot) ? spot : null;
+  });
 }
 
 /** The button under the centre target. */
@@ -215,7 +201,7 @@ const BEARING = { up: 0, right: 90, down: 180, left: 270 };
 export function nudge(key: "up" | "down" | "left" | "right" | "in" | "out"): void {
   const viewer = getViewer();
   if (!viewer || phase() !== "aiming") return;
-  useDropIn.setState((s) => ({ ...aimWith(s, "keys"), trouble: null }));
+  useDropIn.setState((s) => ({ ...aimWith(s, "keys"), missed: false }));
   viewer.camera.cancelFlight();
   const { camera } = viewer;
   const height = Math.max(100, camera.positionCartographic.height);
@@ -259,6 +245,7 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
   const C = getCesium();
   const { camera, scene } = viewer;
   const spot = linkSpot(asked);
+  const city = opensCity(spot);
   const at = camera.positionCartographic;
   const from: CameraView = {
     lat: C.Math.toDegrees(at.latitude),
@@ -288,12 +275,14 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
   let waited = 0;
   let last = performance.now();
   let stood: CesiumNS.Cartesian3 | null = null;
-  void warmBlocks(spot, stop.signal).then((ok) => {
-    ready = ok;
-    // Without its square the city page still opens: it can say what is missing, and ask again.
-    gone = !ok;
-  });
-  void warmCode().then((ok) => { page = ok; });
+  if (city) {
+    void warmBlocks(spot, stop.signal).then((ok) => {
+      ready = ok;
+      // Without its square the city page still opens: it can say what is missing, and ask again.
+      gone = !ok;
+    });
+    void warmCode().then((ok) => { page = ok; });
+  } else ready = page = true; // The page for the US asks for its streets itself (./offer has warmed them).
   warmGround(spot, stop.signal);
   const light = daybreak(viewer);
 
@@ -355,9 +344,12 @@ function dive(asked: Spot, headingDeg?: number, after = 0) {
     // A picture in which the ground has just moved is not the last one: the camera goes with it in the next.
     const moved = follow();
     if (url ? Math.abs(ground - told) > GROUND_OFF_M : path.pose(fall.t).height - ground < FIX_BELOW_M) {
-      url = dropInUrl(spot, handover(viewer, spot, diveEnd(spot, heading, ground, h), ground), useDropIn.getState().back);
+      const { back } = useDropIn.getState();
       told = ground;
-      prepare(url);
+      if (city) {
+        url = cityUrl(spot, handover(viewer, spot, diveEnd(spot, heading, ground, h), ground), back);
+        prepare(url);
+      } else url = dropInUrl(spot, { h, hd: heading, p: DIVE_PITCH_DEG }, back);
     }
     if (page === false) {
       // Nothing to go to: say so on the map, and let the visitor pick again.
@@ -485,7 +477,7 @@ export const RETURN_KEY = "drop-in-return";
 export function cityBefore(): Spot | null {
   try {
     const { origin, pathname, searchParams: q } = new URL(document.referrer);
-    if (!dropInOn() || origin !== window.location.origin || pathname !== DROP_PATH) return null;
+    if (!cityOn() || origin !== window.location.origin || pathname !== CITY_PATH) return null;
     const spot = { lat: Number(q.get("lat") ?? NaN), lon: Number(q.get("lon") ?? NaN) };
     return validSpot(spot) ? spot : null;
   } catch {
@@ -513,7 +505,7 @@ export function takeReturnView(): boolean {
   } catch {
     /* no storage, no return view */
   }
-  if (!raw || !viewer || !dropInOn()) return false;
+  if (!raw || !viewer || !cityOn()) return false;
   try {
     const v = JSON.parse(raw) as { lat: number; lon: number; h: number; hd: number; p: number };
     if (!validSpot(v) || ![v.h, v.hd, v.p].every(Number.isFinite) || v.h < 0 || v.h > 1e5) return false;

@@ -1,7 +1,7 @@
 # `GET /api/world/block`: the city in 400 m squares
 
 Drop in builds a city from these. One square is one URL, the same for every visitor, so the CDN keeps it and
-the public map and height services are asked once for everyone. Answers 404 unless the build has `DROP_IN=1`
+the public map and height services are asked once for everyone. Answers 404 unless the build has `DROP_IN=1` (and no `BREAKWATER_ORIGIN`)
 (`lib/dropin/setting.ts`). CORS is open, no key.
 
 ## Ask

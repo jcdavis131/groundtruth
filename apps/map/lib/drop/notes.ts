@@ -3,7 +3,7 @@
 // Their text is CC BY-SA 4.0, so a note is always shown with its source and a link.
 
 import { useEffect, useRef, useState } from "react";
-import type { Spot } from "@/lib/dropin/url";
+import type { Spot } from "@/lib/dropin/cityUrl";
 import { metresBetween } from "./entry";
 import { hitsOf, listOf } from "./search";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aimWith, begin, cancel, choose, fail, hold, IDLE, land, miss, type DropInState } from "./store";
+import { aimWith, begin, cancel, choose, IDLE, land, miss, type DropInState } from "./store";
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };
 const aiming = begin(IDLE, "mouse", "/?lat=1");
@@ -21,30 +21,16 @@ describe("drop-in states", () => {
   it("stays put on a bad spot, and says so while aiming", () => {
     for (const bad of [null, { lat: NaN, lon: 0 }, { lat: 91, lon: 0 }, { lat: 0, lon: 200 }]) {
       const s = choose(aiming, bad);
-      expect(s).toMatchObject({ phase: "aiming", spot: null, trouble: "missed" });
+      expect(s).toMatchObject({ phase: "aiming", spot: null, missed: true });
       expect(choose(IDLE, bad)).toBe(IDLE);
     }
-    expect(choose(miss(aiming), SPOT)).toMatchObject({ phase: "diving", trouble: null });
+    expect(choose(miss(aiming), SPOT)).toMatchObject({ phase: "diving", missed: false });
   });
 
   it("takes one spot only: a second click during the dive changes nothing", () => {
     const other = { lat: 1, lon: 1 };
     expect(choose(diving, other)).toBe(diving);
     expect(choose(leaving, other)).toBe(leaving);
-  });
-
-  it("holds only on the way down, and lets go of it on landing", () => {
-    const late = hold(diving, true);
-    expect(late.late).toBe(true);
-    expect(hold(late, true)).toBe(late);
-    expect(land(late)).toMatchObject({ phase: "leaving", late: false });
-    for (const s of [IDLE, aiming, leaving]) expect(hold(s, true)).toBe(s);
-  });
-
-  it("lets the visitor pick again when there is no city page to go to", () => {
-    expect(fail(diving)).toMatchObject({ phase: "aiming", spot: null, trouble: "failed", back: "/?lat=1" });
-    expect(choose(fail(diving), SPOT)).toMatchObject({ phase: "diving", trouble: null });
-    for (const s of [IDLE, aiming, leaving]) expect(fail(s)).toBe(s);
   });
 
   it("lands only from a dive, so a cancelled dive never opens the game", () => {

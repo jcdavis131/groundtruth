@@ -1,56 +1,113 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { begin, choose, IDLE, land, miss, useDropIn } from "@/lib/dropin/store";
+import { useGlobe } from "@/lib/store/globe";
+import { useHere } from "@/lib/whatshere/here";
+import WhatsHerePanel from "@/components/hud/WhatsHerePanel";
+import DropIn, { aimFor, keyAction } from "./DropIn";
+import DropInButton from "./DropInButton";
 
-afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
+const SPOT = { lat: 40.75856, lon: -73.98553 };
 
-describe("a build without the setting", () => {
-  it("loads nothing of Drop in, shows nothing, and answers no to everything", async () => {
-    vi.stubEnv("DROP_IN", "");
-    vi.resetModules();
-    const work = vi.fn(() => ({}));
-    vi.doMock("@/lib/dropin/work", work);
-    vi.doMock("./Bar", work);
-    const [actions, { default: DropIn, DropLinkButton }, { default: DropInButton }] = await Promise.all([import("@/lib/dropin/actions"), import("./DropIn"), import("./DropInButton")]);
-    expect(await actions.workReady).toBeNull();
-    expect([actions.dropInBusy(), actions.dropInClick({ x: 1, y: 1 }), actions.cityBefore(), actions.takeReturnView(), actions.openShared("?drop=1")]).toEqual([false, false, null, false, false]);
-    const spot = { lat: 1, lon: 1 };
-    expect(renderToStaticMarkup(<><DropIn mobile={false} /><DropInButton /><DropLinkButton spot={spot} /></>)).toBe("");
-    actions.startDropIn("mouse");
-    actions.dropInAt(spot);
-    await actions.workReady;
-    expect(work).not.toHaveBeenCalled();
-    vi.doUnmock("@/lib/dropin/work");
-    vi.doUnmock("./Bar");
+// Static markup reads a zustand store's first state, so a test writes there and puts it back.
+const undo: Array<() => void> = [];
+function show<T extends object>(store: { getInitialState: () => T }, patch: Partial<T>) {
+  const first = store.getInitialState();
+  const was = { ...first };
+  undo.push(() => Object.assign(first, was));
+  Object.assign(first, patch);
+}
+
+const bar = () => renderToStaticMarkup(<DropIn mobile={false} />);
+
+describe("the drop-in controls", () => {
+  beforeEach(() => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "1");
+    show(useGlobe, { ready: true });
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const back of undo.splice(0).reverse()) back();
   });
 
-  it("has no other way in: the rest of the app names only the four small files", () => {
-    const root = join(__dirname, "../..");
-    const files = ["app", "components", "lib"].flatMap((d) => (readdirSync(join(root, d), { recursive: true }) as string[]).map((f) => join(d, f)))
-      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !/(components|lib)\/drop(in)?\/|app\/\(drop\)|api\/world\/block/.test(f));
-    const named = new Set(files.flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/["']((?:@\/|\.{1,2}\/)[^"']*\/drop(?:in)?\/[^"']+)["']/g)].map((m) => m[1])));
-    expect([...named].sort()).toEqual(["@/components/dropin/DropIn", "@/components/dropin/DropInButton", "@/lib/dropin/actions", "@/lib/dropin/setting", "@/lib/dropin/store"]);
+  it("are not there when the setting is off, in the menu, on the map or in What's here", () => {
+    show(useHere, { pick: { ...SPOT, seq: 1, parts: {} } });
+    expect(renderToStaticMarkup(<WhatsHerePanel />)).toContain("Drop in here");
+    vi.stubEnv("BREAKWATER_DROP_IN", "");
+    show(useDropIn, begin(IDLE, "touch", "/"));
+    expect(renderToStaticMarkup(<DropInButton />)).toBe("");
+    expect(renderToStaticMarkup(<WhatsHerePanel />)).not.toContain("Drop in");
+    expect(bar()).toBe("");
   });
-});
 
-it("with the setting the same names do the work", async () => {
-  vi.stubEnv("DROP_IN", "1");
-  vi.resetModules();
-  const real = { dropInBusy: () => true, dropInClick: vi.fn(() => true), startDropIn: vi.fn(), takeReturnView: vi.fn(() => false), openShared: vi.fn(() => true) };
-  vi.doMock("@/lib/dropin/work", () => real);
-  vi.stubGlobal("window", { location: { search: "?in=1" } });
-  const actions = await import("@/lib/dropin/actions");
-  // Asked before the file is here: the globe opens as always, and is put right after.
-  expect(actions.takeReturnView()).toBe(false);
-  actions.startDropIn("keys");
-  await actions.workReady;
-  expect(real.takeReturnView).toHaveBeenCalledOnce();
-  expect(real.openShared).toHaveBeenCalledWith("?in=1");
-  expect(real.startDropIn).toHaveBeenCalledWith("keys");
-  actions.startDropIn("mouse");
-  expect(real.startDropIn).toHaveBeenLastCalledWith("mouse");
-  expect([actions.dropInBusy(), actions.dropInClick({ x: 1, y: 2 })]).toEqual([true, true]);
-  vi.doUnmock("@/lib/dropin/work");
-  vi.unstubAllGlobals();
+  it("offers Drop in, and Drop in here while a place is selected", () => {
+    expect(renderToStaticMarkup(<DropInButton />)).toMatch(/<button type="button"[^>]*>.*Drop in<\/button>/);
+    show(useGlobe, { selected: { layer: "water", id: "a" } });
+    expect(renderToStaticMarkup(<DropInButton />)).toContain("Drop in here</button>");
+  });
+
+  it("offers nothing at a place the page has no streets for", () => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
+    expect(renderToStaticMarkup(<DropInButton spot={{ lat: 30.2672, lon: -97.7431 }} />)).toContain("Drop in here");
+    expect(renderToStaticMarkup(<DropInButton spot={{ lat: 51.5136, lon: -0.089 }} />)).toBe("");
+    show(useDropIn, miss(begin(IDLE, "mouse", "/")));
+    expect(bar()).toContain("Only the contiguous US");
+  });
+
+  it("waits for the globe", () => {
+    expect(renderToStaticMarkup(<DropInButton />)).not.toContain("disabled=");
+    show(useGlobe, { ready: false });
+    expect(renderToStaticMarkup(<DropInButton />)).toContain("disabled=");
+  });
+
+  it("shows nothing until it is started", () => {
+    expect(bar()).toBe("");
+  });
+
+  it("asks for a spot, with a target and a button only where there is no mouse", () => {
+    show(useDropIn, begin(IDLE, "mouse", "/"));
+    expect(bar()).toContain("Pick a spot to play");
+    expect(bar()).toContain("Cancel");
+    expect(bar()).not.toContain("Drop in here");
+    expect(bar()).not.toContain("data-drop-target");
+    for (const aim of ["touch", "keys"] as const) {
+      show(useDropIn, { aim });
+      expect(bar()).toContain("Drop in here");
+      expect(bar()).toContain("data-drop-target");
+    }
+  });
+
+  it("reads the instruction out where the focus lands: the bar, or the button for the keyboard", () => {
+    show(useDropIn, begin(IDLE, "keys", "/"));
+    expect(bar()).toMatch(/<section[^>]*aria-describedby="drop-in-status"/);
+    expect(bar()).toMatch(/<button[^>]*aria-describedby="drop-in-status"[^>]*>Drop in here/);
+    expect(bar()).toMatch(/<div id="drop-in-status" role="status">.*Pick a spot to play.*Arrow keys move the map/);
+  });
+
+  it("says when a click missed the globe, and what it is doing on the way", () => {
+    const aiming = begin(IDLE, "mouse", "/");
+    show(useDropIn, miss(aiming));
+    expect(bar()).toContain("That is not on the globe");
+    const diving = choose(aiming, SPOT);
+    show(useDropIn, diving);
+    expect(bar()).toContain("Dropping in");
+    show(useDropIn, land(diving));
+    expect(bar()).toContain("Opening the street");
+    expect(bar()).toContain("Cancel");
+  });
+
+  it("aims by touch on a touch screen, by keys after a key press, else by mouse", () => {
+    expect(aimFor(true, 1)).toBe("touch");
+    expect(aimFor(true, 0)).toBe("touch");
+    expect(aimFor(false, 0)).toBe("keys");
+    expect(aimFor(false, 1)).toBe("mouse");
+  });
+
+  it("reads the arrows, plus and minus, and leaves shortcuts alone", () => {
+    const key = (k: string, mod = {}) => keyAction({ key: k, ctrlKey: false, metaKey: false, altKey: false, ...mod });
+    expect(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "+", "=", "-"].map((k) => key(k))).toEqual(["up", "down", "left", "right", "in", "in", "out"]);
+    expect(key("a")).toBeNull();
+    expect(key("-", { ctrlKey: true })).toBeNull();
+    expect(key("ArrowLeft", { altKey: true })).toBeNull();
+  });
 });

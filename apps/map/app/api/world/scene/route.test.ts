@@ -39,7 +39,7 @@ beforeEach(() => {
   fetcher.mockImplementation(async (url, init) => sourceResponse(url, init));
   vi.stubGlobal("fetch", fetcher);
   vi.stubEnv("VERCEL", "");
-  vi.stubEnv("DROP_IN", "1");
+  vi.stubEnv("BREAKWATER_DROP_IN", "city");
   vi.setSystemTime(CLOCK);
 });
 
@@ -51,7 +51,7 @@ afterEach(() => {
 
 describe("GET /api/world/scene", () => {
   it("tells the CDN nothing in a build without Drop in", async () => {
-    vi.stubEnv("DROP_IN", "");
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
     const response = await GET(request("lon=-85.7655&lat=38.2805"));
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");

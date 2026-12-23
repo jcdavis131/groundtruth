@@ -1,7 +1,7 @@
 // One start of the engine: the first, and each one after "Try again", after the graphics card was
 // lost, or in another quality.
 
-import type { Arrival, Spot } from "@/lib/dropin/url";
+import type { Arrival, Spot } from "@/lib/dropin/cityUrl";
 import type { Entry } from "./entry";
 
 export type Quality = "high" | "low";
