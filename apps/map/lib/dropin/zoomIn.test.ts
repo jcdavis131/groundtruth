@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ dropInAt: vi.fn(), cancelDropIn: vi.fn(), blocks: vi.fn(async () => true), code: vi.fn(async () => true), ground: 0, busy: false, reduced: false, spot: { lat: 47.2, lon: -1.5 } as object | null }));
-vi.mock("./actions", () => ({
+vi.mock("./work", () => ({
   dropInAt: mocks.dropInAt, cancelDropIn: mocks.cancelDropIn, dropInBusy: () => mocks.busy, groundM: () => mocks.ground,
   reducedMotion: () => mocks.reduced, spotAt: () => mocks.spot,
 }));

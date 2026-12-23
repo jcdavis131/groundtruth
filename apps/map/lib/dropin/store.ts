@@ -6,7 +6,7 @@
 //   leaving  the city's page is opening
 //
 // The changes are pure functions, so a click, a landing or Escape that arrives in the wrong state
-// changes nothing. lib/dropin/actions.ts moves the camera and the page.
+// changes nothing. lib/dropin/work.ts moves the camera and the page.
 
 import { create } from "zustand";
 import { validSpot, type Spot } from "./url";

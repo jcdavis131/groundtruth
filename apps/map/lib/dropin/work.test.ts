@@ -38,7 +38,7 @@ vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ s
 vi.mock("./warm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code, warmHover: mocks.hover, warmGround: mocks.tiles, afterHover: vi.fn() }));
 vi.mock("./back", () => ({ armBack: mocks.arm, disarmBack: mocks.disarm }));
 
-import { aimMoved, cancelDropIn, cityBefore, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startAbove, startDropIn, takeReturnView } from "./actions";
+import { aimMoved, cancelDropIn, cityBefore, confirmCentre, diveEnd, dropInAt, dropInBusy, dropInClick, notePointer, nudge, openShared, restoreDropIn, RETURN_KEY, startAbove, startDropIn, takeReturnView } from "./work";
 import { IDLE, useDropIn } from "./store";
 import { useGlobe } from "@/lib/store/globe";
 import { usePlay } from "@/lib/play/store";

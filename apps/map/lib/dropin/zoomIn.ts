@@ -14,7 +14,7 @@ import { useTeleport } from "@/lib/live/teleportStore";
 import { usePlay } from "@/lib/play/store";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
-import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion, spotAt } from "./actions";
+import { cancelDropIn, dropInAt, dropInBusy, groundM, reducedMotion, spotAt } from "./work";
 import { GESTURE_SHARE, IDLE_MS, MIN_MS, PINCH_PX, PUSH_PX, pushIn, REST, wheelPx, type Push } from "./push";
 import { dropInOn } from "./setting";
 import { useDropIn } from "./store";
