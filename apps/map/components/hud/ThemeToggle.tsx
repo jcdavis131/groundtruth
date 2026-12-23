@@ -4,8 +4,8 @@ import { Moon, Sun } from "lucide-react";
 import { useCallback, useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "eye-chrome-theme";
-const LIGHT_META = "#ffffff";
-const DARK_META = "#05070a";
+const LIGHT_META = "#c9c3b4";
+const DARK_META = "#161719";
 
 export function currentTheme(): "light" | "dark" {
   if (typeof document === "undefined") return "light";

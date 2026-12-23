@@ -14,6 +14,7 @@ import { getRenderer } from "@/lib/globe/registry";
 import { getCesium } from "@/lib/globe/cesium";
 import { isLive } from "@/lib/globe/clock";
 import GaugeHistory from "./GaugeHistory";
+import CitationCard from "./CitationCard";
 import type { GaugeExtra } from "@/lib/layers/water";
 import type { WellExtra } from "@/lib/layers/groundwater";
 import type { ChipExtra } from "@/lib/layers/turbidity";
@@ -222,6 +223,17 @@ export default function InfoPanel() {
             <X className="size-3.5" />
           </button>
         </div>
+
+        <CitationCard
+          record={{
+            name: p.name,
+            layerLabel: def?.label ?? p.layer,
+            kind: p.kind,
+            source: p.source,
+            observedAt: p.observedAt,
+            simulated: p.simulated,
+          }}
+        />
 
         {isLiveLayer && !live && (
           <div className="border-b border-warn/40 bg-warn/10 px-3 py-1 text-[9px] text-warn">
