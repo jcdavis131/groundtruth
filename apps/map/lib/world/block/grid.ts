@@ -119,6 +119,7 @@ function inZone(epsg: number, x: number, y: number): boolean {
 const DIRECTIONS = { N: [0, 1], NE: [1, 1], E: [1, 0], SE: [1, -1], S: [0, -1], SW: [-1, -1], W: [-1, 0], NW: [-1, 1], here: [0, 0] } as const;
 export type Near = keyof typeof DIRECTIONS;
 export const MAX_AHEAD = 6;
+const DEFAULT_AHEAD = 2;
 
 export type BlockRequest =
   | { kind: "block"; block: BlockId; stage: Stage }
@@ -129,6 +130,14 @@ export const BLOCK_HELP = "Ask for one square of the grid: epsg=32614&bx=1552&by
 
 /** One spelling per number, so that one square has one address in the CDN. */
 const whole = (v: string | undefined) => (v !== undefined && /^(?:0|-?[1-9]\d{0,5})$/.test(v) ? Number(v) : null);
+
+/** The one query of a request: the CDN keeps by address, so every other order or spelling is sent to this one. */
+export function blockQuery(r: BlockRequest): string {
+  if (r.kind === "far") return `epsg=${r.far.epsg}&fx=${r.far.fx}&fy=${r.far.fy}`;
+  const at = `epsg=${r.block.epsg}&bx=${r.block.bx}&by=${r.block.by}`;
+  if (r.kind === "near") return `near=${r.near}&${at}${r.ahead === DEFAULT_AHEAD ? "" : `&ahead=${r.ahead}`}`;
+  return r.stage === "block" ? at : `${at}&stage=${r.stage}`;
+}
 
 export function parseBlockRequest(q: URLSearchParams): BlockRequest | { error: string } {
   const no = (what: string) => ({ error: `${what}. ${BLOCK_HELP}` });
@@ -160,7 +169,7 @@ export function parseBlockRequest(q: URLSearchParams): BlockRequest | { error: s
   if (near) {
     const d = got.get("near")!;
     if (!Object.hasOwn(DIRECTIONS, d)) return no("near must be a grid direction or here");
-    const ahead = got.has("ahead") ? whole(got.get("ahead")) : 2;
+    const ahead = got.has("ahead") ? whole(got.get("ahead")) : DEFAULT_AHEAD;
     if (ahead === null || ahead < 1 || ahead > MAX_AHEAD) return no(`ahead must be 1 to ${MAX_AHEAD}`);
     return { kind: "near", block, near: d as Near, ahead };
   }

@@ -42,6 +42,11 @@ const PACKED_MOST = 1_900_000;
  * more than a share of what the services are asked in all. Kept answers cost nothing.
  */
 export const VISITOR = { most: 24, perSecond: 0.25, hourMost: 96, hourPerSecond: 0.04, forgetS: 900, remembered: 5_000 } as const;
+/**
+ * A larger IPv6 network (/48) holds 65,536 home lines, and one person can have all of them: together they may cause
+ * as much as this many visitors, and wait in the queue as one who has had the middle one's part.
+ */
+export const NETWORK = { times: 4 } as const;
 const COST = { map: 1, single: 0.5, fine: 1, first: 0.25, far: 1 } as const;
 const purses = new Map<string, { left: number; hour: number; got: number; at: number }>();
 const salt = randomBytes(16);
@@ -61,41 +66,58 @@ export function visitorName(address: string): string {
   return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
+/** The larger network a home line is in, or null: for IPv4 one address is all that is counted. */
+export const networkName = (visitor: string): string | null => (visitor.endsWith("::/64") ? `${visitor.split(":").slice(0, 3).join(":")}::/48` : null);
+
 /** `spend` gives back a way to return the price. `extra`: a convenience, paid only from the better half of the purse and not held against the visitor in the queue. */
 export interface Visitor extends Asker { spend(cost: number, extra?: boolean): () => void }
-/** The address is hashed with a secret of this process, held in memory only and never logged. */
+
+/** One purse as it is now. `size`: how many visitors it is for. */
+function purseAt(name: string, size: number, now: number) {
+  const old = purses.get(name);
+  const past = old ? (now - old.at) / 1000 : 0;
+  return {
+    name, size,
+    left: old ? Math.min(VISITOR.most * size, old.left + past * VISITOR.perSecond * size) : VISITOR.most * size,
+    hour: old ? Math.min(VISITOR.hourMost * size, old.hour + past * VISITOR.hourPerSecond * size) : VISITOR.hourMost * size,
+    // What the visitor has had, for the queue: a quarter of an hour later one reading is forgotten.
+    got: old ? Math.max(0, old.got - (past * size) / VISITOR.forgetS) : 0,
+  };
+}
+
+/** The addresses are hashed with a secret of this process, held in memory only and never logged. */
 export function visitorOf(request: Request): Visitor {
   const address = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
-  const name = createHash("sha256").update(salt).update(visitorName(address.split(",")[0])).digest("base64").slice(0, 16);
-  const purseAt = (now: number) => {
-    const old = purses.get(name);
-    const past = old ? (now - old.at) / 1000 : 0;
-    return {
-      left: old ? Math.min(VISITOR.most, old.left + past * VISITOR.perSecond) : VISITOR.most,
-      hour: old ? Math.min(VISITOR.hourMost, old.hour + past * VISITOR.hourPerSecond) : VISITOR.hourMost,
-      // What the visitor has had, for the queue: a quarter of an hour later one reading is forgotten.
-      got: old ? Math.max(0, old.got - past / VISITOR.forgetS) : 0,
-    };
-  };
+  const hashed = (text: string) => createHash("sha256").update(salt).update(text).digest("base64").slice(0, 16);
+  const line = visitorName(address.split(",")[0]);
+  const wide = networkName(line);
+  const [name, network] = [hashed(line), wide ? hashed(wide) : undefined];
+  const mine = (now: number) => [purseAt(name, 1, now), ...(network ? [purseAt(network, NETWORK.times, now)] : [])];
   return {
-    name,
+    name, network,
     get had() {
-      return Math.round(purseAt(Date.now()).got);
+      return Math.round(Math.max(...mine(Date.now()).map((p) => p.got / p.size)));
     },
     spend(cost, extra = false) {
       const now = Date.now();
-      const purse = purseAt(now);
-      const [least, leastHour] = extra ? [VISITOR.most / 2, VISITOR.hourMost / 2] : [0, 0];
-      const wait = Math.max((cost + least - purse.left) / VISITOR.perSecond, (cost + leastHour - purse.hour) / VISITOR.hourPerSecond);
+      const all = mine(now);
+      const wait = Math.max(...all.map(({ size, left, hour }) => {
+        const [least, leastHour] = extra ? [(VISITOR.most * size) / 2, (VISITOR.hourMost * size) / 2] : [0, 0];
+        return Math.max((cost + least - left) / (VISITOR.perSecond * size), (cost + leastHour - hour) / (VISITOR.hourPerSecond * size));
+      }));
       const paid = wait > 0 ? 0 : cost;
       const felt = extra ? 0 : paid;
-      purses.delete(name);
-      purses.set(name, { left: purse.left - paid, hour: purse.hour - paid, got: purse.got + felt, at: now });
-      if (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
+      for (const { name, left, hour, got } of all) {
+        purses.delete(name);
+        purses.set(name, { left: left - paid, hour: hour - paid, got: got + felt, at: now });
+      }
+      while (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
       if (wait > 0) throw new BlockError(429, "Too many new squares at once. The ones already built stay free.", Math.ceil(wait));
       return () => {
-        const mine = purses.get(name);
-        if (mine) purses.set(name, { ...mine, left: mine.left + cost, hour: mine.hour + cost, got: mine.got - (extra ? 0 : cost) });
+        for (const { name } of all) {
+          const p = purses.get(name);
+          if (p) purses.set(name, { ...p, left: p.left + cost, hour: p.hour + cost, got: p.got - (extra ? 0 : cost) });
+        }
       };
     },
   };

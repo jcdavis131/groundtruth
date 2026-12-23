@@ -50,6 +50,8 @@ export const LIMITS = {
   mapWaiting: 16,
   /** Waiting places one address may hold. A landing touches four groups. */
   mapEach: 4,
+  /** Waiting places all addresses of one larger network may hold. */
+  mapNetwork: 8,
   /** Questions for the skyline: places in the queue, places for one address, and how long one waits for its turn. */
   farWaiting: 6,
   farEach: 1,
@@ -74,9 +76,11 @@ export const LIMITS = {
   fineBytes: 2 * 1024 * 1024,
   tileMs: 8_000,
   tileBytes: 512 * 1024,
-  /** The first rest after a failure; three times as long after each further one. */
+  /** The first rest after a failure; three times as long after each further one, up to `restFailedMostMs`. */
   restMs: 4_000,
-  /** The shortest rest after "too many requests", when the service names no time. */
+  /** After an outage somebody may be waiting: a service that is away is looked at this often, never more. */
+  restFailedMostMs: 36_000,
+  /** The shortest rest after "too many requests", when the service names no time, and the longest. */
   restRefusedMs: 60_000,
   restMostMs: 5 * 60_000,
 } as const;
@@ -153,8 +157,8 @@ class Rest {
     this.fails = 0;
   }
   bad(error: unknown) {
-    const least = error instanceof UpstreamError && error.status === 429 ? LIMITS.restRefusedMs : 0;
-    const own = Math.max(least, Math.min(LIMITS.restMostMs, LIMITS.restMs * 3 ** Math.min(this.fails++, 5)));
+    const [least, most] = error instanceof UpstreamError && error.status === 429 ? [LIMITS.restRefusedMs, LIMITS.restMostMs] : [0, LIMITS.restFailedMostMs];
+    const own = Math.max(least, Math.min(most, LIMITS.restMs * 3 ** Math.min(this.fails++, 5)));
     const asked = error instanceof UpstreamError ? Math.min(error.retryAfterMs ?? 0, RETRY_AFTER_CAP_MS) : 0;
     this.until = Math.max(this.until, Date.now() + Math.max(own, asked));
   }
@@ -167,8 +171,8 @@ class Rest {
   }
 }
 
-/** Whose question it is: an opaque name for one address, and how much new work it has caused lately. */
-export interface Asker { name: string; had: number }
+/** Whose question it is: an opaque name for one address and one for the larger network it is in, and how much new work it has caused lately. */
+export interface Asker { name: string; network?: string; had: number }
 const NOBODY: Asker = { name: "", had: 0 };
 /** Takes the price of a question, or turns it away by throwing. What it gives back returns the price. */
 type Pay = () => () => void;
@@ -202,6 +206,7 @@ interface Job {
   /** For the skyline: everybody else comes first. */
   far: boolean;
   owner: string;
+  network?: string;
   /** Its place in the queue: what its visitor had before it. Lower comes first, then the older question. */
   turn: number;
   order: MapService[];
@@ -356,7 +361,7 @@ function pump() {
 export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE): Promise<MapAnswer> {
   const line = inTurn();
   const mine = line.filter((job) => job.owner === owner.name).length;
-  if (mine >= LIMITS.mapEach) throw new BlockError(429, BUSY_YOURS, 3);
+  if (mine >= LIMITS.mapEach || (owner.network && line.filter((job) => job.network === owner.network).length >= LIMITS.mapNetwork)) throw new BlockError(429, BUSY_YOURS, 3);
   const turn = owner.had + mine;
   const full = () => new BlockError(503, "Too many new squares are being built. Try again shortly.", 10);
   // A full queue still takes a landing, in the place of a question that waits for somebody who has had more.
@@ -364,7 +369,7 @@ export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE): Promi
   if (last === undefined || (last && last.turn <= turn)) throw full();
   const giveBack = pay();
   last?.end(() => last.reject(full()));
-  return queue({ query: buildMapQuery(box), read: (raw) => readMapReply(raw, box), far: false, owner: owner.name, turn, order: mapOrder(box) }, giveBack);
+  return queue({ query: buildMapQuery(box), read: (raw) => readMapReply(raw, box), far: false, owner: owner.name, network: owner.network, turn, order: mapOrder(box) }, giveBack);
 }
 
 /** What stands high in a box, when nobody waits for anything nearer. One service, one answer: a skyline is not worth a second. */
@@ -375,7 +380,7 @@ export async function askFar(box: Box, owner: Asker = NOBODY, pay = FREE): Promi
   return queue({ query: buildFarQuery(box), read: (raw) => readFarReply(raw, box), far: true, owner: owner.name, turn: line.length, order: mapOrder(box) }, pay());
 }
 
-function queue(what: Pick<Job, "query" | "read" | "far" | "owner" | "turn" | "order">, giveBack: () => void): Promise<MapAnswer> {
+function queue(what: Pick<Job, "query" | "read" | "far" | "owner" | "network" | "turn" | "order">, giveBack: () => void): Promise<MapAnswer> {
   return new Promise((resolve, reject) => {
     const tick = setInterval(pump, 500);
     const late = setTimeout(() => {
