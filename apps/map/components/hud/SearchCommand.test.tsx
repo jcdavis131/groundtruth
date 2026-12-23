@@ -26,13 +26,15 @@ const ui = vi.hoisted(() => ({
   edit: (() => {}) as (text: string) => void,
   close: () => {},
   rows: [] as unknown[],
+  keyDown: undefined as undefined | ((e: { key: string; repeat: boolean; preventDefault: () => void }) => void),
 }));
 
 vi.mock("@/components/ui/command", () => {
   const Pass = ({ children }: { children?: ReactNode }) => children;
   return {
-    Command: ({ children }: { children?: ReactNode }) => {
+    Command: ({ onKeyDown, children }: { onKeyDown?: typeof ui.keyDown; children?: ReactNode }) => {
       ui.rows = [];
+      ui.keyDown = onKeyDown;
       return children;
     },
     CommandInput: (p: { value: string; onValueChange: (text: string) => void }) => {
@@ -103,7 +105,13 @@ async function type(text: string) {
   }
 }
 
-const enter = () => act(async () => rows().find((r) => r.value === highlighted)!.onSelect());
+/** As cmdk does it: the palette's own key handler first, then the highlighted row unless that prevented it. */
+const enter = (repeat = false) =>
+  act(async () => {
+    let prevented = false;
+    ui.keyDown?.({ key: "Enter", repeat, preventDefault: () => (prevented = true) });
+    if (!prevented) rows().find((r) => r.value === highlighted)!.onSelect();
+  });
 const open = (seed?: string, asks?: boolean) => act(async () => useGlobe.getState().setSearchOpen(true, seed, asks));
 
 beforeEach(async () => {
@@ -197,6 +205,43 @@ describe("place search in the palette", () => {
     expect(asked).toHaveLength(2);
   });
 
+  it("holding Enter down is one ask, however fast the answers come", async () => {
+    await open();
+    await type("zzzz");
+    await enter();
+    await asked[0].answer([]);
+    await enter(true);
+    await enter(true);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("tells a screen reader that Enter searches places, unless Enter would open an object", async () => {
+    await open();
+    await type("au");
+    expect(status()).toBe("");
+    await type("s");
+    expect(status()).toBe("Press Enter to search places");
+  });
+
+  it("an answer moves the highlight from the asking row to the first place, and from nowhere else", async () => {
+    const first = { dispatchEvent: vi.fn(), scrollIntoView: vi.fn() };
+    let onAskingRow = true;
+    vi.stubGlobal("PointerEvent", Event);
+    (document as unknown as { querySelector: (s: string) => unknown }).querySelector = (selector) =>
+      selector.includes('"place-search"') ? (onAskingRow ? {} : null) : selector.includes('"place:0:"') ? first : null;
+    await open();
+    await type("aus");
+    await enter();
+    await asked[0].answer([hit("Austin, Texas")]);
+    expect(first.dispatchEvent.mock.calls.map(([e]) => e.type)).toEqual(["pointermove"]);
+    expect(first.scrollIntoView).toHaveBeenCalledTimes(1);
+    onAskingRow = false;
+    await type("t");
+    await enter();
+    await asked[1].answer([hit("Austin, Texas")]);
+    expect(first.dispatchEvent).toHaveBeenCalledTimes(1);
+  });
+
   it("typing on aborts the request, and its late answer never replaces a newer one", async () => {
     await open();
     await type("aus");
@@ -235,6 +280,7 @@ describe("place search in the palette", () => {
       await open();
       await type("austin");
       expect(highlighted).toBe("aircraft:abc123");
+      expect(status()).toBe("");
       await enter();
       expect(asked).toEqual([]);
     } finally {
@@ -248,6 +294,13 @@ describe("text handed over by the front door", () => {
     await open("Austin, Texas", true);
     await wait();
     expect(asked.map((r) => r.q)).toEqual(["Austin, Texas"]);
+  });
+
+  it("a palette mounted again (phone to desktop layout) does not ask the same thing again", async () => {
+    await open("Austin, Texas", true);
+    await act(async () => root.render(<SearchCommand key="other layout" />));
+    await wait();
+    expect(asked).toHaveLength(1);
   });
 
   it("a tap that only opens the palette has not: none", async () => {

@@ -220,6 +220,11 @@ export default function SearchCommand() {
     };
   }, [q]);
 
+  // A seed asks once: without this a palette mounted again (Cockpit's phone and desktop layouts) would repeat it.
+  useEffect(() => {
+    if (seedAsks) useGlobe.setState({ searchAsks: false });
+  }, [seedAsks]);
+
   // One request per ask. Editing the text or closing the palette clears `asking`, which aborts it.
   useEffect(() => {
     if (!asking) return;
@@ -279,7 +284,14 @@ export default function SearchCommand() {
         <DialogDescription>Find flights, ships, satellites, cameras and places</DialogDescription>
       </DialogHeader>
       <DialogContent className="hud-panel top-1/4 translate-y-0 overflow-hidden rounded-none! p-0" showCloseButton={false}>
-        <Command shouldFilter={false} className="rounded-none! bg-transparent">
+        <Command
+          shouldFilter={false}
+          className="rounded-none! bg-transparent"
+          // Holding Enter down is one press, not a request per key repeat.
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.repeat) e.preventDefault();
+          }}
+        >
       <CommandInput
         placeholder="callsign, MMSI, satellite, city, T12N R3W S33…"
         value={q}
@@ -293,7 +305,9 @@ export default function SearchCommand() {
             ? places.length
               ? `${places.length} ${places.length === 1 ? "place" : "places"} found for ${term}`
               : `No places came back for ${term}`
-            : ""}
+            : term.length >= MIN_PLACE && !objects.length
+              ? "Press Enter to search places"
+              : ""}
       </div>
       <CommandList className="max-h-[50vh]">
         <CommandEmpty className="text-[11px] text-muted-foreground">
