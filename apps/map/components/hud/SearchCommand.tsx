@@ -43,7 +43,6 @@ import { trackRecordOpen, trackResultOpen, trackSearch } from "@/lib/analytics/e
 import { askJevAboutPick } from "@/lib/jev/store";
 import { JEV_PLACE_TYPES } from "@/lib/jev/ask";
 import { dropInAt, startDropIn } from "@/lib/dropin/door";
-import { cityOn } from "@/lib/dropin/setting";
 import { useJevOn } from "./AskJevOverlay";
 
 /** A catalogue card ranked by meaning (/api/catalog?op=search). */
@@ -398,8 +397,9 @@ export default function SearchCommand() {
                 <span className="truncate">{h.name}</span>
                 <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
               </CommandItem>,
-              // A place the size of a city or smaller has a middle worth landing in.
-              cityOn() && heightForPlace(h) < 200_000 ? (
+              // A place the size of a city or smaller has a middle worth landing in. (The setting is written out, here
+              // and below, so that a build without the city page has none of it: lib/dropin/setting.ts.)
+              process.env.BREAKWATER_DROP_IN === "city" && heightForPlace(h) < 200_000 ? (
                 <CommandItem
                   key={`drop:${h.lat},${h.lon},${i}`}
                   value={`place-drop:${i}:${h.name}`}
@@ -463,7 +463,7 @@ export default function SearchCommand() {
             <Terminal className="size-3.5 text-muted-foreground" />
             What&apos;s here (camera target; right-click the globe for any point)
           </CommandItem>
-          {cityOn() && (
+          {process.env.BREAKWATER_DROP_IN === "city" && (
             <CommandItem value="cmd:drop in into a city street space dive land" onSelect={() => (close(), startDropIn("keys"))} className="font-mono text-[11px]">
               <Terminal className="size-3.5 text-muted-foreground" />
               Drop in: from space to any street
