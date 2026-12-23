@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fromUtm } from "./grid";
-import { cutGround, decodeHeightPng, decodeHeightTiff, firstNet, GROUND, smoothAt, surveyed, tilesFor, type HeightNet } from "./ground";
+import { cutGround, decodeHeightPng, decodeHeightTiff, firstNet, GROUND, mendTile, smoothAt, surveyed, tilesFor, type HeightNet } from "./ground";
 import { encode, png, tiff } from "./__tests__/files";
 
 describe("decodeHeightPng", () => {
@@ -32,6 +32,18 @@ describe("decodeHeightTiff", () => {
     const z = decodeHeightTiff(tiff(401, (i, row) => (row === 400 ? [-3.4028234663852886e38, NaN, 9999, 20_000][i] ?? 5 : 5), place, "9999"), 401, place);
     expect([...z.slice(0, 5)]).toEqual([NaN, NaN, NaN, NaN, 5]);
   });
+  it("reads a tile the service left out (offset 0) as holes, not as the head of the file", () => {
+    const place = { x: 600_000, y: 2_300_000, step: 2 };
+    const file = tiff(200, () => 7.5, place);
+    const v = new DataView(file);
+    for (let k = 0; k < v.getUint16(8, true); k++) if (v.getUint16(10 + k * 12, true) === 324) v.setUint32(v.getUint32(18 + k * 12, true) + 4, 0, true);
+    const z = decodeHeightTiff(file, 200, place);
+    // The left-out tile holds the northern rows east of column 128.
+    expect(z[199 * 200 + 127]).toBe(7.5);
+    expect(z[199 * 200 + 128]).toBeNaN();
+    expect(z[72 * 200 + 199]).toBeNaN();
+    expect(z[71 * 200 + 199]).toBe(7.5);
+  });
   it("refuses a picture of another place, another size, cut short, or not a TIFF", () => {
     const good = tiff(401, () => 5, place);
     expect(() => decodeHeightTiff(good, 401, { ...place, x: place.x + 2 })).toThrow();
@@ -41,6 +53,30 @@ describe("decodeHeightTiff", () => {
     const wild = good.slice(0);
     new DataView(wild).setUint32(4, 0xfffffff0, true);
     expect(() => decodeHeightTiff(wild, 401, place)).toThrow();
+  });
+});
+
+describe("mendTile", () => {
+  const N = 256;
+  const land = (x: number, y: number) => (x < 100 ? 5 + 10 * y : 900 + y);
+  const tile = () => Float32Array.from({ length: N * N }, (_, k) => land(k % N, Math.floor(k / N)));
+  it("takes out single broken heights and small deep patches, and leaves slopes and cliffs alone", () => {
+    const z = tile();
+    const broken: [number, number, number][] = [[30, 30, 17_470], [31, 30, -2_796], [150, 35, 700], [145, 255, -9_056], [0, 0, 4_000]];
+    for (let y = 10; y < 14; y++) for (let x = 20; x < 24; x++) broken.push([x, y, -5_582]);
+    // A pit that dry land could have, too wide to be alone at its height.
+    for (let y = 60; y < 72; y++) for (let x = 0; x < 9; x++) broken.push([x, y, -390 + x]);
+    for (const [x, y, h] of broken) z[y * N + x] = h;
+    mendTile(z);
+    for (const [x, y] of broken) expect(Math.abs(z[y * N + x] - land(x, y)), `${x},${y}`).toBeLessThan(y >= 60 && y < 72 ? 80 : 45);
+    const touched = new Set(broken.map(([x, y]) => y * N + x));
+    const plain = tile();
+    expect(z.findIndex((h, k) => !touched.has(k) && h !== plain[k])).toBe(-1);
+  });
+  it("keeps the open sea deep, but no deeper than any use of it", () => {
+    const z = new Float32Array(N * N).fill(-3_000);
+    mendTile(z);
+    expect(z.every((h) => h === -450)).toBe(true);
   });
 });
 

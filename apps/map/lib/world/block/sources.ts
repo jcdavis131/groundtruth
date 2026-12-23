@@ -13,7 +13,7 @@ import { source } from "@/lib/provenance/sources";
 import { CONUS_TERRAIN_BOUNDS } from "@/lib/liveWorld/terrain";
 import { polite, RETRY_AFTER_CAP_MS, retryAfterMs, UpstreamError, USER_AGENT } from "@/lib/server/upstream";
 import type { Box, GroupId } from "./grid";
-import { decodeHeightPng, decodeHeightTiff, fineRequest, firstNet, GROUND, GroundError, tilesFor, tileUrl, type HeightNet } from "./ground";
+import { decodeHeightPng, decodeHeightTiff, fineRequest, firstNet, GROUND, GroundError, mendTile, tilesFor, tileUrl, type HeightNet } from "./ground";
 import { buildMapQuery, MapError, readMapReply, type MapReply } from "./osm";
 
 export class BlockError extends Error {
@@ -244,7 +244,9 @@ export async function askFirstGround(g: GroupId): Promise<GroundAnswer> {
     for (let again = true; ; again = false) {
       try {
         const res = await ask("terrain-tiles", tileUrl(t), { headers: { accept: "image/png" } }, signal);
-        return [`${t[1]},${t[2]}`, decodeHeightPng(await readBody(res, LIMITS.tileBytes, () => new GroundError("The terrain tile is too large.")))];
+        const heights = decodeHeightPng(await readBody(res, LIMITS.tileBytes, () => new GroundError("The terrain tile is too large.")));
+        mendTile(heights);
+        return [`${t[1]},${t[2]}`, heights];
       } catch (error) {
         if (!again || signal.aborted || (error instanceof UpstreamError && error.status < 500)) throw error;
       }

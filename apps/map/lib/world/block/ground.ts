@@ -99,6 +99,68 @@ export function decodeHeightPng(file: Uint8Array): Float32Array {
   return out;
 }
 
+/** No land lies this deep: the lowest shore is at -430 m. */
+const DEEP_M = -450;
+
+/**
+ * Takes broken heights out of a terrain tile, in place. The public tiles hold values such as 17,470 m in
+ * Seattle or -9,056 m at Cape Town, alone or in patches, mostly along the shore: needles and pits in a city.
+ * A height is broken when
+ *   no land can have it, or
+ *   it lies below -20 m with a wall of more than 40 m beside it (the sea floor is never seen, a pit is), or
+ *   it stands out from its neighbours, above or below, by more than 30 m and is nearly alone at its height.
+ * A real cliff has ground above it and below it, so it stays. A broken height takes the middle one of the
+ * sound heights beside it, from the rim of a patch inwards. The answer depends on the tile alone, so squares
+ * that share a tile still meet.
+ */
+export function mendTile(z: Float32Array): void {
+  const N = TILE_PX;
+  const wild = (h: number) => !(h >= DEEP_M && h < HIGHEST_M);
+  const around = (k: number, r: number): number[] => {
+    const [i, j] = [k % N, Math.floor(k / N)];
+    const list: number[] = [];
+    for (let y = Math.max(0, j - r); y <= Math.min(N - 1, j + r); y++) for (let x = Math.max(0, i - r); x <= Math.min(N - 1, i + r); x++) if (y !== j || x !== i) list.push(y * N + x);
+    return list;
+  };
+  const isBroken = (k: number) => {
+    const h = z[k];
+    if (wild(h)) return true;
+    const x = k % N;
+    let [up, down] = [0, 0];
+    for (const q of [x > 0 ? k - 1 : k, x < N - 1 ? k + 1 : k, k >= N ? k - N : k, k < z.length - N ? k + N : k]) {
+      if (wild(z[q])) continue;
+      up = Math.max(up, z[q] - h);
+      down = Math.max(down, h - z[q]);
+    }
+    if (h < -20 && up > 40) return true;
+    if (up <= 40 && down <= 40) return false;
+    const beside = around(k, 1).filter((q) => !wild(z[q]));
+    const few = beside.length >> 2;
+    if (beside.filter((q) => z[q] - h < 30).length > few && beside.filter((q) => h - z[q] < 30).length > few) return false;
+    return around(k, 2).filter((q) => Math.abs(z[q] - h) < 30).length < 4;
+  };
+  // Mending the rim of a pit lays bare the next ring of it; 24 rings are a pit of some 400 m.
+  for (let pass = 0, look: Iterable<number> = z.keys(); pass < 24; pass++) {
+    let bad = [...new Set(look)].filter(isBroken);
+    if (!bad.length) return;
+    const all = bad;
+    const broken = new Uint8Array(z.length);
+    for (const k of bad) broken[k] = 1;
+    // Four rounds close every small patch; what no land can have and is still there is the sea floor.
+    for (let round = 0; round < 4 && bad.length; round++) {
+      const mended: [number, number][] = [];
+      bad = bad.filter((k) => {
+        const sound = around(k, 2).filter((q) => !broken[q]).map((q) => z[q]).sort((a, b) => a - b);
+        if (sound.length) mended.push([k, sound[sound.length >> 1]]);
+        return !sound.length;
+      });
+      for (const [k, h] of mended) { z[k] = h; broken[k] = 0; }
+    }
+    for (const k of bad) z[k] = DEEP_M;
+    look = all.length > 20_000 ? [] : all.flatMap((k) => [k, ...around(k, 1)]);
+  }
+}
+
 /** Web map pixel (fractional, at TILE_ZOOM) of a point. */
 function pixel(lon: number, lat: number): [number, number] {
   const size = TILE_PX * 2 ** TILE_ZOOM;
@@ -240,8 +302,10 @@ export function decodeHeightTiff(file: ArrayBuffer, n: number, place: { x: numbe
   const across = Math.ceil(n / tw);
   if (offsets?.length !== across * Math.ceil(n / th)) throw bad();
   hole = Math.fround(hole);
-  const out = new Float32Array(n * n);
+  const out = new Float32Array(n * n).fill(NaN);
   offsets.forEach((start, k) => {
+    // A tile without data, open sea for one, is left out of the file and has offset 0.
+    if (start === 0) return;
     const left = (k % across) * tw;
     const top = Math.floor(k / across) * th;
     const rows = Math.min(th, n - top);
