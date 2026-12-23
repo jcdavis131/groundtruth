@@ -138,7 +138,8 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 - `water` says for a grid of 81 x 81 points every 25 m, both edges included, which of them lie in water: one bit a point, row by
   row from the south-west corner, the lowest bit of a byte first, as base64. `bits: ""` means dry everywhere. `tide`, in the same form,
   marks those of them that are sea or that the map gives a tide, a harbour, a bay or a dock: their level is that of the sea, unless all
-  the land around lies high above it, as at the Great Lakes. It is worked out
+  the land around lies high above it, as at the Great Lakes. How high any other water lies is not told: the reader takes it from the
+  ground, on a border only from the heights on that border, so that both squares come to the same level. Which points are wet is worked out
   here from the shores on the map (`shore.ts`), so its receipt is an `estimate`. A pond with a shore of less than 600 m is not in it.
   It is `null` where the map gives no coast, no water, no building and no street on land, as on the open sea (a bridge proves nothing), and, with a
   gap `map`/`source`, where the side of a great water is not told or the coast breaks off. Gaps of up to 60 m in an outline are closed. A
