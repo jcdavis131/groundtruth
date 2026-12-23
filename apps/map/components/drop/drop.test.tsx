@@ -29,6 +29,16 @@ describe("the city's interface", () => {
     expect(html).toContain('aria-label="Back to the globe"');
     for (const [, tag, inside] of html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)) expect(/aria-label="[^"]+"/.test(tag) || inside.replace(/<[^>]+>/g, "").trim()).toBeTruthy();
   });
+  it("keeps the tools out of the way of the travel bar in a small flat window", () => {
+    show({ phase: "play", state });
+    const html = hud();
+    const tools = /<nav[^>]*class="([^"]*)"/.exec(html)?.[1] ?? "";
+    // A column only where the window is taller than it is wide: in a flat one it would reach down into the bar.
+    expect(tools).toContain("max-sm:portrait:flex-col");
+    expect(tools).not.toMatch(/(^| )max-sm:flex-col/);
+    // One row there: the keys' letters stay away.
+    expect(html).toMatch(/Helicopter<span aria-hidden="true" class="max-sm:hidden">/);
+  });
   it("keeps the place when the card is lost", () => {
     show({ phase: "play", state, lost: true });
     expect(hud()).toContain("Start again here");

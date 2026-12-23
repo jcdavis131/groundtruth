@@ -11,17 +11,20 @@ the public map and height services are asked once for everyone. Answers 404 unle
 | `/api/world/block?epsg=32614&bx=1552&by=8372` | map elements **and** the first ground | the map service: seconds |
 | `...&stage=first` | the first ground alone, from the worldwide terrain tiles | well under a second |
 | `...&stage=fine` | the fine ground alone, from USGS 3DEP where it covers | 1 to 25 s |
+| `/api/world/block?epsg=32614&fx=310&fy=1674` | the skyline: what stands high in a square of 2 km, small enough for a whole horizon | the map service, after every landing that waits |
 | `/api/world/block?near=NE&epsg=32614&bx=1552&by=8372&ahead=3` | which squares to ask for next, in order; no data | none, pure arithmetic |
 
 - `epsg`: WGS84 UTM zone, 32601 to 32660 north, 32701 to 32760 south.
 - `bx`, `by`: whole numbers. The square is `[bx*400, bx*400+400] x [by*400, by*400+400]` metres in that zone
   (southern zones keep the 10,000,000 m false northing). `bx = floor(easting / 400)`, `by = floor(northing / 400)`.
+- `fx`, `fy`: the same with 2,000 m instead of 400. `stage`, `near`, `bx` and `by` do not go with them.
 - Up to half a degree past the zone's edge is allowed, so that a walk may cross it in one frame. Latitude 80 S to 84 N.
 - `near`: `N NE E SE S SW W NW` (grid directions) or `here`. `ahead`: 1 to 6 squares, default 2.
 - Anything else in the query, a number written another way (`+5`, `05`, `5.0`) or a parameter twice is a 400.
   There is no way to ask by free coordinates.
 
-A good order for an arrival: `stage=first` and the plain URL together, then `stage=fine`, then the list from `near`.
+A good order for an arrival: `stage=first` and the plain URL together, then `stage=fine`, then the list from `near`, and the
+skyline last, nearest and most looked at first.
 
 ## The reply (schema `arxiviq.block/1`)
 
@@ -74,8 +77,16 @@ squares under the same `type` and `id`: keep the first. `nodes`, `bounds` and ta
 out (addresses, owners, phone numbers, contacts, the names of homes). A square with nothing mapped has `elements: []`.
 It is `ready` when its neighbours have something or two map services agree that nothing is there; on the word of one
 service alone it is `partial` with a gap `map`/`source` and is not kept.
-Water mapped as a relation of 200 and more members (Sydney Harbour) is not in the reply; its shore line is, where it is
-mapped as coastline in the square.
+
+**Great waters.** Sydney Harbour, Port Jackson or Lake Michigan is one relation of 200 to thousands of members, too large to send.
+A square gets it as `{ "type": "relation", "id", "tags", "members": [...], "inside": true }`: only its shore lines within 1.2 km
+of the square, and `inside`: does the square's middle lie in this water? From there on every crossing of a line changes
+sides, so islands stay dry and neighbouring squares agree along their border. `members` can be empty: water all round and no shore
+near. Without `inside` a relation is whole, as any other. The side is worked out here, from the map service's own answer for the
+middle of the group and the lines between, checked against the houses and streets around; when neither says anything the
+water is left out and the square is `partial` with a gap `map`/`source` that says so. Sea that is mapped by its coast line
+(San Francisco Bay, New York harbour) comes as `natural=coastline` ways, with water on their right-hand side: every stretch within
+1.2 km of the square, also when it does not touch it, so that no line ends before the next one goes on.
 
 **Age of the map**: `releasedAt` in the first receipt is the date of the service's copy. Up to 30 days old it is taken as
 today's map. An older one is used only when no service has a newer one; it is marked with a gap `map`/`source` that names
@@ -92,13 +103,58 @@ The first ground is computed here from the tiles, so its receipt is an `estimate
 most urgent first, `ring` = squares away from the centre. The first entries fall in different 800 m groups on
 purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a group then answers at once.
 
+## The skyline (schema `arxiviq.block-far/1`)
+
+```jsonc
+{
+  "schema": "arxiviq.block-far/1",
+  "epsg": 32618, "fx": 292, "fy": 2253,
+  "origin": [584000, 4506000], "sizeM": 2000,  // south-west corner, metres in the zone
+  "bbox": [-74.01, 40.70, -73.98, 40.72],
+  "status": "ready", "gaps": [], "observedAt": "2026-12-23T07:00:00Z",
+  "tallM": 28,                                 // everything mapped as an outline this high or higher is here
+  "unitM": 0.1,
+  "water": { "stepM": 25, "n": 81, "bits": "AAD/...", "tide": "" },  // or null: the map does not tell
+  "things": [
+    { "id": "w5", "tags": { "building": "office", "height": "210" }, "line": [120, 340, 400, 0, 0, 300, -400, 0] },
+    { "id": "r7", "tags": { "building": "yes", "height": "90" }, "outer": [[100, 100, 500, 0]], "inner": [] },
+    { "id": "w8", "tags": { "highway": "primary", "bridge": "yes" }, "path": [5000, 10000, 10000, 0], "wet": [[300, 800, 1]] }
+  ]
+}
+```
+
+- A thing is a building, a part of one, a tower, mast, chimney, lighthouse, silo, water tower, obelisk or a bridge's pylon that is
+  mapped as an outline. It is in when the map gives it 28 m of height, 8 floors of an office, shop, hotel or public building, or 9 of any other, with all of its parts, low ones too: only with
+  them can a reader tell which part replaces the outline. So a tower far away is built from the same tags as near by, and
+  nothing changes shape when the near square takes over.
+- Lines are whole decimetres: the first point from the square's south-west corner, each next one from the point before.
+  `line` is a closed outline without its last point; `outer` and `inner` are the lines of a relation, to be joined by the reader.
+- A bridge that crosses 80 m of water or more comes with every way it hangs on, up to 800 m onto the land and 1,500 m beyond the group: `path` is
+  its middle line, open, written like `line`, and `wet` lists from where to where it runs over water, in metres along it, with 1 where that
+  water has a tide. How high it hangs is not on the map; the reader works it out from the whole chain. So the chain is in every square it
+  passes through, and a reader draws only what lies in the square at hand. A pylon is sent only with its bridge: alone it is a block in the river.
+- `water` says for a grid of 81 x 81 points every 25 m, both edges included, which of them lie in water: one bit a point, row by
+  row from the south-west corner, the lowest bit of a byte first, as base64. `bits: ""` means dry everywhere. `tide`, in the same form,
+  marks those of them that are sea or that the map gives a tide, a harbour, a bay or a dock: their level is that of the sea, unless all
+  the land around lies high above it, as at the Great Lakes. It is worked out
+  here from the shores on the map (`shore.ts`), so its receipt is an `estimate`. A pond with a shore of less than 600 m is not in it.
+  It is `null` where the map gives no coast, no water, no building and no street on land, as on the open sea (a bridge proves nothing), and, with a
+  gap `map`/`source`, where the side of a great water is not told or the coast breaks off. Gaps of up to 60 m in an outline are closed. A
+  water whose outline stays open is left out, and a gap `map`/`limit` says so.
+- A thing with an outline is in the square that holds its middle, and in no other. No names.
+- NOT IN IT: a building without height and floors on the map, and a mast or chimney that is only a point.
+- One square is 900 kB of text at most. In a fuller one the lowest buildings go first, and a gap `map`/`limit` says up to what height. The fullest
+  one measured, in Midtown Manhattan, has 543 kB, 108 kB packed.
+
 ## Failure and caching
 
 | Status | Meaning | `cache-control` |
 |---|---|---|
 | 200 `ready`, or `partial` with every gap `why: "limit"` | will not get better by asking again | `public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000` |
-| 200 `partial`, an old copy of the map or a survey without one height | usable but doubtful | `public, max-age=300, s-maxage=3600` |
+| 200 `partial`, an old copy of the map, one without a great water whose side is not told, or a survey without one height | usable but doubtful | `public, max-age=300, s-maxage=3600` |
 | 200 `partial` with any other gap `why: "source"` | a source did not answer; the rest is good | `no-store` |
+| 200 skyline `ready`, or cut short by its size | towers rarely move | `public, max-age=86400, s-maxage=2419200, stale-while-revalidate=2592000` |
+| 200 skyline from an old copy of the map, empty where one service knows not even a street, or without its water because its side is not told or the coast is broken | usable but doubtful | `public, max-age=300, s-maxage=3600` |
 | 400 | the query is not one of the forms above | none |
 | 404 | the build has Drop in switched off | `no-store` |
 | 429 `{ error, retryAfterS }` + `Retry-After` | this address has several new squares on the way, or has used its allowance | `no-store` |
@@ -107,7 +163,8 @@ purpose: the service reads the map in groups of 2 x 2 squares, so the rest of a 
 
 A visitor may cause 24 new readings at once and then one every 4 s, and over a longer time 96 and then one every 25 s (a group
 of the map or the fine ground is one). The first ground has an allowance of its own, four times as many, so it never uses up what
-the map needs; it still counts for the visitor's place in the queue. Squares already built cost nothing, and neither does a
+the map needs; it still counts for the visitor's place in the queue. A group of the skyline is one too, but it is only given while the visitor has more than half of the
+first allowance left, so that a horizon never uses up what the next street needs. Squares already built cost nothing, and neither does a
 question that no service was asked. `429` says when the next one is free, and it is each visitor's own: whoever joins a
 question that somebody else asked first never gets that person's refusal. A visitor is an IPv4 address or an IPv6 network
 of the size one home line has (/64).
@@ -124,6 +181,9 @@ A failing source is never an empty city: when no map service gives a usable answ
 |---|---|
 | `grid.ts` | UTM, the strict request, the `near` list. No server imports: a page may use `toUtm`, `utmZone`, `nearBlocks` |
 | `osm.ts` | the question to the map services, a strict reading of the answer, the cut into squares |
+| `far.ts` | the skyline: its question, reading and cut |
+| `span.ts` | its bridges over wide water |
+| `shore.ts` | where the water is on the horizon |
 | `ground.ts` | readers for the two height files, the smoothing, the cut into squares |
 | `sources.ts` | who is asked, when, how often; racing, resting, giving up |
 | `service.ts` | what is remembered, one visitor's share, the reply |
@@ -131,7 +191,13 @@ A failing source is never an empty city: when no map service gives a usable answ
 The map and both grounds are read in groups of 2 x 2 squares (800 m), so a new place costs a quarter of the questions.
 In the area where the site already uses Dresel Systems' copy that service is asked first and VK Maps after 3 s of silence;
 elsewhere VK Maps first, then overpass-api.de. Each has one question of ours at a time per server process. A square too
-crowded for its group is asked alone.
+crowded for its group is asked alone. The skyline is read in groups of 2 x 2 of its squares (4 km), one question each.
+
+**The skyline never delays a landing.** Its question starts only when no square of a street is waiting for that
+service, and either another map service is idle as well and the ceiling below has some to spare, or the tenth is not used up. If a landing then wants the service it is using, the
+question is broken off and asked again later. So that a busy city gets its skyline too, a tenth of each service's hour is the
+skyline's own, still behind every landing that waits for that service. At most 6 of them wait, one for each visitor, 20 s at most; then the answer is 503 and
+the page goes on without that part of the horizon.
 
 ## Load
 
@@ -144,11 +210,12 @@ The map services are run by volunteers or given away. The browser never asks the
 | Warm: the CDN has the address | 0 | 0 | 0 |
 | Not at the CDN, but its group is in the process or in Next's shared cache | 0 | 0 | 0 |
 | Cold group of 4 squares | 1 question; a 2nd to another service after 3 s of silence, only on an idle lane and while more than half of that service's burst is left; at most 6 when everybody fails | 1 with `stage=fine`, at most 3 | 1 to 4 files |
+| Cold group of the skyline, 4 squares of 2 km | 1 question | 0 | 0 |
 | Landing, 3 x 3 squares, all cold | 4 groups, so 4 to 8 | 4 | 4 to 9 files |
 
 **Lifetimes.** A good answer stays a week at the CDN and is then served for up to 30 days more while one request renews it
 behind; an hour in the browser. A doubtful one stays an hour, an unsure or failed one is never kept (a failure is remembered
-in the process for 8 s). A group stays a week in the process (96 MB, oldest out first) and in Next's shared cache.
+in the process for 8 s). The same holds for the group in the process, and a doubtful one is not shared between servers. A good group stays a week in the process (96 MB, oldest out first) and in Next's shared cache. The skyline stays four weeks in all of these places.
 
 **One question for all.** Everybody who asks for the same group while it is being read waits for the same question. That
 holds within one server process; two processes can ask the same thing at the same time.
@@ -211,6 +278,19 @@ them drives on for 18 more; the requests of 68 minutes are counted):
 | everybody in a place of their own | 383 / 381 / 128 / 377 | 2 % | 17 % | 46 % |
 
 One run each; the last digits move by a few with every change of the dice.
+
+**The same with the skyline** (SIMULATED, one run each: after the landing every visitor also asks for the 21 squares of 2 km around,
+one at a time, and gives up on one after 6 refusals):
+
+| Where they land | Skyline questions sent | Skyline squares wanted / delivered | Own square there within 10 s | 30 s | 4 min |
+|---|---|---|---|---|---|
+| 90 % in the 13 places the page offers | 49 | 21,000 / 4,105 | 93 % | 100 % | 100 % |
+| the same, services failing half the time | 7 | 18,417 / 78 | 82 % | 85 % | 88 % |
+| 70 % there, 30 % anywhere else | 2 | 20,727 / 8 | 75 % | 95 % | 99 % |
+| everybody in a place of their own | 5 | 8,988 / 5 | 2 % | 15 % | 43 % |
+
+So at 1,000 visitors in the first hour of an empty server the horizon stays bare for most. The skyline is kept for four weeks, and the
+famous places fill first: at a tenth of the hour, 84 questions, the 13 places with 9 groups each take under two hours (ESTIMATED).
 So 1,000 an hour is fine while most go where others have been, and the services never see more than the ceiling. A thousand
 people each in a different unvisited place is more than free services can be asked for: fewer than half of them would get a city.
 The remedy for that is a map copy of our own, not a higher ceiling.
@@ -241,6 +321,19 @@ Later that day the question was widened (quays, towers, squares, other rails); t
 
 Asked again, or its neighbour in the same group: 0 to 12 ms. Over HTTP from a production build, five cities in the
 United States: map cold 2.4 to 13.3 s, again 8 to 80 ms.
+
+The skyline's question was asked once as it stands, for the 4 km round the Chicago river mouth, through Dresel Systems: 13.7 s, 1.2 MB
+from the service, 720 elements; its four squares hold 220, 190, 0 and 0 things and take 13.5, 9.4, 0.1 and 0.1 kB, and the water grid
+takes 48 ms to work out. The same question for Hong Kong got no answer: the connection to FOSSGIS was cut.
+With bridges, the wider net of 28 m and 8 floors, and the higher limit, three groups were asked once each through Dresel Systems:
+
+| 4 km round | Answer | From the service | Fullest square: things, text, gzip | Bridge ways in the four squares |
+|---|---|---|---|---|
+| the tip of Manhattan | 14.8 s | 3.3 MB | 1,676, 413 kB, 76 kB | 3 |
+| the Brooklyn and Manhattan Bridges | 19.7 s | 4.7 MB | 730, 165 kB, 34 kB | 240, 39 kB of text |
+| Midtown Manhattan | 21.9 s | 10.6 MB | 2,771, 543 kB, 108 kB | 1 |
+
+Sydney (504) and Hong Kong (403) got no answer from VK Maps at that hour.
 
 The public services fail often. Sao Paulo and Nantes got errors (502, 503, 504) on the first run, when VK Maps and
 overpass-api.de failed together, and answered on a later one; the row shows the later one. 3DEP gave up on some groups

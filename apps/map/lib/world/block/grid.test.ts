@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_M, blockBox, fromUtm, groupOf, nearBlocks, parseBlockRequest, toUtm, utmZone } from "./grid";
+import { BLOCK_M, blockBox, boxAround, FAR_M, farBox, farGroupOf, fromUtm, groupOf, nearBlocks, parseBlockRequest, toUtm, utmZone } from "./grid";
 
 const ask = (q: string) => parseBlockRequest(new URLSearchParams(q));
 
@@ -28,7 +28,14 @@ describe("parseBlockRequest", () => {
     expect(ask("epsg=32614&bx=1552&by=8372&stage=first")).toMatchObject({ kind: "block", stage: "first" });
     expect(ask("stage=fine&by=8372&bx=1552&epsg=32614")).toMatchObject({ kind: "block", stage: "fine" });
   });
+  it("reads the far form: 2 km squares, asked in groups of 4 km", () => {
+    expect(ask("epsg=32618&fx=292&fy=2253")).toEqual({ kind: "far", far: { epsg: 32618, fx: 292, fy: 2253 } });
+    expect(farGroupOf({ epsg: 32756, fx: 167, fy: 3126 })).toEqual({ epsg: 32756, gx: 83, gy: 1563 });
+    expect(farBox({ epsg: 32618, fx: 292, fy: 2253 })).toEqual(boxAround(32618, 584_000, 4_506_000, FAR_M));
+  });
   it.each([
+    ["epsg=32618&fx=292", "fy"], ["epsg=32618&fy=2253", "fx"], ["epsg=32618&fx=0292&fy=2253", "fx"], ["epsg=32618&fx=292&fy=2253&fy=2253", "fy"], ["epsg=32618&fx=292&fy=2253&bx=1", "bx"],
+    ["epsg=32618&fx=292&fy=2253&stage=far", "stage"], ["epsg=32618&fx=292&fy=2253&near=N", "near"], ["epsg=32618&fx=292.5&fy=2253", "fx"], ["epsg=32618&fx=2920&fy=2253", "zone"], ["epsg=4326&fx=292&fy=2253", "epsg"],
     ["", "epsg"], ["epsg=32614&bx=1552", "by"], ["epsg=32614&bx=1552&by=8372&stage=block", "stage"], ["epsg=32614&bx=1552&by=8372&stage=", "stage"],
     ["epsg=4326&bx=1552&by=8372", "epsg"], ["epsg=32600&bx=1552&by=8372", "epsg"], ["epsg=32661&bx=1552&by=8372", "epsg"], ["epsg=32700&bx=1552&by=8372", "epsg"],
     ["epsg=32614&bx=01552&by=8372", "bx"], ["epsg=32614&bx=%2B1552&by=8372", "bx"], ["epsg=32614&bx=1552.0&by=8372", "bx"], ["epsg=32614&bx=1e3&by=8372", "bx"],
