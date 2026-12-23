@@ -1,0 +1,12 @@
+The files in this folder are a built program (a small city engine) that this site loads at run time.
+
+They are NOT covered by the licence of this repository. No licence is granted for them
+until the owner of the site has decided on one. Please do not copy or reuse them elsewhere.
+
+They are built elsewhere from their own sources; files.json lists their sizes and SHA-256 hashes.
+The map, height, picture, weather and aircraft data they show at run time belong to their
+publishers and are credited on screen.
+
+Open source parts inside: libm, serde, serde_json, itoa, ryu, memchr, miniz_oxide, adler2 and hashbrown
+(each under MIT or Apache-2.0, miniz_oxide also Zlib, adler2 also 0BSD), and the Rust standard library
+(MIT or Apache-2.0).
