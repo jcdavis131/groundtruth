@@ -1,17 +1,20 @@
 "use client";
-// Drop in's bar and its link button as the rest of the map uses them. What they are is in ./Bar; a
-// build without the setting (lib/dropin/setting.ts) has no trace of it (see lib/dropin/door.ts).
+// Drop in as the map shows it. In a build with the city page (lib/dropin/setting.ts) that is ./Bar,
+// a file of its own that a build without it does not have (see lib/dropin/door.ts); in every other
+// build it is ./DropIn.
 
 import dynamic from "next/dynamic";
-import type { Spot } from "@/lib/dropin/cityUrl";
+import type { Spot } from "@/lib/dropin/url";
+import DropIn from "./DropIn";
 
-const Bar = process.env.DROP_IN === "1" ? dynamic(() => import("./Bar")) : null;
-const Link = process.env.DROP_IN === "1" ? dynamic(() => import("./Bar").then((m) => m.DropLinkButton)) : null;
+const Bar = process.env.BREAKWATER_DROP_IN === "city" ? dynamic(() => import("./Bar")) : null;
+const Link = process.env.BREAKWATER_DROP_IN === "city" ? dynamic(() => import("./LinkButton")) : null;
 
-export default function DropIn({ mobile }: { mobile: boolean }) {
-  return Bar && <Bar mobile={mobile} />;
+export default function DropInDoor({ mobile }: { mobile: boolean }) {
+  return Bar ? <Bar mobile={mobile} /> : <DropIn mobile={mobile} />;
 }
 
+/** Copies a link that lands others in the same spot. Only a build with the city page reads such links. */
 export function DropLinkButton(props: { spot: Spot; className?: string }) {
   return Link && <Link {...props} />;
 }

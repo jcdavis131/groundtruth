@@ -1,0 +1,789 @@
+//! Triangles for one cell. Streets are cut into convex pieces that never overlap: each piece loses whatever an earlier
+//! piece already covers, and crossings fill what is left. The ground is cut away under streets in the same way.
+use crate::ground::{Grid, SIDE, node};
+use crate::index::Bins;
+use crate::poly::{P2, Poly, ring_area, triangulate};
+use crate::streets::Way;
+use crate::{Cell, City, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT};
+use std::collections::BTreeMap;
+
+/// Kinds, in `normal[3]`: 0 ground, 1 road, 2 pavement, kerb and bridge sides, 3 wall, 4 roof.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub uv: [f32; 2],
+    pub normal: [i8; 4],
+    /// Road and pavement: class, half width in cm, oneway + 1, dm to the edge of the nearest crossing (0 inside one).
+    pub data: [u16; 4],
+    /// Always 0; keeps the promised 36 bytes.
+    pub spare: u32,
+}
+const _: () = assert!(size_of::<Vertex>() == 36 && core::mem::offset_of!(Vertex, normal) == 20 && core::mem::offset_of!(Vertex, data) == 24);
+
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+}
+
+const GROUND: i8 = 0;
+const ROAD: i8 = 1;
+const PAVEMENT: i8 = 2;
+const WALL: i8 = 3;
+const ROOF: i8 = 4;
+
+/// How far the ground sinks under streets, plus as much again as it bends there: a street piece is flat, the ground is not.
+const SUNK: f32 = 0.35;
+const LONGEST_QUAD: f64 = 8.0;
+const PARAPET: f32 = 0.6;
+const PARAPET_FROM: f32 = 9.0;
+const SLAB: f32 = 0.9;
+/// A street piece further off the bent ground than this is cut along the ground's own triangles, metres.
+/// Neighbouring pieces differ by as much where only one is cut; at 0.02 the ground showed through as specks.
+const DRAPE: f32 = 0.003;
+/// A deck lower than this above the ground still replaces it.
+const LOW_DECK: f32 = 0.6;
+
+const KERB_EDGE: u8 = 1;
+const OPEN_EDGE: u8 = 2;
+
+impl Mesh {
+    fn quad(&mut self, v: [Vertex; 4]) {
+        let k = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(&v);
+        self.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
+    }
+}
+
+/// Maps a point on a street piece to metres along it, metres across it (positive to the right) and height.
+#[derive(Clone, Copy)]
+struct Strip {
+    o: P2,
+    d: P2,
+    len: f64,
+    /// Slant of the start and end cuts: metres along per metre across.
+    slant: [f64; 2],
+    along: f64,
+    to_end: [f64; 2],
+    /// Deck heights at both ends of a raised bridge; otherwise it lies on the ground.
+    deck: Option<[f32; 2]>,
+    data: [u16; 3],
+}
+impl Strip {
+    fn right(&self) -> P2 {
+        [self.d[1], -self.d[0]]
+    }
+    fn point(&self, t: f64, v: f64) -> P2 {
+        let (r, x) = (self.right(), t * self.len + v * (self.slant[0] + (self.slant[1] - self.slant[0]) * t));
+        [self.o[0] + self.d[0] * x + r[0] * v, self.o[1] + self.d[1] * x + r[1] * v]
+    }
+    fn locate(&self, p: P2) -> (f64, f64) {
+        let (q, r) = ([p[0] - self.o[0], p[1] - self.o[1]], self.right());
+        let v = q[0] * r[0] + q[1] * r[1];
+        let x = q[0] * self.d[0] + q[1] * self.d[1];
+        ((x - v * self.slant[0]) / (self.len + v * (self.slant[1] - self.slant[0])).max(1e-6), v)
+    }
+    /// Counter-clockwise from above.
+    fn patch(&self, t: [f64; 2], left: f64, right: f64, tags: [u8; 4]) -> Poly {
+        Poly::new(&[self.point(t[0], right), self.point(t[1], right), self.point(t[1], left), self.point(t[0], left)], &tags)
+    }
+    fn height(&self, grid: Option<&Grid>, p: P2) -> f32 {
+        match self.deck {
+            Some([a, b]) => a + (b - a) * self.locate(p).0.clamp(0.0, 1.0) as f32,
+            None => grid.map_or(0.0, |g| g.height(p[0] as f32, p[1] as f32)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Face {
+    poly: Poly,
+    strip: u32,
+}
+
+#[derive(Default)]
+struct Streets {
+    strips: Vec<Strip>,
+    roads: Vec<Face>,
+    fills: Vec<Face>,
+    pavements: Vec<Face>,
+    pavement_fills: Vec<Face>,
+    /// Outlines cut out of the ground, a little inside the street's edge.
+    cuts: Vec<Poly>,
+    /// Boxes round the cuts under low decks, and the strip of each deck.
+    deck_cuts: Vec<([f64; 4], u32)>,
+    slabs: Vec<Face>,
+}
+
+struct Arm {
+    out: P2,
+    half: f64,
+    class: u8,
+    deck: Option<f32>,
+    /// Metres the street runs straight on from the crossing.
+    straight: f64,
+}
+
+fn paved(class: u8) -> bool {
+    (1..=3).contains(&class)
+}
+
+fn circle(c: P2, r: f64, tag: u8) -> Poly {
+    let r = r / (core::f64::consts::PI / 16.0).cos();
+    let p: [P2; 16] = core::array::from_fn(|k| {
+        let (sin, cos) = (k as f64 * core::f64::consts::TAU / 16.0).sin_cos();
+        [c[0] + r * cos, c[1] + r * sin]
+    });
+    Poly::new(&p, &[tag; 16])
+}
+
+impl Streets {
+    fn build(ways: &[Way], grid: Option<&Grid>, bounds: [f64; 4]) -> Self {
+        let mut o = Self::default();
+        let mut crossings: BTreeMap<i64, (P2, Vec<Arm>)> = BTreeMap::new();
+        for way in ways.iter().filter(|w| !w.tunnel && w.points.len() > 1) {
+            o.way(way, grid, bounds);
+            let n = way.points.len();
+            for last in [false, true] {
+                let at = |k: usize| if last { n - 1 - k } else { k };
+                let step = |k: usize| {
+                    let (a, b) = (way.points[at(k)], way.points[at(k + 1)]);
+                    let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+                    ([(b[0] - a[0]) / l, (b[1] - a[1]) / l], l)
+                };
+                let (out, mut straight) = step(0);
+                for k in 1..n - 1 {
+                    let (d, l) = step(k);
+                    if d[0] * out[0] + d[1] * out[1] < 0.9995 {
+                        break;
+                    }
+                    straight += l;
+                }
+                let arm = Arm { out, half: way.half as f64, class: way.class, deck: way.raised().then(|| way.z[at(0)]), straight };
+                crossings.entry(way.nodes[at(0)]).or_insert_with(|| (way.points[at(0)], Vec::new())).1.push(arm);
+            }
+        }
+        for (at, arms) in crossings.values_mut() {
+            if arms.len() > 1 && !outside(&[at[0] - 40.0, at[1] - 40.0, at[0] + 40.0, at[1] + 40.0], &bounds) {
+                o.crossing(*at, arms);
+            }
+        }
+        // Crossings come after every street, so they only fill what the streets leave open.
+        let (fills, kerbs) = (core::mem::take(&mut o.fills), core::mem::take(&mut o.pavement_fills));
+        o.roads.extend(fills);
+        o.pavements.extend(kerbs);
+        for list in [&mut o.roads, &mut o.pavements, &mut o.slabs] {
+            list.retain(|f| !outside(&f.poly.bounds(), &bounds));
+        }
+        o.cuts.retain(|c| !outside(&c.bounds(), &bounds));
+        o
+    }
+
+    fn way(&mut self, way: &Way, grid: Option<&Grid>, bounds: [f64; 4]) {
+        let n = way.points.len();
+        let half = way.half as f64;
+        let edge = if paved(way.class) { half + PAVEMENT_WIDTH as f64 } else { half };
+        let data = [way.class as u16, (way.half * 100.0).round() as u16, (way.oneway + 1) as u16];
+        let dir = |k: usize| {
+            let (a, b, l) = (way.points[k], way.points[k + 1], (way.s[k + 1] - way.s[k]).max(1e-9));
+            [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+        };
+        let deck = way.raised().then_some(&way.z);
+        // Slant of the cut at each bend, or none where the bend is too sharp to share one.
+        let mut start = 0.0;
+        for i in 0..n - 1 {
+            let (d, len) = (dir(i), way.s[i + 1] - way.s[i]);
+            let mut finish = 0.0;
+            if i + 2 < n {
+                let e = dir(i + 1);
+                let (sin, cos) = (d[0] * e[1] - d[1] * e[0], d[0] * e[0] + d[1] * e[1]);
+                let tan = sin / (1.0 + cos).max(1e-9);
+                if cos > 0.5 && tan.abs() * edge < 0.45 * len.min(way.s[i + 2] - way.s[i + 1]) {
+                    finish = tan;
+                } else {
+                    let z = deck.map(|z| z[i + 1]);
+                    self.disc(way.points[i + 1], half, paved(way.class), z, d, [data[0], data[1], data[2]]);
+                }
+            }
+            let strip = Strip {
+                o: way.points[i],
+                d,
+                len,
+                slant: [start, finish],
+                along: way.s[i],
+                to_end: [way.to_end(way.s[i]), way.to_end(way.s[i + 1])],
+                deck: deck.map(|z| [z[i], z[i + 1]]),
+                data,
+            };
+            start = -finish;
+            let whole = strip.patch([0.0, 1.0], -edge, edge, [OPEN_EDGE, 0, OPEN_EDGE, 0]);
+            if outside(&whole.bounds(), &bounds) {
+                continue;
+            }
+            let clearance = |p: P2, z: f32| z - grid.map_or(0.0, |g| g.height(p[0] as f32, p[1] as f32));
+            let low = strip.deck.is_none_or(|z| clearance(way.points[i], z[0]).max(clearance(way.points[i + 1], z[1])) < LOW_DECK);
+            // On a hillside one side of a deck can be in the ground while the other is in the air.
+            let sides = strip.deck.map(|z| {
+                let at = |t: f64, v: f64| clearance(strip.point(t, v), z[t as usize]);
+                [at(0.0, -edge), at(0.0, edge), at(1.0, -edge), at(1.0, edge)]
+            });
+            let buried = sides.is_some_and(|c| c.iter().any(|&c| c < 0.25));
+            let hangs = !low || sides.is_some_and(|c| c.iter().any(|&c| c >= LOW_DECK));
+            if low || buried {
+                let inset = if paved(way.class) { edge - 0.25 } else { edge - 0.2 };
+                let cut = strip.patch([0.0, 1.0], -inset, inset, [0; 4]);
+                if strip.deck.is_some() {
+                    self.deck_cuts.push((cut.bounds(), self.strips.len() as u32));
+                    self.strips.push(strip);
+                }
+                self.cuts.push(cut);
+            }
+            // Extra cuts where the distance to the next crossing changes direction, so that it stays exact in between.
+            let mut cuts = [0.0f64; 8];
+            let mut count = 1;
+            let parts = (len / LONGEST_QUAD).ceil().max(1.0) as usize;
+            for k in 1..parts.min(4) {
+                cuts[count] = k as f64 / parts as f64;
+                count += 1;
+            }
+            let (r, total) = (way.reach.map(|r| r.max(0.0)), way.length());
+            for s in [r[0], total - r[1], 0.5 * (total + r[0] - r[1])] {
+                let t = (s - way.s[i]) / len.max(1e-9);
+                if t > 0.01 && t < 0.99 {
+                    cuts[count] = t;
+                    count += 1;
+                }
+            }
+            cuts[..count].sort_by(f64::total_cmp);
+            cuts[count] = 1.0;
+            for w in cuts[..=count].windows(2) {
+                if (w[1] - w[0]) * len < 1e-3 {
+                    continue;
+                }
+                let at = |t: f64| strip.along + t * len;
+                let piece = self.strips.len() as u32;
+                // The same straight line, with crossing distances read at this piece's own ends.
+                let (e0, e1) = (way.to_end(at(w[0])), way.to_end(at(w[1])));
+                let slope = (e1 - e0) / (w[1] - w[0]);
+                self.strips.push(Strip { to_end: [e0 - slope * w[0], e0 + slope * (1.0 - w[0])], ..strip });
+                self.roads.push(Face { poly: strip.patch([w[0], w[1]], -half, half, [0; 4]), strip: piece });
+                if paved(way.class) {
+                    let (first, last) = (i == 0 && w[0] == 0.0, i + 2 == n && w[1] == 1.0);
+                    let cap = |on: bool| if on { OPEN_EDGE } else { 0 };
+                    self.pavements.push(Face { poly: strip.patch([w[0], w[1]], half, edge, [OPEN_EDGE, cap(last), KERB_EDGE, cap(first)]), strip: piece });
+                    self.pavements.push(Face { poly: strip.patch([w[0], w[1]], -edge, -half, [KERB_EDGE, cap(last), OPEN_EDGE, cap(first)]), strip: piece });
+                }
+            }
+            if hangs {
+                self.strips.push(strip);
+                self.slabs.push(Face { poly: whole, strip: self.strips.len() as u32 - 1 });
+            }
+        }
+    }
+
+    fn flat(&mut self, at: P2, d: P2, deck: Option<f32>, data: [u16; 3]) -> u32 {
+        self.strips.push(Strip { o: at, d, len: 1.0, slant: [0.0; 2], along: 0.0, to_end: [0.0; 2], deck: deck.map(|z| [z, z]), data });
+        self.strips.len() as u32 - 1
+    }
+    fn disc(&mut self, at: P2, r: f64, pavement: bool, deck: Option<f32>, d: P2, data: [u16; 3]) {
+        let strip = self.flat(at, d, deck, data);
+        self.fills.push(Face { poly: circle(at, r, 0), strip });
+        if pavement {
+            self.pavement_fills.push(Face { poly: circle(at, r + PAVEMENT_WIDTH as f64, OPEN_EDGE), strip });
+        }
+        if deck.is_none() {
+            self.cuts.push(circle(at, r + if pavement { PAVEMENT_WIDTH as f64 - 0.25 } else { -0.2 }, 0));
+        }
+    }
+    fn crossing(&mut self, at: P2, arms: &mut [Arm]) {
+        let mut halves: Vec<f64> = arms.iter().map(|a| a.half).collect();
+        halves.sort_by(|a, b| b.total_cmp(a));
+        let r = halves[1];
+        let class = arms.iter().map(|a| a.class).min().unwrap_or(4);
+        let deck = if arms.iter().all(|a| a.deck.is_some()) { arms[0].deck } else { None };
+        let data = [class as u16, (r * 100.0).round() as u16, 1];
+        let d = arms[0].out;
+        self.disc(at, r, arms.iter().filter(|a| paved(a.class)).count() > 1, deck, d, data);
+        arms.sort_by(|a, b| a.out[1].atan2(a.out[0]).total_cmp(&b.out[1].atan2(b.out[0])));
+        let strip = self.strips.len() as u32 - 1;
+        // Rounded corners between neighbouring arms.
+        for i in 0..arms.len() {
+            let (a, b) = (&arms[i], &arms[(i + 1) % arms.len()]);
+            if !paved(a.class) || !paved(b.class) || arms.len() < 3 {
+                continue;
+            }
+            let (sin, cos) = (a.out[0] * b.out[1] - a.out[1] * b.out[0], a.out[0] * b.out[0] + a.out[1] * b.out[1]);
+            let gap = sin.atan2(cos);
+            if !(0.6..2.55).contains(&gap) {
+                continue;
+            }
+            let (x, y) = ((b.half + a.half * cos) / sin, (a.half + b.half * cos) / sin);
+            let side = 3.5f64.min(a.straight - x).min(b.straight - y);
+            if side < 1.0 {
+                continue;
+            }
+            let corner = [at[0] + a.out[0] * x - a.out[1] * a.half, at[1] + a.out[1] * x + a.out[0] * a.half];
+            let (h, mid) = ((gap * 0.5).cos(), [a.out[0] + b.out[0], a.out[1] + b.out[1]]);
+            let k = side / h / mid[0].hypot(mid[1]).max(1e-9);
+            let centre = [corner[0] + mid[0] * k, corner[1] + mid[1] * k];
+            let from = [corner[0] + a.out[0] * side - centre[0], corner[1] + a.out[1] * side - centre[1]];
+            let arc = |k: usize| {
+                let (sin, cos) = (-(core::f64::consts::PI - gap) * k as f64 / 5.0).sin_cos();
+                [centre[0] + from[0] * cos - from[1] * sin, centre[1] + from[0] * sin + from[1] * cos]
+            };
+            for k in 0..5 {
+                self.fills.push(Face { poly: Poly::new(&[corner, arc(k), arc(k + 1)], &[0; 3]), strip });
+            }
+        }
+    }
+}
+
+fn outside(b: &[f64; 4], of: &[f64; 4]) -> bool {
+    b[2] <= of[0] || b[0] >= of[2] || b[3] <= of[1] || b[1] >= of[3]
+}
+
+fn boxes<'a>(polys: impl Iterator<Item = &'a Poly>) -> Bins {
+    let list: Vec<_> = polys
+        .map(|p| {
+            let b = p.bounds();
+            ([b[0] as f32 - 0.01, b[1] as f32 - 0.01], [b[2] as f32 + 0.01, b[3] as f32 + 0.01])
+        })
+        .collect();
+    Bins::build(&list, true)
+}
+
+/// Working lists, reused from piece to piece.
+#[derive(Default)]
+struct Scratch {
+    near: Vec<u32>,
+    now: Vec<Poly>,
+    next: Vec<Poly>,
+}
+impl Scratch {
+    fn gather(&mut self, bins: &Bins, b: [f64; 4], below: u32) {
+        self.near.clear();
+        bins.near([b[0] as f32, b[1] as f32], [b[2] as f32, b[3] as f32], |k| {
+            if k < below {
+                self.near.push(k);
+            }
+            true
+        });
+        self.near.sort_unstable();
+        self.near.dedup();
+    }
+    fn cut(&mut self, q: &Poly, tag: u8) -> bool {
+        self.next.clear();
+        let mut any = false;
+        for p in &self.now {
+            if p.minus(q, tag, &mut self.next) { any = true } else { self.next.push(*p) }
+        }
+        core::mem::swap(&mut self.now, &mut self.next);
+        any
+    }
+}
+
+struct Builder<'a> {
+    mesh: Mesh,
+    grid: Option<&'a Grid>,
+    slopes: Vec<[f32; 2]>,
+}
+impl Builder<'_> {
+    fn normal(&self, x: f32, y: f32, kind: i8) -> [i8; 4] {
+        let Some(g) = self.grid else { return [0, 0, 127, kind] };
+        let [w, s, e, n] = g.bounds;
+        let (fx, fy) = (((x - w) / (e - w) * SIDE as f32).clamp(0.0, SIDE as f32), ((y - s) / (n - s) * SIDE as f32).clamp(0.0, SIDE as f32));
+        let (i, j) = ((fx as usize).min(SIDE - 1), (fy as usize).min(SIDE - 1));
+        let (u, v, k) = (fx - i as f32, fy - j as f32, j * (SIDE + 1) + i);
+        let mix = |c: usize| {
+            let z = |k: usize| self.slopes[k][c];
+            (z(k) * (1.0 - u) + z(k + 1) * u) * (1.0 - v) + (z(k + SIDE + 1) * (1.0 - u) + z(k + SIDE + 2) * u) * v
+        };
+        pack([-mix(0), -mix(1), 1.0], kind)
+    }
+    fn fan(&mut self, first: u32, n: usize) {
+        for k in 1..n as u32 - 1 {
+            self.mesh.indices.extend_from_slice(&[first, first + k, first + k + 1]);
+        }
+    }
+    /// Lays a street piece on the ground, cut finer only where the ground bends under it.
+    fn drape(&mut self, poly: &Poly, strip: &Strip, kind: i8) {
+        let Some(g) = self.grid.filter(|_| strip.deck.is_none() && poly.points().len() > 2) else { return self.street(poly, strip, kind) };
+        let at = |p: P2| g.height(p[0] as f32, p[1] as f32);
+        let p = poly.points();
+        let middle = |a: P2, b: P2| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let level = |a: P2, b: P2| {
+            let (za, zb, m) = (at(a), at(b), middle(a, b));
+            [(middle(a, m), 0.25), (m, 0.5), (middle(m, b), 0.75)].iter().all(|&(q, t)| (za + (zb - za) * t - at(q)).abs() < DRAPE)
+        };
+        if (0..p.len()).all(|i| level(p[i], p[(i + 1) % p.len()])) && (2..p.len()).all(|i| level(p[0], p[i]) && level(p[i - 1], middle(p[0], p[i]))) {
+            return self.street(poly, strip, kind);
+        }
+        let [w, s, e, n] = g.bounds.map(f64::from);
+        let (dx, dy) = ((e - w) / SIDE as f64, (n - s) / SIDE as f64);
+        let [x0, y0, x1, y1] = poly.bounds();
+        let square = |v: f64, o: f64, d: f64| (((v - o) / d) as usize).min(SIDE - 1);
+        let mut rest = *poly;
+        for i in square(x0, w, dx)..=square(x1, w, dx) {
+            let x = w + (i + 1) as f64 * dx;
+            let (mut column, right) = if i + 1 < SIDE { rest.split([x, 0.0], [x, 1.0], 0) } else { (rest, Poly::EMPTY) };
+            rest = right;
+            for j in square(y0, s, dy)..=square(y1, s, dy) {
+                let y = s + (j + 1) as f64 * dy;
+                let (above, below) = if j + 1 < SIDE { column.split([0.0, y], [1.0, y], 0) } else { (Poly::EMPTY, column) };
+                column = above;
+                let (left, right) = below.split([x - dx, y - dy], [x, y], 0);
+                for part in [left, right] {
+                    if part.area() > 1e-5 {
+                        self.street(&part, strip, kind);
+                    }
+                }
+            }
+        }
+    }
+    /// One street piece, with a face down from each marked edge.
+    fn street(&mut self, poly: &Poly, strip: &Strip, kind: i8) {
+        let n = poly.points().len();
+        if n < 3 {
+            return;
+        }
+        let lift = ROAD_LIFT + if kind == PAVEMENT { KERB_HEIGHT } else { 0.0 };
+        let first = self.mesh.vertices.len() as u32;
+        for &p in poly.points() {
+            let (t, v) = strip.locate(p);
+            let end = (strip.to_end[0] + (strip.to_end[1] - strip.to_end[0]) * t).max(0.0);
+            let (x, y) = (p[0] as f32, p[1] as f32);
+            let vertex = Vertex {
+                pos: [x, y, strip.height(self.grid, p) + lift],
+                uv: [(strip.along + t * strip.len) as f32, v as f32],
+                normal: self.normal(x, y, kind),
+                data: [strip.data[0], strip.data[1], strip.data[2], (end * 10.0).round().min(65535.0) as u16],
+                spare: 0,
+            };
+            self.mesh.vertices.push(vertex);
+        }
+        self.fan(first, n);
+        if kind != PAVEMENT {
+            return;
+        }
+        for i in 0..n {
+            let drop = match poly.tag(i) {
+                KERB_EDGE => KERB_HEIGHT + 0.04,
+                OPEN_EDGE => KERB_HEIGHT + ROAD_LIFT + 0.12,
+                _ => continue,
+            };
+            self.face(first + i as u32, first + ((i + 1) % n) as u32, drop);
+        }
+    }
+    /// A vertical face hanging from the edge between two vertices, seen from the right of a to b.
+    fn face(&mut self, a: u32, b: u32, drop: f32) {
+        let (a, b) = (self.mesh.vertices[a as usize], self.mesh.vertices[b as usize]);
+        let d = [b.pos[0] - a.pos[0], b.pos[1] - a.pos[1]];
+        if d[0].hypot(d[1]) < 1e-3 {
+            return;
+        }
+        let normal = pack([d[1], -d[0], 0.0], a.normal[3]);
+        let low = |v: Vertex| Vertex { pos: [v.pos[0], v.pos[1], v.pos[2] - drop], normal, ..v };
+        self.mesh.quad([low(a), low(b), Vertex { normal, ..b }, Vertex { normal, ..a }]);
+    }
+
+    fn streets(&mut self, s: &Streets, bounds: &Poly, work: &mut Scratch) {
+        let (roads, pavements) = (boxes(s.roads.iter().map(|f| &f.poly)), boxes(s.pavements.iter().map(|f| &f.poly)));
+        for (kind, list) in [(ROAD, &s.roads), (PAVEMENT, &s.pavements)] {
+            for (k, face) in list.iter().enumerate() {
+                let strip = &s.strips[face.strip as usize];
+                let whole = face.poly.meet(bounds);
+                if whole.area() < 1e-4 {
+                    continue;
+                }
+                work.now.clear();
+                work.now.push(whole);
+                // A bridge does not cut the street it passes over.
+                let level = |other: &Face| {
+                    let o = &s.strips[other.strip as usize];
+                    if strip.deck.is_none() && o.deck.is_none() {
+                        return true;
+                    }
+                    let m = whole.meet(&other.poly);
+                    m.area() > 0.0 && (strip.height(self.grid, m.middle()) - o.height(self.grid, m.middle())).abs() < 1.0
+                };
+                let passes: &[(&Bins, &Vec<Face>, u32, u8)] = if kind == ROAD {
+                    &[(&roads, &s.roads, k as u32, 0)]
+                } else {
+                    &[(&roads, &s.roads, u32::MAX, KERB_EDGE), (&pavements, &s.pavements, k as u32, 0)]
+                };
+                for &(bins, others, below, tag) in passes {
+                    work.gather(bins, whole.bounds(), below);
+                    for i in 0..work.near.len() {
+                        if work.now.is_empty() {
+                            break;
+                        }
+                        let other = &others[work.near[i] as usize];
+                        if level(other) {
+                            work.cut(&other.poly, tag);
+                        }
+                    }
+                }
+                for p in &work.now {
+                    self.drape(p, strip, kind);
+                }
+            }
+        }
+        for slab in &s.slabs {
+            let strip = &s.strips[slab.strip as usize];
+            let poly = slab.poly.meet(bounds);
+            let n = poly.points().len();
+            if n < 3 || poly.area() < 1e-4 {
+                continue;
+            }
+            let lift = if paved(strip.data[0] as u8) { KERB_HEIGHT + ROAD_LIFT } else { ROAD_LIFT };
+            let vertex = |p: P2, z: f32, normal: [i8; 4]| {
+                let (t, v) = strip.locate(p);
+                Vertex {
+                    pos: [p[0] as f32, p[1] as f32, strip.height(self.grid, p) + z],
+                    uv: [(strip.along + t * strip.len) as f32, v as f32],
+                    normal,
+                    data: [strip.data[0], strip.data[1], strip.data[2], 0],
+                    spare: 0,
+                }
+            };
+            let first = self.mesh.vertices.len() as u32;
+            let under: Vec<Vertex> = poly.points().iter().rev().map(|&p| vertex(p, -SLAB, [0, 0, -127, PAVEMENT])).collect();
+            let sides: Vec<[Vertex; 2]> = (0..n)
+                .filter(|&i| poly.tag(i) == OPEN_EDGE)
+                .map(|i| [i, (i + 1) % n].map(|k| vertex(poly.points()[k], lift - 0.005, [0, 0, 127, PAVEMENT])))
+                .collect();
+            self.mesh.vertices.extend(under);
+            self.fan(first, n);
+            for [a, b] in sides {
+                let k = self.mesh.vertices.len() as u32;
+                self.mesh.vertices.extend_from_slice(&[a, b]);
+                self.face(k, k + 1, SLAB + lift);
+            }
+        }
+    }
+
+    fn terrain(&mut self, cell: &Cell, city: &City, streets: &Streets, work: &mut Scratch) {
+        const ROW: usize = SIDE + 1;
+        let bounds = cell.area.bounds;
+        let nodes: Vec<[f32; 3]> = (0..ROW * ROW)
+            .map(|k| match self.grid {
+                Some(g) => g.node(k % ROW, k / ROW),
+                None => {
+                    let p = node(&bounds, k % ROW, k / ROW);
+                    [p[0], p[1], 0.0]
+                }
+            })
+            .collect();
+        let mut sink: Vec<f32> = (0..ROW * ROW)
+            .map(|k| {
+                let bend =
+                    |at: usize, step: usize| if at == 0 || at == SIDE { 0.0 } else { (nodes[k - step][2] - 2.0 * nodes[k][2] + nodes[k + step][2]).abs() };
+                SUNK + bend(k % ROW, 1) + bend(k / ROW, ROW)
+            })
+            .collect();
+        // A deck does not lean with the hillside, so the uphill ground beside it has to go deeper.
+        for &(b, strip) in &streets.deck_cuts {
+            let strip = &streets.strips[strip as usize];
+            let [w, s, e, n] = bounds.map(f64::from);
+            let square = [(e - w) / SIDE as f64, (n - s) / SIDE as f64];
+            let span = |lo: f64, hi: f64, o: f64, d: f64| ((lo - o) / d) as usize..=(((hi - o) / d).ceil() as usize).min(SIDE);
+            if outside(&b, &[w, s, e, n]) {
+                continue;
+            }
+            for j in span(b[1], b[3], s, square[1]) {
+                for i in span(b[0], b[2], w, square[0]) {
+                    let q = nodes[j * ROW + i];
+                    let deck = strip.height(self.grid, [q[0] as f64, q[1] as f64]);
+                    let sink = &mut sink[j * ROW + i];
+                    *sink = sink.max(q[2] - deck + SUNK);
+                }
+            }
+        }
+        let cuts = &streets.cuts;
+        let bins = boxes(cuts.iter());
+        let mut open = vec![u32::MAX; ROW * ROW];
+        let mut sunk = vec![u32::MAX; ROW * ROW];
+        let mut is_cut = vec![[false; 2]; SIDE * SIDE];
+        for j in 0..SIDE {
+            for i in 0..SIDE {
+                let k = j * ROW + i;
+                let ids = [[k, k + 1, k + ROW + 1], [k, k + ROW + 1, k + ROW]];
+                let (lo, hi) = (nodes[k], nodes[k + ROW + 1]);
+                work.gather(&bins, [lo[0], lo[1], hi[0], hi[1]].map(f64::from), u32::MAX);
+                for (half, tri) in ids.iter().enumerate() {
+                    let mut hit = false;
+                    if !work.near.is_empty() {
+                        work.now.clear();
+                        work.now.push(Poly::new(&tri.map(|t| [nodes[t][0] as f64, nodes[t][1] as f64]), &[0; 3]));
+                        for q in 0..work.near.len() {
+                            if work.now.is_empty() {
+                                break;
+                            }
+                            hit |= work.cut(&cuts[work.near[q] as usize], 0);
+                        }
+                    }
+                    let ids = if hit { &mut sunk } else { &mut open };
+                    for &t in tri {
+                        if ids[t] == u32::MAX {
+                            ids[t] = self.mesh.vertices.len() as u32;
+                            let v = self.soil([nodes[t][0], nodes[t][1], nodes[t][2] - if hit { sink[t] } else { 0.0 }]);
+                            self.mesh.vertices.push(v);
+                        }
+                        self.mesh.indices.push(ids[t]);
+                    }
+                    if !hit {
+                        continue;
+                    }
+                    is_cut[j * SIDE + i][half] = true;
+                    for p in &work.now {
+                        let first = self.mesh.vertices.len() as u32;
+                        for q in p.points() {
+                            let (x, y) = (q[0] as f32, q[1] as f32);
+                            let v = self.soil([x, y, cell.ground(x, y)]);
+                            self.mesh.vertices.push(v);
+                        }
+                        self.fan(first, p.points().len());
+                    }
+                }
+            }
+        }
+        // A skirt hides what is left of the step to the next cell.
+        for side in 0..4 {
+            for k in 0..SIDE {
+                // Counter-clockwise round the cell, with the triangle that owns each border edge.
+                let (a, b, square, half) = match side {
+                    0 => (k, k + 1, k, 0),
+                    1 => (k * ROW + SIDE, (k + 1) * ROW + SIDE, k * SIDE + SIDE - 1, 0),
+                    2 => (SIDE * ROW + k + 1, SIDE * ROW + k, (SIDE - 1) * SIDE + k, 1),
+                    _ => ((k + 1) * ROW, k * ROW, k * SIDE, 1),
+                };
+                let end = |t: usize, down: bool| {
+                    let [x, y, z] = nodes[t];
+                    let there = city.cells().filter(|c| {
+                        let [w, s, e, n] = c.area.bounds;
+                        c.key != cell.key && x >= w - 0.05 && x <= e + 0.05 && y >= s - 0.05 && y <= n + 0.05
+                    });
+                    let z = if down { there.map(|c| c.ground(x, y)).fold(z, f32::min) - 3.0 } else { z - if is_cut[square][half] { sink[t] } else { 0.01 } };
+                    self.soil([x, y, z])
+                };
+                let quad = [end(a, true), end(b, true), end(b, false), end(a, false)];
+                self.mesh.quad(quad);
+            }
+        }
+    }
+    fn soil(&self, pos: [f32; 3]) -> Vertex {
+        Vertex { pos, uv: [pos[0], pos[1]], normal: self.normal(pos[0], pos[1], GROUND), data: [0; 4], spare: 0 }
+    }
+
+    fn buildings(&mut self, cell: &Cell) {
+        for b in &cell.buildings {
+            let (seed, tall) = ((b.seed & 65535) as u16, (b.height * 10.0).round() as u16);
+            let top = b.base + b.height;
+            for ring in &b.rings {
+                let n = ring.len();
+                let mut along = 0.0f32;
+                let bevel = b.height > PARAPET_FROM;
+                for i in 0..n {
+                    let (p, q) = (ring[i], ring[(i + 1) % n]);
+                    let d = [q[0] - p[0], q[1] - p[1]];
+                    let len = d[0].hypot(d[1]);
+                    let normal = pack([d[1], -d[0], 0.0], WALL);
+                    let start = (along * 10.0).round().min(65535.0) as u16;
+                    let at = |p: [f32; 2], u: f32, v: f32, normal: [i8; 4], len: u16| Vertex {
+                        pos: [p[0], p[1], b.base + v],
+                        uv: [u, v],
+                        normal,
+                        data: [seed, tall, len, start],
+                        spare: 0,
+                    };
+                    let wide = (len * 10.0).round().clamp(1.0, 65535.0) as u16;
+                    self.mesh.quad([
+                        at(p, along, -1.0, normal, wide),
+                        at(q, along + len, -1.0, normal, wide),
+                        at(q, along + len, b.height, normal, wide),
+                        at(p, along, b.height, normal, wide),
+                    ]);
+                    if bevel {
+                        let (u, w, h) = (along, along + len, b.height);
+                        let (pi, qi) = (inset(ring, i), inset(ring, (i + 1) % n));
+                        let back = [-normal[0], -normal[1], 0, WALL];
+                        let up = [0, 0, 127, WALL];
+                        self.mesh.quad([at(p, u, h, normal, 0), at(q, w, h, normal, 0), at(q, w, h + PARAPET, normal, 0), at(p, u, h + PARAPET, normal, 0)]);
+                        self.mesh.quad([
+                            at(p, u, h + PARAPET, up, 0),
+                            at(q, w, h + PARAPET, up, 0),
+                            at(qi, w, h + PARAPET, up, 0),
+                            at(pi, u, h + PARAPET, up, 0),
+                        ]);
+                        self.mesh.quad([at(qi, w, h, back, 0), at(pi, u, h, back, 0), at(pi, u, h + PARAPET, back, 0), at(qi, w, h + PARAPET, back, 0)]);
+                    }
+                    along += len;
+                }
+            }
+            // Outlines that cannot be covered are refused when the cell is read.
+            let Some(roof) = triangulate(&b.rings) else { continue };
+            debug_assert!(ring_area(&b.rings[0]) > 0.0);
+            let first = self.mesh.vertices.len() as u32;
+            for p in b.rings.iter().flatten() {
+                self.mesh.vertices.push(Vertex { pos: [p[0], p[1], top], uv: *p, normal: [0, 0, 127, ROOF], data: [seed, tall, 0, 0], spare: 0 });
+            }
+            self.mesh.indices.extend(roof.iter().flatten().map(|k| first + k));
+        }
+    }
+}
+
+/// The corner moved 0.25 m into the building, for the inner side of a parapet.
+fn inset(ring: &[[f32; 2]], i: usize) -> [f32; 2] {
+    let n = ring.len();
+    let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+    let inward = |p: [f32; 2], q: [f32; 2]| {
+        let d = [q[0] - p[0], q[1] - p[1]];
+        let l = d[0].hypot(d[1]).max(1e-6);
+        [-d[1] / l, d[0] / l]
+    };
+    let (m, k) = (inward(a, b), inward(b, c));
+    let share = 0.25 / (1.0 + m[0] * k[0] + m[1] * k[1]).max(0.4);
+    [b[0] + (m[0] + k[0]) * share, b[1] + (m[1] + k[1]) * share]
+}
+
+fn pack(v: [f32; 3], kind: i8) -> [i8; 4] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+    let q = |c: f32| (c / l * 127.0).round() as i8;
+    [q(v[0]), q(v[1]), q(v[2]), kind]
+}
+
+/// Triangles for a cell that is already in `city`; pass `city.cell(key)`. Neighbours only affect how deep the skirts go,
+/// so a cell never has to be meshed again when others come or go.
+pub fn mesh_cell(cell: &Cell, city: &City) -> Mesh {
+    let grid = cell.grid.as_ref();
+    let slopes = grid.map_or_else(Vec::new, |g| {
+        let (dx, dy) = ((g.bounds[2] - g.bounds[0]) / SIDE as f32, (g.bounds[3] - g.bounds[1]) / SIDE as f32);
+        (0..=SIDE)
+            .flat_map(|j| (0..=SIDE).map(move |i| (i, j)))
+            .map(|(i, j)| {
+                let z = |i: usize, j: usize| g.heights[j * (SIDE + 1) + i];
+                let (i0, i1, j0, j1) = (i.saturating_sub(1), (i + 1).min(SIDE), j.saturating_sub(1), (j + 1).min(SIDE));
+                [(z(i1, j) - z(i0, j)) / ((i1 - i0) as f32 * dx), (z(i, j1) - z(i, j0)) / ((j1 - j0) as f32 * dy)]
+            })
+            .collect()
+    });
+    let corners: usize = cell.buildings.iter().flat_map(|b| &b.rings).map(|r| r.len()).sum();
+    let mesh = Mesh { vertices: Vec::with_capacity(60_000 + corners * 12), indices: Vec::with_capacity(240_000 + corners * 24) };
+    let mut b = Builder { mesh, grid, slopes };
+    let mut work = Scratch::default();
+    let own: Vec<Way>;
+    let ways = if cell.area.ways.is_empty() && !cell.roads.is_empty() {
+        own = cell.roads.iter().filter(|r| r.points.len() > 1).map(Way::from_road).collect();
+        &own
+    } else {
+        &cell.area.ways
+    };
+    let e = cell.area.bounds.map(f64::from);
+    let bounds = Poly::new(&[[e[0], e[1]], [e[2], e[1]], [e[2], e[3]], [e[0], e[3]]], &[0; 4]);
+    let streets = Streets::build(ways, grid, e);
+    b.terrain(cell, city, &streets, &mut work);
+    b.streets(&streets, &bounds, &mut work);
+    b.buildings(cell);
+    b.mesh
+}

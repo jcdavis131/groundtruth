@@ -1,0 +1,9 @@
+[package]
+name = "uni-frames"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Time, coordinate frames and a scale tree from millimetres to gigaparsecs"
+
+[dependencies]
+

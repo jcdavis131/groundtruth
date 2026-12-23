@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161719">
+<meta name="description" content="Stand on a real street: mapped roads, buildings and ground heights, drawn live in your browser.">
+<title>Drop in</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body class="arriving">
+<canvas id="view" tabindex="0" role="application" aria-label="Street view of a real place, drawn in 3D. Press H for the keys."></canvas>
+
+<header id="bar">
+  <a class="glass key back" data-back href="/"><span aria-hidden="true">&larr;</span> Map</a>
+  <div id="compass" class="glass" role="img" aria-label="Compass"><div id="strip" aria-hidden="true"></div><i aria-hidden="true"></i></div>
+  <nav aria-label="Panels">
+    <button class="glass key" id="time-button" aria-expanded="false" aria-controls="time">Time</button>
+    <button class="glass key" id="info-button" aria-expanded="false" aria-controls="info">What is real</button>
+    <button class="glass key" id="help-button" aria-expanded="false" aria-controls="help">Controls</button>
+  </nav>
+</header>
+
+<section id="now" class="glass" aria-label="Local time and weather">
+  <p><strong id="clock">--:--</strong> <span id="clock-note">sun time</span></p>
+  <p id="sky">Weather loading</p>
+  <p id="sky-source" class="small"></p>
+</section>
+
+<section id="going" class="glass" aria-label="How you are moving">
+  <p id="mode">Walking</p>
+  <p><strong id="speed">0</strong> <abbr title="miles per hour">mph</abbr></p>
+  <p id="near" hidden><kbd>E</kbd> Get in the car</p>
+</section>
+
+<div id="notes">
+  <p id="notice" class="glass" role="status" hidden><span></span> <button class="key" id="notice-close" aria-label="Close this message">Close</button></p>
+  <p id="hint" class="glass"><span></span> <button class="key" id="hint-do" hidden></button></p>
+</div>
+<p id="live" class="unseen" role="status" aria-live="polite"></p>
+
+<div id="touch" role="group" aria-label="Touch controls" hidden>
+  <div id="stick" role="img" aria-label="Movement stick: drag to walk or steer"><div id="knob"></div></div>
+  <div id="pads">
+    <button class="glass" data-do="fly">Fly</button>
+    <button class="glass" data-do="camera">View</button>
+    <button class="glass" data-do="run" aria-pressed="false">Run</button>
+    <button class="glass" data-do="sink" hidden>Down</button>
+    <button class="glass" data-do="action">Car</button>
+    <button class="glass" data-do="hold">Jump</button>
+  </div>
+</div>
+
+<section id="time" class="glass panel" role="dialog" aria-labelledby="time-title" hidden>
+  <header><h2 id="time-title">Time of day</h2><button class="key" data-close aria-label="Close time of day">Close</button></header>
+  <div class="body">
+  <label for="hour">Hour by the sun <output id="hour-text" for="hour"></output></label>
+  <input id="hour" type="range" min="0" max="23.75" step="0.25" value="12">
+  <p id="time-state">Live: the sky is as it is there now.</p>
+  <button class="key wide" id="live-button" disabled>Back to live</button>
+  <p class="small">Sun time is worked out from longitude: the sun is highest close to 12. Clocks there can differ by an hour or more. The weather stays as it is now.</p>
+  </div>
+</section>
+
+<section id="help" class="glass panel" role="dialog" aria-labelledby="help-title" hidden>
+  <header><h2 id="help-title">Controls</h2><button class="key" data-close aria-label="Close controls">Close</button></header>
+  <div class="body">
+  <dl>
+    <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Walk or drive</dd>
+    <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt><dd>Walk and turn, or drive</dd>
+    <dt>Mouse</dt><dd>Click to look around, or drag</dd>
+    <dt><kbd>Shift</kbd></dt><dd>Run, or fly faster</dd>
+    <dt><kbd>Space</kbd></dt><dd>Jump, brake, or fly up</dd>
+    <dt><kbd>Q</kbd></dt><dd>Fly down</dd>
+    <dt><kbd>E</kbd></dt><dd>Get in or out of a car</dd>
+    <dt><kbd>C</kbd></dt><dd>Change the camera</dd>
+    <dt><kbd>F</kbd></dt><dd>Fly, or come back down</dd>
+    <dt><kbd>T</kbd></dt><dd>Time of day</dd>
+    <dt><kbd>I</kbd></dt><dd>What is real</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Let go of the mouse, close a panel</dd>
+  </dl>
+  <p class="small">Touch: the left stick walks or steers, a drag anywhere else looks. Run stays on until you press it again.</p>
+  <p class="small">Gamepad: sticks move and look, triggers drive, A jumps or brakes, X is the car, Y the camera, up on the pad flies.</p>
+  </div>
+</section>
+
+<section id="info" class="glass panel" role="dialog" aria-labelledby="info-title" hidden>
+  <header><h2 id="info-title">What is real</h2><button class="key" data-close aria-label="Close what is real">Close</button></header>
+  <div class="body">
+  <h3>Real</h3>
+  <dl class="facts">
+    <dt>Streets and building outlines</dt>
+    <dd><a href="https://www.openstreetmap.org/copyright" rel="noopener" target="_blank">OpenStreetMap contributors</a>, <a href="https://opendatacommons.org/licenses/odbl/" rel="noopener" target="_blank">ODbL</a>. <span id="osm-date">Date not loaded yet.</span> <span id="osm-gaps">Some buildings are not mapped.</span></dd>
+    <dt>Ground heights</dt>
+    <dd><span id="heights-source"><a href="https://www.usgs.gov/3d-elevation-program" rel="noopener" target="_blank">USGS 3DEP</a>, public domain.</span> <span id="heights-date">Not loaded yet.</span></dd>
+    <dt>Aerial photo on ground and roofs</dt>
+    <dd><span id="photo-source"><a href="https://planetarycomputer.microsoft.com/dataset/naip" rel="noopener" target="_blank">USDA NAIP</a>, via Microsoft Planetary Computer.</span> <span id="photo-date">Not loaded yet.</span></dd>
+    <dt>Weather</dt>
+    <dd id="weather-source">Not loaded yet.</dd>
+    <dt>Sun, moon and stars</dt>
+    <dd>Worked out for this place and minute. Stars: <a href="https://www.cosmos.esa.int/web/hipparcos" rel="noopener" target="_blank">ESA Hipparcos catalogue</a>, 1997.</dd>
+  </dl>
+  <h3>Invented</h3>
+  <ul>
+    <li>Walls, windows and doors.</li>
+    <li>Building heights that are not mapped. <span id="heights-known"></span></li>
+    <li>Road widths, except the few that are mapped; roads are drawn narrower where buildings stand close. All kerbs, pavements and road paint.</li>
+    <li>How high bridges are. Low roofs on steep ground are raised to clear it.</li>
+    <li>Street lamps and other street furniture.</li>
+    <li>Traffic, parked cars and people. Nobody here is a real person.</li>
+    <li>How far you can see in fog, rain or snow.</li>
+  </ul>
+  <p class="small"><a href="./sources.txt" target="_blank">All sources and licences</a></p>
+  </div>
+</section>
+
+<main id="arrival" aria-labelledby="arrival-title">
+  <div class="sheet">
+    <h1 id="arrival-title">Dropping in</h1>
+    <p id="arrival-place"></p>
+    <ol id="steps">
+      <li id="step-streets" data-state="wait"><b>Streets and buildings</b><span>Waiting</span></li>
+      <li id="step-heights" data-state="wait"><b>Ground heights</b><span>Waiting</span></li>
+      <li id="step-photo" data-state="wait"><b>Aerial photo</b><span>Waiting</span></li>
+    </ol>
+    <p id="arrival-message" role="alert"></p>
+    <div id="arrival-buttons">
+      <button class="key strong" id="retry" hidden>Try again</button>
+      <button class="key" id="flat" hidden>Go in on flat ground</button>
+      <a class="key" data-back href="/">Back to map</a>
+    </div>
+  </div>
+</main>
+
+<p id="credit" class="glass">&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener" target="_blank">OpenStreetMap contributors</a></p>
+<noscript><p class="glass" style="position:fixed;inset:auto 16px 60px;z-index:9;padding:12px">This page draws a city in your browser and needs JavaScript to do it.</p></noscript>
+<script type="module">
+import { start } from "./main.js";
+start();
+</script>
+</body>
+</html>

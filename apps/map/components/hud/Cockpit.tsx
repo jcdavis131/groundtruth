@@ -7,6 +7,7 @@ import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
 import DropIn from "@/components/dropin/Door";
 import { cancelDropIn, cityBefore, dropInBusy } from "@/lib/dropin/door";
+import { cityOn } from "@/lib/dropin/setting";
 import { useDrive } from "@/lib/store/drive";
 import HudFrame from "./HudFrame";
 import TopBar from "./TopBar";
@@ -111,7 +112,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const ask = window.setTimeout(
       () => {
-        if (bare && !dropInBusy() && !cityBefore() && !useDrive.getState().active && useLens.getState().personaId == null) useLens.getState().setPickerOpen(true);
+        if (bare && !(cityOn() && (dropInBusy() || cityBefore())) && !useDrive.getState().active && useLens.getState().personaId == null) useLens.getState().setPickerOpen(true);
       },
       reduced ? 0 : 1600,
     );

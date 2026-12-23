@@ -47,7 +47,7 @@ const fetcher = vi.fn(async (url: string) => {
 const calls = (part: string) => fetcher.mock.calls.filter(([u]) => u.includes(part)).length;
 
 beforeEach(() => {
-  vi.stubEnv("DROP_IN", "1");
+  vi.stubEnv("BREAKWATER_DROP_IN", "city");
   vi.stubEnv("VERCEL", "");
   vi.setSystemTime(CLOCK);
   fetcher.mockClear();
@@ -72,7 +72,7 @@ afterEach(() => {
 
 describe("GET /api/world/block", () => {
   it("does not exist while Drop in is off", async () => {
-    vi.stubEnv("DROP_IN", "");
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
     const r = await get(HERE);
     expect(r.status).toBe(404);
     expect(r.headers.get("cache-control")).toBe("no-store");

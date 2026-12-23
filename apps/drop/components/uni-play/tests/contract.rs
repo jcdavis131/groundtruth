@@ -1,0 +1,348 @@
+//! How the host uses the crate, and what it may throw at it.
+mod common;
+use common::*;
+use std::cell::Cell;
+use uni_play::*;
+
+#[test]
+fn getting_in_and_out() {
+    let w = open();
+    let mut p = Player::new([0.0; 3], 0.0);
+    p.enter(Car { pos: [2.0, 0.0, 0.0], heading: 0.3, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 1.0, paint: 0xABCD, kind: 1 });
+    assert!(p.mode == Mode::Drive && p.car.is_some() && p.pos == [2.0, 0.0, 0.0]);
+    run(&mut p, &w, &Input { fly: true, ..Default::default() }, 0.1);
+    assert!(p.mode == Mode::Drive, "flight never swallows the car");
+    run(&mut p, &w, &Input { ahead: 1.0, ..Default::default() }, 3.0);
+    assert!(p.leave(&w).is_none() && p.car.is_some(), "not at speed");
+    while p.car.unwrap().speed > 1.0 {
+        p.step(&w, &Input { ahead: -1.0, ..Default::default() }, 1.0 / 60.0)
+    }
+    let c = p.leave(&w).expect("slow enough");
+    assert!((c.paint, c.kind, c.speed) == (0xABCD, 1, 0.0));
+    let left = [-c.heading.cos(), c.heading.sin()];
+    let side = (p.pos[0] - c.pos[0]) * left[0] + (p.pos[1] - c.pos[1]) * left[1];
+    assert!(p.mode == Mode::Walk && p.car.is_none() && (1.2..2.0).contains(&side), "out on the driver's side: {side}");
+    assert!(p.leave(&w).is_none());
+}
+
+#[test]
+fn door_against_a_wall_uses_the_other_side() {
+    let w = Town { blocks: vec![Block { at: [-6.0, 0.0], half: [5.0, 20.0], turn: 0.0, top: 9.0 }], land: flat };
+    let mut p = driver([0.05, 0.0, 0.0], 0.0, 0.0, 0);
+    run(&mut p, &w, &Input::default(), 0.5);
+    p.leave(&w).unwrap();
+    assert!(p.pos[0] > 1.0, "{:?}", p.pos);
+}
+
+#[test]
+fn the_host_may_put_things_back() {
+    let w = open();
+    let mut p = Player::new([0.0; 3], 0.0);
+    run(&mut p, &w, &Input { ahead: 1.0, run: true, ..Default::default() }, 1.0);
+    let far = p.pos;
+    p.pos = [50.0, 60.0, 0.0];
+    p.speed = 0.0;
+    p.step(&w, &Input::default(), 1.0 / 60.0);
+    assert!(dist(p.pos, [50.0, 60.0, 0.0]) < 0.01 && far[1] > 3.0, "{:?}", p.pos);
+    let mut p = driver([0.0; 3], 0.0, 20.0, 0);
+    p.step(&w, &Input::default(), 1.0 / 60.0);
+    let old = Car { pos: [9.0, 9.0, 0.0], ..p.car.unwrap() };
+    if let Some(c) = p.car.as_mut() {
+        *c = Car { speed: 0.0, ..old }
+    }
+    run(&mut p, &w, &Input::default(), 1.0);
+    assert!(dist(p.pos, [9.0, 9.0, 0.0]) < 0.02, "{:?}", p.pos);
+}
+
+/// Position after ten seconds of a script whose commands change every sixth of a second.
+fn path(drive: bool, hz: i32, w: &Town) -> ([f32; 3], f32) {
+    let mut p = if drive { driver([0.0; 3], 0.0, 0.0, 0) } else { Player::new([0.0; 3], 0.0) };
+    let mut dice = Dice(41);
+    let mut i = Input::default();
+    for n in 0..hz * 10 {
+        if n % (hz / 6) == 0 {
+            // Turn is a speed here, so that every rate turns as far.
+            i = Input {
+                ahead: if dice.roll() < 0.8 { 1.0 } else { -1.0 },
+                side: dice.roll() * 2.0 - 1.0,
+                run: true,
+                jump: dice.roll() < 0.3,
+                brake: dice.roll() < 0.1,
+                yaw: (dice.roll() - 0.5) * 3.0 / hz as f32,
+                ..Default::default()
+            };
+            if drive {
+                i.jump = false
+            }
+        }
+        p.step(w, &i, 1.0 / hz as f32);
+    }
+    (p.pos, p.heading)
+}
+
+#[test]
+fn same_path_at_any_frame_rate() {
+    for (name, w) in [("open", open()), ("town", town())] {
+        for drive in [false, true] {
+            let (a, h) = path(drive, 60, &w);
+            assert!(a[0].hypot(a[1]) > 3.0, "it went somewhere: {a:?}");
+            for hz in [30, 144] {
+                let (b, k) = path(drive, hz, &w);
+                println!("{name} drive={drive}: 60 Hz against {hz} Hz differ by {:.5} m", dist(a, b));
+                assert!(dist(a, b) < 0.02 && (h - k).sin().abs() < 0.01, "{name} drive={drive} {hz} Hz: {a:?} {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn nonsense_in_never_nonsense_out() {
+    let w = town();
+    let bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30, 0.0, 1.0];
+    for drive in [false, true] {
+        let mut p = if drive { driver([0.0; 3], 0.0, 0.0, 0) } else { Player::new([0.0; 3], 0.0) };
+        let mut dice = Dice(17);
+        for n in 0..3000 {
+            let mut v = || bad[(dice.roll() * 7.0) as usize % 7];
+            let i = Input {
+                ahead: v(),
+                side: v(),
+                yaw: v(),
+                pitch: v(),
+                up: v(),
+                jump: n % 7 == 0,
+                fly: !drive && n % 97 == 0,
+                camera: n % 50 == 0,
+                ..Default::default()
+            };
+            let dt = [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e9, 0.02, 0.3][n % 7];
+            let was = p.pos;
+            p.step(&w, &i, dt);
+            let e = p.eye(&w);
+            assert!(p.pos.iter().chain(&e.pos).chain(&[p.heading, p.pitch, p.speed, p.stride, e.heading, e.pitch, e.fov]).all(|v| v.is_finite()), "step {n}");
+            assert!(dist(was, p.pos) < 60.0 * 0.25 * 1.2 + 260.0 * 0.0 + 6.0, "step {n} leapt {}", dist(was, p.pos));
+            if drive {
+                assert!(p.car.unwrap().pos == p.pos)
+            }
+        }
+    }
+    let mut p = Player::new([f32::NAN; 3], f32::NAN);
+    p.enter(Car {
+        pos: [f32::NAN, 1.0, 0.0],
+        heading: f32::INFINITY,
+        pitch: f32::NAN,
+        roll: 9.0,
+        speed: 1e30,
+        steer: f32::NAN,
+        wheel: f32::NAN,
+        paint: 0,
+        kind: 250,
+    });
+    p.step(&w, &Input::default(), 0.1);
+    assert!(p.pos.iter().all(|v| v.is_finite()));
+    p.pos = [f32::NAN; 3];
+    p.car = None;
+    p.step(&w, &Input::default(), 0.1);
+    assert!(p.pos.iter().all(|v| v.is_finite()) && p.mode == Mode::Walk);
+}
+
+struct Broken;
+impl World for Broken {
+    fn ground(&self, x: f32, _: f32) -> Option<f32> {
+        Some(if x > 0.5 { f32::NAN } else { 0.0 })
+    }
+    fn push_out(&self, _: f32, _: f32, _: f32, _: f32) -> [f32; 2] {
+        [f32::NAN; 2]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        f32::NAN
+    }
+}
+
+#[test]
+fn a_broken_world_does_not_break_the_player() {
+    for drive in [false, true] {
+        let mut p = if drive { driver([0.0; 3], 1.0, 9.0, 0) } else { Player::new([0.0; 3], 1.0) };
+        for _ in 0..600 {
+            p.step(&Broken, &Input { ahead: 1.0, ..Default::default() }, 1.0 / 60.0)
+        }
+        assert!(p.pos.iter().chain(&p.eye(&Broken).pos).all(|v| v.is_finite()), "{:?}", p.pos);
+    }
+}
+
+/// Counts what is asked of the city: ground, free and moved `push_out`, rays.
+struct Counted(Town, Cell<[u32; 4]>);
+impl Counted {
+    fn add(&self, i: usize) {
+        let mut n = self.1.get();
+        n[i] += 1;
+        self.1.set(n);
+    }
+}
+impl World for Counted {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> {
+        self.add(0);
+        self.0.ground(x, y)
+    }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] {
+        let p = self.0.push_out(x, y, z, r);
+        self.add(if p == [x, y] { 1 } else { 2 });
+        p
+    }
+    fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 {
+        self.add(3);
+        self.0.ray(a, b)
+    }
+}
+
+#[test]
+fn step_cost() {
+    const FRAMES: u32 = 6000;
+    for (name, drive) in [("walk", false), ("drive", true)] {
+        let start = || if drive { driver([0.0; 3], 0.0, 0.0, 0) } else { Player::new([0.0; 3], 0.0) };
+        let i = Input { ahead: 1.0, side: 0.3, run: true, ..Default::default() };
+        let (mut p, w) = (start(), town());
+        let t = std::time::Instant::now();
+        let mut sum = 0.0;
+        for _ in 0..FRAMES {
+            p.step(&w, &i, 1.0 / 60.0);
+            sum += p.eye(&w).pos[0];
+        }
+        let us = t.elapsed().as_secs_f64() * 1e6 / f64::from(FRAMES);
+        let (mut p, w) = (start(), Counted(town(), Cell::new([0; 4])));
+        for _ in 0..FRAMES {
+            p.step(&w, &i, 1.0 / 60.0);
+            sum += p.eye(&w).pos[0];
+        }
+        let [ground, free, moved, rays] = w.1.get().map(|n| n as f32 / FRAMES as f32);
+        let open_town = {
+            let (mut p, w) = (start(), open());
+            let t = std::time::Instant::now();
+            for _ in 0..FRAMES {
+                p.step(&w, &i, 1.0 / 60.0);
+                sum += p.eye(&w).pos[0];
+            }
+            t.elapsed().as_secs_f64() * 1e6 / f64::from(FRAMES)
+        };
+        println!(
+            "{name}, each 60 Hz frame with camera: {us:.1} us among 256 buildings searched one by one, {open_town:.2} us with none; asks ground {ground:.1}, push_out {free:.1} free + {moved:.1} moved, ray {rays:.1}"
+        );
+        assert!(sum.is_finite() && us < 5000.0);
+        assert!(ground < 40.0 && free + moved < 60.0 && rays < 8.0, "asks too much of the city");
+    }
+}
+
+/// Ground as the host gives it: a bridge deck counts as ground, but rays only meet the land below it.
+struct Viaduct(fn(f32, f32) -> f32);
+const DECK_AT: f32 = 6.0;
+impl World for Viaduct {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> {
+        Some(if x.abs() < 8.0 { DECK_AT } else { (self.0)(x, y) })
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 {
+        let under = |t: f32| a[2] + (b[2] - a[2]) * t < (self.0)(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+        (0..=600).map(|n| n as f32 / 600.0).find(|&t| under(t)).unwrap_or(1.0)
+    }
+}
+
+#[test]
+fn under_a_long_viaduct_you_stay_on_the_land_below() {
+    let land = |_: f32, y: f32| y * 0.004;
+    let w = Viaduct(land);
+    let i = Input { ahead: 1.0, run: true, ..Default::default() };
+    // 240 m along under it: getting in, driving, getting out and walking on.
+    let mut p = Player::new([0.0; 3], 0.0);
+    let on_land = |p: &Player, what: &str| assert!((p.pos[2] - land(0.0, p.pos[1])).abs() < 0.12, "{what}: {:?}", p.pos);
+    for _ in 0..60 * 30 {
+        p.step(&w, &i, 1.0 / 60.0);
+        on_land(&p, "on foot")
+    }
+    p.step(&w, &Input { jump: true, ..i }, 1.0 / 60.0);
+    for _ in 0..90 {
+        p.step(&w, &i, 1.0 / 60.0)
+    }
+    on_land(&p, "after a jump");
+    p.enter(car(p.pos, 0.0, 0.0, 0));
+    for _ in 0..60 * 12 {
+        p.step(&w, &i, 1.0 / 60.0);
+        on_land(&p, "in the car")
+    }
+    while p.car.unwrap().speed > 1.0 {
+        p.step(&w, &Input { ahead: -1.0, ..Default::default() }, 1.0 / 60.0)
+    }
+    p.leave(&w).expect("slow enough");
+    for _ in 0..60 {
+        p.step(&w, &Input::default(), 1.0 / 60.0);
+        on_land(&p, "out again")
+    }
+    // On top of it you stay on top, and a start below real ground is lifted out.
+    let mut p = Player::new([0.0, 0.0, DECK_AT], 0.0);
+    p.step(&w, &i, 1.0 / 60.0);
+    assert_eq!(p.pos[2], DECK_AT);
+    let mut p = Player::new([20.0, 0.0, -9.0], 0.0);
+    p.step(&w, &i, 1.0 / 60.0);
+    assert!(p.pos[2].abs() < 0.1, "{:?}", p.pos);
+}
+
+#[test]
+fn host_writes_that_do_not_fit_together() {
+    let w = open();
+    let mut p = driver([0.0; 3], 0.0, 9.0, 0);
+    p.pos = [30.0, 5.0, 0.0];
+    p.step(&w, &Input::default(), 1.0 / 60.0);
+    assert!(dist(p.pos, [30.0, 5.0, 0.0]) < 0.01 && p.car.unwrap().pos == p.pos, "the car comes along: {:?}", p.pos);
+    p.mode = Mode::Walk;
+    p.step(&w, &Input::default(), 1.0 / 60.0);
+    assert!(p.mode == Mode::Drive && p.car.is_some());
+    (p.pos, p.heading) = ([f32::NAN, 7.0, 0.0], f32::NAN);
+    p.step(&w, &Input::default(), 1.0 / 60.0);
+    assert!(dist(p.pos, [30.0, 7.0, 0.0]) < 0.01 && p.heading.abs() < 0.01, "a broken value keeps the old one: {:?}", p.pos);
+    let mut p = Player::new([0.0; 3], 0.0);
+    p.mode = Mode::Drive;
+    p.step(&w, &Input::default(), 1.0 / 60.0);
+    assert!(p.mode == Mode::Walk, "no car, no driving");
+    for mut p in [Player::new([0.0; 3], 1e30), driver([0.0; 3], 1e30, 0.0, 0)] {
+        p.step(&w, &Input::default(), 1.0 / 60.0);
+        assert!(p.heading.abs() < 3.2 && p.eye(&w).heading.abs() < 3.2, "{} {}", p.heading, p.eye(&w).heading);
+        // Past the glide into the car.
+        run(&mut p, &w, &Input::default(), 1.0);
+        let was = p.eye(&w).heading;
+        p.step(&w, &Input { yaw: 0.5, ..Default::default() }, 1.0 / 60.0);
+        assert!((p.eye(&w).heading - was).sin() > 0.4, "and can still turn");
+    }
+}
+
+/// Two decks above each other: the upper one is the ground answer over part of the lower, rays only meet the land.
+struct Stacked;
+impl World for Stacked {
+    fn ground(&self, _: f32, y: f32) -> Option<f32> {
+        Some(if (20.0..34.0).contains(&y) { 12.0 } else { 6.0 })
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 {
+        if a[2] < 0.0 {
+            0.0
+        } else if b[2] < 0.0 {
+            a[2] / (a[2] - b[2])
+        } else {
+            1.0
+        }
+    }
+}
+
+#[test]
+fn on_a_deck_under_a_higher_one_you_stay_on_it() {
+    let i = Input { ahead: 1.0, run: true, ..Default::default() };
+    for drive in [false, true] {
+        let mut p = if drive { driver([0.0, 0.0, 6.0], 0.0, 0.0, 0) } else { Player::new([0.0, 0.0, 6.0], 0.0) };
+        while p.pos[1] < 45.0 {
+            p.step(&Stacked, &i, 1.0 / 60.0);
+            assert!((p.pos[2] - 6.0).abs() < 0.2, "drive={drive}: {:?}", p.pos)
+        }
+    }
+}

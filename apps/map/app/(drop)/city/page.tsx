@@ -1,13 +1,13 @@
 import { notFound } from "next/navigation";
 import DropCity from "@/components/drop/DropCity";
 import NoPlace from "@/components/drop/NoPlace";
-import { dropInOn } from "@/lib/dropin/setting";
+import { cityOn } from "@/lib/dropin/setting";
 import { ENGINE_BASE, ENGINE_URL } from "@/lib/drop/engine";
 import { readEntry } from "@/lib/drop/entry";
 
 // /city?lat&lon&h&hd&p&...&from : the city, in the page. Nothing here unless the build has DROP_IN.
 export default async function DropPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  if (!dropInOn()) notFound();
+  if (!cityOn()) notFound();
   const entry = readEntry(await searchParams);
   return (
     <>

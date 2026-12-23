@@ -8,7 +8,7 @@
 //
 // The route takes a place on the grid and nothing else: no coordinates, no address, no box.
 
-import { dropInOn } from "@/lib/dropin/setting";
+import { cityOn } from "@/lib/dropin/setting";
 import { preferIpv4 } from "@/lib/server/net";
 import { badRequest, CORS, ok, options, withCors } from "@/lib/server/respond";
 import { nearBlocks, parseBlockRequest } from "@/lib/world/block/grid";
@@ -24,7 +24,7 @@ const failure = (status: number, error: string, retryAfterS?: number) =>
   withCors(Response.json({ error, ...(retryAfterS ? { retryAfterS } : {}) }, { status, headers: { "cache-control": "no-store", ...(retryAfterS ? { "retry-after": String(retryAfterS) } : {}) } }));
 
 export async function GET(request: Request) {
-  if (!dropInOn()) return failure(404, "Not found");
+  if (!cityOn()) return failure(404, "Not found");
   const asked = parseBlockRequest(new URL(request.url).searchParams);
   if ("error" in asked) return badRequest(asked.error);
   if (asked.kind === "near") {

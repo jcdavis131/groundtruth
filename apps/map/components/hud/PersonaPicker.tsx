@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { ArrowDownToDot, ArrowRight, CandlestickChart, Droplets, Globe2, Home, Landmark, Layers, LineChart, Ship, type LucideIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { dropInBusy, startDropIn } from "@/lib/dropin/door";
-import { dropInOn } from "@/lib/dropin/setting";
+import { cityOn } from "@/lib/dropin/setting";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { PERSONAS, PERSONA_BY_ID, type Persona, type PersonaId } from "@/lib/personas/registry";
 import { GUIDE_BY_ID } from "@/lib/personas/guides";
@@ -47,7 +47,7 @@ export default function PersonaPicker() {
       <DialogContent
         initialFocus={title}
         finalFocus={() => {
-          if (dropInBusy()) return document.querySelector<HTMLElement>("[data-drop-in]") ?? true;
+          if (cityOn() && dropInBusy()) return document.querySelector<HTMLElement>("[data-drop-in]") ?? true;
           const guide = launched.current;
           launched.current = false;
           if (!guide) return true;
@@ -67,7 +67,7 @@ export default function PersonaPicker() {
           </DialogDescription>
         </DialogHeader>
         <FadeContent>
-          {dropInOn() && (
+          {cityOn() && (
             <button
               type="button"
               onClick={() => { setOpen(false); startDropIn(window.matchMedia("(pointer: coarse)").matches ? "touch" : "mouse"); }}

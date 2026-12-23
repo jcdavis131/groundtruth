@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ dropInAt: vi.fn(), cancelDropIn: vi.fn(), blocks: vi.fn(async () => true), code: vi.fn(async () => true), ground: 0, busy: false, reduced: false, spot: { lat: 47.2, lon: -1.5 } as object | null }));
 vi.mock("./work", () => ({
   dropInAt: mocks.dropInAt, cancelDropIn: mocks.cancelDropIn, dropInBusy: () => mocks.busy, groundM: () => mocks.ground,
-  reducedMotion: () => mocks.reduced, spotAt: () => mocks.spot,
+  reducedMotion: () => mocks.reduced,
 }));
+vi.mock("./ground", () => ({ spotAt: () => mocks.spot }));
 vi.mock("./cityWarm", () => ({ warmBlocks: mocks.blocks, warmCode: mocks.code }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ active: false }) } }));
 
@@ -60,7 +61,7 @@ describe("zooming in past the map's floor", () => {
     Object.assign(mocks, { ground: 0, busy: false, reduced: false, spot: SPOT });
     camera.height = 121;
     useDropIn.setState(IDLE);
-    vi.stubEnv("DROP_IN", "1");
+    vi.stubEnv("BREAKWATER_DROP_IN", "city");
     vi.stubGlobal("window", listens(() => wide));
     vi.stubGlobal("document", { body });
     start();
@@ -75,9 +76,18 @@ describe("zooming in past the map's floor", () => {
 
   it("listens to nothing when the setting is off", () => {
     stop();
-    vi.stubEnv("DROP_IN", "");
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
     start();
     expect([on, wide]).toEqual([{}, {}]);
+  });
+
+  it("is a way in over the US too, without a question to the city's own service", async () => {
+    mocks.spot = { lat: 30.2672, lon: -97.7431 };
+    await wheel(10);
+    expect(offer()).not.toBeNull();
+    goIn();
+    expect(mocks.dropInAt).toHaveBeenCalledWith(mocks.spot);
+    expect([mocks.blocks.mock.calls, mocks.code.mock.calls]).toEqual([[], []]);
   });
 
   it("asks for nothing and says nothing above the floor", async () => {

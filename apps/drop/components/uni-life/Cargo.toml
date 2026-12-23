@@ -1,0 +1,9 @@
+[package]
+name = "uni-life"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Traffic and people on the real street graph"
+
+[dependencies]
+uni-city.workspace = true

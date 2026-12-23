@@ -1,0 +1,80 @@
+# Drop in: frozen interfaces
+
+A person zooms into a US city on arxiviq.com, presses "Drop in", and stands on the pavement of a city built live from
+the site's own `/api/world/scene` and `/api/world/terrain`, with USDA aerial photos on the ground and roofs, the real
+sun, moon and stars for that minute, walking, driving, traffic and people. Rust to plain wasm, WebGL2, no libraries in the page.
+
+**Real:** street lines, footprints, ground heights, mapped building heights, aerial photos, sky positions, weather.
+**Invented, and said so on the page:** facades, unmapped heights, road widths, kerbs, street furniture, cars, people.
+Never add names of people, companies, parcels or business places.
+
+## Space
+Local metres, `f32` for drawing and `f64` for conversion: x east, y north, z up. Origin = the drop point, z 0 = NAVD88 0 minus `z0`
+(`z0` = ground height at the drop point, or 0 where there is no terrain). Angles in radians; heading clockwise from north (0 = +y, pi/2 = +x).
+`Frame::to_local(lon, lat)` is equirectangular with WGS84 curvature radii at the origin latitude; the same everywhere, so data stays consistent.
+
+## Cells
+Fixed world grid so that visitors share server caches: row `cy = floor(lat / 0.009)`; `lon_step(cy) = round(0.009 / cos(row centre latitude), 4 decimals)`;
+`cx = floor(lon / lon_step)`. About 1 km square. Request = cell centre rounded to 5 decimals, `radius=560`.
+Building belongs to the cell holding its outer-ring centroid (vertex mean). Roads are clipped to the cell box so every piece is owned once.
+
+## crate `uni-city` (deps: uni-frames, serde, serde_json)
+```rust
+pub struct Frame { pub lat0: f64, pub lon0: f64, pub z0: f32 }  // to_local(lon,lat)->[f64;2], to_geo([f64;2])->[f64;2] (lon,lat)
+#[derive(Clone,Copy,PartialEq,Eq,Hash,PartialOrd,Ord,Debug)] pub struct CellKey { pub cx: i32, pub cy: i32 }
+impl CellKey { pub fn at(lat:f64,lon:f64)->Self; pub fn centre(self)->[f64;2] /*lat,lon*/; pub fn bounds(self)->[f64;4] /*w,s,e,n*/ }
+pub struct Road { pub points: Vec<[f32;3]>, pub nodes: Vec<i64> /* OSM id, or negative unique at a clip */, pub half_width: f32, pub width_known: bool,
+                  pub class: u8 /*0 motorway,1 primary/trunk,2 secondary/tertiary,3 residential/unclassified,4 service/other*/, pub oneway: i8 /*1,-1,0*/, pub bridge: bool, pub tunnel: bool, pub level: i8 }
+pub struct Building { pub id: u64, pub rings: Vec<Vec<[f32;2]>> /*outer CCW, holes CW, not closed*/, pub base: f32 /*lowest ground at outline*/, pub height: f32, pub height_known: bool, pub seed: u32 }
+pub struct Cell { pub key: CellKey, pub roads: Vec<Road>, pub buildings: Vec<Building>, pub grid: Option<Grid>, pub notes: Vec<String>, pub observed: Option<String>, pub known_heights: u32 }
+pub fn parse_cell(frame:&mut Frame /* first cell sets z0 */, key: CellKey, scene:&[u8], terrain: Option<&[u8]>) -> Result<Cell,String>;
+#[derive(Default)] pub struct City { .. }   // cells + spatial index
+impl City { pub fn add(&mut self, cell: Cell); pub fn remove(&mut self, key: CellKey); pub fn cell(&self,key)->Option<&Cell>; pub fn cells(&self)->impl Iterator<Item=&Cell>;
+  pub fn ground(&self,x:f32,y:f32)->Option<f32>;                       // terrain only; None outside loaded cells; no-terrain cells give 0
+  pub fn inside_building(&self,x:f32,y:f32)->Option<f32>;               // roof height if inside a footprint
+  pub fn push_out(&self, x:f32,y:f32,z:f32, radius:f32)->[f32;2];       // nearest free position for a circle against walls taller than z+0.5; robust to deep starts and corners
+  pub fn ray(&self, from:[f32;3], to:[f32;3])->f32;                    // 0..1 fraction free of walls and ground, for the camera
+  pub fn nearest_road(&self,x:f32,y:f32,max:f32)->Option<RoadHit>; }   // RoadHit{cell,road,segment,point:[f32;3],heading:f32,distance:f32}
+pub struct Mesh { pub vertices: Vec<Vertex>, pub indices: Vec<u32> }
+#[repr(C)] pub struct Vertex { pub pos:[f32;3], pub uv:[f32;2], pub normal:[i8;4] /*w = kind*/, pub data:[u16;4] }   // 36 bytes
+pub fn mesh_cell(cell:&Cell, city:&City)->Mesh;
+```
+Vertex kinds (`normal.w`): 0 ground, 1 road, 2 pavement/kerb, 3 wall, 4 roof, 5 road paint (unused by default: shader paints roads).
+- wall: `uv` = (metres along the whole ring from its first corner, metres above base); `data` = [seed & 65535, height in dm, this wall's length in dm, distance of its start along the ring in dm]. One quad per edge, base sunk 1 m.
+- roof: `uv` = local x,y; data = [seed, height dm, 0, 0]. Triangulated with holes, own code. Add a 0.6 m parapet wall for buildings over 9 m (kind 3 rules, data[2]=0 marks parapet).
+- road: strips draped on the ground (+0.06 m), resampled every 8 m or less; `uv` = (metres along, signed metres across); data = [class, half width in cm, oneway+1, metres to nearest end in dm capped 65535]. Pavement both sides for class 1..3, 2.2 m wide, raised 0.14 m with a kerb face, left out where it would cross another road's carriageway.
+- ground: the terrain grid, clipped to the cell, sunk 0.35 m under carriageways so it never pokes through; uv = local x,y.
+Target: Austin cell under 60 ms native, under 250k triangles.
+
+## crate `uni-play` (deps: none)
+```rust
+pub trait World { fn ground(&self,x:f32,y:f32)->Option<f32>; fn push_out(&self,x:f32,y:f32,z:f32,radius:f32)->[f32;2]; fn ray(&self,from:[f32;3],to:[f32;3])->f32; }
+#[derive(Default,Clone,Copy)] pub struct Input { pub ahead:f32, pub side:f32, pub yaw:f32 /*rad this step*/, pub pitch:f32, pub run:bool, pub jump:bool, pub brake:bool, pub action:bool /*edge*/, pub camera:bool /*edge*/, pub fly:bool /*edge*/, pub up:f32 }
+pub enum Mode { Walk, Drive, Fly }
+pub struct Car { pub pos:[f32;3], pub heading:f32, pub pitch:f32, pub roll:f32, pub speed:f32, pub steer:f32, pub wheel:f32 /*spin rad*/, pub paint:u32, pub kind:u8 }
+pub struct Player { pub mode:Mode, pub pos:[f32;3] /*feet*/, pub heading:f32, pub pitch:f32, pub speed:f32, pub stride:f32 /*0..1 gait phase*/, pub car:Option<Car>, pub first_person:bool, .. }
+pub struct Eye { pub pos:[f32;3], pub heading:f32, pub pitch:f32, pub fov:f32 }
+impl Player { pub fn new(pos,heading)->Self; pub fn step(&mut self, world:&dyn World, input:&Input, dt:f32); pub fn eye(&self, world:&dyn World)->Eye; pub fn enter(&mut self, car:Car); pub fn leave(&mut self, world:&dyn World)->Option<Car>; }
+```
+Fixed internal steps of 1/120 s with interpolation; same inputs give the same path at 30, 60 and 144 Hz. Bicycle-model car with tyre slip limits, load transfer, suspension over the ground under four wheels. Walk 1.5 m/s, run 5 m/s, jump, step up 0.35 m. Descent: `Player::arrive(height)` starts above and eases to the pavement in about 4 s.
+
+## crate `uni-life` (deps: uni-city)
+```rust
+#[repr(C)] pub struct Mover { pub pos:[f32;3], pub heading:f32, pub pitch:f32, pub kind:f32 /*0 sedan,1 suv,2 van,3 bus,10 person*/, pub paint:u32 /*rgba8*/, pub phase:f32 /*wheel spin rad or stride 0..1*/ }  // 32 bytes
+pub struct Life { .. }
+impl Life { pub fn new(seed:u32)->Self; pub fn cells_changed(&mut self, city:&City); pub fn step(&mut self, city:&City, player:[f32;3], player_velocity:[f32;2], player_is_car:bool, dt:f32); pub fn movers(&self)->&[Mover];
+  pub fn take_car(&mut self, near:[f32;3], reach:f32)->Option<Mover>;  /* parked or stopped car becomes the player's */ pub fn give_car(&mut self, m:Mover); }
+pub fn model(kind:u8)->(Vec<ModelVertex>,Vec<u32>);  // #[repr(C)] ModelVertex{pos:[f32;3],normal:[i8;4],colour:[u8;4]/*a:255 paint,200 glass,150 tyre,100 head lamp,90 tail lamp,50 skin,40 clothes*/,limb:[f32;2]/*limb id, pivot height*/} 28 bytes; about 900 triangles or fewer
+```
+Right-hand traffic on the joined road graph (shared OSM node ids), lane keeping, IDM following, yielding at crossings, stops for the player; parked cars along class 3 streets; people on pavements. Up to 90 cars and 120 people within 350 m, spawned out of sight; nothing beyond. Deterministic from seed + address.
+
+## wasm `uni-drop` (owner: integrator) and page
+Exports: `memory`, `alloc(len)->ptr`, `release(ptr,len)`, `abi()->i32` (=1), `message_ptr/message_len` (UTF-8 of the last error or JSON status),
+`open(lat,lon,heading,unix_s:f64)->i32`, `wanted()->ptr` (i32: n, then cx,cy pairs, most urgent first, cells not loaded), `request(cx,cy)->ptr` (f64 lat, lon, radius),
+`cell_add(cx,cy,scene_ptr,scene_len,terrain_ptr,terrain_len)->i32` (0 ok, 1 error in message), `mesh()->ptr` (u32: vptr,vbytes,iptr,icount), `cell_remove(cx,cy)`, `to_drop()->ptr` (i32 n, pairs: cells now far away),
+`step(dt, buttons:u32, ahead, side, yaw, pitch, up)`, `frame(aspect)->ptr` (f32 uniforms below), `movers()->ptr` (u32: ptr,count), `model(kind)->ptr` (u32: vptr,vbytes,iptr,icount), `stars()->ptr` (u32: ptr,count; each star f32 x,y,z J2000, magnitude, b-v), `status()` (JSON in message: mode, speed, lat, lon, street heading, heights known/total).
+Button bits: 1 run, 2 jump, 4 brake, 8 action, 16 camera, 32 fly, 64 lights.
+Frame uniforms (f32): 0-15 view-projection (column major, clip z -1..1), 16-18 eye, 19 time s, 20-22 sun direction (local), 23 sun altitude rad, 24-26 moon direction, 27 moon lit fraction, 28-36 J2000-to-local rotation (column major 3x3), 37 near, 38 far, 39 mode (0 walk,1 drive,2 fly), 40-55 inverse view-projection, 56-58 player position, 59 first person (0/1), 60-75 sun shadow matrix (texel-snapped, 160 m box around the player), 76 fov.
+`web/look.js`: `export function createLook(gl, options)` -> `{ addCell(key,{vertices:Uint8Array,indices:Uint32Array,box:[w,s,e,n] /*local metres of the aerial picture*/}), setAerial(key, ImageBitmap|canvas), removeCell(key), setModels([{kind,vertices,indices}]), setStars(Float32Array), draw({u:Float32Array, movers:Uint8Array, moverCount, weather:{cloud 0..1, wet 0..1, visibilityM, wind}, width, height}), stats() -> {drawCalls,triangles,textureBytes,bufferBytes}, dispose() }`.
+`web/net.js`: `export function createNet({api, onProgress})` -> `{ cell({lat,lon,radius}, signal) -> {scene:Uint8Array, terrain:Uint8Array|null, terrainNote}, aerial(bounds[w,s,e,n], signal) -> {bitmap, date, credit}, weather(lat,lon) }`. At most 2 scene requests at once, honours Retry-After, backs off, cancels. Aerial = `/api/terrain?op=naip&lon&lat` for the newest item id, then z17 `@2x.jpg` tiles from `https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad/{z}/{x}/{y}@2x.jpg?collection=naip&item={id}&assets=image&asset_bidx=image%7C1,2,3`, resampled to the box on a 2048 canvas.
+`web/main.js` + `web/index.html`: joins them; `?lat=&lon=&heading=&from=` in the address; back link to the globe at the same place.
