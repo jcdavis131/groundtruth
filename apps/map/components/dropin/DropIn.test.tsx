@@ -1,10 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { begin, choose, IDLE, land, miss, useDropIn } from "@/lib/dropin/store";
+import { begin, choose, fail, hold, IDLE, land, miss, useDropIn } from "@/lib/dropin/store";
+import { useZoomIn } from "@/lib/dropin/zoomIn";
+import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import WhatsHerePanel from "@/components/hud/WhatsHerePanel";
-import DropIn, { aimFor, keyAction } from "./DropIn";
+import { aimFor } from "./aim";
+import DropIn, { DropLinkButton, keyAction } from "./DropIn";
 import DropInButton from "./DropInButton";
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };
@@ -52,13 +55,47 @@ describe("the drop-in controls", () => {
     expect(renderToStaticMarkup(<DropInButton />)).toContain("disabled=");
   });
 
-  it("shows nothing until it is started", () => {
+  it("is one button on the map until it is started, and steps aside for whatever else has the map", () => {
+    expect(bar()).toMatch(/^<button[^>]*>.*Drop in<\/button>$/);
+    show(useGlobe, { tour: { ...useGlobe.getInitialState().tour, active: true } });
     expect(bar()).toBe("");
+    undo.pop()!();
+    show(usePlay, { mode: "command" });
+    expect(bar()).toBe("");
+    undo.pop()!();
+    show(useGlobe, { embed: true });
+    expect(bar()).toBe("");
+  });
+
+  it("offers Austin first and a dozen more cities while a spot is being picked", () => {
+    show(useDropIn, begin(IDLE, "mouse", "/"));
+    expect(bar()).toMatch(/Austin.*Congress Avenue and 6th Street.*New York.*Sydney/);
+    show(useDropIn, choose(begin(IDLE, "mouse", "/"), SPOT));
+    expect(bar()).not.toContain("Austin");
+  });
+
+  it("clears the picture on the way down, never while aiming", () => {
+    show(useDropIn, begin(IDLE, "mouse", "/"));
+    expect(bar()).not.toContain("<style>");
+    show(useDropIn, choose(begin(IDLE, "mouse", "/"), SPOT));
+    expect(bar()).toContain("<style>");
+  });
+
+  it("says what a further zoom does, with a way to go and a way to stay", () => {
+    show(useZoomIn, { offer: { spot: SPOT, push: 0.6 } });
+    expect(bar()).toMatch(/Keep zooming to drop in.*Drop in<\/button>.*Stay<\/button>.*scaleX\(0\.6\)/);
+  });
+
+  it("offers a link for others at a real place", () => {
+    expect(renderToStaticMarkup(<DropLinkButton spot={SPOT} />)).toContain("Copy drop-in link");
+    expect(renderToStaticMarkup(<DropLinkButton spot={{ lat: 95, lon: 0 }} />)).toBe("");
+    vi.stubEnv("DROP_IN", "");
+    expect(renderToStaticMarkup(<DropLinkButton spot={SPOT} />)).toBe("");
   });
 
   it("asks for a spot, with a target and a button only where there is no mouse", () => {
     show(useDropIn, begin(IDLE, "mouse", "/"));
-    expect(bar()).toContain("Pick a spot to play");
+    expect(bar()).toContain("Where to?");
     expect(bar()).toContain("Cancel");
     expect(bar()).not.toContain("Drop in here");
     expect(bar()).not.toContain("data-drop-target");
@@ -73,7 +110,7 @@ describe("the drop-in controls", () => {
     show(useDropIn, begin(IDLE, "keys", "/"));
     expect(bar()).toMatch(/<section[^>]*aria-describedby="drop-in-status"/);
     expect(bar()).toMatch(/<button[^>]*aria-describedby="drop-in-status"[^>]*>Drop in here/);
-    expect(bar()).toMatch(/<div id="drop-in-status" role="status">.*Pick a spot to play.*Arrow keys move the map/);
+    expect(bar()).toMatch(/<div id="drop-in-status" role="status">.*Where to\?.*Arrow keys move the map/);
   });
 
   it("says when a click missed the globe, and what it is doing on the way", () => {
@@ -83,8 +120,12 @@ describe("the drop-in controls", () => {
     const diving = choose(aiming, SPOT);
     show(useDropIn, diving);
     expect(bar()).toContain("Dropping in");
+    show(useDropIn, hold(diving, true));
+    expect(bar()).toContain("Waiting for the city");
+    show(useDropIn, fail(diving));
+    expect(bar()).toContain("The city did not open");
     show(useDropIn, land(diving));
-    expect(bar()).toContain("Opening the game");
+    expect(bar()).toContain("Dropping in");
     expect(bar()).toContain("Cancel");
   });
 

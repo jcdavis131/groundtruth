@@ -189,7 +189,7 @@ describe("dropping in", () => {
   });
 
   it("glides on above a city that is late, says so, and goes down when it comes", async () => {
-    let come = (_: boolean) => {};
+    let come: (ok: boolean) => void = () => {};
     mocks.blocks.mockReturnValue(new Promise((done) => { come = done; }));
     dropInAt(NYC);
     await draw(8);

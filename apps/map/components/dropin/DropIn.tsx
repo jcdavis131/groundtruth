@@ -1,31 +1,32 @@
 "use client";
-// The drop-in bar and target: "Pick a spot to play", then the dive, then the game's page.
-// Renders nothing unless the build has it on and the visitor started it.
+// Drop in on the map: the button, then "Where to?" with a target and a few places to start, then the
+// fall with everything else out of the picture. Renders nothing unless the build has it on.
 
-import { useEffect, useRef } from "react";
-import { cancelDropIn, confirmCentre, notePointer, nudge, restoreDropIn } from "@/lib/dropin/actions";
+import { useEffect, useRef, useState } from "react";
+import { aimMoved, cancelDropIn, confirmCentre, dropInAt, notePointer, nudge, restoreDropIn } from "@/lib/dropin/actions";
+import { PLACES } from "@/lib/dropin/places";
 import { dropInOn } from "@/lib/dropin/setting";
 import { useDropIn, type Aim, type DropInState } from "@/lib/dropin/store";
+import { goIn, useZoomIn, watchZoom, withdraw } from "@/lib/dropin/zoomIn";
+import { dropLink, type Spot } from "@/lib/dropin/url";
 import { useDesk } from "@/lib/desk/store";
 import { useAscend } from "@/lib/fabric/strataClient";
 import { useStrata } from "@/lib/fabric/strataStore";
 import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { getViewer } from "@/lib/globe/cesium";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
+import { useOpenPanels } from "@/lib/mobile/store";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { usePlay } from "@/lib/play/store";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
+import DropInButton from "./DropInButton";
 
 /** The target, drawn dark under light so it shows on snow and on night. */
 const RINGS = `<g fill="none" stroke-linecap="round"><g stroke="#000" stroke-opacity=".65" stroke-width="4"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g><g stroke="#fff" stroke-width="2"><circle cx="20" cy="20" r="11"/><path d="M20 3v9M20 28v9M3 20h9M28 20h9"/></g></g><circle cx="20" cy="20" r="2.5" fill="#ff8a3d" stroke="#000" stroke-opacity=".65"/>`;
 const CURSOR = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${RINGS}</svg>`)}") 20 20, crosshair`;
 
-/** Touch screens and the keyboard aim with the middle of the map; a click's `detail` is 0 when a key made it. */
-export function aimFor(coarse: boolean, detail: number): Aim {
-  if (coarse) return "touch";
-  return detail === 0 ? "keys" : "mouse";
-}
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const KEYS: Record<string, Parameters<typeof nudge>[0]> = {
   ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", "+": "in", "=": "in", "-": "out", _: "out",
@@ -41,11 +42,19 @@ const HINT: Record<Aim, string> = {
   keys: "Arrow keys move the map. Plus and minus zoom.",
 };
 
-function words({ phase, aim, missed }: DropInState): { title: string; hint: string } {
-  if (phase === "diving") return { title: "Dropping in", hint: "" };
-  if (phase === "leaving") return { title: "Opening the game", hint: "" };
-  return { title: "Pick a spot to play", hint: missed ? "That is not on the globe. Try again." : HINT[aim] };
+const PROBLEM = {
+  missed: "That is not on the globe. Try again.",
+  failed: "The city did not open. Try again in a moment, or somewhere else.",
+};
+
+function words({ phase, aim, trouble, late }: DropInState): { title: string; hint: string } {
+  if (phase === "diving") return { title: late ? "Waiting for the city" : "Dropping in", hint: "" };
+  if (phase === "leaving") return { title: "Dropping in", hint: "" };
+  return { title: "Where to?", hint: trouble ? PROBLEM[trouble] : HINT[aim] };
 }
+
+/** On the way down the picture belongs to the city: everything but the bar and the map's credits steps aside. */
+const CLEAR = `:is([data-hud-occluder]:not([data-drop-in]):not(.mobile-stack), .mobile-stack > :not([data-drop-in]), .hud-corner, .frame-tick, .reticle, .vignette, .scanlines) { opacity: 0 !important; visibility: hidden !important; transition: opacity .35s, visibility 0s .35s; }`;
 
 /** Another mode that takes the click or the camera ends this one, as starting this one ends them. */
 function watchOthers(): () => void {
@@ -64,7 +73,8 @@ function watchOthers(): () => void {
 }
 
 export default function DropIn({ mobile }: { mobile: boolean }) {
-  return dropInOn() ? <DropInLayer mobile={mobile} /> : null;
+  const embed = useGlobe((s) => s.embed);
+  return dropInOn() && !embed ? <DropInLayer mobile={mobile} /> : null;
 }
 
 function DropInLayer({ mobile }: { mobile: boolean }) {
@@ -84,6 +94,13 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
   }, []);
 
   useEffect(() => (active ? watchOthers() : undefined), [active]);
+
+  // Zooming on past the map's lowest height is a way in too.
+  const ready = useGlobe((s) => s.ready);
+  useEffect(() => {
+    const viewer = ready ? getViewer() : null;
+    return viewer ? watchZoom(viewer) : undefined;
+  }, [ready]);
 
   // Focus comes to the bar, and goes back to where it was (or to Tools) on cancel.
   useEffect(() => {
@@ -106,14 +123,21 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
   }, [active, aiming]);
 
   useEffect(() => {
-    const canvas = getViewer()?.scene.canvas;
-    if (!active || !canvas) return;
+    const viewer = getViewer();
+    if (!active || !viewer) return;
+    const { canvas } = viewer.scene;
     canvas.style.cursor = aiming ? CURSOR : "progress";
     const onDown = (e: PointerEvent) => notePointer(e.pointerType);
+    // What the visitor points at, low over a city, is probably where they land.
+    const onMove = (e: PointerEvent) => { if (e.pointerType === "mouse" && !e.buttons) aimMoved({ x: e.offsetX, y: e.offsetY }); };
+    const offRest = viewer.camera.moveEnd.addEventListener(() => { if (useDropIn.getState().aim !== "mouse") aimMoved(); });
     canvas.addEventListener("pointerdown", onDown, true);
+    canvas.addEventListener("pointermove", onMove);
     return () => {
       canvas.style.cursor = "";
+      offRest();
       canvas.removeEventListener("pointerdown", onDown, true);
+      canvas.removeEventListener("pointermove", onMove);
     };
   }, [active, aiming]);
 
@@ -134,11 +158,14 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [aiming]);
 
-  if (!active) return null;
+  if (!active) return <><ZoomInLine mobile={mobile} /><StartButton mobile={mobile} /></>;
   const { title, hint } = words(state);
-  const button = "inline-flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-md border px-4 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  const button = `inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-md border px-4 text-[13px] font-medium ${FOCUS}`;
+  const chip = `shrink-0 whitespace-nowrap rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent ${mobile ? "min-h-11" : "min-h-8"} ${FOCUS}`;
+  const [first, ...rest] = PLACES;
   return (
     <>
+      {!aiming && <style>{CLEAR}</style>}
       {centred && (
         <div data-drop-target aria-hidden="true" className="pointer-events-none fixed inset-0 z-20 grid place-items-center">
           <svg viewBox="0 0 40 40" className="size-16" dangerouslySetInnerHTML={{ __html: RINGS }} />
@@ -151,23 +178,91 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
         aria-label="Drop in"
         aria-describedby="drop-in-status"
         tabIndex={-1}
-        className={`hud-panel pointer-events-auto z-40 flex flex-col gap-2 p-3 outline-none ${mobile ? "" : "absolute left-1/2 top-[76px] w-[340px] -translate-x-1/2"}`}
+        className={`hud-panel pointer-events-auto z-40 flex gap-3 p-3 outline-none ${aiming ? "flex-col" : "items-center justify-between py-1.5 pr-1.5"} ${mobile ? "" : `absolute left-1/2 top-[76px] -translate-x-1/2 ${aiming ? "w-[400px]" : "w-[280px]"}`}`}
+        // The city page's own line grows out of this one where the browser fades between pages.
+        style={phase === "leaving" ? { viewTransitionName: "line" } : undefined}
       >
         <div id="drop-in-status" role="status">
-          <p className="hud-display text-base font-semibold text-foreground">{title}</p>
+          <p className={`hud-display font-semibold text-foreground ${aiming ? "text-base" : "text-[13px]"}`}>{title}</p>
           {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
         </div>
-        <div className="flex gap-2">
+        <div className={aiming ? "flex gap-2 [&>*]:flex-1" : ""}>
           {centred && (
             <button ref={confirm} type="button" aria-describedby="drop-in-status" onClick={confirmCentre} className={`${button} border-primary bg-primary text-primary-foreground hover:bg-primary/90`}>
               Drop in here
             </button>
           )}
-          <button type="button" onClick={cancelDropIn} className={`${button} border-border text-foreground hover:bg-accent`}>
+          <button type="button" onClick={cancelDropIn} className={`${button} text-foreground hover:bg-accent ${aiming ? "border-border" : "border-transparent"}`}>
             Cancel{!mobile && <span className="hud-kbd ml-2" aria-hidden="true">Esc</span>}
           </button>
         </div>
+        {aiming && (
+          <div role="group" aria-label="Or start here" className="border-t border-border pt-3">
+            <button type="button" onClick={() => dropInAt(first, first.hd)} className={`flex min-h-11 w-full items-center gap-3 rounded-md border border-primary/50 px-3 text-left hover:bg-primary/10 ${FOCUS}`}>
+              <span className="text-[13px] font-semibold text-foreground">{first.city}</span>
+              <span className="truncate text-[12px] text-muted-foreground">{first.at}</span>
+            </button>
+            <div className={`mt-2 flex gap-1.5 ${mobile ? "-mx-3 overflow-x-auto px-3 py-0.5 [scrollbar-width:none]" : "flex-wrap"}`}>
+              {rest.map((p) => (
+                <button key={p.city} type="button" title={p.at} onClick={() => dropInAt(p, p.hd)} className={chip}>{p.city}</button>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
     </>
+  );
+}
+
+/** The way in, on the map itself, while nothing else has the map. */
+function StartButton({ mobile }: { mobile: boolean }) {
+  const offered = useZoomIn((s) => s.offer != null);
+  const touring = useGlobe((s) => s.tour.active || s.measure.mode !== "off");
+  const playing = usePlay((s) => s.mode !== "off");
+  const teleporting = useTeleport((s) => s.active);
+  const ascending = useAscend((s) => s.active);
+  const desk = useDesk((s) => s.mode === "desk");
+  const panels = useOpenPanels().length > 0;
+  if (offered || touring || playing || teleporting || ascending || desk || (mobile && panels)) return null;
+  return (
+    <DropInButton
+      className={`pointer-events-auto z-30 inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-primary bg-primary px-5 text-[14px] font-semibold text-primary-foreground shadow-[0_10px_30px_-10px_rgba(0,0,0,.8)] hover:bg-primary/90 ${FOCUS} ${mobile ? "self-center" : "absolute bottom-[76px] left-1/2 -translate-x-1/2"}`}
+    />
+  );
+}
+
+/** Shows while someone zooms past the map's lowest height. It never takes the focus, a key or a click of the map's. */
+function ZoomInLine({ mobile }: { mobile: boolean }) {
+  const offer = useZoomIn((s) => s.offer);
+  if (!offer) return null;
+  const button = `inline-flex min-h-11 shrink-0 items-center px-2 text-[13px] ${FOCUS}`;
+  return (
+    <section
+      data-zoom-in
+      data-hud-occluder
+      aria-label="Zoom into the city"
+      className={`hud-panel pointer-events-auto z-40 flex items-center gap-2 overflow-hidden px-3 ${mobile ? "relative" : "absolute bottom-[76px] left-1/2 w-max max-w-[min(92vw,460px)] -translate-x-1/2"}`}
+    >
+      <p role="status" className="min-w-0 flex-1 py-2 pr-4 text-[13px] text-foreground">Keep zooming to drop in</p>
+      <button type="button" onClick={goIn} className={`${button} font-medium text-primary hover:underline`}>Drop in</button>
+      <button type="button" onClick={withdraw} className={`${button} text-muted-foreground hover:text-foreground`}>Stay</button>
+      <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary" style={{ transform: `scaleX(${offer.push})` }} />
+    </section>
+  );
+}
+
+/** Copies a link that lands others in the same spot. */
+export function DropLinkButton({ spot, className = "" }: { spot: Spot; className?: string }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const link = dropInOn() ? dropLink(spot) : null;
+  if (!link) return null;
+  const copy = () => {
+    const url = window.location.origin + link;
+    navigator.clipboard.writeText(url).then(() => setSaid("Link copied"), () => setSaid(url));
+  };
+  return (
+    <button type="button" onClick={copy} title="Whoever opens it drops in at this spot" className={className}>
+      <span role="status" className="select-text break-all">{said ?? "Copy drop-in link"}</span>
+    </button>
   );
 }

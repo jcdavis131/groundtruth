@@ -454,6 +454,10 @@ function stopDropIn(was: ReturnType<typeof phase>) {
 /** The city leaves the camera it came back up to here, for this tab only. */
 export const RETURN_KEY = "drop-in-return";
 
+let cameBack = false;
+/** This visit went on from a city, so nobody needs to be asked who they are. */
+export const cameFromCity = () => cameBack;
+
 /** Stands the camera where the city's own rise ended. False when the visitor did not come from there. */
 export function takeReturnView(): boolean {
   const viewer = getViewer();
@@ -474,6 +478,7 @@ export function takeReturnView(): boolean {
       destination: C.Cartesian3.fromDegrees(v.lon, v.lat, v.h),
       orientation: { heading: C.Math.toRadians(v.hd), pitch: C.Math.toRadians(Math.max(-90, Math.min(0, v.p))), roll: 0 },
     });
+    cameBack = true;
     return true;
   } catch {
     return false;
