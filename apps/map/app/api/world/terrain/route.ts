@@ -1,5 +1,6 @@
+import { freshForS, keepAtEdge } from "@/lib/liveWorld/edge";
 import { parseSceneWindow } from "@/lib/liveWorld/scene";
-import { loadWorldTerrain } from "@/lib/liveWorld/terrainSource";
+import { loadWorldTerrain, TERRAIN_TTL_MS } from "@/lib/liveWorld/terrainSource";
 import { badRequest, ok, options } from "@/lib/server/respond";
 
 export const maxDuration = 30;
@@ -10,5 +11,5 @@ export async function GET(request: Request) {
   if ("error" in parsed) return badRequest(parsed.error);
 
   const terrain = await loadWorldTerrain(parsed.window);
-  return ok(terrain.data, terrain);
+  return keepAtEdge(ok(terrain.data, terrain), terrain.data.status === "ready", freshForS(terrain.provenance, TERRAIN_TTL_MS));
 }
