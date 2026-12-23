@@ -23,7 +23,7 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
     <div className="pointer-events-none absolute inset-0 z-20 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
       <div className="relative size-full">
         {/* On a touch screen the engine draws View in the top right corner and reads the fingers there: nothing may lie on them. */}
-        <div className={`absolute left-2 top-2 flex items-start gap-2 ${touch ? "max-w-[calc(100%-158px)]" : "max-w-[calc(100%-16px)] sm:left-3 sm:top-3 sm:max-w-[calc(100%-346px)]"}`}>
+        <div className={`absolute left-2 top-2 flex items-start gap-2 ${touch ? "max-w-[calc(100%-158px)]" : "max-w-[calc(100%-16px)] max-sm:landscape:max-w-[calc(100%-336px)] sm:left-3 sm:top-3 sm:max-w-[calc(100%-346px)]"}`}>
           <div className="hud-panel pointer-events-auto flex min-w-0 items-stretch">
             <button type="button" onClick={back} aria-label="Back to the globe" title="Back to the globe" className={`grid min-h-11 w-11 shrink-0 place-items-center border-r border-border text-foreground hover:bg-accent ${FOCUS}`}>
               <ArrowLeft className="size-4" aria-hidden="true" />
@@ -37,7 +37,7 @@ export default function Hud({ touch, back, open, pause, game, restart }: {
           </div>
         </div>
 
-        <nav aria-label="City" className={`hud-panel pointer-events-auto !absolute flex p-0.5 ${touch ? `left-2 top-[62px] flex-col landscape:flex-row ${panel ? "hidden" : ""}` : "max-sm:left-2 max-sm:top-[62px] max-sm:flex-col sm:right-3 sm:top-3"}`}>
+        <nav aria-label="City" className={`hud-panel pointer-events-auto !absolute flex p-0.5 ${touch ? `left-2 top-[62px] flex-col landscape:flex-row ${panel ? "hidden" : ""}` : "max-sm:portrait:left-2 max-sm:portrait:top-[62px] max-sm:portrait:flex-col max-sm:landscape:right-2 max-sm:landscape:top-2 sm:right-3 sm:top-3"}`}>
           {tools.map(([id, name, key, Icon]) => (
             <button key={id} type="button" aria-label={name} title={touch ? name : `${name} (${key})`} aria-pressed={panel === id} onClick={() => open(id)} className={tool}><Icon className="size-[18px]" aria-hidden="true" /></button>
           ))}
@@ -135,7 +135,7 @@ const ridden = (s: DropState | null): Travel => (s?.gait === "kite" ? KITE : (MO
 
 function useTravel(game: Game | null) {
   return (how: Travel) => {
-    if (!game?.travel(how) && how === BOAT) useDropUi.setState({ note: { text: "No water deep enough for a boat close by. Go to a river or the shore and press again.", at: Date.now() } });
+    game?.travel(how); // a refusal changes nothing, and the engine says why in a note
   };
 }
 
@@ -145,8 +145,8 @@ function TravelBar({ game }: { game: Game | null }) {
   return (
     <div role="group" aria-label="How to travel" className="hud-panel pointer-events-auto flex w-fit max-w-full flex-wrap p-0.5">
       {WAYS.map(([how, name, key]) => (
-        <button key={name} type="button" aria-pressed={now === how} onClick={() => go(how)} className={`flex min-h-9 items-center gap-1.5 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground ${FOCUS}`}>
-          {name}{how !== FOOT && <span aria-hidden="true"><Key>{key}</Key></span>}
+        <button key={name} type="button" aria-pressed={now === how} onClick={() => go(how)} className={`flex min-h-9 items-center gap-1.5 rounded-md px-3 text-[13px] hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground max-sm:px-2 ${FOCUS}`}>
+          {name}{how !== FOOT && <span aria-hidden="true" className="max-sm:hidden"><Key>{key}</Key></span>}
         </button>
       ))}
     </div>
@@ -205,7 +205,7 @@ function FirstHelp({ touch, open }: { touch: boolean; open: (p: Panel) => void }
   }), []);
   if (!on || busy) return null;
   return (
-    <section aria-label="How to move" className="hud-panel pointer-events-none !absolute bottom-[84px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:w-[min(260px,calc(100%-140px))]">
+    <section aria-label="How to move" className="hud-panel pointer-events-none !absolute bottom-[84px] left-1/2 w-[min(340px,calc(100%-32px))] -translate-x-1/2 p-4 max-sm:bottom-auto max-sm:top-[30%] max-sm:landscape:top-[68px] max-sm:w-[min(260px,calc(100%-140px))]">
       <h2 className="hud-display text-[15px] font-semibold">You are here</h2>
       {touch ? (
         <p className="mt-1 text-[13px] text-muted-foreground">Left thumb walks, right thumb looks. Travel gives you a car, a helicopter, a plane.</p>
