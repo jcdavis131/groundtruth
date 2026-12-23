@@ -23,7 +23,7 @@ import { useHere } from "@/lib/whatshere/here";
 import { armBack, disarmBack } from "./back";
 import { daybreak } from "./light";
 import { divePath, Fall, LAST_FALL, type CameraView } from "./path";
-import { dropInOn } from "./setting";
+import { DROP_PATH, dropInOn } from "./setting";
 import { aimWith, begin, cancel, choose, fail, hold, IDLE, land, miss, useDropIn, type Aim } from "./store";
 import { dropInUrl, linkSpot, overview, readDropLink, validSpot, type Arrival, type Spot } from "./url";
 import { afterHover, warmBlocks, warmCode, warmGround, warmHover } from "./warm";
@@ -391,35 +391,34 @@ function meanColour({ scene }: CesiumNS.Viewer): string | undefined {
   }
 }
 
-const RULES = "drop-in-ahead";
+const AHEAD = "drop-in-ahead";
+const FADE = "drop-in-fade";
 
 /**
- * Lets the browser open the city page out of sight while the camera is still falling (speculation
- * rules), so that at the end it only has to be shown. Browsers without them have its files by then
- * (./warm). With null, whatever was opened that way is thrown away.
+ * Readies the step from one page to the other while the camera is still falling. Two things, each for
+ * the browsers that know it: the city page is opened out of sight (speculation rules), so that at the
+ * end it only has to be shown; and this page's last picture may stay until the city has drawn its
+ * first (cross-document view transitions; components/dropin/Carry.tsx is the other half). The style
+ * has to be there some time before the step, and only for this one, so no other link on the site
+ * changes. With null all of it is taken back.
  */
 function prepare(url: string | null) {
   if (typeof document === "undefined") return;
-  document.getElementById(RULES)?.remove();
-  if (!url || !HTMLScriptElement.supports?.("speculationrules")) return;
+  for (const id of [AHEAD, FADE]) document.getElementById(id)?.remove();
+  if (!url) return;
+  const fade = document.createElement("style");
+  fade.id = FADE;
+  fade.textContent = "@view-transition { navigation: auto }";
+  document.head.append(fade);
+  if (!HTMLScriptElement.supports?.("speculationrules")) return;
+  // Opened ahead, the city runs beside the globe for a second or two: only where there is memory for both.
+  const { deviceMemory = 0 } = navigator as { deviceMemory?: number };
+  const how = deviceMemory >= 8 && !matchMedia("(pointer: coarse)").matches ? "prerender" : "prefetch";
   const rules = document.createElement("script");
-  rules.id = RULES;
+  rules.id = AHEAD;
   rules.type = "speculationrules";
-  rules.textContent = JSON.stringify({ prerender: [{ urls: [url], eagerness: "immediate" }] });
+  rules.textContent = JSON.stringify({ [how]: [{ urls: [url], eagerness: "immediate" }] });
   document.head.append(rules);
-}
-
-/**
- * Lets the browser hold this picture until the city has drawn its first, and fade between the two
- * (cross-document view transitions). Added only now, so no other link on the site changes. Where a
- * browser lacks it the city simply appears, on the same colour.
- */
-function fadeBetweenPages() {
-  if (typeof document === "undefined" || document.getElementById("drop-in-fade")) return;
-  const style = document.createElement("style");
-  style.id = "drop-in-fade";
-  style.textContent = "@view-transition { navigation: auto }";
-  document.head.append(style);
 }
 
 async function leave(url: string, back: string, wanted: () => boolean) {
@@ -427,7 +426,6 @@ async function leave(url: string, back: string, wanted: () => boolean) {
   await disarmBack();
   if (!wanted() || phase() !== "leaving") return;
   setAddress(back);
-  fadeBetweenPages();
   // A full page load: the city is its own document, without the map behind it.
   window.location.assign(url);
 }
@@ -463,9 +461,27 @@ function stopDropIn(was: ReturnType<typeof phase>) {
 /** The city leaves the camera it came back up to here, for this tab only. */
 export const RETURN_KEY = "drop-in-return";
 
-let cameBack = false;
-/** This visit went on from a city, so nobody needs to be asked who they are. */
-export const cameFromCity = () => cameBack;
+/** The spot of the city this page was opened from by its way back, or null. */
+export function cityBefore(): Spot | null {
+  try {
+    const { origin, pathname, searchParams: q } = new URL(document.referrer);
+    if (!dropInOn() || origin !== window.location.origin || pathname !== DROP_PATH) return null;
+    const spot = { lat: Number(q.get("lat") ?? NaN), lon: Number(q.get("lon") ?? NaN) };
+    return validSpot(spot) ? spot : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Back from a city the map opens low above it, and rises from there. */
+export function startAbove(spot: Spot): void {
+  const C = getCesium();
+  const v = diveEnd(spot, 0, 0, 1200);
+  getViewer()!.camera.setView({
+    destination: C.Cartesian3.fromDegrees(v.lon, v.lat, v.height),
+    orientation: { heading: 0, pitch: C.Math.toRadians(v.pitch), roll: 0 },
+  });
+}
 
 /** Stands the camera where the city's own rise ended. False when the visitor did not come from there. */
 export function takeReturnView(): boolean {
@@ -487,7 +503,6 @@ export function takeReturnView(): boolean {
       destination: C.Cartesian3.fromDegrees(v.lon, v.lat, v.h),
       orientation: { heading: C.Math.toRadians(v.hd), pitch: C.Math.toRadians(Math.max(-90, Math.min(0, v.p))), roll: 0 },
     });
-    cameBack = true;
     return true;
   } catch {
     return false;

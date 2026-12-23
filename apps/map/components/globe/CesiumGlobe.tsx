@@ -13,7 +13,7 @@ import { cinematicTick, followTick } from "@/lib/globe/camera";
 import { isMobileViewport } from "@/lib/hooks/useIsMobile";
 import { satWorker } from "@/lib/globe/satWorker";
 import { measureClick, startMeasureOverlay } from "@/lib/globe/measure";
-import { dropInBusy, dropInClick, openShared, takeReturnView } from "@/lib/dropin/actions";
+import { cityBefore, dropInBusy, dropInClick, openShared, startAbove, takeReturnView } from "@/lib/dropin/actions";
 import { usePlay } from "@/lib/play/store";
 import { playClick } from "@/lib/play/actions";
 import { groundClickWanted, identifyGround, startGroundOverlay } from "@/lib/terrain/ground";
@@ -135,6 +135,8 @@ export default function CesiumGlobe() {
       if (takeReturnView() || openShared(window.location.search)) {
         // Back from a city, or on the way into one (lib/dropin): the camera is where it belongs.
       } else if (shared.lat != null && shared.lon != null) {
+        const city = cityBefore();
+        if (city) startAbove(city);
         flyTo(shared.lon, shared.lat, {
           height: shared.h ?? 120_000,
           pitchDeg: shared.p ?? -55,
