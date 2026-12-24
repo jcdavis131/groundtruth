@@ -76,7 +76,7 @@ export default function VoiceControl({ compact = false, menuItemClassName }: { c
             : "Voice";
 
   return (
-    <div className={menuItemClassName ? "col-span-2 min-w-0" : "relative"}>
+    <div className={menuItemClassName ? "contents" : "relative"}>
       <button
         type="button"
         onClick={() => (active ? stop() : start())}
@@ -98,7 +98,7 @@ export default function VoiceControl({ compact = false, menuItemClassName }: { c
         ) : !compact && <span className="hidden 2xl:inline">{label}</span>}
       </button>
       {(transcript || reply) && (
-        <div className={menuItemClassName ? "mx-2.5 mb-1 rounded-md border border-border px-3 py-2 text-xs" : "hud-panel absolute right-0 top-[calc(100%+8px)] w-[320px] max-w-[calc(100vw-16px)] px-3 py-2 text-[11px]"}>
+        <div className={menuItemClassName ? "col-span-2 mx-2.5 mb-1 rounded-md border border-border px-3 py-2 text-xs" : "hud-panel absolute right-0 top-[calc(100%+8px)] w-[320px] max-w-[calc(100vw-16px)] px-3 py-2 text-[11px]"}>
           {transcript && (
             <div className="text-foreground/90">
               <span className="hud-label mr-2">you</span>

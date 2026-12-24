@@ -38,6 +38,8 @@ const PANELS = {
 type ReportId = keyof typeof PANELS;
 const REPORTS = Object.keys(PANELS) as ReportId[];
 const focusStyle = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+/** Two columns. An entry left over at the end stands in the middle of a whole row, and the voice messages take one of their own, so no place stays empty. */
+const sectionStyle = "mt-1 grid grid-flow-dense grid-cols-2 gap-x-1 [&>:last-child:nth-child(odd)]:col-span-2 [&>:last-child:nth-child(odd)]:justify-center";
 const menuItemStyle = `inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2.5 py-1 text-left text-[13px] leading-tight text-foreground hover:bg-accent aria-pressed:bg-accent aria-pressed:text-primary ${focusStyle}`;
 
 function isReport(id: PanelId): id is ReportId {
@@ -101,7 +103,8 @@ export function MapBrand() {
           event.currentTarget.focus();
           setPickerOpen(true);
         }}
-        className={`flex h-11 max-w-[112px] items-center gap-2 rounded-md px-1.5 text-left hover:bg-accent sm:max-w-[146px] lg:px-2 ${focusStyle}`}
+        // On a phone the search text (FrontDoor.tsx) comes first and the field's name takes the rest: "Choose a field" is whole from 360 px up, the longest name from 375 px.
+        className={`flex h-11 max-w-[clamp(112px,calc(100vw-238px),146px)] items-center gap-2 rounded-md px-1.5 text-left hover:bg-accent lg:px-2 ${focusStyle}`}
       >
         <span className={ready ? "hud-lamp shrink-0" : "hud-lamp hud-lamp-off shrink-0"} role="img" aria-label={ready ? "Globe online" : "Globe starting"} />
         <span className="min-w-0 leading-none">
@@ -177,6 +180,9 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const transfersFocus = useRef(false);
   const openPanels = useOpenPanels();
+  // The bar shows this report as a button of its own, always beside this menu.
+  const inBar = useLens((state) => primaryPanelFor(state.personaId));
+  const selected = useGlobe((state) => state.selected != null);
   const measuring = useGlobe((state) => state.measure.mode !== "off");
   const insights = useGlobe((state) => state.insightsOpen);
   const teleporting = useTeleport((state) => state.active);
@@ -213,8 +219,8 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
           >
             <Popover.Title className="hud-display px-2.5 py-1 text-base font-semibold text-foreground">Map tools</Popover.Title>
             <FadeContent>
-              <section aria-label="Reports and analysis" className="mt-1 grid grid-cols-2 gap-x-1">
-                {REPORTS.map((id) => {
+              <section aria-label="Reports and analysis" className={sectionStyle}>
+                {REPORTS.filter((id) => id !== inBar).map((id) => {
                   const panel = PANELS[id];
                   return <ToolItem key={id} icon={panel.icon} aria-pressed={openPanels.includes(panel.sheet)} onClick={() => run(() => toggleReport(id, mobile))}>{panel.label}</ToolItem>;
                 })}
@@ -222,9 +228,8 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                   if (!insights) expandSheet(mobile);
                   useGlobe.getState().setInsightsOpen(!insights);
                 })}>Insights</ToolItem>
-                <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
               </section>
-              <section aria-label="Play and map controls" className="mt-1 grid grid-cols-2 gap-x-1 border-t border-border pt-1">
+              <section aria-label="Play and map controls" className={`${sectionStyle} border-t border-border pt-1`}>
                 <DropInButton className={menuItemStyle} onSelect={() => {
                   // The drop-in bar takes the focus.
                   transfersFocus.current = true;
@@ -245,15 +250,16 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 }}>{worldOpen ? "Exit live world" : "Enter live world"}</ToolItem>
                 <a href="/practice/index.html#play" className={menuItemStyle}><Gamepad2 aria-hidden="true" className="size-4 shrink-0" />Practice course</a>
                 <ToolItem icon={Home} onClick={() => run(homeView)}>Home view</ToolItem>
-                <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>
+                <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
                 <ToolItem icon={Zap} onClick={() => run(() => {
                   const state = useTeleport.getState();
                   if (state.active) state.next();
                   else void state.start();
                 })}>{teleporting ? "Next teleport stop" : "Start teleporting"}</ToolItem>
                 {teleporting && <ToolItem icon={CircleStop} onClick={() => run(() => useTeleport.getState().stop())}>Stop teleporting</ToolItem>}
+                {selected && <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>}
               </section>
-              <section aria-label="Workspace and resources" className="mt-1 grid grid-cols-2 gap-x-1 border-t border-border pt-1">
+              <section aria-label="Workspace and resources" className={`${sectionStyle} border-t border-border pt-1`}>
                 <VoiceControl menuItemClassName={menuItemStyle} />
                 {mobile
                   ? <ToolItem icon={Link2} onClick={() => run(() => setPanel("share", true))}>Share map</ToolItem>
@@ -265,7 +271,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 }}>Settings and keys</ToolItem>
                 <CatalogLink className="min-h-11 rounded-md px-2.5 text-[13px] hover:bg-accent" />
                 <AboutButton compact onOpen={dismissForDialog} finalFocus={() => trigger.current ?? true} />
-                {mobile && <p className="self-center px-2.5 py-1 text-xs leading-tight text-muted-foreground">Desk workspace is available on desktop.</p>}
               </section>
             </FadeContent>
           </Popover.Popup>
