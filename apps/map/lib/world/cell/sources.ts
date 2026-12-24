@@ -39,6 +39,13 @@ export const LIMITS = {
   mapTryMs: 28_000,
   /** One question from first to last, kept under the route's 60 s. */
   mapTotalMs: 44_000,
+  /**
+   * With less time left than this no question is started: a whole cell took VK Maps 6 to 13 s, three of four over 9 s,
+   * and Dresel Systems 16 s (README.md, "Measured"). A later one mostly reaches nobody and still uses up a service's hour.
+   */
+  mapLeastMs: 12_000,
+  /** The same for a quarter of a full cell, which nobody has measured yet. */
+  mapLeastPartMs: 6_000,
   /** A question waits this long for a service that rests. */
   mapPatienceMs: 6_000,
   mapWaiting: 16,
@@ -189,7 +196,10 @@ interface Job {
   running: Map<MapService, AbortController>;
   /** When it last went to a service; 0 while it only waits. */
   lastStart: number;
-  endsAt: number;
+  /** A service has been asked. Until then it costs nothing. */
+  sent: boolean;
+  /** Past this no service is asked any more: LIMITS.mapLeastMs. */
+  startBy: number;
   round: number;
   errors: unknown[];
   empty: MapAnswer | null;
@@ -208,18 +218,23 @@ export function mapOrder([w, s, e, n]: Box): MapService[] {
 
 const secondsUntil = (t: number) => Math.max(5, Math.ceil((t - Date.now()) / 1000));
 
+/** Refused for want of time, before any service was asked. */
+const noTurn = (part: boolean) => new CellError(503, part ? "This cell is full and comes in parts. Ask again for the rest." : "No map service had a turn for this cell in time. Try again shortly.", 9);
+
 function giveUp(job: Job) {
   job.end(() => {
     const spare = job.old?.elements.length ? job.old : (job.empty ?? job.old);
     if (spare) return job.resolve(spare);
-    const next = secondsUntil(Math.min(...job.order.map((s) => lanes[s].rest.openAt())));
+    const opens = Math.min(...job.order.map((s) => lanes[s].rest.openAt()));
+    if (!job.sent && opens <= Date.now()) return job.reject(noTurn(job.smallest));
+    const next = secondsUntil(opens);
     const aged = job.errors.findLast((e) => e instanceof AgeError);
     if (aged) return job.reject(new CellError(502, (aged as AgeError).message, next));
     const big = job.errors.filter((e) => e instanceof MapError && e.tooBig) as MapError[];
     if (big.length) return job.reject(new CellError(504, "This cell is too much for one question to the map services.", next, true, big.every((e) => e.slow)));
     const refused = job.errors.every((e) => e instanceof UpstreamError && e.status === 429);
     const late = job.errors.some((e) => (e instanceof UpstreamError && e.status === 504) || (e instanceof DOMException && e.name === "TimeoutError"));
-    if (refused || !job.lastStart) job.reject(new CellError(503, "The public map services are resting. Try again shortly.", next));
+    if (refused || !job.sent) job.reject(new CellError(503, "The public map services are resting. Try again shortly.", next));
     else if (late) job.reject(new CellError(504, "The public map services were too slow for this cell.", next));
     else job.reject(new CellError(502, "The public map services could not answer for this cell.", next));
   });
@@ -233,11 +248,14 @@ async function tryMap(job: Job, service: MapService) {
   job.running.set(service, stop);
   job.lastStart = Date.now();
   lane.busy = true;
-  lane.rest.spend();
   const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(LIMITS.mapTryMs)]);
   try {
     const reply = await polite(gate, 2_000, 60_000, async () => {
+      // The gate is shared, and may have held it up for too long.
+      if (Date.now() > job.startBy) stop.abort();
       signal.throwIfAborted();
+      lane.rest.spend();
+      job.sent = true;
       const res = await ask(gate, url, {
         method: "POST",
         body: new URLSearchParams({ data: buildMapQuery(job.box) }),
@@ -290,6 +308,8 @@ function pump() {
   const now = Date.now();
   const start = (job: Job) => {
     const race = job.running.size > 0;
+    // Too late for one more: what is on its way may still come.
+    if (now > job.startBy) return void (race || giveUp(job));
     if (!race && job.tried.size === job.order.length && !job.empty && !job.old && !job.round++) job.tried.clear();
     const left = job.order.filter((s) => !job.tried.has(s));
     const free = left.find((s) => !lanes[s].busy && lanes[s].rest.openAt() <= now && (!race || lanes[s].rest.spare()));
@@ -298,8 +318,8 @@ function pump() {
     // Everybody left is resting: worth a short wait, not a long one. Where only the share of the hour is used up,
     // the next bit of it is near, and waiting here keeps the order: a landing first.
     const back = Math.min(...left.map((s) => lanes[s].rest.until));
-    const soon = Math.min(...left.map((s) => Math.max(lanes[s].busy ? now : 0, lanes[s].rest.openAt())));
-    if (back > now + LIMITS.mapPatienceMs || soon > job.endsAt - 5_000) giveUp(job);
+    const soon = Math.min(...left.map((s) => lanes[s].rest.openAt()));
+    if (back > now + LIMITS.mapPatienceMs || soon > job.startBy) giveUp(job);
   };
   const line = inTurn();
   for (const job of line) if (!job.running.size) start(job);
@@ -313,7 +333,8 @@ function pump() {
  */
 export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE, endsAt = Infinity, smallest = false): Promise<MapAnswer> {
   const time = Math.min(LIMITS.mapTotalMs, endsAt - Date.now());
-  if (time < 6_000) throw new CellError(503, "This cell is full and comes in parts. Ask again for the rest.", 9);
+  const least = smallest ? LIMITS.mapLeastPartMs : LIMITS.mapLeastMs;
+  if (time < least) throw noTurn(smallest);
   const mine = [...jobs].filter((job) => job.owner === owner.name).length;
   if (mine >= LIMITS.mapEach) throw new CellError(429, BUSY_YOURS, 3);
   const turn = owner.had + mine;
@@ -330,13 +351,13 @@ export async function askMap(box: Box, owner: Asker = NOBODY, pay = FREE, endsAt
       giveUp(job);
     }, time);
     const job: Job = {
-      box, owner: owner.name, turn, order: mapOrder(box), smallest, tried: new Set(), running: new Map(), lastStart: 0, endsAt: Date.now() + time, round: 0, errors: [], empty: null, old: null, resolve, reject,
+      box, owner: owner.name, turn, order: mapOrder(box), smallest, tried: new Set(), running: new Map(), lastStart: 0, sent: false, startBy: Date.now() + time - least, round: 0, errors: [], empty: null, old: null, resolve, reject,
       end(settle) {
         if (!jobs.delete(job)) return;
         clearInterval(tick);
         clearTimeout(late);
         for (const stop of job.running.values()) stop.abort();
-        if (!job.lastStart) giveBack();
+        if (!job.sent) giveBack();
         settle();
       },
     };

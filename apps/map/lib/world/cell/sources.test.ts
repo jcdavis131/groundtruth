@@ -4,9 +4,14 @@ import { windowOf } from "./grid";
 import { coarseTilesFor, tileKey, tilesFor } from "./ground";
 import { askGround, askMap, CellError, forgetHours, forgetRests, LIMITS, mapOrder } from "./sources";
 
+/** How long the gate that other routes share holds a question up. */
+const gate = vi.hoisted(() => ({ ms: 0 }));
 vi.mock("@/lib/server/upstream", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/server/upstream")>();
-  return { ...real, polite: <T,>(_n: string, _i: number, _b: number, run: () => Promise<T>) => run() };
+  return { ...real, polite: async <T,>(_n: string, _i: number, _b: number, run: () => Promise<T>) => {
+    if (gate.ms) await new Promise((r) => setTimeout(r, gate.ms));
+    return run();
+  } };
 });
 
 const AUSTIN = windowOf({ cx: -9399, cy: 3363 });
@@ -27,6 +32,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetcher);
   vi.spyOn(console, "warn").mockImplementation(() => {});
   forgetRests();
+  gate.ms = 0;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -301,9 +307,122 @@ describe("askMap", () => {
     await expect(askMap(AUSTIN, visitor("late"), undefined, Date.now() + 5_000)).rejects.toMatchObject({ status: 503, retryAfterS: expect.any(Number) });
     expect(fetcher).not.toHaveBeenCalled();
     fetcher.mockImplementation((_u, init) => silent(init));
-    const p = askMap(NANTES, visitor("soon"), undefined, Date.now() + 10_000).catch((e: unknown) => e);
-    await vi.advanceTimersByTimeAsync(10_001);
+    const p = askMap(NANTES, visitor("soon"), undefined, Date.now() + 13_000).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(13_001);
     expect(await p).toMatchObject({ status: 504 });
+  });
+
+  describe("with little time left", () => {
+    /** What the visitor has paid, and how and after how many ms the question ended; `at` is -1 until then. */
+    const ask = (ms: number, smallest = false, box = NANTES) => {
+      const from = Date.now();
+      const q = { paid: 0, at: -1, end: undefined as unknown };
+      const settle = (end: unknown) => { q.end = end; q.at = Date.now() - from; };
+      askMap(box, visitor("late"), () => { q.paid++; return () => { q.paid--; }; }, from + ms, smallest).then(settle, settle);
+      return q;
+    };
+    const slow = (ms: number, reply: () => Response) => new Promise<Response>((ok) => setTimeout(() => ok(reply()), ms));
+
+    it("starts a question with just enough time, and takes no price for one with less", async () => {
+      fetcher.mockImplementation(async () => answer(tree(1)));
+      for (const [least, smallest] of [[LIMITS.mapLeastMs, false], [LIMITS.mapLeastPartMs, true]] as const) {
+        fetcher.mockClear();
+        const less = ask(least - 1, smallest);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(less).toMatchObject({ paid: 0, at: 0, end: { status: 503, message: expect.stringMatching(smallest ? /in parts/ : /no map service had a turn/i) } });
+        expect(fetcher).not.toHaveBeenCalled();
+        const enough = ask(least, smallest);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(enough).toMatchObject({ paid: 1, end: { sure: true } });
+      }
+    });
+
+    it("sends nobody away to make room for a question without time", async () => {
+      fetcher.mockImplementation(() => slow(1_000, () => answer(tree(5))));
+      const there = Array.from({ length: LIMITS.mapWaiting }, (_, i) => askMap(NANTES, visitor(`there ${i}`, 4)));
+      const late = ask(LIMITS.mapLeastMs - 1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(late).toMatchObject({ at: 0, end: { status: 503 } });
+      expect(await Promise.all(there)).toHaveLength(LIMITS.mapWaiting);
+    });
+
+    it("ends a question that stood in line too long, at once, with its price back and no service asked", async () => {
+      fetcher.mockImplementation(() => slow(10_000, () => answer(tree(5))));
+      const before = [askMap(NANTES, visitor("a")), askMap(NANTES, visitor("b"))]; // one at each service
+      const late = ask(LIMITS.mapLeastMs + 4_000);
+      expect(late).toMatchObject({ paid: 1, at: -1 });
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(late).toMatchObject({ paid: 0, at: 4_500, end: { status: 503, retryAfterS: 9, message: expect.stringMatching(/no map service had a turn/i) } });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(await Promise.all(before)).toMatchObject([{ sure: true }, { sure: true }]);
+    });
+
+    it("waits for the next bit of the hour's share only when that comes in time", async () => {
+      fetcher.mockImplementation(async () => answer(tree(3)));
+      for (let i = 0; i < (LIMITS.mapHour.vk + LIMITS.mapHour.de) / 6; i++) await askMap(NANTES);
+      const nextBit = 3_600_000 / (LIMITS.mapHour.vk * 5 / 6);
+      const late = ask(LIMITS.mapLeastMs + nextBit - 1_000);
+      const early = ask(LIMITS.mapLeastMs + nextBit + 1_000);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(late).toMatchObject({ paid: 0, at: 0, end: { status: 503, message: expect.stringContaining("resting") } });
+      expect(early.at).toBe(-1);
+      await vi.advanceTimersByTimeAsync(nextBit + 500);
+      expect(early).toMatchObject({ paid: 1, end: { sure: true } });
+    });
+
+    it("asks no further service after a failure, and says that they were too slow", async () => {
+      fetcher.mockImplementation((url) => (url.includes("vk") ? slow(2_000, () => new Response("", { status: 504 })) : Promise.resolve(answer(tree(2)))));
+      const late = ask(LIMITS.mapLeastMs + 1_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(late).toMatchObject({ paid: 1, at: 2_000, end: { status: 504, message: expect.stringContaining("too slow") } });
+      expect(asked()).toEqual(["maps.vk.com"]);
+      // With more time the second service has its turn, as ever.
+      forgetRests();
+      const early = ask(LIMITS.mapLeastMs + 2_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(early).toMatchObject({ paid: 1, at: 2_000, end: { sure: true, elements: [{ id: 2 }] } });
+    });
+
+    it("sends no second service after a slow one, and still takes what the slow one brings", async () => {
+      fetcher.mockImplementation((url) => (url.includes("dresel") ? slow(11_000, () => answer(tree(1))) : Promise.resolve(answer(tree(2)))));
+      const late = ask(LIMITS.mapLeastMs + LIMITS.raceAfterMs - 1, false, AUSTIN);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(late).toMatchObject({ at: 11_000, end: { service: "Dresel Systems", sure: true } });
+      expect(asked()).toEqual(["ovp.dresel.systems"]);
+    });
+
+    it("gives what it has, when that is an empty place on one service's word", async () => {
+      fetcher.mockImplementation(() => slow(2_000, () => answer()));
+      const late = ask(LIMITS.mapLeastMs + 1_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(late).toMatchObject({ paid: 1, at: 2_000, end: { elements: [], sure: false } });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks for a part of a full cell as late as before", async () => {
+      fetcher.mockImplementation(() => slow(4_000, () => answer(tree(5))));
+      const first = [ask(20_000, true), ask(20_000, true)];
+      const part = ask(LIMITS.mapLeastPartMs + 4_000, true);
+      const late = ask(LIMITS.mapLeastPartMs + 3_000, true);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(first.concat(part)).toMatchObject([{ at: 4_000 }, { at: 4_000 }, { at: 8_000, paid: 1, end: { sure: true } }]);
+      expect(late).toMatchObject({ paid: 0, end: { status: 503, message: expect.stringMatching(/in parts/) } });
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    });
+
+    it("counts nothing, for the visitor or for the hour, when the gate held it up too long", async () => {
+      fetcher.mockImplementation(async () => answer(tree(3)));
+      gate.ms = 2_000;
+      const late = ask(LIMITS.mapLeastMs + 1_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(late).toMatchObject({ paid: 0, at: 2_000, end: { status: 503 } });
+      expect(fetcher).not.toHaveBeenCalled();
+      gate.ms = 0;
+      // All that VK Maps may be asked at once is still there, and it does not rest: it did nothing wrong.
+      for (let i = 0; i < LIMITS.mapHour.vk / 6; i++) await askMap(NANTES);
+      expect(new Set(asked())).toEqual(new Set(["maps.vk.com"]));
+    });
   });
 });
 
