@@ -13,7 +13,6 @@ import { areaRing, useArea } from "@/lib/aoi/store";
 import { useHere } from "@/lib/whatshere/here";
 import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { cancelFieldTripFlight } from "@/lib/fieldtrip/flight";
-import { usePlay } from "@/lib/play/store";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 
 /** Peek shows the sheet's header row (the strata rail's focused construct); half and tall show the panels. */
@@ -75,8 +74,6 @@ export function openPanels(): string[] {
   if (g.marketReportOpen) out.push("market");
   if (g.spaceWeatherOpen) out.push("space");
   if (g.insightsOpen) out.push("insights");
-  const mode = usePlay.getState().mode;
-  if (mode !== "off") out.push(mode);
   if (measureOpen(g.measure)) out.push("measure");
   if (useArea.getState().open && areaRing(g.measure.shape)) out.push("area");
   if (useHere.getState().pick) out.push("here");
@@ -100,7 +97,6 @@ export function closeAllPanels(): void {
   g.setMarketReportOpen(false);
   g.setSpaceWeatherOpen(false);
   g.setInsightsOpen(false);
-  usePlay.getState().setMode("off");
   g.setMeasure({ mode: "off", shape: null, elevation: null });
   useArea.getState().setOpen(false);
   useHere.getState().set(null);
@@ -126,7 +122,6 @@ export function useOpenPanels(): string[] {
   const market = useGlobe((s) => s.marketReportOpen);
   const space = useGlobe((s) => s.spaceWeatherOpen);
   const insights = useGlobe((s) => s.insightsOpen);
-  const playMode = usePlay((s) => s.mode);
   const measure = useGlobe((s) => measureOpen(s.measure));
   const areaShape = useGlobe((s) => !!areaRing(s.measure.shape));
   const areaOpen = useArea((s) => s.open);
@@ -146,7 +141,6 @@ export function useOpenPanels(): string[] {
   if (market) out.push("market");
   if (space) out.push("space");
   if (insights) out.push("insights");
-  if (playMode !== "off") out.push(playMode);
   if (measure) out.push("measure");
   if (area) out.push("area");
   if (here) out.push("here");

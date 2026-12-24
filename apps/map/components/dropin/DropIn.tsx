@@ -14,7 +14,6 @@ import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { getViewer } from "@/lib/globe/cesium";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { useTeleport } from "@/lib/live/teleportStore";
-import { usePlay } from "@/lib/play/store";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
 
@@ -63,7 +62,6 @@ function words({ phase, aim, missed }: DropInState): { title: string; hint: stri
 /** Another mode that takes the click or the camera ends this one, as starting this one ends them. */
 function watchOthers(): () => void {
   const offs = [
-    usePlay.subscribe((s) => { if (s.mode !== "off") cancelDropIn(); }),
     useFieldTrip.subscribe((s) => { if (s.open) cancelDropIn(); }),
     useTeleport.subscribe((s) => { if (s.active) cancelDropIn(); }),
     useAscend.subscribe((s) => { if (s.active) cancelDropIn(); }),

@@ -47,10 +47,6 @@ import SearchCommand from "./SearchCommand";
 import TitleCard from "./TitleCard";
 import { FieldLegendHud } from "./FieldLegendLive";
 import { useGlobe } from "@/lib/store/globe";
-import { usePlay } from "@/lib/play/store";
-import FogVeil from "@/components/play/FogVeil";
-import CommandPanel from "@/components/play/CommandPanel";
-import FishermanPanel from "@/components/play/FishermanPanel";
 import { LAYERS } from "@/lib/layers";
 import { expandPerfLink } from "@/lib/perf/link";
 import PerfOverlay from "./PerfOverlay";
@@ -165,7 +161,6 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       if (useLiveWorldSession.getState().open) useLiveWorldSession.getState().close();
     };
     const unsubscribes = [
-      usePlay.subscribe((s) => { if (s.mode !== "off") leaveWorld(); }),
       useFieldTrip.subscribe((s) => { if (s.open) leaveWorld(); }),
       useTeleport.subscribe((s) => { if (s.active) leaveWorld(); }),
       useAscend.subscribe((s) => { if (s.active) leaveWorld(); }),
@@ -192,11 +187,10 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
         // Live world's own keyboard handler pauses it. Its explicit Exit button closes it.
         if (useLiveWorldSession.getState().open) return;
         const st = useGlobe.getState();
-        // First Escape leaves drop-in or a play mode; then a measure tool (the shape
+        // First Escape leaves drop-in or a field trip; then a measure tool (the shape
         // stays); the next one deselects.
         if (dropInBusy()) cancelDropIn();
         else if (useFieldTrip.getState().open) closeFieldTrip();
-        else if (usePlay.getState().mode !== "off") usePlay.getState().setMode("off");
         else if (st.measure.mode !== "off") st.setMeasure({ mode: "off" });
         else st.select(null);
       }
@@ -224,7 +218,6 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       )}
       <CesiumGlobe />
       <LayerHost />
-      <FogVeil />
       <FieldTripScene />
       <LiveWorldScene />
       <TimeMachineTicker />
@@ -251,8 +244,6 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
               <FieldTripPanel />
               {layersOpen && <LayerPanel embedded />}
               <StrataRail />
-              <CommandPanel />
-              <FishermanPanel />
               <MeasurePanel />
               <AreaPanel />
               <WhatsHerePanel />
@@ -295,8 +286,6 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             <FieldTripPanel />
             <StrataRail />
             <StartHere />
-            <CommandPanel />
-            <FishermanPanel />
             <MeasurePanel />
             <AreaPanel />
             <WhatsHerePanel />

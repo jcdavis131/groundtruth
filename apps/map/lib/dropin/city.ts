@@ -18,7 +18,7 @@ export interface Look {
 }
 
 /**
- * Drive and Play have no height limit: they start wherever the camera is. This
+ * The drive on the globe has no height limit: it starts wherever the camera is. This
  * one has to mean a city, so the limit sits above the height the search box flies
  * to for the widest ones: a city 0.9 degrees across opens at about 160 km.
  */

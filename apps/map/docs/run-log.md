@@ -1,6 +1,6 @@
 # Reusing a simulated route
 
-In Play, accelerate to begin. Clean 100 measures straight-line displacement from the start (25 m on a boat). Hard NYC contacts with walls or another vehicle reset just that participant's attempt. The threshold is over 2 m/s normal approach. Free mode measures a sprint without contact detection. Progress and personal bests use the fixed simulation clock, per vehicle and scene. A handoff or reset starts a new segment. Spectating earns no distance.
+In the drive on the globe, accelerate to begin. Clean 100 measures straight-line displacement from the start (25 m on a boat). Hard NYC contacts with walls or another vehicle reset just that participant's attempt. The threshold is over 2 m/s normal approach. Free mode measures a sprint without contact detection. Progress and personal bests use the fixed simulation clock, per vehicle and scene. A handoff or reset starts a new segment. Spectating earns no distance.
 
 Choose **Tools → Export GeoJSON** before exiting or changing scenes. Up to 900 samples remain in memory. Export is an explicit local download, with no route upload. The file contains simulated geographic coordinates, which may reveal which place you chose to explore.
 

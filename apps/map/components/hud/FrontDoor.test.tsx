@@ -12,6 +12,9 @@ import TopBar from "./TopBar";
 const H1 = /<h1[\s>]/i;
 const CATALOG = /href="\/catalog"/;
 const SEARCH = /<input[^>]*type="search"|role="search"/i;
+/** What the buttons in the bar say; the example searches are a row of their own. */
+const bar = (html: string) =>
+  [...html.split('aria-label="Example searches"')[0].matchAll(/<button.*?<\/button>/g)].map(([b]) => b.replace(/<[^>]*>/g, ""));
 
 describe("the front door in the server HTML", () => {
   it("the search form is a real form that works without JavaScript", () => {
@@ -30,10 +33,10 @@ describe("the front door in the server HTML", () => {
     expect(html).toMatch(SEARCH);
     expect(html).toMatch(CATALOG);
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="Explore or play"');
-    expect(html).toContain('aria-current="page"');
-    expect(html).toContain('aria-label="Play: drive on the globe here"');
-    expect(html).not.toContain('href="/practice/index.html#play"');
+    // The bar is the field and the search: no Play button, and no choice of one beside it.
+    expect(html).not.toMatch(/\bplay\b/i);
+    expect(bar(html)).toHaveLength(1);
+    expect(html).not.toContain("aria-current");
   });
 
   it("the desktop header carries the h1, the search field and the catalogue link", () => {
@@ -42,10 +45,10 @@ describe("the front door in the server HTML", () => {
     expect(html).toMatch(SEARCH);
     expect(html).toMatch(CATALOG);
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="Explore or play"');
-    expect(html).toContain('aria-current="page"');
-    expect(html).toContain('aria-label="Play: drive on the globe here"');
-    expect(html).not.toContain('href="/practice/index.html#play"');
+    expect(html).not.toMatch(/\bplay\b/i);
+    expect(html).not.toContain("aria-current");
+    // Explore is one of the bar's plain buttons, in the phone's order.
+    expect(bar(html).slice(1)).toEqual(["Layers", "Water", "Explore", "Share", "Tools"]);
   });
 });
 
@@ -79,5 +82,10 @@ describe("example chips", () => {
     const html = renderToStaticMarkup(<ExampleChips />);
     for (const q of EXAMPLE_QUERIES) expect(html).toContain(q);
     expect(html.match(/<button/g)).toHaveLength(EXAMPLE_QUERIES.length);
+  });
+
+  it("are places: a layer such as earthquakes is not one", () => {
+    expect(EXAMPLE_QUERIES).toEqual(["Austin, Texas", "Travis County, Texas"]);
+    expect(renderToStaticMarkup(<ExampleChips />)).not.toMatch(/earthquake/i);
   });
 });

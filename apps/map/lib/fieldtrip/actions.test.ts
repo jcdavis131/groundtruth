@@ -12,7 +12,6 @@ vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ s
 import { startFieldTrip, advanceFieldTrip, closeFieldTrip, focusFieldStop, showFieldStopOnMap } from "./actions";
 import { useFieldTrip } from "./store";
 import { useGlobe } from "@/lib/store/globe";
-import { usePlay } from "@/lib/play/store";
 import { useMobile, openPanels, closeAllPanels } from "@/lib/mobile/store";
 
 function point(id: string, lon: number): LayerFeature {
@@ -30,11 +29,11 @@ describe("native field-trip actions", () => {
   });
 
   it("parks competing modes and opens a real source snapshot in the mobile sheet", () => {
-    usePlay.getState().setMode("command");
+    useGlobe.getState().setMeasure({ mode: "distance" });
     useGlobe.getState().setTour({ active: true });
     useMobile.getState().setLayersOpen(true);
     startFieldTrip({ lon: -97, lat: 30 });
-    expect(usePlay.getState().mode).toBe("off");
+    expect(useGlobe.getState().measure.mode).toBe("off");
     expect(useGlobe.getState().tour.active).toBe(false);
     expect(mocks.stopTeleport).toHaveBeenCalledOnce();
     expect(openPanels()).toEqual(["fieldtrip", "info"]);

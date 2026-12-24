@@ -3,7 +3,6 @@
 import { allFeatures } from "@/lib/globe/registry";
 import { getViewer } from "@/lib/globe/cesium";
 import { useGlobe } from "@/lib/store/globe";
-import { usePlay } from "@/lib/play/store";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useMobile } from "@/lib/mobile/store";
 import { closeHere } from "@/lib/whatshere/here";
@@ -18,7 +17,6 @@ export function startFieldTrip(origin?: FieldOrigin) {
   const point = origin ?? { lon: g.view.lon, lat: g.view.lat };
   const stops = buildFieldTrip(allFeatures(), point, g.status);
   useTeleport.getState().stop();
-  usePlay.getState().setMode("off");
   g.setTour({ active: false, paused: false });
   g.setMeasure({ mode: "off" });
   g.setExploreOpen(false);

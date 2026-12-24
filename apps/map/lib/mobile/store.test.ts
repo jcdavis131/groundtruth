@@ -6,7 +6,7 @@ import { useIndicators } from "@/lib/indicators/store";
 import { useReleases } from "@/lib/releases/store";
 import { useWatchlists } from "@/lib/watch/store";
 import { useScreener } from "@/lib/screener/store";
-import { usePlay } from "@/lib/play/store";
+import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { useWorldModel } from "@/lib/liveWorld/store";
 
@@ -50,18 +50,16 @@ describe("mobile panel bookkeeping", () => {
     expect(useMobile.getState().sheet).toBe("half");
   });
 
-  it("makes insights and either play panel visible when opened alone, and closes them", () => {
+  it("makes insights and a field trip visible when opened alone, and closes them", () => {
     useGlobe.getState().setInsightsOpen(true);
     expect(openPanels()).toEqual(["insights"]);
     closeAllPanels();
     expect(openPanels()).toEqual([]);
-    for (const mode of ["command", "fisherman"] as const) {
-      usePlay.getState().setMode(mode);
-      expect(openPanels()).toEqual([mode]);
-      closeAllPanels();
-      expect(usePlay.getState().mode).toBe("off");
-      expect(openPanels()).toEqual([]);
-    }
+    useFieldTrip.getState().start({ lon: -97, lat: 30 }, []);
+    expect(openPanels()).toEqual(["fieldtrip"]);
+    closeAllPanels();
+    expect(useFieldTrip.getState().open).toBe(false);
+    expect(openPanels()).toEqual([]);
   });
 
   it("opens the live world sheet and stops its model when every panel is dismissed", () => {

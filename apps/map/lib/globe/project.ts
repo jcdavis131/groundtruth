@@ -1,10 +1,10 @@
 "use client";
 // Project a lon/lat onto the canvas in pixels when it faces the camera, or
-// null when it is behind the globe. The fog veil and the play markers use
-// this so nothing draws for the far side of the planet.
+// null when it is behind the globe. The field trip's markers use this so
+// nothing draws for the far side of the planet.
 
 import type * as CesiumNS from "cesium";
-import { getCesium } from "@/lib/globe/cesium";
+import { getCesium } from "./cesium";
 
 export interface ScreenPoint {
   x: number;

@@ -16,7 +16,6 @@ import { currentShare, parseShare, shareQuery } from "@/lib/globe/share";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useMobile } from "@/lib/mobile/store";
-import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import { canDropAt } from "./city";
@@ -85,7 +84,6 @@ function parkOthers() {
   useAscend.getState().stop();
   useLiveWorldSession.getState().close();
   closeFieldTrip();
-  usePlay.getState().setMode("off");
   useStrata.getState().setPicking(false);
   if (g.tour.active) g.setTour({ active: false, paused: false });
   if (g.measure.mode !== "off") g.setMeasure({ mode: "off" });
