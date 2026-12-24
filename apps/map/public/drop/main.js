@@ -1,6 +1,7 @@
 // Joins the engine (drop.wasm), the renderer (look.js), the network and the controls, and runs the frame loop.
 import { createNet, loadWasm, NetError } from "./net.js";
 import { createInput } from "./input.js";
+import { drawMinimap, mapFeatures } from "./minimap.js";
 
 const ABI = 2;
 /** Cars and people, then broad, needle and palm trees, a signal and a street lamp. */
@@ -359,6 +360,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     return false;
   }
   function put(cell) {
+    cell.map = mapFeatures(cell.reply.scene);
     // Replacing a cell: take the old one out, but never down to none, or the engine lands the player again.
     if (cell.standing && [...cells.values()].some((c) => c !== cell && c.standing)) engine.removeCell(cell.cx, cell.cy);
     engine.addCell(cell.cx, cell.cy, cell.reply.scene, cell.reply.terrain, (mesh) => look.addCell(cell.key, { ...mesh, box: cell.box }));
@@ -624,6 +626,28 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (at !== stripAt) { stripAt = at; $("strip").style.transform = `translateX(${-at}px)`; }
   }
 
+  // Mini-map (desktop only in CSS): redrawn at 10 a second from the cells already loaded.
+  const minimap = $("minimap");
+  let minimapAt = 0;
+  minimap.onclick = () => {
+    const wide = minimap.getAttribute("aria-expanded") !== "true";
+    minimap.setAttribute("aria-expanded", String(wide));
+    minimap.setAttribute("aria-label", `Mini-map: streets around you, north up. Activate to ${wide ? "narrow" : "widen"} it.`);
+    minimapAt = 0;
+    view.focus({ preventScroll: true });
+  };
+  function drawMap(now) {
+    if (now - minimapAt < 100 || !minimap.offsetParent) return;
+    minimapAt = now;
+    const canvas = $("minimap-view");
+    const wide = minimap.getAttribute("aria-expanded") === "true";
+    drawMinimap(canvas.getContext("2d"), {
+      width: canvas.width, height: canvas.height, lat: here.lat, lon: here.lon, facing,
+      radiusM: wide ? 500 : 250,
+      cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map),
+    });
+  }
+
   // Frame loop
   const still = { buttons: 0, ahead: 0, side: 0, yaw: 0, pitch: 0, up: 0 };
   const scene = { u: null, x: NaN, y: NaN, mode: 0, movers: null, moverCount: 0, weather: { cloud: 0.3, wet: 0, visibilityM: 30_000, wind: 0 }, width: 0, height: 0, detail: 1, calm: false };
@@ -677,7 +701,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     engine.advance(dt, arrival.over ? given : still, wide / Math.max(1, high), scene);
     // Drawn before any other engine call: those may grow the memory and empty the views in `scene`.
     look.draw(scene);
-    if (arrival.over) { turnCompass(); showHud(now); }
+    if (arrival.over) { turnCompass(); showHud(now); drawMap(now); }
     frames++;
     // Loading work is not the drawing's fault: those frames do not count against the scale.
     if (heavyWork()) skip = 2;
