@@ -1,9 +1,12 @@
 # The drop-in page's checks, on every pull request and push to master that
 # touches its Rust engine (apps/drop) or the page (apps/map/public/drop):
 # the engine's tests, that the committed drop.wasm belongs to the committed
-# source (hashes only, it is not built again here), and the tests of the
-# page's requests, against a server on 127.0.0.1. The browser tests
-# (page-test.mjs page, look-test.mjs) are not run here: see apps/drop/README.md.
+# source (hashes only, it is not built again here), the tests of the page's
+# requests, against a server on 127.0.0.1, and the tests of the page itself in
+# a real browser: the Google Chrome that GitHub's ubuntu image brings along,
+# drawing in software. Nothing is downloaded for it, and no Chrome is an error.
+# The drawing's own tests (look-test.mjs) are not run here: see
+# apps/drop/README.md.
 # Read-only: it needs no secrets and writes nothing.
 name: drop-ci
 
@@ -52,6 +55,18 @@ jobs:
         run: |
           npm ci --prefix tools --ignore-scripts
           node tools/page-test.mjs net
+
+      # Green it took two to three minutes on two busy cores. When nobody can
+      # land any more, nearly every test waits until its own time is up: about
+      # ten minutes (estimated).
+      # A failed test prints what the page showed and the page's own errors.
+      # DROP_SITE: a request that a test forgot to answer must not reach the
+      # live site; nothing listens on this port.
+      - name: tests of the page in a real browser
+        timeout-minutes: 15
+        env:
+          DROP_SITE: http://127.0.0.1:9
+        run: node tools/page-test.mjs page
 
       - name: tests of the engine
         run: |

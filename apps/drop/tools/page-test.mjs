@@ -1,10 +1,11 @@
 // Tests of web/net.js, input.js, main.js and index.html. The engine and the renderer are small fakes here.
 //   bash tools/one.sh node tools/page-test.mjs [net|page] [part of a name]     screenshots go to out/page/
+// More tests of the page are in tools/page/, one file for each piece of work: see the README there.
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "./browser.mjs";
 import { POLICY, serve } from "./serve.mjs";
 import { createNet, gate, loadWasm, memoryCache, NetError, readWeather, retryAfterMs, tilePlan } from "../../map/public/drop/net.js";
@@ -773,6 +774,8 @@ function fakes() {
 
 let browser;
 let site;
+/** An error in the console, other than the browser's own line about a request that was refused: these tests refuse many. */
+const isTrouble = (m) => m.type() === "error" && !/Failed to load resource/.test(m.text());
 /** A page with its own store, the site's replies faked at the network edge, and every policy break or script error recorded. */
 async function visit({ realLook = false, size = { width: 1280, height: 720 }, search = "?lat=30.2672&lon=-97.7431", answer = null, sky = true, context = {}, before = null, share = null, wait = true } = {}) {
   const ctx = share ?? await browser.newContext({ viewport: size, ...context });
@@ -780,7 +783,7 @@ async function visit({ realLook = false, size = { width: 1280, height: 720 }, se
   const seen = [];
   const trouble = [];
   page.on("pageerror", (e) => trouble.push(e.message));
-  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) trouble.push(m.text()); });
+  page.on("console", (m) => { if (isTrouble(m)) trouble.push(m.text()); });
   const items = JSON.stringify({ data: { years: [{ year: 2022, items: [{ id: "old", date: "2022-06-08" }] }, { year: 2024, items: [{ id: "tx_new", date: "2024-08-21" }] }] } });
   await page.route((url) => url.pathname.startsWith("/api/") || url.hostname.endsWith("microsoft.com") || url.hostname === "elevation.nationalmap.gov" || url.pathname.endsWith("/test.html"), async (route) => {
     const url = new URL(route.request().url());
@@ -808,6 +811,10 @@ async function visit({ realLook = false, size = { width: 1280, height: 720 }, se
   return { page, ctx, seen, trouble, log: (f) => page.evaluate(f), close: () => ctx.close() };
 }
 const steps = (page) => page.evaluate(() => window.log.steps.splice(0));
+/** Waits for three more pictures. Input is read once a picture, and a slow machine needs longer for one than any fixed time. */
+const drawn = async (page) => page.waitForFunction((n) => window.page.stats().frames >= n, 3 + await page.evaluate(() => window.page.stats().frames));
+/** On foot (0), in a car (1) or in the air (2); the page tells its controls a few times a second. */
+const goBy = async (page, mode) => { await page.evaluate((m) => { window.fakeMode = m; }, mode); await page.waitForFunction((word) => document.querySelector("#mode").textContent === word, ["Walking", "Driving", "Flying"][mode]); };
 const shot = (page, name) => page.screenshot({ path: join(root, "out/page", `${name}.png`) });
 
 /** Every control on screen is big enough, inside the screen and clear of the others. */
@@ -977,19 +984,18 @@ test("page", "a weak machine is told to draw less, and less motion reaches the r
 test("page", "keys", async () => {
   const v = await visit();
   const { page } = v;
-  const hold = async (...keys) => { await steps(page); for (const k of keys) await page.keyboard.down(k); await page.waitForTimeout(150); const s = await steps(page); for (const k of keys) await page.keyboard.up(k); await page.waitForTimeout(80); return s.at(-1); };
+  const hold = async (...keys) => { await steps(page); for (const k of keys) await page.keyboard.down(k); await drawn(page); const s = await steps(page); for (const k of keys) await page.keyboard.up(k); await page.waitForTimeout(80); return s.at(-1); };
   assert.deepEqual((await hold("KeyW", "KeyD")).slice(0, 3), [0, 1, 1]);
   assert.deepEqual((await hold("ArrowDown", "Shift")).slice(0, 2), [1, -1]);
   assert.deepEqual((await hold("Space")).filter((_, i) => i === 0 || i === 5), [6, 1]);
   assert.ok((await hold("ArrowRight"))[3] > 0, "right arrow turns right on foot");
-  await page.evaluate(() => { window.fakeMode = 1; });
-  await page.waitForTimeout(300);
+  await goBy(page, 1);
   assert.deepEqual((await hold("ArrowRight")).slice(2, 4), [1, 0], "and steers in a car");
   assert.equal(await page.locator("#mode").textContent(), "Driving");
   await steps(page);
   for (const [key, bit] of [["KeyE", 8], ["KeyC", 16], ["KeyF", 32]]) {
     await page.keyboard.press(key, { delay: 120 });
-    await page.waitForTimeout(60);
+    await drawn(page);
     assert.deepEqual((await steps(page)).map((s) => s[0]), [bit], `${key} counts once however long it is held`);
   }
   await page.keyboard.press("KeyH");
@@ -1012,7 +1018,7 @@ test("page", "mouse: a drag looks, up is up", async () => {
   await v.page.mouse.down();
   await steps(v.page);
   await v.page.mouse.move(700, 250, { steps: 4 });
-  await v.page.waitForTimeout(150);
+  await drawn(v.page);
   const s = await steps(v.page);
   const sum = (i) => s.reduce((t, r) => t + r[i], 0);
   assert.ok(Math.abs(sum(3) - 100 * 0.0022 * 1.6) < 1e-6, `yaw ${sum(3)}`);
@@ -1026,10 +1032,10 @@ test("page", "gamepad", async () => {
     window.pad = pad;
     Object.defineProperty(navigator, "getGamepads", { value: () => [null, pad] });
   } });
-  await v.page.waitForTimeout(150);
+  await drawn(v.page);
   assert.deepEqual((await steps(v.page)).at(-1), [0, 1, 0, 0, 0, 0]);
   await v.page.evaluate(() => { window.pad.axes[1] = 0; window.pad.buttons[2].pressed = true; });
-  await v.page.waitForTimeout(200);
+  await drawn(v.page);
   assert.equal((await steps(v.page)).filter((s) => s[0] === 8).length, 1);
   await v.close();
 });
@@ -1046,20 +1052,19 @@ test("page", "phone: stick, look and buttons together; targets are at least 44 p
   await touch("touchStart", [[cx, cy - 50], [300, 330]]);
   await steps(page);
   await touch("touchMove", [[cx, cy - 56], [340, 330]]);
-  await page.waitForTimeout(150);
+  await drawn(page);
   const s = await steps(page);
   assert.ok(s.at(-1)[1] > 0.95 && Math.abs(s.at(-1)[2]) < 0.02, `stick ${s.at(-1)}`);
   assert.ok(s.reduce((t, r) => t + r[3], 0) > 0.15, "the other finger turns");
   await touch("touchEnd", []);
-  await page.waitForTimeout(80);
+  await drawn(page);
   await steps(page);
   await page.locator('[data-do="action"]').tap();
-  await page.waitForTimeout(80);
+  await drawn(page);
   assert.deepEqual((await steps(page)).map((r) => r[0]), [8]);
   await page.locator('[data-do="run"]').tap();
   assert.equal(await page.locator('[data-do="run"]').getAttribute("aria-pressed"), "true");
-  await page.evaluate(() => { window.fakeMode = 2; });
-  await page.waitForTimeout(350);
+  await goBy(page, 2);
   assert.equal(await page.locator('[data-do="hold"]').textContent(), "Up");
   assert.ok(await page.locator('[data-do="sink"]').isVisible());
   await tidy(page, 390, 844);
@@ -1234,16 +1239,15 @@ test("page", "a hidden tab stands still and takes the live time again when shown
 test("page", "a held button that goes away is let go", async () => {
   const v = await visit({ size: { width: 390, height: 844 }, context: { hasTouch: true, isMobile: true } });
   const { page } = v;
-  const mode = async (m) => { await page.evaluate((x) => { window.fakeMode = x; }, m); await page.waitForTimeout(350); };
-  await mode(2);
+  await goBy(page, 2);
   const cdp = await v.ctx.newCDPSession(page);
   const b = await page.locator('[data-do="sink"]').boundingBox();
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + 20, y: b.y + 20 }] });
-  await page.waitForTimeout(100);
+  await drawn(page);
   assert.equal((await steps(page)).at(-1)[5], -1);
-  await mode(0);
+  await goBy(page, 0);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await mode(2);
+  await goBy(page, 2);
   await steps(page);
   await page.waitForTimeout(100);
   assert.deepEqual(await steps(page), []);
@@ -1289,15 +1293,14 @@ test("page", "photos: gaps at a sheet's edge are left clear, not failed", async 
 test("page", "a lost graphics context comes back with every cell", async () => {
   const v = await visit();
   const { page } = v;
-  await page.waitForFunction(() => window.page.stats().cells === 5 && window.log.photos.length >= 5, null, { timeout: 20_000 });
+  await page.waitForFunction(() => window.page.stats().cells === 5 && window.log.photos.length >= 5);
   await page.evaluate(() => { const gl = document.querySelector("#view").getContext("webgl2"); window.ext = gl.getExtension("WEBGL_lose_context"); window.log.cells.clear(); window.log.photos.length = 0; window.ext.loseContext(); });
-  await page.waitForTimeout(200);
-  assert.match(await page.locator("#notice").innerText(), /Bringing it back/);
+  await until(async () => /Bringing it back/.test(await page.locator("#notice").innerText()), "the message about the lost picture");
   const stood = await v.log(() => window.page.stats().frames);
   await page.waitForTimeout(150);
   assert.equal(await v.log(() => window.page.stats().frames), stood);
   await page.evaluate(() => window.ext.restoreContext());
-  await page.waitForFunction(() => window.log.looks === 2 && window.log.cells.size === 5 && window.log.photos.length >= 5, null, { timeout: 15_000 });
+  await page.waitForFunction(() => window.log.looks === 2 && window.log.cells.size === 5 && window.log.photos.length >= 5);
   assert.equal(await v.log(() => window.log.bad), 0);
   assert.equal(await v.log(() => window.log.disposed), 1, "the old renderer does not come back beside the new one");
   assert.equal(await v.log(() => window.log.removed.length), 5, "never more cells in the engine than on the ground");
@@ -1395,18 +1398,43 @@ test("page", "arrival tells the truth while it waits (picture)", async () => {
   await v.close();
 });
 
+/** Takes in the tests of tools/page/*.mjs. A file that cannot be loaded, or that brings none, is a failed test. */
+async function pageFiles() {
+  const helpers = { browser, origin: `http://127.0.0.1:${site.port}`, visit, until, drawn, goBy, steps, shot, tidy, isStreets, isTiles, isOld, replies: { scene, oldScene, terrain, tiles, photo } };
+  for (const file of (await readdir(join(root, "tools/page"))).filter((name) => name.endsWith(".mjs")).sort()) {
+    let brought = 0;
+    try {
+      const { default: add } = await import(pathToFileURL(join(root, "tools/page", file)));
+      assert.equal(typeof add, "function", "it has no `export default` function that takes the helpers");
+      await add({ ...helpers, test: (name, run) => { brought++; test("page", `${file.slice(0, -4)}: ${name}`, run); } });
+      assert.ok(brought, "it brings no test");
+    } catch (error) { tests.push([`page: tools/page/${file} cannot be used`, () => { throw error; }]); }
+  }
+}
+/** A page that hangs never answers again. Its test ends all the same, with its name in the log. */
+const within = (ms, work) => { let timer; return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new Error(`not done after ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(timer)); };
+/** What stood on each open page when a test failed, and the page's own errors: on GitHub the log is all there is to see. */
+async function tellPages() {
+  for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) {
+    const words = await within(3000, page.locator("body").innerText()).catch(() => "(it does not answer)");
+    const errors = [...await page.pageErrors(), ...(await page.consoleMessages()).filter(isTrouble).map((m) => m.text())];
+    console.log(`     page   ${page.url()}\n     shows  ${words.replace(/\s+/g, " ").slice(0, 700)}\n     errors ${[...new Set(errors.map((e) => e.stack ?? e))].slice(0, 5).join("\n            ") || "none"}`);
+  }
+}
+
 await mkdir(join(root, "out/page"), { recursive: true });
 let failed = 0;
 try {
-  if (only !== "net") { browser = await launch(); site = await serve(); }
+  if (only !== "net") { browser = await launch(); console.log(`in Chrome ${browser.version()}`); site = await serve(); await pageFiles(); }
   for (const [name, run] of tests) {
     const began = Date.now();
-    try { await run(); console.log(`ok   ${name} (${Date.now() - began} ms)`); }
-    catch (error) { failed++; console.log(`FAIL ${name}\n${error.stack}`); for (const c of browser?.contexts() ?? []) await c.close(); }
+    try { await within(120_000, run()); console.log(`ok   ${name} (${Date.now() - began} ms)`); }
+    catch (error) { failed++; console.log(`FAIL ${name}\n${error.stack}`); await tellPages().catch((e) => console.log(e.message)); for (const c of browser?.contexts() ?? []) await c.close(); }
   }
 } finally {
   await browser?.close();
   site?.close();
 }
 console.log(`${tests.length - failed} passed, ${failed} failed, 0 skipped`);
-process.exitCode = failed ? 1 : 0;
+if (!tests.length) console.log(`No test is called "${process.argv.slice(2).join(" ")}", so nothing was tested.`);
+process.exitCode = failed || !tests.length ? 1 : 0;

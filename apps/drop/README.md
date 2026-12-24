@@ -18,10 +18,13 @@ bash tools/build-web.sh                          # builds drop.wasm and records 
 cargo test --release                             # the engine
 node tools/engine-hash.mjs                       # that neither drop.wasm nor this source changed since the last build
 npm ci --prefix tools
-node tools/page-test.mjs                         # requests, controls and page, with fakes, in Chrome
+node tools/page-test.mjs                         # requests, controls and page, with fakes, in Chrome; more tests of the page: tools/page/README.md
 node tools/look-test.mjs                         # drawing, in Chrome without a graphics card
 node tools/serve.mjs                             # the page here, with /api passed to the live site
 node tools/drop-test.mjs out austin:30.2672:-97.7431:15   # a real place on live data, with pictures
 ```
+
+The tests use the installed Chrome or Chromium; `DROP_CHROME=/path/to/chrome` names another one. On GitHub `drop-ci.yml` runs the engine's tests
+and both halves of `page-test.mjs` (`net` and `page`) for every pull request that touches this folder or the page; `look-test.mjs` runs only by hand.
 
 `data/hipparcos_bright.csv` is from the ESA Hipparcos Catalogue (1997, ESA SP-1200); `data/fetch_stars.sh` fetches it again.
