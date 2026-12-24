@@ -5,9 +5,8 @@ import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { closeFieldTrip } from "@/lib/fieldtrip/actions";
 import { cancelFieldTripFlight } from "@/lib/fieldtrip/flight";
 import { getViewer } from "@/lib/globe/cesium";
-import { projectVisible } from "@/lib/play/project";
+import { projectVisible } from "@/lib/globe/project";
 import { useGlobe } from "@/lib/store/globe";
-import { usePlay } from "@/lib/play/store";
 import { useTeleport } from "@/lib/live/teleportStore";
 
 /** A screen overlay, never a fabricated geographic layer or a road route. */
@@ -68,7 +67,6 @@ export default function FieldTripScene() {
     const remove = viewer.scene.postRender.addEventListener(draw);
     const cancel = cancelFieldTripFlight;
     const visibility = () => { if (document.hidden) cancel(); };
-    const offPlay = usePlay.subscribe((s) => { if (s.mode !== "off") closeFieldTrip(); });
     const offTeleport = useTeleport.subscribe((s) => { if (s.active) closeFieldTrip(); });
     // Leave the trip before another mode starts moving the camera.
     const offGlobe = useGlobe.subscribe((s) => {
@@ -80,7 +78,7 @@ export default function FieldTripScene() {
     viewer.scene.requestRender();
     return () => {
       remove();
-      offPlay(); offTeleport(); offGlobe(); offTrip();
+      offTeleport(); offGlobe(); offTrip();
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("blur", cancel);
     };

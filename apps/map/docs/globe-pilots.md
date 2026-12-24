@@ -1,8 +1,9 @@
 # Globe pilots
 
-Play on the main globe spawns seven named autonomous pilots (Learner,
-Courier, Drifter, Scout, Racer, Skipper, Rescue) alongside your car, all
-on one shared fixed 60 Hz tick. Tap a roster name to spectate, **Drive**
+The link `/?play=hudson` opens a drive on the main globe. The drive
+spawns seven named autonomous pilots (Learner, Courier, Drifter, Scout,
+Racer, Skipper, Rescue) alongside your car, all on one shared fixed
+60 Hz tick. Tap a roster name to spectate, **Drive**
 to take over that vehicle in place, **Release to AI** to hand it back,
 **Own car** to return the camera. Inputs clear on every switch and on
 window blur.
@@ -31,9 +32,9 @@ holdout comparison before adopting any parameter change in
 `lib/globe/pilots.ts` (keep the harness mirror in sync; a test asserts
 profile params match).
 
-## NYC traffic (default Play) and free driving
+## NYC traffic and free driving
 
-Play opens NYC traffic: five car pilots plus your car drive the real
+**NYC traffic** in the drive HUD: five car pilots plus your car drive the real
 Midtown road graph and Skipper/Rescue patrol a constrained Hudson River
 channel in distinct hulls (inertia, drag, wide turns). Roads and
 building footprints come from the georeferenced practice scene

@@ -37,13 +37,14 @@ export function SiteSearch({ className = "" }: { className?: string }) {
         placeholder="Search a place or record"
         // A tap or click opens the palette straight away (no focus, so a phone
         // does not zoom into this field first); the keyboard types here and
-        // Enter hands the text over.
+        // Enter hands the text over. The browser's own clear button could never be
+        // clicked here, and it takes room from the placeholder on a phone.
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
           setSearchOpen(true, e.currentTarget.value.trim());
         }}
-        className="h-11 w-full min-w-0 rounded-md border border-border bg-background/80 pl-9 pr-3 text-[15px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+        className="h-11 w-full min-w-0 rounded-md border border-border bg-background/80 pl-9 pr-3 text-[15px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
     </form>
   );
@@ -61,8 +62,8 @@ export function CatalogLink({ className = "" }: { className?: string }) {
   );
 }
 
-/** Real starting points, so first value is one tap instead of a blank field. */
-export const EXAMPLE_QUERIES = ["Austin, Texas", "Travis County, Texas", "earthquakes"] as const;
+/** Real places to start from, so first value is one tap instead of a blank field. */
+export const EXAMPLE_QUERIES = ["Austin, Texas", "Travis County, Texas"] as const;
 
 export function ExampleChips({ className = "" }: { className?: string }) {
   const setSearchOpen = useGlobe((s) => s.setSearchOpen);

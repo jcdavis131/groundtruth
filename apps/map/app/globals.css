@@ -1798,9 +1798,6 @@ html:not([data-mode="desk"]) .mpc-pad[aria-selected="true"] {
   transform: translateY(3px);
   box-shadow: 0 2px 0 rgba(0,0,0,0.3), inset 0 3px 9px rgba(0,0,0,0.25), 0 0 16px color-mix(in oklab, var(--mpc-lcd-ink) 40%, transparent);
 }
-html:not([data-mode="desk"]) .mpc-pad .mpc-pad-num {
-  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; opacity: 0.85;
-}
 html:not([data-mode="desk"]) .mpc-silk {
   text-transform: uppercase; letter-spacing: 0.12em; font-size: 11px; font-weight: 700;
   color: var(--muted-foreground);

@@ -7,7 +7,6 @@ import { flyTo, stopFollowing } from "@/lib/globe/camera";
 import { goLive } from "@/lib/globe/clock";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useMobile } from "@/lib/mobile/store";
-import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
 import { closeHere } from "@/lib/whatshere/here";
 import type { WorldRegion } from "./contract";
@@ -148,7 +147,6 @@ export function startLiveWorld() {
   useLiveWorldSession.getState().close();
   closeFieldTrip();
   useTeleport.getState().stop();
-  usePlay.getState().setMode("off");
   state.setTour({ active: false, paused: false });
   state.setMeasure({ mode: "off" });
   if (state.clock.timeMachine || state.clock.offsetMs !== 0 || state.clock.multiplier !== 1 || !state.clock.animate) goLive();

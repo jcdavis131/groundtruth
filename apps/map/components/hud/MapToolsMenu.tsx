@@ -4,7 +4,6 @@ import { Popover } from "@base-ui/react/popover";
 import { Activity, Bell, CalendarDays, ChevronDown, CircleStop, Compass, Crosshair, Droplets, Ellipsis, Gamepad2, Home, Landmark, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Sun, Table2, Zap, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import DropInButton from "@/components/dropin/DropInButton";
-import PlayToggles from "@/components/play/PlayToggles";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
 import { setMeasureMode } from "@/lib/globe/measure";
@@ -14,9 +13,7 @@ import { isPanelOpen, setPanel } from "@/lib/personas/actions";
 import { GUIDE_BY_ID } from "@/lib/personas/guides";
 import { PERSONA_BY_ID, type PanelId, type PersonaId } from "@/lib/personas/registry";
 import { useLens } from "@/lib/personas/store";
-import { usePlay } from "@/lib/play/store";
 import { useGlobe } from "@/lib/store/globe";
-import { useDrive } from "@/lib/store/drive";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { closeLiveWorld, startLiveWorld } from "@/lib/liveWorld/actions";
 import { useDesk } from "@/lib/desk/store";
@@ -68,10 +65,7 @@ function toggleReport(id: ReportId, mobile: boolean) {
 
 export function toggleMapMeasure(mobile: boolean) {
   const measuring = useGlobe.getState().measure.mode !== "off";
-  if (!measuring) {
-    expandSheet(mobile);
-    usePlay.getState().setMode("off");
-  }
+  if (!measuring) expandSheet(mobile);
   // Leave the saved shape and readout visible when standing down.
   setMeasureMode(measuring ? "off" : "distance");
 }
@@ -119,34 +113,6 @@ export function MapBrand() {
         </span>
       </button>
     </h1>
-  );
-}
-
-export function SiteModeChoice({ compact = false }: { compact?: boolean }) {
-  const item = `inline-flex min-h-11 items-center justify-center gap-1 rounded-md font-medium ${focusStyle} ${compact ? "px-2 text-xs" : "px-2.5 text-[13px]"}`;
-  return (
-    <nav aria-label="Explore or play" className="flex shrink-0 items-center rounded-lg border border-border bg-background/55 p-0.5">
-      {compact ? (
-        <span className="sr-only" aria-current="page">Explore</span>
-      ) : (
-        <button type="button" aria-current="page" aria-haspopup="dialog"
-          className={`${item} bg-accent text-primary`}
-          onClick={(event) => {
-            event.currentTarget.focus();
-            setPanel("explore", true);
-          }}
-        >
-          <Compass aria-hidden="true" className="size-4 shrink-0" />
-          Explore
-        </button>
-      )}
-      <button type="button" aria-label="Play: drive on the globe here" title="Drive on the globe here (practice course in Tools)"
-        className={`${item} hud-btn--primary min-w-11`}
-        onClick={() => useDrive.getState().start()}>
-        {!compact && <Gamepad2 aria-hidden="true" className="size-4 shrink-0" />}
-        Play
-      </button>
-    </nav>
   );
 }
 
@@ -258,7 +224,7 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 })}>Insights</ToolItem>
                 <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
               </section>
-              <section aria-label="Map controls and play modes" className="mt-1 grid grid-cols-2 gap-x-1 border-t border-border pt-1">
+              <section aria-label="Play and map controls" className="mt-1 grid grid-cols-2 gap-x-1 border-t border-border pt-1">
                 <DropInButton className={menuItemStyle} onSelect={() => {
                   // The drop-in bar takes the focus.
                   transfersFocus.current = true;
@@ -286,15 +252,12 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                   else void state.start();
                 })}>{teleporting ? "Next teleport stop" : "Start teleporting"}</ToolItem>
                 {teleporting && <ToolItem icon={CircleStop} onClick={() => run(() => useTeleport.getState().stop())}>Stop teleporting</ToolItem>}
-                <PlayToggles menuItemClassName={menuItemStyle} onSelect={() => {
-                  if (usePlay.getState().mode !== "off") expandSheet(mobile);
-                  setOpen(false);
-                }} />
-                {mobile && <ToolItem icon={Link2} onClick={() => run(() => setPanel("share", true))}>Share map</ToolItem>}
               </section>
               <section aria-label="Workspace and resources" className="mt-1 grid grid-cols-2 gap-x-1 border-t border-border pt-1">
                 <VoiceControl menuItemClassName={menuItemStyle} />
-                {!mobile && <DeskToggle menuItemClassName={menuItemStyle} onSelect={() => setOpen(false)} />}
+                {mobile
+                  ? <ToolItem icon={Link2} onClick={() => run(() => setPanel("share", true))}>Share map</ToolItem>
+                  : <DeskToggle menuItemClassName={menuItemStyle} onSelect={() => setOpen(false)} />}
                 <ToolItem icon={Moon} onClick={() => applyTheme(currentTheme() === "dark" ? "light" : "dark")}>Toggle theme</ToolItem>
                 <ToolItem icon={Settings2} aria-haspopup="dialog" onClick={() => {
                   dismissForDialog();
@@ -302,7 +265,7 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 }}>Settings and keys</ToolItem>
                 <CatalogLink className="min-h-11 rounded-md px-2.5 text-[13px] hover:bg-accent" />
                 <AboutButton compact onOpen={dismissForDialog} finalFocus={() => trigger.current ?? true} />
-                {mobile && <p className="col-span-2 px-2.5 pb-1 pt-2 text-xs text-muted-foreground">Desk workspace is available on desktop.</p>}
+                {mobile && <p className="self-center px-2.5 py-1 text-xs leading-tight text-muted-foreground">Desk workspace is available on desktop.</p>}
               </section>
             </FadeContent>
           </Popover.Popup>

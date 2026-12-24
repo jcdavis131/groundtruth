@@ -5,7 +5,7 @@ import CityButton from "@/components/dropin/CityButton";
 import { setPanel } from "@/lib/personas/actions";
 import { CatalogLink, ExampleChips, SiteSearch } from "./FrontDoor";
 import { PROOF_LINE } from "@/lib/seo/base";
-import MapToolsMenu, { MapAction, MapBrand, MapLayersButton, MapRoleButton, SiteModeChoice } from "./MapToolsMenu";
+import MapToolsMenu, { MapAction, MapBrand, MapExploreButton, MapLayersButton, MapRoleButton } from "./MapToolsMenu";
 
 export function fmtUtc(ms: number): string {
   if (!ms) return "—";
@@ -17,11 +17,11 @@ export default function TopBar() {
     <header data-hud-occluder className="pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-3">
       <div className="hud-panel map-toolbar pointer-events-auto flex h-[52px] min-w-0 items-center gap-2 px-1.5 lg:gap-3 lg:px-2">
         <MapBrand />
-        <SiteModeChoice />
         <SiteSearch className="flex-1" />
         <nav aria-label="Map controls" className="flex shrink-0 items-center gap-0.5 lg:gap-1">
           <MapLayersButton mobile={false} />
           <MapRoleButton mobile={false} />
+          <MapExploreButton mobile={false} />
           <MapAction mobile={false} icon={Link2} title="Copy a link to this view" onClick={() => setPanel("share", true)}>Share</MapAction>
           <MapToolsMenu mobile={false} />
         </nav>

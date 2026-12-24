@@ -30,8 +30,6 @@ const TITLES: Record<string, string> = {
   area: "Area",
   here: "What's here",
   insights: "Insights",
-  command: "Command",
-  fisherman: "Fish",
 };
 
 function pixels(value: string): number {

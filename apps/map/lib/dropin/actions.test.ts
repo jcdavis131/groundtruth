@@ -36,8 +36,8 @@ vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ s
 
 import { cancelDropIn, confirmCentre, divePose, dropInAt, dropInBusy, dropInClick, dropInFocus, notePointer, nudge, restoreDropIn, startDropIn } from "./actions";
 import { IDLE, useDropIn } from "./store";
+import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { useGlobe } from "@/lib/store/globe";
-import { usePlay } from "@/lib/play/store";
 import { useHere } from "@/lib/whatshere/here";
 import { useStrata } from "@/lib/fabric/strataStore";
 
@@ -337,11 +337,11 @@ describe("dropping in", () => {
   });
 
   it("parks the other modes that own a click", () => {
-    usePlay.getState().setMode("command");
+    useFieldTrip.getState().start({ lon: -97, lat: 30 }, []);
     useGlobe.getState().setTour({ active: true });
     useStrata.setState({ picking: true });
     startDropIn("mouse");
-    expect(usePlay.getState().mode).toBe("off");
+    expect(useFieldTrip.getState().open).toBe(false);
     expect(useGlobe.getState().tour.active).toBe(false);
     expect(useStrata.getState().picking).toBe(false);
     expect(mocks.stopTeleport).toHaveBeenCalled();
