@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { viewKey, type FetchContext } from "@/lib/layers/types";
+import { weatherLayer } from "@/lib/layers/weather";
+import { visitorName } from "@/lib/world/cell/service";
 
 let GET: typeof import("./route").GET;
 beforeEach(async () => {
@@ -211,4 +214,218 @@ describe("/api/weather", () => {
     expect(await (await GET(request())).json()).toMatchObject({ source: "open-meteo", data: { points: [{ time: "2026-12-05T14:44:00.000Z" }] } });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+});
+
+/** The question a page asks, from one address. */
+const ask = (lats: number[], lons: number[], address?: string) =>
+  GET(new NextRequest(`http://localhost/api/weather?lats=${lats.map((x) => x.toFixed(2))}&lons=${lons.map((x) => x.toFixed(2))}`,
+    address ? { headers: { "x-vercel-forwarded-for": address } } : undefined));
+let question = 0;
+/** A question of the largest size, for 36 places nobody has asked for unless `n` says which. */
+const largest = (address?: string, n = question++) =>
+  ask(Array.from({ length: 36 }, (_, i) => i), Array.from({ length: 36 }, () => (n % 18_000) / 100), address);
+const kept = (response: Response) => response.headers.get("cache-control");
+const placesIn = (url: string) => new URL(url).searchParams.get("latitude")!.split(",").length;
+
+/** Open-Meteo in good health: one reading for each place, timed at the last quarter of an hour. */
+const healthy = async (input: string) => Response.json(Array.from({ length: placesIn(input) }, (_, i) => ({
+  latitude: i, longitude: 0, current: { time: Math.floor(Date.now() / 900_000) * 900, temperature_2m: 16 },
+})));
+
+describe("/api/weather at the edge", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(CHECKED);
+  });
+
+  it("lets the edge keep a whole answer for the rest of its ten minutes here, so the two ages never add up", async () => {
+    const fetch = vi.fn(healthy);
+    vi.stubGlobal("fetch", fetch);
+    expect(kept(await ask([38.28, 38.3], [-85.76, -85.7]))).toBe("public, max-age=0, s-maxage=600, stale-while-revalidate=60");
+    vi.setSystemTime(CHECKED + 240_000);
+    expect(kept(await ask([38.28, 38.3], [-85.76, -85.7]))).toBe("public, max-age=0, s-maxage=360, stale-while-revalidate=60");
+    vi.setSystemTime(CHECKED + 599_500);
+    expect(kept(await ask([38.28, 38.3], [-85.76, -85.7]))).toBe("no-store");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("never lets a reading grow older than 45 minutes at the edge", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => openMeteo("2026-12-05T15:12:00Z")));
+    // Read 43 min 54 s after its time: 66 s are left, and none for handing it out late.
+    expect(kept(await GET(request()))).toBe("public, max-age=0, s-maxage=66, stale-while-revalidate=0");
+  });
+
+  it("keeps the NOAA station's answer for two minutes at most", async () => {
+    const fetch = vi.fn().mockImplementationOnce(quota).mockImplementation(freshNws);
+    vi.stubGlobal("fetch", fetch);
+    const first = GET(request());
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await (await first).clone().json()).toMatchObject({ source: "nws-api" });
+    expect(kept(await first)).toBe("public, max-age=0, s-maxage=120, stale-while-revalidate=60");
+    await vi.advanceTimersByTimeAsync(60_000);
+    const later = kept(await GET(request()));
+    expect(Number(/s-maxage=(\d+)/.exec(later!)![1])).toBeLessThanOrEqual(60);
+  });
+
+  it.each([
+    ["a place is missing", [{ time: 1, temperature_2m: 3 }]],
+    ["a place has no time", [{ time: 1, temperature_2m: 3 }, { temperature_2m: 4 }]],
+    ["a place has a time and no reading", [{ time: 1, temperature_2m: 3 }, { time: 1 }]],
+  ])("does not let the edge keep an answer in which %s", async (_, current) => {
+    const time = Date.parse("2026-12-05T15:45:00Z") / 1000;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(current.map((c) => ({ latitude: 38, longitude: -86, current: "time" in c ? { ...c, time } : c })))));
+    const response = await ask([38.1, 38.2], [-86, -86]);
+    expect(response.status).toBe(200);
+    expect(kept(response)).toBe("no-store");
+  });
+
+  it("does not let the edge keep an error, nor an old answer handed out because the refresh failed", async () => {
+    expect(kept(await ask([1, 2], [1]))).toBe("no-store");
+    expect(kept(await ask(Array(37).fill(1), Array(37).fill(1)))).toBe("no-store");
+    vi.stubGlobal("fetch", vi.fn().mockImplementationOnce(() => openMeteo("2026-12-05T15:45:00Z"))
+      .mockImplementation(async () => Response.json({ reason: "service down" }, { status: 503 })));
+    await GET(request());
+    vi.setSystemTime(CHECKED + 600_001);
+    const old = await GET(request());
+    expect([old.status, kept(old)]).toEqual([200, "no-store"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    const failed = await ask([10], [10]);
+    expect([failed.status, kept(failed)]).toEqual([502, "no-store"]);
+  });
+});
+
+describe("/api/weather for one visitor", () => {
+  const FLOOD = "203.0.113.7";
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(CHECKED);
+    vi.stubGlobal("fetch", vi.fn(healthy));
+  });
+  /** Takes all 7,200 places out of a purse at one moment. The answers come later, one every tenth of a second. */
+  function empty(address: string) {
+    for (let i = 0; i < 200; i++) void largest(address);
+  }
+
+  it("cuts off 600 of the largest questions from one address in a minute, and nobody else", async () => {
+    let answered = 0;
+    for (let i = 0; i < 600; i++) {
+      const response = await largest(FLOOD);
+      if (response.status === 200) answered++;
+      else expect([response.status, kept(response)]).toEqual([429, "no-store"]);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    // 7,200 places at once and 3 more a second.
+    expect(answered).toBe(Math.floor((7_200 + 3 * 59.9) / 36));
+    expect((await largest("198.51.100.4")).status).toBe(200);
+  });
+
+  it("says when to ask again, and answers then; a single place is let in long before a large question", async () => {
+    empty(FLOOD);
+    const refused = await largest(FLOOD);
+    expect([refused.status, refused.headers.get("retry-after"), kept(refused)]).toEqual([429, "12", "no-store"]);
+    expect(await refused.json()).toEqual({ error: "Too many new places at once. Ask again in 12 s.", retryAfterS: 12 });
+    expect((await ask([51.5], [-0.12], FLOOD)).headers.get("retry-after")).toBe("1");
+    await vi.advanceTimersByTimeAsync(12_000);
+    const [large, single] = [largest(FLOOD), ask([51.5], [-0.12], FLOOD)];
+    expect((await single).status).toBe(429);
+    await vi.advanceTimersByTimeAsync(1000);
+    const later = ask([51.5], [-0.12], FLOOD);
+    expect((await largest(FLOOD)).status).toBe(429);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([(await large).status, (await later).status]).toEqual([200, 200]);
+  });
+
+  it("gives kept answers for free, and leaves another visitor's same question alone", async () => {
+    expect((await ask([51.5], [-0.12], FLOOD)).status).toBe(200);
+    empty(FLOOD);
+    expect((await largest(FLOOD)).status).toBe(429);
+    expect((await ask([51.5], [-0.12], FLOOD)).status).toBe(200);
+    const [mine, theirs] = [largest(FLOOD, 17_000), largest("198.51.100.4", 17_000)];
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([(await mine).status, (await theirs).status]).toEqual([429, 200]);
+  });
+
+  it.each([
+    ["2001:db8:1:2::1", ["2001:0DB8:1:2:ffff:0:0:9", "2001:db8:1:3::1", "2001:db8:1::1", "2001:db8:1:2:3::"]],
+    ["203.0.113.9", ["::ffff:203.0.113.9", "203.0.113.9, 10.0.0.1", "203.0.113.10"]],
+  ])("takes for one visitor what the cell service takes for one: %s", async (used, others) => {
+    empty(used);
+    for (const other of others) {
+      let refused = false;
+      void largest(other).then((response) => { refused = response.status === 429; });
+      // A refusal comes at once; whoever is let in stands in line at the gate or finds it full.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(refused, other).toBe(visitorName(used) === visitorName(other.split(",")[0]));
+    }
+  });
+
+  it("does not put everybody without an address into one purse", async () => {
+    for (let i = 0; i < 260; i++) {
+      expect((await largest()).status).toBe(200);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+  });
+
+  it("remembers 5,000 visitors and forgets the one not seen for longest", async () => {
+    empty(FLOOD);
+    const crowd = (net: number, people: number) => {
+      for (let i = 0; i < people; i++) void ask([i / 100], [net], `10.${net}.${i >> 8}.${i & 255}`);
+    };
+    crowd(1, 4_999);
+    expect((await largest(FLOOD)).status).toBe(429);
+    crowd(2, 5_000);
+    // Forgotten, so let in; the queue at the gate is full by now and turns the question away.
+    expect((await largest(FLOOD)).status).toBe(502);
+  });
+
+  it("takes nothing for a question that is turned away before it is sent", async () => {
+    empty(FLOOD);
+    void largest("198.51.100.4");
+    // The queue at the gate is full: 250 questions, more than a purse holds, are turned away and cost nothing.
+    for (let i = 0; i < 250; i++) expect((await largest("198.51.100.5")).status).toBe(502);
+  });
+
+  it("charges for a question that was sent, also when it failed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ reason: "service down" }, { status: 503 })));
+    const statuses: number[] = [];
+    for (let i = 0; i < 205; i++) {
+      statuses.push((await largest(FLOOD)).status);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect([statuses[0], statuses[204]]).toEqual([502, 429]);
+  });
+
+  /**
+   * The globe's own layer, asking this route from one address. LayerHost asks once the camera has been still for
+   * 0.7 s, and only when viewKey changed.
+   */
+  function globe(publisher: (input: string) => Promise<Response>) {
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/weather")
+      ? GET(new NextRequest(`http://localhost${input}`, { headers: { "x-vercel-forwarded-for": FLOOD } })) : publisher(input)));
+    return (view: FetchContext["view"]) => weatherLayer.fetch({ keys: {}, view, now: Date.now(), options: {} });
+  }
+  const viewAfter = (move: number) =>
+    ({ lon: ((move * 7.3) % 360) - 180, lat: ((move * 3.1) % 120) - 60, height: 2_000_000, heading: 0, pitch: -90 });
+
+  it("never meets somebody who moves the globe while Open-Meteo refuses: its own words stay on the page", async () => {
+    const show = globe(async (input) => input.startsWith(NWS) ? Response.json({}, { status: 404 }) : quota());
+    for (let move = 0; move < 300; move++) {
+      // The page tries a failed question once more (app/providers.tsx).
+      for (let attempt = 0; attempt < 2; attempt++) await expect(show(viewAfter(move))).rejects.toThrow("Daily API request limit exceeded");
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+  }, 20_000);
+
+  it("never meets somebody who moves the globe every other second for ten minutes", async () => {
+    const show = globe(healthy);
+    const seen = new Set<string>();
+    for (let move = 0; move < 300; move++) {
+      seen.add(viewKey(viewAfter(move)));
+      expect((await show(viewAfter(move))).collection.features).toHaveLength(25);
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(seen.size).toBe(300);
+    const asked = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("https:"));
+    expect(asked.reduce((sum, url) => sum + placesIn(url), 0)).toBe(7_500);
+  }, 20_000);
 });
