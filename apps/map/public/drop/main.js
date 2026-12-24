@@ -273,7 +273,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       if (cell.stop.signal.aborted) return;
       if (!(error instanceof NetError)) console.error(error);
       const words = error instanceof NetError ? error.message : "The streets could not be read.";
-      if (cell === centre && !arrival.over) return stopCentre(cell, `The streets here did not load. ${words}`, false);
+      if (cell === centre && !arrival.over) return stopCentre(cell, `The streets did not load. ${words}`, false);
       cell.state = "failed";
       if (error.status === 400) {
         // The site will say the same every time.
