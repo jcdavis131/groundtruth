@@ -41,7 +41,8 @@ export const LIMITS = {
   mapTotalMs: 44_000,
   /**
    * With less time left than this no question is started: a whole cell took VK Maps 6 to 13 s, three of four over 9 s,
-   * and Dresel Systems 16 s (README.md, "Measured"). A later one mostly reaches nobody and still uses up a service's hour.
+   * and Dresel Systems 16 s (README.md, "Measured"). A later one to them mostly reaches nobody and still uses up their hour.
+   * FOSSGIS answers in about 2 s and could start later; a number of its own won nothing in the simulation, so there is one for all.
    */
   mapLeastMs: 12_000,
   /** The same for a quarter of a full cell, which nobody has measured yet. */
