@@ -1,6 +1,6 @@
 "use client";
-// Globe free-drive mode flag. Play starts it; DriveMode owns the Cesium
-// wiring and clears it on exit. Deliberately tiny, like the other stores.
+// Globe free-drive mode flag. The link /?play=hudson starts it; DriveMode owns
+// the Cesium wiring and clears it on exit. Deliberately tiny, like the other stores.
 import { create } from "zustand";
 import type { DriveCamera } from "@/lib/globe/drive";
 import { nextDriveCamera } from "@/lib/globe/drive";

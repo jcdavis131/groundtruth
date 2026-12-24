@@ -4666,7 +4666,7 @@
     },
     "/api/play": {
       "get": {
-        "summary": "Play modes: the county a point is in (Census TIGERweb) — what Command claims and Fisherman casts on",
+        "summary": "The county a point is in (Census TIGERweb)",
         "tags": [
           "fabric"
         ],

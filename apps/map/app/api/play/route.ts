@@ -1,9 +1,10 @@
-// Play-mode API: the server-side lookups the two game modes need.
+// The county a point is in, from Census TIGERweb. The globe itself does not
+// ask this route; public/openapi.json documents it for others.
 //
 //   /api/play?op=county&lon=-97.74&lat=30.27
-//       The county a point is in (TIGERweb, cached 30 days by the point).
-//       { county: { geoid, name, basename, state } | null }. A null county
-//       is open water, not an error — the caller says "no bite".
+//       Cached 30 days by the point.
+//       { county: { geoid, name, basename, state } | null }. Null: no U.S.
+//       county is there (open water, another country), not an error.
 
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
