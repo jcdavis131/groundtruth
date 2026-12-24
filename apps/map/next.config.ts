@@ -14,6 +14,11 @@ const nextConfig: NextConfig = {
   // "Drop in" (lib/dropin/setting.ts) opens public/drop, or the game at /breakwater when
   // BREAKWATER_ORIGIN serves one. The browser is told which, never the origin.
   env: { BREAKWATER_DROP_IN: breakwaterOrigin(process.env.BREAKWATER_ORIGIN) ? "1" : "page" },
+  // /practice (typed/shared) must land on the static page; without this the
+  // trailing-slash redirect strips to /practice and its relative assets 404.
+  async redirects() {
+    return [{ source: "/practice", destination: "/practice/index.html", permanent: false }];
+  },
   async rewrites() {
     return breakwaterRewrites(process.env.BREAKWATER_ORIGIN);
   },

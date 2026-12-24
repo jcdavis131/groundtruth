@@ -31,7 +31,6 @@ import MobileSheet from "./MobileSheet";
 import PersonaPicker from "./PersonaPicker";
 import StartHere from "./StartHere";
 import BusinessDialog from "@/components/professionals/BusinessDialog";
-import { useLens } from "@/lib/personas/store";
 import { useIsMobile } from "@/lib/hooks/useIsMobile";
 import { useMobile } from "@/lib/mobile/store";
 import ExploreDialog from "./ExploreDialog";
@@ -104,20 +103,11 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
     if (!ready) return;
     const share = parseShare(window.location.search);
     applyShare(share, { fly: false });
-    // First visit with a bare URL: ask who is looking. A shared link (layers,
-    // selection, lens, embed) is never interrupted.
-    const bare = !share.lens && !share.layers && !share.sel && !share.report && !share.market && !share.space && !share.shape && !share.embed;
-    // Let the title card clear the frame before the question is asked.
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const ask = window.setTimeout(
-      () => {
-        if (bare && !useDrive.getState().active && useLens.getState().personaId == null) useLens.getState().setPickerOpen(true);
-      },
-      reduced ? 0 : 1600,
-    );
+    // The field picker never auto-opens: on a first visit it covered the
+    // primary search input (dogfood 2026-12-23, 24/30 typed searches dead).
+    // It stays one tap away via "Change field" / map tools.
     const stopSync = startUrlSync();
     return () => {
-      window.clearTimeout(ask);
       stopSync();
     };
   }, [ready]);
