@@ -18,6 +18,10 @@ export interface Arrival {
   p: number;
 }
 
+/** Where the way down ends and the street begins: this high above the spot, looking down at it. */
+export const DIVE_HEIGHT_M = 300;
+export const DIVE_PITCH_DEG = -55;
+
 /** Longer than any permalink the map writes, short enough for every server on the way. */
 const MAX_RETURN_CHARS = 4000;
 
@@ -36,7 +40,7 @@ export function safeReturnPath(raw: string | null | undefined): string {
 }
 
 /** Five decimals (about 1 m), without a "-0". */
-const degrees = (n: number) => (Math.abs(n) < 5e-6 ? 0 : n).toFixed(5);
+export const degrees = (n: number) => (Math.abs(n) < 5e-6 ? 0 : n).toFixed(5);
 
 /** The link for a spot, or null when the spot is not a place on Earth. */
 export function dropInUrl(spot: Spot | null, view: Arrival, back: string): string | null {

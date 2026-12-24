@@ -7,7 +7,7 @@
 use crate::cars::{GAP, SIZE};
 use crate::math::*;
 use std::collections::HashMap;
-use uni_city::City;
+use uni_city::{City, Crossing};
 
 pub const NONE: u32 = u32::MAX;
 const STEP: f32 = 1.5;
@@ -118,7 +118,16 @@ pub struct Junction {
     pub until: Vec<f32>,
     /// The street was cut here because the next cell is not loaded.
     pub open: bool,
+    /// Traffic signals: direction of the main street, and half seconds that the clock is ahead.
+    pub light: Option<Light>,
 }
+
+/// The clock of a crossing with signals.
+pub type Light = std::sync::Arc<Crossing>;
+/// Seconds of green, and the end of amber, in each group's round of 50.
+pub const GREEN: f32 = 20.0;
+pub const AMBER: f32 = 23.0;
+pub const ROUND: f32 = 50.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Slot {
@@ -395,9 +404,10 @@ impl Net {
 
     pub fn build(city: &City, seed: u32) -> Net {
         let mut net = Net::default();
-        let (pieces, open, nodes) = pieces(city);
-        net.chain(pieces, nodes);
-        net.cross(&open);
+        let (pieces, open, ids) = pieces(city);
+        net.chain(pieces, open.len());
+        let home = net.cross(&open);
+        net.lights(city, &ids, &home);
         net.lanes(city);
         net.connect(city);
         net.close_overlaps();
@@ -489,8 +499,37 @@ impl Net {
         flat(self.at(c, if at_b { self.paths[c as usize].len - d } else { d }))
     }
 
+    /// Gives the crossings their signals. Both cells at a border can name a crossing there: one of them, always the same, wins.
+    fn lights(&mut self, city: &City, ids: &HashMap<i64, u32>, home: &[u32]) {
+        let mut cells: Vec<_> = city.cells().filter(|c| !c.crossings.is_empty()).collect();
+        cells.sort_by_key(|c| c.key);
+        for c in cells.iter().flat_map(|c| &c.crossings) {
+            let light = Light::new(c.clone());
+            for (id, _) in &c.nodes {
+                if let Some(n) = ids.get(id) {
+                    self.junctions[home[*n as usize] as usize].light.get_or_insert_with(|| light.clone());
+                }
+            }
+        }
+    }
+    /// Seconds into the round of the signals that a turn has to obey, or none where there are none.
+    pub fn phase(&self, turn: u32, time: f64) -> Option<f32> {
+        let p = &self.paths[turn as usize];
+        let light = self.junctions[p.junction as usize].light.as_ref()?;
+        let lane = &self.paths[p.from as usize];
+        Some(light.phase(light.group(heading(self.along(p.from, lane.len))), time))
+    }
+    /// The same for the traffic on a street at one of its ends.
+    pub fn phase_at(&self, edge: u32, at_b: bool, time: f64) -> Option<f32> {
+        let e = &self.edges[edge as usize];
+        let light = self.junctions[if at_b { e.b } else { e.a } as usize].light.as_ref()?;
+        let s = if at_b { self.paths[e.centre as usize].len - e.trim[1] } else { e.trim[0] };
+        Some(light.phase(light.group(heading(self.along(e.centre, s))), time))
+    }
+
     /// Finds the room each crossing needs and joins crossings that are too close together.
-    fn cross(&mut self, open: &[bool]) {
+    /// Returns the crossing that each node has become part of.
+    fn cross(&mut self, open: &[bool]) -> Vec<u32> {
         let mut up: Vec<u32> = (0..self.junctions.len() as u32).collect();
         let nodes = self.junctions.len();
         for _ in 0..12 {
@@ -592,6 +631,7 @@ impl Net {
         for e in &mut self.edges {
             (e.a, e.b) = (find(&mut up, e.a), find(&mut up, e.b));
         }
+        (0..nodes as u32).map(|n| find(&mut up, n)).collect()
     }
 
     /// Two ends that carry straight on into each other, so nothing is crossed.
@@ -1305,8 +1345,8 @@ fn bend_once(line: &[P3]) -> Vec<P3> {
 }
 
 /// Cuts roads at every node that more than two half-streets share. Returns the pieces, which nodes
-/// are cut ends of the loaded area, and how many nodes there are.
-fn pieces(city: &City) -> (Vec<Piece>, Vec<bool>, usize) {
+/// are cut ends of the loaded area, and the number of each OSM node.
+fn pieces(city: &City) -> (Vec<Piece>, Vec<bool>, HashMap<i64, u32>) {
     let mut cells: Vec<_> = city.cells().collect();
     cells.sort_by_key(|c| c.key);
     let mut ids: HashMap<i64, u32> = HashMap::new();
@@ -1314,7 +1354,15 @@ fn pieces(city: &City) -> (Vec<Piece>, Vec<bool>, usize) {
     let mut cuts: HashMap<(i32, i32), Vec<Cut>> = HashMap::new();
     let mut open: Vec<bool> = vec![];
     let mut roads = vec![];
-    for r in cells.iter().flat_map(|c| &c.roads) {
+    // Cars in a tunnel are shown on the ground above it, which will not do where that is water.
+    let drowned = |r: &uni_city::Road| {
+        r.tunnel
+            && r.points.windows(2).any(|w| {
+                let n = (dist(flat(w[0]), flat(w[1])) / 8.0).clamp(1.0, 500.0) as usize;
+                (0..=n).map(|k| lerp3(w[0], w[1], k as f32 / n as f32)).any(|p| city.water(p[0], p[1]).is_some())
+            })
+    };
+    for r in cells.iter().flat_map(|c| &c.roads).filter(|r| !drowned(r)) {
         let mut points: Vec<P3> = vec![];
         let mut nodes: Vec<u32> = vec![];
         for (p, id) in r.points.iter().zip(&r.nodes) {
@@ -1390,6 +1438,5 @@ fn pieces(city: &City) -> (Vec<Piece>, Vec<bool>, usize) {
     for (o, u) in open.iter_mut().zip(&uses) {
         *o &= *u == 1;
     }
-    let n = open.len();
-    (out, open, n)
+    (out, open, ids)
 }

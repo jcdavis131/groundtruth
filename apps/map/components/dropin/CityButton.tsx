@@ -1,5 +1,5 @@
 "use client";
-// The visible way in: a button that shows up over a US city and drops in at the middle of the
+// The visible way in: a button that shows up low over any place and drops in at the middle of the
 // view. It is the last row of the top bar, so that no other row can lie over it. Tools and What's
 // here have the other ways (./DropInButton.tsx).
 
@@ -47,8 +47,8 @@ export function OfferButton({ offer, onDrop }: { offer: DropOffer; onDrop: (spot
       <button
         type="button"
         onClick={() => onDrop({ lat, lon })}
-        aria-label="Drop in: walk the city at the middle of the view"
-        title="Walk or drive the city at the middle of the view"
+        aria-label="Drop in: walk the place at the middle of the view"
+        title="Walk or drive the place at the middle of the view"
         className="hud-btn--primary hud-enter pointer-events-auto inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-semibold shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <Footprints aria-hidden="true" className="size-4 shrink-0" />

@@ -3,7 +3,8 @@
 // Renders nothing unless the build has it on and the visitor started it.
 
 import { useEffect, useRef } from "react";
-import { cancelDropIn, confirmCentre, notePointer, nudge, restoreDropIn } from "@/lib/dropin/actions";
+import { cancelDropIn, confirmCentre, dropInAt, notePointer, nudge, restoreDropIn } from "@/lib/dropin/actions";
+import { PLACES } from "@/lib/dropin/places";
 import { dropInAnywhere, dropInOn } from "@/lib/dropin/setting";
 import { useDropIn, type Aim, type DropInState } from "@/lib/dropin/store";
 import { useDesk } from "@/lib/desk/store";
@@ -35,18 +36,28 @@ export function keyAction(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" |
   return e.ctrlKey || e.metaKey || e.altKey ? null : (KEYS[e.key] ?? null);
 }
 
+/**
+ * What Enter does while someone aims. Held down, it is still the press that chose Drop in from the search list:
+ * it is used up here, or its repeats would press "Drop in here" before anyone had aimed.
+ */
+export function enterAction(e: Pick<KeyboardEvent, "key" | "repeat">, onButton: boolean, aim: Aim): "drop" | "ignore" | null {
+  if (e.key !== "Enter") return null;
+  if (e.repeat) return "ignore";
+  return onButton || aim === "mouse" ? null : "drop";
+}
+
 const HINT: Record<Aim, string> = {
   mouse: "Click anywhere, land or sea.",
   touch: "Move the map until the target is on your spot.",
   keys: "Arrow keys move the map. Plus and minus zoom.",
 };
 
-const MISSED = () => dropInAnywhere() ? "That is not on the globe. Try again." : "Only the contiguous US has streets here so far. Try again.";
+const MISSED = () => dropInAnywhere() ? "That is not on the globe. Try again." : "That is off the globe, past 80° north or south, or on the 180° line. Try another place.";
 
 function words({ phase, aim, missed }: DropInState): { title: string; hint: string } {
   if (phase === "diving") return { title: "Dropping in", hint: "" };
   if (phase === "leaving") return { title: "Opening the street", hint: "" };
-  return { title: "Pick a spot to play", hint: missed ? MISSED() : aim === "mouse" && !dropInAnywhere() ? "Click a place in the contiguous US." : HINT[aim] };
+  return { title: "Pick a spot to play", hint: missed ? MISSED() : HINT[aim] };
 }
 
 /** Another mode that takes the click or the camera ends this one, as starting this one ends them. */
@@ -127,9 +138,10 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
       const at = e.target as HTMLElement;
       if (at !== document.body && !at.closest?.("canvas, [data-drop-in]")) return;
       const action = keyAction(e);
+      const enter = enterAction(e, at.tagName === "BUTTON", useDropIn.getState().aim);
       if (action) nudge(action);
-      else if (e.key === "Enter" && at.tagName !== "BUTTON" && useDropIn.getState().aim !== "mouse") confirmCentre();
-      else return;
+      else if (enter === "drop") confirmCentre();
+      else if (!enter) return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
@@ -169,6 +181,21 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
             Cancel{!mobile && <span className="hud-kbd ml-2" aria-hidden="true">Esc</span>}
           </button>
         </div>
+        {aiming && !dropInAnywhere() && (
+          <div role="group" aria-label="Or start here" className="-mx-3 flex gap-1.5 overflow-x-auto px-3 py-1 [scrollbar-width:thin]">
+            {PLACES.map((place) => (
+              <button
+                key={place.city}
+                type="button"
+                title={place.at}
+                onClick={() => dropInAt(place, place.hd)}
+                className="min-h-11 shrink-0 whitespace-nowrap rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              >
+                {place.city}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
     </>
   );

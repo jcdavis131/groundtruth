@@ -6,7 +6,7 @@
 
 use crate::cars::{Block, Pose, SEEN, SIZE, Sight, Traffic};
 use crate::math::*;
-use crate::net::{KERB, NONE, Net, PAVEMENT, Way, in_street};
+use crate::net::{AMBER, KERB, NONE, Net, PAVEMENT, ROUND, Way, in_street};
 use uni_city::City;
 
 pub const MOST: usize = 120;
@@ -272,7 +272,15 @@ impl People {
                     let far = Corner { side: -from.side, ..from };
                     let need = (2.0 * e.half + 1.0) / p.pace;
                     let to = spot(net, far, KERB);
-                    if p.waited > 0.5 && look && !other.comes(p.now.pos, to, need + 1.5) && traffic.may_cross(net, p.now.pos, to, need, p.waited) {
+                    // With the signals: once the traffic has red, and for as long as that leaves time.
+                    let light = net.phase_at(from.edge, from.at_b, traffic.time);
+                    let walk = light.is_none_or(|t| t >= AMBER && ROUND - t > (need + 1.0).min(24.0));
+                    if p.waited > 0.5
+                        && look
+                        && walk
+                        && !other.comes(p.now.pos, to, need + 1.5)
+                        && traffic.may_cross(net, p.now.pos, to, need, p.waited, light.is_some())
+                    {
                         p.leg = Leg::Over { to: far };
                         p.waited = 0.0;
                         continue;
@@ -458,6 +466,10 @@ impl People {
             let most = if p.fright > 0.0 { 0.2 } else { 0.1 };
             if l > most {
                 to = add(q, mul(went, most / l));
+            }
+            // Nobody runs into the water, whatever they run from.
+            if city.in_water(to[0], to[1], p.now.pos[2]) && !city.in_water(q[0], q[1], p.now.pos[2]) {
+                to = q;
             }
             let went = sub(to, q);
             let real = mul(went, 1.0 / dt);

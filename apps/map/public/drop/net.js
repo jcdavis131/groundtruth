@@ -5,9 +5,12 @@ const DAY = 86_400_000;
 export const CACHE_DAYS = 7;
 export const CACHE_CELLS = 60;
 /** Goes before every stored key. Change it when what is stored, or what the engine makes of it, changes. */
-const CACHE_FORM = "1|";
-/** The site's terrain route only covers this window (west, south, east, north); outside it "unavailable" is final. */
+const CACHE_FORM = "2|";
+/** USGS heights, and the site's terrain route, only cover this window (west, south, east, north). */
 const HEIGHTS_BOX = [-125, 24, -66, 50];
+/** NAIP was flown over the lower 48 states: nothing is asked outside this window, the one the site itself uses for them. */
+const PHOTO_BOX = HEIGHTS_BOX;
+const inBox = ([w, s, e, n], lon, lat) => lon > w && lon < e && lat > s && lat < n;
 const TILES = "https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad";
 /** USGS answers browsers directly. Asking it here leaves the site's own route, which rests for a minute after any refusal, as the second way. */
 const USGS = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage";
@@ -77,17 +80,42 @@ export function browserCache({ name = "drop-cells", cap = CACHE_CELLS } = {}) {
     request.onerror = () => no(request.error);
   }));
   const store = async (mode) => (await open()).transaction("cells", mode).objectStore("cells");
+  const settled = ({ transaction }) => new Promise((ok, no) => { transaction.oncomplete = ok; transaction.onabort = () => no(transaction.error); });
+  const dropOldest = async (cells, n) => { if (n > 0) for (const key of await asked(cells.index("at").getAllKeys(null, n))) cells.delete(key); };
+  async function write(entry) {
+    const cells = await store("readwrite");
+    // Waited for from the start: when the disk is full, the transaction knows why, the calls in it only that it ended.
+    const end = settled(cells);
+    end.catch(() => {});
+    try {
+      cells.put(entry);
+      await dropOldest(cells, (await asked(cells.count())) - cap);
+    } catch (error) { if (error?.name !== "AbortError") throw error; }
+    await end;
+  }
   return {
     get: async (key) => asked((await store("readonly")).get(key)),
     async put(entry) {
-      const cells = await store("readwrite");
-      cells.put(entry);
-      const extra = (await asked(cells.count())) - cap;
-      if (extra > 0) for (const key of await asked(cells.index("at").getAllKeys(null, extra))) cells.delete(key);
-      await new Promise((ok, no) => { cells.transaction.oncomplete = ok; cells.transaction.onerror = cells.transaction.onabort = () => no(cells.transaction.error); });
+      try { await write(entry); } catch (error) {
+        if (error?.name !== "QuotaExceededError") throw error;
+        // No room: the older half makes way, once.
+        const cells = await store("readwrite");
+        const end = settled(cells);
+        end.catch(() => {});
+        await dropOldest(cells, Math.ceil((await asked(cells.count())) / 2));
+        await end;
+        await write(entry);
+      }
     },
     remove: async (key) => asked((await store("readwrite")).delete(key)),
     count: async () => asked((await store("readonly")).count()),
+    /** Takes out every entry whose key does not begin with `form`. */
+    async clean(form) {
+      const cells = await store("readwrite");
+      cells.delete(IDBKeyRange.upperBound(form, true));
+      cells.delete(IDBKeyRange.lowerBound(`${form}\uffff`));
+      await new Promise((ok, no) => { cells.transaction.oncomplete = ok; cells.transaction.onerror = cells.transaction.onabort = () => no(cells.transaction.error); });
+    },
   };
 }
 
@@ -103,6 +131,7 @@ export function memoryCache(cap = 12) {
     },
     remove: async (key) => { kept.delete(key); },
     count: async () => kept.size,
+    async clean(form) { for (const key of [...kept.keys()]) if (!key.startsWith(form)) kept.delete(key); },
   };
 }
 
@@ -162,15 +191,18 @@ const between = (s, pattern) => pattern.exec(s)?.[1] ?? null;
 
 function readScene(bytes) {
   const s = text.decode(bytes);
-  if (!s.includes('"schema":"arxiviq.scene/')) throw new NetError("bad-reply", "The street source sent something that is not a scene.");
+  const form = between(s, /"schema":\s*"arxiviq\.scene\/(\d+)"/);
+  if (!form) throw new NetError("bad-reply", "The street source sent something that is not a scene.");
   return {
-    osmDate: between(s, /"observedAt":"([^"]+)"/),
+    osmDate: between(s, /"observedAt":\s*"([^"]+)"/),
     // Buildings can come from a copy of the map with a date of its own.
     buildingsDate: between(s, /OSM database date (\d{4}-\d\d-\d\dT[\d:]+Z)/),
-    fetchedAt: Number(between(s, /"fetchedAt":(\d+)/)) || null,
+    fetchedAt: Number(between(s, /"fetchedAt":\s*(\d+)/)) || null,
     noRoads: /"roads":\s*\[\s*\]/.test(s),
     noBuildings: /"buildings":\s*\[\s*\]/.test(s),
-    // The site sends at most 1,200 buildings and 800 streets a reply.
+    // The full reply leaves out lamps, trees and green areas, in that order, when it grows too large, and says so here.
+    thinned: Number(form) >= 3 && /"complete":\s*false/.test(s),
+    // The older reply holds at most 1,200 buildings and 800 streets.
     cutShort: s.includes("hit a feature or vertex limit"),
     buildingsFailed: s.includes("Building footprints are unavailable for this scene"),
   };
@@ -178,9 +210,9 @@ function readScene(bytes) {
 
 function readTerrain(bytes) {
   const s = text.decode(bytes);
-  if (!s.includes('"schema":"arxiviq.terrain/')) throw new NetError("bad-reply", "The height source sent something that is not terrain.");
+  if (!/"schema":\s*"arxiviq\.terrain\//.test(s)) throw new NetError("bad-reply", "The height source sent something that is not terrain.");
   const none = s.includes("did not return bare-earth elevation samples");
-  return { state: none ? "none" : between(s, /"status":"(ready|partial|stale|unavailable)"/) ?? "unavailable", fetchedAt: Number(between(s, /"fetchedAt":(\d+)/)) || null,
+  return { state: none ? "none" : between(s, /"status":\s*"(ready|partial|stale|unavailable)"/) ?? "unavailable", fetchedAt: Number(between(s, /"fetchedAt":\s*(\d+)/)) || null,
     notCovered: s.includes("is available for bounded windows in the contiguous United States") };
 }
 
@@ -266,21 +298,23 @@ export function terrainFromTiff(bytes, { lat, lon, radius }, now) {
 }
 
 /**
- * onProgress({step: "streets"|"heights"|"photo"|"weather", state: "start"|"wait"|"done"|"failed", ...}).
- * cell() answers { scene, terrain, terrainNote, about }; about.heights is ready, partial, stale, outside or failed.
+ * onProgress({step: "streets"|"heights"|"photo"|"weather", state: "start"|"wait"|"done"|"failed", ...}). Heights name their `source`: "usgs" or "tiles".
+ * cell() answers { scene, terrain, terrainNote, about }; about.heights is ready, partial, stale, none, flat or failed, about.ground the source
+ * of this visit's heights, and about.plain is set when the streets came from the older route, without water, green areas, trees or signals.
  */
 export function createNet({
   api = "", onProgress = () => {}, fetch: get = (url, init) => fetch(url, init), wait = sleep, now = Date.now, random = Math.random,
   cache = globalThis.indexedDB ? browserCache() : memoryCache(), timeoutMs = 58_000, attempts = 5, firstWaitMs = 1500, longestWaitMs = 60_000,
   heightsUrl = USGS, heightsMs = 50_000,
 } = {}) {
-  // The site's street source works on one place at a time and refuses the rest.
+  const cellGate = gate(2);
+  // The older street route works on one place at a time and refuses the rest.
   const sceneGate = gate(1);
   const heightGate = gate(2);
   const tileGate = gate(8);
   const skyGate = gate(1);
   /** After a Retry-After nobody asks that source again before this time. */
-  const quietUntil = { streets: 0, heights: 0, usgs: 0, photo: 0, weather: 0 };
+  const quietUntil = { streets: 0, scene: 0, heights: 0, usgs: 0, tiles: 0, photo: 0, weather: 0 };
   /** One half of a cell whose other half has not come yet, so that the next try asks only for what is missing. */
   const halves = new Map();
   const keepHalf = (key, name, got) => {
@@ -319,8 +353,9 @@ export function createNet({
     return new NetError(kind, typeof said === "string" && said ? said : `The source answered with error ${status}.`, { status, retryAfterMs: retryAfterMs(reply.headers.get("retry-after"), now()) });
   }
 
-  /** Asks until `read` accepts the reply. Waits grow, and are never shorter than the server's own Retry-After. */
-  async function ask(url, { step, key, signal, through, read, tries = attempts, source = step, within }) {
+  /** Asks until `read` accepts the reply. Waits grow, and are never shorter than the server's own Retry-After. `faults`: how many failures other than "busy" it takes. */
+  async function ask(url, { step, key, signal, through, read, tries = attempts, source = step, within, faults = tries }) {
+    let faulty = 0;
     for (let attempt = 1; ; attempt++) {
       let leave;
       // Looked at again once inside: a refusal may have come while this one stood in line.
@@ -343,19 +378,32 @@ export function createNet({
         failure = error;
       } finally { leave(); }
       // The street source rests for up to a minute after a refusal but does not say so: every cell waits, not only this one.
-      if (source === "streets" && failure.status === 503) failure.retryAfterMs ||= 8000 * attempt;
+      if (step === "streets" && failure.status === 503) failure.retryAfterMs ||= 8000 * attempt;
       if (failure.retryAfterMs) quietUntil[source] = Math.max(quietUntil[source], now() + failure.retryAfterMs);
-      if (failure.kind === "rejected" || attempt >= tries || failure.retryAfterMs > longestWaitMs) throw failure;
+      const left = failure.kind === "busy" ? tries - attempt : Math.min(tries - attempt, faults - ++faulty);
+      if (failure.kind === "rejected" || left <= 0 || failure.retryAfterMs > longestWaitMs) throw failure;
       const ms = Math.max(failure.retryAfterMs, Math.min(20_000, firstWaitMs * 2 ** (attempt - 1)) * (0.8 + 0.4 * random()));
-      onProgress({ step, key, state: "wait", attempt, tries, waitMs: ms, kind: failure.kind, status: failure.status, message: failure.message });
+      onProgress({ step, key, state: "wait", attempt, tries: attempt + left, waitMs: ms, kind: failure.kind, status: failure.status, message: failure.message });
       await wait(ms, signal);
     }
   }
 
-  async function streets(query, key, signal) {
+  /** The full reply; when that fails and it is neither a refusal of the place nor a request to wait, the older one, once. */
+  async function streets({ cx, cy, query, plainToo = true }, key, signal) {
     onProgress({ step: "streets", key, state: "start" });
+    const full = async () => ({ ...await ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}`, { step: "streets", key, signal, through: cellGate, read: readScene, faults: Math.min(3, attempts) }), plain: false });
+    const plain = async () => ({ ...await ask(`${api}/api/world/scene?${query}`, { step: "streets", source: "scene", key, signal, through: sceneGate, read: readScene, tries: 1 }), plain: true });
     try {
-      const got = await ask(`${api}/api/world/scene?${query}`, { step: "streets", key, signal, through: sceneGate, read: readScene });
+      let got;
+      try { got = await full(); } catch (error) {
+        if (!(error instanceof NetError) || !plainToo || error.kind === "busy" || error.status === 400) throw error;
+        // The first failure is the one to report: it is the source this page is built on.
+        try { got = await plain(); } catch (second) {
+          if (!(second instanceof NetError)) throw second;
+          error.retryAfterMs = Math.max(error.retryAfterMs, second.retryAfterMs);
+          throw error;
+        }
+      }
       onProgress({ step: "streets", key, state: "done" });
       return got;
     } catch (error) {
@@ -364,73 +412,127 @@ export function createNet({
     }
   }
 
-  /** Answers with a state: ready, partial, stale, none (USGS has no heights there), outside or failed. Never a NetError. */
-  async function heights({ lat, lon, radius }, query, key, signal) {
-    const [w, s, e, n] = HEIGHTS_BOX;
-    const covered = lon > w && lon < e && lat > s && lat < n;
-    onProgress({ step: "heights", key, state: "start" });
-    // Two sources that both hang must not hold the visitor for minutes.
+  /** Where this visit's ground comes from, "usgs" or "tiles": fixed by the first cell, because the two do not meet at one level. */
+  const visitGround = { source: null, deciding: null };
+
+  /** Runs `work` alone while the source is open; later cells wait for its answer. A first cell that fails or is cancelled leaves it open. */
+  async function decided(signal, work) {
+    while (!visitGround.source && visitGround.deciding) {
+      await new Promise((ok, no) => {
+        const stop = () => no(signal.reason);
+        if (signal?.aborted) return stop();
+        signal?.addEventListener("abort", stop, { once: true });
+        visitGround.deciding.then(() => { signal?.removeEventListener("abort", stop); ok(); });
+      });
+    }
+    signal?.throwIfAborted();
+    if (visitGround.source) return work(visitGround.source);
+    let open;
+    const mine = visitGround.deciding = new Promise((ok) => { open = ok; });
+    try {
+      const got = await work(null);
+      if (got.source && got.state !== "failed") visitGround.source = got.source;
+      return got;
+    } finally { if (visitGround.deciding === mine) visitGround.deciding = null; open(); }
+  }
+
+  /** Ends `work` after heightsMs: two sources that both hang must not hold the visitor for minutes. */
+  async function limited(signal, work) {
     const both = new AbortController();
     const cancel = () => both.abort(signal.reason);
+    signal.throwIfAborted();
     signal.addEventListener("abort", cancel, { once: true });
     const timer = setTimeout(() => both.abort(new NetError("timeout", "Ground heights took too long to answer.")), heightsMs);
+    try { return await work(both); } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  /** USGS, then the site's own route to it. State none: nothing measured here. */
+  function usgsHeights({ lat, lon, radius, query }, key, signal) {
+    const covered = inBox(HEIGHTS_BOX, lon, lat);
     const read = (bytes) => {
       const got = readTerrain(bytes);
       if (got.state === "unavailable" && covered && !got.notCovered) throw new NetError("server", "USGS heights are not answering right now.");
       return got;
     };
     const place = { lat, lon, radius };
-    const site = (tries) => ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries });
-    // One turn at USGS, queue, waits and tries together, leaves the site's route most of the time. One that hangs is left alone for a minute.
-    const direct = async () => {
-      const turn = new AbortController();
-      const end = () => turn.abort(both.signal.reason);
-      both.signal.addEventListener("abort", end, { once: true });
-      const bell = setTimeout(() => turn.abort(new NetError("timeout", "USGS took too long to answer.")), heightsMs * 0.4);
-      try { return await usgs(turn.signal); } catch (error) {
-        if (error instanceof NetError && error.kind === "timeout" && !both.signal.aborted) usgsHangs = now() + 60_000;
-        throw error;
-      } finally {
-        clearTimeout(bell);
-        both.signal.removeEventListener("abort", end);
-      }
-    };
-    const usgs = (signal) => ask(heightsAddress(heightsUrl, place), { step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: 15_000 });
-    const either = async () => {
-      // USGS drops connections in bursts, so it gets a second turn after the site's route.
-      for (const way of [direct, () => site(1), direct]) {
-        if (now() < usgsHangs) break;
-        try { return await way(); } catch (error) { if (!(error instanceof NetError) || both.signal.aborted) throw error; }
-      }
-      return site(now() < usgsHangs ? 3 : 1);
-    };
-    try {
+    return limited(signal, async (both) => {
+      const site = (tries) => ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries });
+      // One turn at USGS, queue, waits and tries together, leaves the site's route most of the time. One that hangs is left alone for a minute.
+      const direct = async () => {
+        const turn = new AbortController();
+        const end = () => turn.abort(both.signal.reason);
+        both.signal.addEventListener("abort", end, { once: true });
+        const bell = setTimeout(() => turn.abort(new NetError("timeout", "USGS took too long to answer.")), heightsMs * 0.4);
+        try { return await usgs(turn.signal); } catch (error) {
+          if (error instanceof NetError && error.kind === "timeout" && !both.signal.aborted) usgsHangs = now() + 60_000;
+          throw error;
+        } finally {
+          clearTimeout(bell);
+          both.signal.removeEventListener("abort", end);
+        }
+      };
+      const usgs = (signal) => ask(heightsAddress(heightsUrl, place), { step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: 15_000 });
+      const either = async () => {
+        // USGS drops connections in bursts, so it gets a second turn after the site's route.
+        for (const way of [direct, () => site(1), direct]) {
+          if (now() < usgsHangs) break;
+          try { return await way(); } catch (error) { if (!(error instanceof NetError) || both.signal.aborted) throw error; }
+        }
+        return site(now() < usgsHangs ? 3 : 1);
+      };
       const got = await (covered && heightsUrl ? either() : site(Math.min(4, attempts)));
-      const outside = got.state === "unavailable";
-      const none = got.state === "none";
-      onProgress({ step: "heights", key, state: "done", outside, none });
-      return outside || none ? { bytes: null, state: none ? "none" : "outside", note: none ? "USGS has no ground heights here, as over open water." : "There are no measured ground heights here: the source covers the contiguous United States.", fetchedAt: got.fetchedAt }
-        : { ...got, note: got.state === "partial" ? "Some ground heights are missing in this cell." : got.state === "stale" ? "Ground heights are from an earlier reply." : "" };
-    } catch (error) {
-      if (!(error instanceof NetError)) throw error;
-      onProgress({ step: "heights", key, state: "failed", kind: error.kind, status: error.status, message: error.message });
-      return { bytes: null, state: "failed", note: `Ground heights did not load: ${error.message}`, fetchedAt: null, retryAfterMs: error.retryAfterMs };
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", cancel);
-    }
+      return got.state === "none" || got.state === "unavailable" ? { bytes: null, state: "none", fetchedAt: got.fetchedAt } : got;
+    });
+  }
+  /** Heights for any place on Earth, from the site. It has some everywhere, so "unavailable" is trouble and never an answer. */
+  function tileHeights({ cx, cy }, key, signal) {
+    const read = (bytes) => {
+      const got = readTerrain(bytes);
+      if (got.state === "unavailable" || got.state === "none") throw new NetError("server", "The height source is not answering right now.");
+      return got;
+    };
+    return limited(signal, (both) => ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}&part=ground`, { step: "heights", source: "tiles", key, signal: both.signal, through: heightGate, read, tries: Math.min(4, attempts) }));
+  }
+
+  /** Answers with a state: ready, partial, stale, none (USGS has no heights there) or failed. Never a NetError. */
+  function heights(place, key, signal) {
+    return decided(signal, async (fixed) => {
+      let source = fixed ?? (inBox(HEIGHTS_BOX, place.lon, place.lat) ? "usgs" : "tiles");
+      const start = () => onProgress({ step: "heights", key, state: "start", source });
+      start();
+      try {
+        let got = await (source === "usgs" ? usgsHeights : tileHeights)(place, key, signal);
+        let usgsNone = false;
+        if (!fixed && got.state === "none") {
+          // USGS has nothing where the visit begins: the whole visit uses the other source.
+          [source, usgsNone] = ["tiles", true];
+          start();
+          got = await tileHeights(place, key, signal);
+        }
+        const none = got.state === "none";
+        onProgress({ step: "heights", key, state: "done", source, none });
+        return { ...got, source, usgsNone, note: none ? "USGS has no ground heights here, as over open water." : got.state === "partial" ? "Some ground heights are missing in this cell." : got.state === "stale" ? "Ground heights are from an earlier reply." : "" };
+      } catch (error) {
+        if (!(error instanceof NetError)) throw error;
+        onProgress({ step: "heights", key, state: "failed", source, kind: error.kind, status: error.status, message: error.message });
+        return { bytes: null, state: "failed", source, note: `Ground heights did not load: ${error.message}`, fetchedAt: null, retryAfterMs: error.retryAfterMs };
+      }
+    });
   }
 
   /** Heights being fetched, by cell. A second try joins the first; when nobody waits and a caller cancels, the request stops. */
   const flights = new Map();
-  function sharedHeights(place, query, key, signal) {
+  function sharedHeights(place, key, signal) {
     let flight = flights.get(key);
     if (!flight) {
       const stop = new AbortController();
       flight = { stop, waiting: new Set() };
       const mine = flight;
       const landed = () => { if (flights.get(key) === mine) flights.delete(key); };
-      flight.promise = heights(place, query, key, stop.signal).then((got) => { if (got.state !== "failed") keepHalf(key, "ground", got); return got; }).finally(landed);
+      flight.promise = heights(place, key, stop.signal).then((got) => { if (got.state !== "failed") keepHalf(key, "ground", got); return got; }).finally(landed);
       flight.landed = landed;
       flights.set(key, flight);
     }
@@ -473,48 +575,75 @@ export function createNet({
     return new TextEncoder().encode(JSON.stringify({ data: { schema: "arxiviq.terrain/1", status: "partial", grid } }));
   }
 
-  /** `flat` leaves heights out altogether; `fresh` passes the cache by, for a kept reply that turned out to be broken. Streets that fail throw NetError; heights that fail come back as null with a note.
+  /** `flat` leaves heights out altogether; `fresh` passes the cache by, for a kept reply that turned out to be broken; `plainToo: false` never takes
+   * the older street reply. Streets that fail throw NetError; heights that fail come back as null with a note.
    * Call `keep()` on the answer once the engine has taken it: only then is it stored for later visits. */
-  async function cell({ lat, lon, radius, flat = false, fresh = false }, signal) {
+  async function cell({ cx, cy, lat, lon, radius, flat = false, fresh = false, plainToo = true }, signal) {
     signal?.throwIfAborted();
-    const place = { lat, lon, radius };
-    const key = `${lat},${lon},${radius}`;
-    const query = `lat=${lat}&lon=${lon}&radius=${radius}`;
+    const key = `${cx},${cy}`;
+    const place = { cx, cy, lat, lon, radius, query: `lat=${lat}&lon=${lon}&radius=${radius}`, plainToo };
+    const trouble = (error) => onProgress({ step: "cache", key, state: "failed", message: String(error?.message ?? error) });
+    // Copies of an older form would never be read again, but would hold their room for good.
+    cleaned ??= Promise.resolve(cache.clean?.(CACHE_FORM)).catch(trouble);
     let kept = null;
-    if (!fresh) try { kept = await cache.get(CACHE_FORM + key); } catch (error) { onProgress({ step: "cache", key, state: "failed", message: String(error?.message ?? error) }); }
+    if (!fresh) try { kept = await cache.get(CACHE_FORM + key); } catch (error) { trouble(error); }
     signal?.throwIfAborted();
-    if (kept && now() - kept.at > CACHE_DAYS * DAY) kept = null;
+    if (kept && now() - kept.at > CACHE_DAYS * DAY) {
+      kept = null;
+      Promise.resolve(cache.remove(CACHE_FORM + key)).catch(trouble);
+    }
     if (fresh) halves.delete(key);
     const half = halves.get(key);
     const sceneFrom = () => { onProgress({ step: "streets", key, state: "done", cached: true }); return { bytes: new Uint8Array(kept.scene), ...kept.streets }; };
-    const heightsFrom = () => { onProgress({ step: "heights", key, state: "done", cached: true, outside: kept.heights.state === "outside", none: kept.heights.state === "none" }); return { bytes: kept.terrain && new Uint8Array(kept.terrain), ...kept.heights }; };
+    /** Kept or half-loaded heights serve only a visit on their own source, and may fix it only where a fresh start would choose the same. */
+    const fits = (h, fixed) => {
+      if (fixed) return h.source === fixed;
+      // "USGS has nothing here", kept by a visit already on USGS, would hold a new one to a source without heights.
+      return h.source === "usgs" ? h.state !== "none" : h.usgsNone || !inBox(HEIGHTS_BOX, lon, lat);
+    };
+    let ownGround = false;
+    const groundOf = async () => {
+      const ready = half?.ground ?? kept?.heights;
+      if (ready) {
+        const got = await decided(signal, async (fixed) => (fits(ready, fixed) ? ready : { source: null }));
+        if (got === half?.ground) return got;
+        if (got === kept?.heights) {
+          onProgress({ step: "heights", key, state: "done", cached: true, source: got.source, none: got.state === "none" });
+          return { bytes: kept.terrain && new Uint8Array(kept.terrain), ...got };
+        }
+      }
+      ownGround = true;
+      shared = sharedHeights(place, key, signal);
+      return shared.got;
+    };
     let shared = null;
-    const ownHeights = () => { shared = sharedHeights(place, query, key, signal); return shared.got; };
     let scene;
     let ground;
     try {
       [scene, ground] = await Promise.all([
-        kept ? sceneFrom() : half?.scene ?? streets(query, key, signal).then((got) => { if (!got.buildingsFailed) keepHalf(key, "scene", got); return got; }),
-        flat ? { bytes: null, state: "flat", note: "Ground heights were left out.", fetchedAt: null } : kept?.heights ? heightsFrom() : half?.ground ?? ownHeights(),
+        kept ? sceneFrom() : half?.scene ?? streets(place, key, signal).then((got) => { if (!got.buildingsFailed && !got.plain) keepHalf(key, "scene", got); return got; }),
+        flat ? { bytes: null, state: "flat", source: null, note: "Ground heights were left out.", fetchedAt: null } : groundOf(),
       ]);
     } finally { shared?.rest(); }
-    const settled = ["ready", "partial", "outside", "none"].includes(ground.state);
+    const settled = ["ready", "partial", "none"].includes(ground.state);
     const { bytes: sceneBytes, ...streetFacts } = scene;
-    if (!streetFacts.buildingsFailed && ground.state !== "failed") halves.delete(key);
+    if (!streetFacts.buildingsFailed && !streetFacts.plain && ground.state !== "failed") halves.delete(key);
     const { bytes: groundBytes, ...groundFacts } = ground;
     if (groundBytes) learnLow(place, key, groundBytes);
     const keep = async () => {
-      // A reply without its buildings is a bad day at the source, not something to keep for a week.
-      if (streetFacts.buildingsFailed || (kept && (kept.heights || !settled))) return;
+      // A reply without its buildings, or from the older route, is a bad day at the source, not something to keep for a week.
+      if (streetFacts.buildingsFailed || streetFacts.plain || (kept && !(ownGround && settled))) return;
       const entry = { key: CACHE_FORM + key, at: kept?.at ?? now(), scene: sceneBytes.slice().buffer, streets: streetFacts, terrain: settled ? groundBytes?.slice().buffer ?? null : null, heights: settled ? groundFacts : null };
-      try { await cache.put(entry); } catch (error) { onProgress({ step: "cache", key, state: "failed", message: String(error?.message ?? error) }); }
+      try { await cache.put(entry); } catch (error) { trouble(error); }
     };
-    return { scene: sceneBytes, terrain: ground.state === "none" ? levelGround(place) : groundBytes, terrainNote: ground.note, keep, about: { ...streetFacts, cached: Boolean(kept), heights: ground.state, heightsFetchedAt: ground.fetchedAt, retryAfterMs: ground.retryAfterMs ?? 0 } };
+    return { scene: sceneBytes, terrain: ground.state === "none" ? levelGround(place) : groundBytes, terrainNote: ground.note, keep, about: { ...streetFacts, cached: Boolean(kept), heights: ground.state, ground: ground.source, heightsFetchedAt: ground.fetchedAt, retryAfterMs: ground.retryAfterMs ?? 0 } };
   }
+  let cleaned = null;
   /** Takes stored replies out, after an engine that stopped while they were loaded. */
-  const drop = (places) => Promise.allSettled(places.map(({ lat, lon, radius }) => cache.remove(`${CACHE_FORM}${lat},${lon},${radius}`)));
+  const drop = (places) => Promise.allSettled(places.map(({ cx, cy }) => cache.remove(`${CACHE_FORM}${cx},${cy}`)));
 
   async function photoItem(lon, lat, signal) {
+    if (!inBox(PHOTO_BOX, lon, lat)) return null;
     const read = (bytes) => { try { return { years: JSON.parse(text.decode(bytes)).data.years }; } catch (cause) { throw new NetError("bad-reply", "The photo index could not be read.", { cause }); } };
     const { years } = await ask(`${api}/api/terrain?op=naip&lon=${lon.toFixed(3)}&lat=${lat.toFixed(3)}`, { step: "photo", signal, through: tileGate, read, tries: 3 });
     const newest = (Array.isArray(years) ? years : []).filter((y) => y.items?.length).sort((a, b) => b.year - a.year)[0];
@@ -551,6 +680,11 @@ export function createNet({
   /** A square picture of [w, s, e, n], row 0 at the north edge; clear where there is no photo. Below 2048 pixels the coarser tiles are enough. */
   async function aerial(bounds, signal, { size = 2048 } = {}) {
     const step = "photo";
+    const [w, s, e, n] = bounds;
+    if (!inBox(PHOTO_BOX, (w + e) / 2, (s + n) / 2)) {
+      onProgress({ step, state: "done", outside: true });
+      throw new NetError("rejected", "USDA photographs only the lower 48 US states.", { status: 404 });
+    }
     onProgress({ step, state: "start" });
     try {
       const plan = tilePlan(bounds, size, size >= 2048 ? 17 : 16);

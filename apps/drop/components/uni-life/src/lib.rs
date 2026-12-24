@@ -90,6 +90,8 @@ pub struct Life {
     drive_rng: Rng,
     walk_rng: Rng,
     left_over: f32,
+    /// Seconds by the clock of the traffic signals at the last decision.
+    clock: f64,
     last: Option<P3>,
     /// Which way the player's car last moved, and what kind it is.
     nose: P2,
@@ -108,6 +110,7 @@ impl Life {
             drive_rng: Rng::new(seed as u64),
             walk_rng: Rng::new(seed as u64 ^ 0xfeed_0000_0000),
             left_over: 0.0,
+            clock: 0.0,
             last: None,
             nose: [0.0, 1.0],
             kind: 0,
@@ -120,6 +123,20 @@ impl Life {
         self.net.prune(self.last.unwrap_or_default());
         self.traffic.rebuilt(&before, &self.net, &mut self.drive_rng);
         self.people.rebuilt(&self.net);
+    }
+
+    /// Sets the clock that the traffic signals run by, as it stands before the next `step`. Without this it starts at 0.
+    pub fn set_clock(&mut self, seconds: f64) {
+        let last = seconds - f64::from(self.left_over);
+        // Rounding is no reason to move it.
+        if seconds.is_finite() && (last - self.clock).abs() > 0.5 * f64::from(TICK) {
+            self.clock = last;
+        }
+    }
+
+    /// Where that clock stands now, up to a tick behind the last `step`.
+    pub fn clock(&self) -> f64 {
+        self.clock
     }
 
     pub fn step(&mut self, city: &City, player: [f32; 3], player_velocity: [f32; 2], player_is_car: bool, dt: f32) {
@@ -143,6 +160,8 @@ impl Life {
     }
 
     fn tick(&mut self, city: &City, player: P3, vel: P2, car: bool) {
+        self.clock += f64::from(TICK);
+        self.traffic.time = self.clock;
         self.blocks.clear();
         if car {
             // Narrower than the car: drivers leave room round these, and must still pass one at the kerb.

@@ -3,6 +3,8 @@
 import { useRef } from "react";
 import { ArrowRight, CandlestickChart, Droplets, Globe2, Home, Landmark, Layers, LineChart, Ship, type LucideIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import CityRow from "@/components/dropin/CityRow";
+import { dropInFocus } from "@/lib/dropin/actions";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { PERSONAS, PERSONA_BY_ID, type Persona, type PersonaId } from "@/lib/personas/registry";
 import { GUIDE_BY_ID } from "@/lib/personas/guides";
@@ -45,6 +47,8 @@ export default function PersonaPicker() {
       <DialogContent
         initialFocus={title}
         finalFocus={() => {
+          const bar = dropInFocus();
+          if (bar) return bar;
           const guide = launched.current;
           launched.current = false;
           if (!guide) return true;
@@ -64,6 +68,7 @@ export default function PersonaPicker() {
           </DialogDescription>
         </DialogHeader>
         <FadeContent>
+          <CityRow onStart={() => setOpen(false)} className={focusStyle} />
           <ul className="grid sm:grid-cols-2">
             {PROFESSIONALS.map((p) => {
               const Icon = ICONS[p.icon];

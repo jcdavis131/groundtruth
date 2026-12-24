@@ -1,6 +1,6 @@
 "use client";
-// Follows the globe's camera and holds the current offer for the button over a
-// city (components/dropin/CityButton.tsx).
+// Follows the globe's camera and holds the current offer for the button on the
+// map (components/dropin/CityButton.tsx).
 
 import { create } from "zustand";
 import { getCesium, getViewer } from "@/lib/globe/cesium";

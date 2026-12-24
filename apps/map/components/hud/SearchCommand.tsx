@@ -46,6 +46,8 @@ import { GATE_CONFIG } from "@/lib/embed/gateConfig";
 import { trackRecordOpen, trackResultOpen, trackSearch } from "@/lib/analytics/events";
 import { askJevAboutPick } from "@/lib/jev/store";
 import { JEV_PLACE_TYPES } from "@/lib/jev/ask";
+import { DropCommandItem, DropPlaceItem } from "@/components/dropin/SearchItems";
+import { dropInFocus } from "@/lib/dropin/actions";
 import { useJevOn } from "./AskJevOverlay";
 
 /** A catalogue card ranked by meaning (/api/catalog?op=search). */
@@ -283,7 +285,7 @@ export default function SearchCommand() {
         <DialogTitle>Search</DialogTitle>
         <DialogDescription>Find flights, ships, satellites, cameras and places</DialogDescription>
       </DialogHeader>
-      <DialogContent className="hud-panel top-1/4 translate-y-0 overflow-hidden rounded-none! p-0" showCloseButton={false}>
+      <DialogContent className="hud-panel top-1/4 translate-y-0 overflow-hidden rounded-none! p-0" showCloseButton={false} finalFocus={() => dropInFocus() ?? true}>
         <Command
           shouldFilter={false}
           className="rounded-none! bg-transparent"
@@ -459,6 +461,16 @@ export default function SearchCommand() {
                 <span className="truncate">{h.name}</span>
                 <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
               </CommandItem>,
+              <DropPlaceItem
+                key={`drop:${h.lat},${h.lon},${i}`}
+                value={`place-drop:${i}:${h.name}`}
+                hit={h}
+                height={heightForPlace(h)}
+                onSelect={() => {
+                  trackResultOpen("place");
+                  close();
+                }}
+              />,
               jev && JEV_PLACE_TYPES.has(h.type) ? (
                 <CommandItem
                   key={`jev:${h.lat},${h.lon},${i}`}
@@ -508,6 +520,7 @@ export default function SearchCommand() {
             <Terminal className="size-3.5 text-muted-foreground" />
             What&apos;s here (camera target; right-click the globe for any point)
           </CommandItem>
+          <DropCommandItem onSelect={close} />
           <CommandItem value="cmd:home view" onSelect={() => (homeView(), close())} className="font-mono text-[11px]">
             <Terminal className="size-3.5 text-muted-foreground" />
             Home view

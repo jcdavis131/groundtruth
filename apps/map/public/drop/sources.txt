@@ -3,26 +3,36 @@ Drop in: where the picture comes from
 
 REAL
 
-Streets and building outlines, and building heights where they are mapped
+Streets, building outlines, water, green, wooded, sandy and paved areas, where mapped trees and street lamps stand,
+which crossings have mapped traffic signals, and building heights where they are mapped
   OpenStreetMap contributors. Open Database License (ODbL) 1.0.
   https://www.openstreetmap.org/copyright
   https://opendatacommons.org/licenses/odbl/
   Where only a number of floors is mapped, the height is worked out from it.
-  Read through this site's /api/world/scene. Some buildings are not mapped, and buildings drawn from
-  several joined outlines are left out. A reply holds at most 1,200 buildings and 800 streets for a block of
-  about 1 km, so in dense places some mapped ones are left out too; the page says when that happens.
+  Read through this site's /api/world/cell. Not everything is mapped. Where a block of about 1 km holds more than one
+  reply carries, lamps, then trees, then green areas are left out, and the page says so. When that route does not
+  answer, /api/world/scene is read instead: it has no water, green areas, trees or signals, and holds at most 1,200
+  buildings and 800 streets; the page says that too and asks again.
+  Names of shops, people and companies are never read or shown.
 
-Ground heights
+Ground heights: one of these two for a whole visit; the page names the one in use
   U.S. Geological Survey, 3D Elevation Program (3DEP). Public domain. Bare earth, NAVD88 metres.
   https://www.usgs.gov/3d-elevation-program
-  Read from USGS, or through this site's /api/world/terrain when USGS does not answer. Contiguous United States only. Survey dates are not
-  published with the heights. Where USGS has none, as over open water, the ground is drawn flat, level with the
-  lowest ground measured nearby, or at sea level when none was measured yet.
+  Used where the visit begins in the contiguous United States and USGS has heights there. Read from USGS, or through
+  this site's /api/world/terrain when USGS does not answer. Survey dates are not published with the heights. Where USGS
+  has none, as over open water, the ground is drawn flat, level with the lowest ground measured nearby, or at sea level
+  when none was measured yet.
+
+  Terrain Tiles on AWS Open Data, put together by Tilezen Joerd (Mapzen). Used everywhere else on Earth.
+  https://registry.opendata.aws/terrain-tiles/
+  The surveys behind them, each with its own credit: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+  Read through this site's /api/world/cell?part=ground, which mends gaps and takes out false hills over dense building.
+  Metres near mean sea level, from mixed sources; dates are not given.
 
 Aerial photo on the ground and roofs
   USDA Farm Service Agency, National Agriculture Imagery Program (NAIP), via Microsoft Planetary Computer.
   https://planetarycomputer.microsoft.com/dataset/naip
-  The page shows the day the photo was taken.
+  Lower 48 US states only; nowhere else is it asked for. The page shows the day the photo was taken.
 
 Weather
   Open-Meteo, https://open-meteo.com/ , CC BY 4.0. When it is not available, a nearby NOAA National
@@ -46,7 +56,14 @@ INVENTED
   All kerbs, pavements and road paint.
   How high bridges are: 5 m for each mapped level.
   Low roofs on steep ground are raised to clear it, also where the height is mapped.
-  Street lamps and other street furniture.
+  Shapes and sizes of trees, and the single trees inside mapped woods.
+  Where the posts of traffic signals stand at their crossing, when they change, and what they look like.
+  The last step of trees and lamps that are mapped just inside a road: they are moved to its edge.
+  How wide rivers, canals and streams are where they are mapped only as a line without a width.
+  Street lamps where none are mapped, and how all lamps look.
+  Waves, and how deep the water looks. Its level is taken from the ground around it.
+  The colour of the ground where there is no aerial photo.
   Traffic, parked cars and people. None of them is a real person or vehicle.
+  Everyone drives on the right and the road paint is American, also in countries where neither is so.
   How far you can see in fog, rain or snow, which is estimated from the weather code.
   The clock is sun time from longitude, not the legal time there.

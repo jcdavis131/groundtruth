@@ -1,5 +1,6 @@
 // Draws a made-up street with web/look.js in headless Chrome and checks it. PNGs go to out/look/.
-//   node tools/look-test.mjs [shot names...] [--checks] [--small] [--odd]
+//   node tools/look-test.mjs [shot names...] [--checks] [--small] [--odd] [--nature] [--out=folder]
+// park-*, bank-*, trees-*, bird-*, bare-* show the made-up riverside of tools/nature.mjs; --nature checks water, trees and signals on it.
 // Shots named real-* need a dumped city cell and models in out/look/real (cell.v, cell.i, m<kind>.v, m<kind>.i, meta.json).
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -9,7 +10,8 @@ import { launch } from "./browser.mjs";
 import { serve } from "./serve.mjs";
 import { streets, roofs, tile } from "../../map/public/drop/look/mesh.js";
 import { createSky } from "../../map/public/drop/look/sky.js";
-const root = join(dirname(fileURLToPath(import.meta.url)), ".."), out = join(root, "out/look"), STEP = 9;
+import { NATURE, riverside, natureModels, crowded } from "./nature.mjs";
+const root = join(dirname(fileURLToPath(import.meta.url)), ".."), out = process.argv.find((a) => a.startsWith("--out="))?.slice(6) ?? join(root, "out/look"), STEP = 9;
 
 // ---- a street, in the frozen vertex layout ----
 class Mesh {
@@ -91,11 +93,12 @@ function model(kind) {
   v.forEach((q, k) => { f.set(q.p, k * 7); for (let c = 0; c < 3; c++) i8[k * 28 + 12 + c] = Math.round(q.n[c] * 127); u8.set(q.col, k * 28 + 16); f.set(q.limb ?? [0, 0], k * 7 + 5); });
   return { kind, vertices: u8, indices: new Uint32Array(idx) };
 }
-function traffic() {
+function traffic(street = 0) {
   const list = [], r = rand(5), paints = [[196, 198, 200], [28, 30, 34], [150, 24, 22], [38, 62, 104], [225, 225, 222], [92, 96, 98], [70, 78, 62]], cloth = [[120, 40, 38], [46, 70, 96], [168, 160, 146], [38, 40, 44], [92, 104, 74], [176, 132, 60]];
   for (let y = -150; y < 160; y += 19 + r() * 16) { if (Math.abs(y - 20) < 14 || Math.abs(y + 80) < 12) continue; list.push([1.9, y, 0.06, 0, 0, 0, paints[(r() * 7) | 0], 1 + r()]); if (r() < 0.8) list.push([-1.9, y + 7, 0.06, Math.PI, 0, 0, paints[(r() * 7) | 0], 1 + r()]); }
   for (let x = -90; x < 90; x += 21) if (Math.abs(x) > 14) list.push([x, 17.6, 0.06, Math.PI / 2, 0, 0, paints[(r() * 7) | 0], 2.2]);
   for (let k = 0; k < 60; k++) { const s = r() < 0.5 ? -1 : 1, y = -150 + r() * 300; if (Math.abs(y - 20) < 9 || Math.abs(y + 80) < 8 || (y > -46 && y < -27)) continue; list.push([s * (7.7 + r() * 1.3), y, 0.2, r() < 0.5 ? 0 : Math.PI, 0, 10, cloth[(r() * 6) | 0], r()]); }
+  if (street) for (let k = list.length - 1; k >= 0; k--) if (Math.abs(list[k][0]) > 12) list.splice(k, 1); else list[k][0] += street;
   const buf = new ArrayBuffer(list.length * 32), f = new Float32Array(buf), u8 = new Uint8Array(buf);
   list.forEach((q, i) => { f.set(q.slice(0, 6), i * 8); u8.set([...q[6], 255], i * 32 + 24); f[i * 8 + 7] = q[7]; });
   return { bytes: u8, count: list.length };
@@ -200,10 +203,10 @@ async function odd(browser, port, made, stars, b64) {
       const set = (alive[kind] = new Set()), make = gl[`create${kind}`].bind(gl), drop = gl[`delete${kind}`].bind(gl);
       gl[`create${kind}`] = (...a) => { const t = make(...a); set.add(t); return t; }; gl[`delete${kind}`] = (t) => { set.delete(t); drop(t); };
     }
-    const living = () => Object.values(alive).map((s) => s.size).join(" "), wait = (n) => new Promise((ok) => gl.canvas.addEventListener(n, () => setTimeout(ok, 0), { once: true }));
+    let ran = 0; const living = () => Object.values(alive).map((s) => s.size).join(" "), wait = (n) => new Promise((ok) => gl.canvas.addEventListener(n, () => setTimeout(ok, 0), { once: true }));
     const { createLook } = await import("/look.js"), mesh = { vertices: raw(cell.v), indices: new Uint32Array(raw(cell.i).buffer), box: cell.box }, px = new Uint8Array(W * H * 4);
     const shapes = () => models.map((m) => ({ kind: m.kind, vertices: raw(m.v), indices: new Uint32Array(raw(m.i).buffer) })), frame = { u: floats(u), movers: raw(cars.v), moverCount: cars.count, weather: { cloud: 0.25, wet: 0, visibilityM: 16000, wind: 3 }, width: W, height: H };
-    const step = async (name, run) => { try { const why = await run(); if (why) bad.push(`${name}: ${why}`); } catch (e) { bad.push(`${name}: threw ${e.message}`); } const e = gl.getError(); if (e && !gl.isContextLost()) bad.push(`${name}: gl error ${e}`); };
+    const step = async (name, run) => { ran++; try { const why = await run(); if (why) bad.push(`${name}: ${why}`); } catch (e) { bad.push(`${name}: threw ${e.message}`); } const e = gl.getError(); if (e && !gl.isContextLost()) bad.push(`${name}: gl error ${e}`); };
     const painted = (w, h) => { const c = new OffscreenCanvas(w, h), p = c.getContext("2d"); p.fillStyle = "#777"; p.fillRect(0, 0, w, h); return c; };
     let look = createLook(gl, { quality: "low" }); look.setModels(shapes()); look.setStars(floats(stars)); look.addCell("a", mesh);
     const shot = (more = {}) => { look.draw({ ...frame, ...more }); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); let m = 0; for (let i = 0; i < px.length; i += 4) m += px[i] + px[i + 1] + px[i + 2]; return m / (W * H * 3); };
@@ -248,24 +251,115 @@ async function odd(browser, port, made, stars, b64) {
       const here = wait("webglcontextrestored"); ext.restoreContext(); await here; return near(shot());
     });
     await step("dispose leaves nothing", () => { look.dispose(); for (const s of Object.values(alive)) s.clear(); look = createLook(gl, { quality: "medium" }); look.setModels(shapes()); look.setStars(floats(stars)); look.addCell("a", mesh); look.setAerial("a", painted(8, 8)); shot(); look.dispose(); look.draw(frame); look.addCell("z", mesh); look.removeCell("z"); look.setModels([]); return /^[0 ]+$/.test(living()) ? "" : `left ${Object.keys(alive).join(" ")}: ${living()}`; });
-    return { bad, notes };
+    return { bad, notes, ran };
   }, { cell: { v: b64(made.cell.vertices), i: b64(made.cell.indices), box: made.cell.box }, models: made.models.map((m) => ({ kind: m.kind, v: b64(m.vertices), i: b64(m.indices) })), cars: { v: b64(made.cars.bytes), count: made.cars.count }, stars: b64(stars), u: b64(uniforms(base)), away: b64(uniforms({ ...base, eye: [9e4, -9e4, 60] })), sweep });
   await page.close(); const bad = [...got.bad, ...said.slice(0, 5)];
-  console.log(`odd inputs: brightness by sun altitude ${got.notes.join(" ")}${bad.length ? `\n  FAILED ${bad.join("\n  FAILED ")}` : " all passed"}`);
+  console.log(`odd inputs: brightness by sun altitude ${got.notes.join(" ")}${bad.length ? `\n  FAILED ${bad.join("\n  FAILED ")}` : ` all ${got.ran} steps passed`}`);
+  return bad.length;
+}
+
+// ---- water, trees, signals, mapped lamps and cover on the made-up riverside: --nature ----
+async function nature(browser, port, stars, b64) {
+  const W = 320, H = 180, cell = riverside({ Mesh, road, building, rand }), models = natureModels(), page = await browser.newPage({ viewport: { width: W, height: H } }), said = [], still = { cloud: 0, wet: 0, visibilityM: 16000, wind: 0 };
+  page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !/GPU stall due to ReadPixels/.test(m.text())) said.push(m.text()); }); page.on("pageerror", (e) => said.push(String(e)));
+  await page.route("**/look-nature.html", (r) => r.fulfill({ contentType: "text/html", body: `<canvas width=${W} height=${H}></canvas>` })); await page.goto(`http://127.0.0.1:${port}/look-nature.html`);
+  const at = (shot) => b64(uniforms({ ...shot, time: shot.time ?? 12 })), facing = { eye: [0, -9, 4.6], heading: 0, pitch: 0.02, fov: 0.5, sunAz: 3, sunAlt: 0.8 };
+  // One signal 9 m in front of the eye, its lamps towards us: which lamp is lit when, by the contract's own words.
+  const clock = []; for (const group of [0, 1]) for (const offset of [0, 33]) for (const t of [0.2, 19.8, 20.2, 22.8, 23.2, 24.8, 25.2, 44.8, 45.2, 47.8, 48.2, 49.8, 61, 97.6]) { const k = (t + offset / 2) % 50, from = group * 25; clock.push({ group, offset, t, want: k >= from && k < from + 20 ? "green" : k >= from + 20 && k < from + 23 ? "amber" : "red" }); }
+  const got = await page.evaluate(async ({ cell, models, stars, views, clock, still, town, W, H }) => {
+    const raw = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), floats = (s) => new Float32Array(raw(s).buffer), bad = [], notes = {}, px = new Uint8Array(W * H * 4), gl = document.querySelector("canvas").getContext("webgl2", { antialias: false, alpha: false }), alive = {};
+    for (const kind of ["Texture", "Buffer", "Framebuffer", "Renderbuffer", "VertexArray", "Program", "Shader"]) { const set = (alive[kind] = new Set()), make = gl[`create${kind}`].bind(gl), drop = gl[`delete${kind}`].bind(gl); gl[`create${kind}`] = (...a) => { const t = make(...a); set.add(t); return t; }; gl[`delete${kind}`] = (t) => { set.delete(t); drop(t); }; }
+    let ran = 0; const living = () => Object.values(alive).map((s) => s.size).join(" "), wait = (n) => new Promise((ok) => gl.canvas.addEventListener(n, () => setTimeout(ok, 0), { once: true })), ext = gl.getExtension("WEBGL_lose_context");
+    const step = async (name, run) => { ran++; try { const why = await run(); if (why) bad.push(`${name}: ${why}`); } catch (e) { bad.push(`${name}: threw ${e.message}`); } const e = gl.getError(); if (e && !gl.isContextLost()) bad.push(`${name}: gl error ${e}`); };
+    const { createLook } = await import("/look.js"), shapes = () => models.map((m) => ({ kind: m.kind, vertices: raw(m.v), indices: new Uint32Array(raw(m.i).buffer) }));
+    const whole = { vertices: raw(cell.v), indices: new Uint32Array(raw(cell.i).buffer), box: cell.box, props: raw(cell.props), cover: { side: 256, pixels: raw(cell.cover) } }, kinds = new Int8Array(whole.vertices.buffer);
+    const dry = { ...whole, indices: whole.indices.filter((_, i) => kinds[whole.indices[i - (i % 3)] * 36 + 23] !== 6) }, treeless = { ...whole, props: null };
+    let look = createLook(gl, { quality: "high" }); look.setModels(shapes()); look.setStars(floats(stars));
+    const shot = (view, more = {}) => { const u = floats(views[view]); if (more.t !== undefined) u[19] = more.t; look.draw({ u, movers: null, moverCount: 0, weather: { ...still, ...more.weather }, width: more.w ?? W, height: more.h ?? H, detail: more.detail, calm: more.calm }); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); return px.slice(); };
+    const share = (a, b, by = 12, keep = () => true) => { let n = 0, all = 0; for (let i = 0; i < a.length; i += 4) if (keep(i)) { all++; if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > by) n++; } return n / Math.max(1, all); };
+    const mean = (a, b, keep = () => true) => { let s = 0, n = 0; for (let i = 0; i < a.length; i += 4) if (keep(i)) { s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); n += 3; } return s / Math.max(1, n); };
+    const put = (c) => { look.removeCell("a"); look.addCell("a", c); };
+
+    let lake, full;
+    for (const view of ["bank", "bankDusk", "bankNight"]) await step(`water is seen, ${view}`, () => { put({ ...dry, props: null }); const without = shot(view); put(treeless); const withIt = shot(view), s = share(withIt, without, 6), top = share(withIt, without, 6, (i) => i / 4 / W > H * 0.8); if (view === "bank") lake = Array.from({ length: W * H }, (_, i) => Math.abs(withIt[i * 4] - without[i * 4]) + Math.abs(withIt[i * 4 + 2] - without[i * 4 + 2]) > 14); notes[`water ${view}`] = s; return s > 0.12 && top === 0 ? "" : `${s} of the picture, ${top} of the sky`; });
+    const onLake = (i) => lake[i / 4];
+    await step("waves move, and hardly for less motion", () => {
+      put(treeless); const wind = { wind: 6 }, a = shot("bank", { t: 12, weather: wind }), b = shot("bank", { t: 12.6, weather: wind }), c = shot("bank", { t: 12, weather: wind, calm: true }), d = shot("bank", { t: 12.6, weather: wind, calm: true }), run = mean(a, b, onLake), slow = mean(c, d, onLake);
+      notes.waves = [run, slow]; return run > 1 && slow < run * 0.45 && slow > 0 ? "" : `${run} and ${slow}`;
+    });
+    await step("wind roughens the water", () => { const a = shot("bank", { weather: { wind: 0 } }), b = shot("bank", { weather: { wind: 14 } }), s = mean(a, b, onLake); return s > 1.5 ? "" : `${s}`; });
+    await step("rain is seen on the water", () => { const a = shot("bank", { weather: { cloud: 1 } }), b = shot("bank", { weather: { cloud: 1, wet: 1 } }), s = mean(a, b, onLake); return s > 0.5 ? "" : `${s}`; });
+    for (const view of ["park", "parkDusk", "parkNight"]) await step(`trees are seen, ${view}`, () => { put(treeless); const without = shot(view); put(whole); full = shot(view); const s = share(full, without), n = look.stats(); notes[`trees ${view}`] = [s, n.wholeTrees, n.trees]; return s > 0.15 && n.wholeTrees > 5 && n.trees > 100 ? "" : `${s} of the picture, ${JSON.stringify(n)}`; });
+    await step("far trees alone are seen", () => { put(treeless); const without = shot("bird"); put(whole); const s = share(shot("bird"), without), n = look.stats(); return s > 0.02 && !n.wholeTrees ? "" : `${s}, ${n.wholeTrees} whole`; });
+    await step("leaves sway, and stand for less motion", () => { put({ ...dry }); const w = { wind: 9 }, up = (i) => i / 4 / W > H * 0.55, run = mean(shot("park", { t: 12, weather: w }), shot("park", { t: 13, weather: w }), up), none = mean(shot("park", { t: 12, weather: w, calm: true }), shot("park", { t: 13, weather: w, calm: true }), up); notes.sway = [run, none]; return run > 1 && none < 0.05 ? "" : `${run} and ${none}`; });
+    await step("trees throw shadows", () => { put(whole); const a = shot("park"); put({ ...whole, props: null }); const b = shot("park"); let dark = 0, all = 0; for (let j = 20; j < 70; j++) for (let i = 60; i < 150; i++) { const k = (j * W + i) * 4; all++; if (a[k + 1] < b[k + 1] * 0.7) dark++; } return dark / all > 0.12 ? "" : `${dark / all}`; });
+    await step("cover is seen", () => { put({ ...whole, props: null }); const a = shot("bird"); put({ ...whole, props: null, cover: { side: 256, pixels: new Uint8Array(256 * 256 * 4) } }); const b = shot("bird"); put({ ...whole, props: null, cover: null }); const c = shot("bird"), s = share(a, b, 8), none = share(b, c, 0); return s > 0.05 && none === 0 ? "" : `${s}, empty against none ${none}`; });
+    // Bare ground from above, north up: only the north-west quarter is sand.
+    await step("cover lies the right way round", () => {
+      const f = new Float32Array(36), marks = new Int8Array(f.buffer), pixels = new Uint8Array(256 * 256 * 4); [[-100, -100], [100, -100], [100, 100], [-100, 100]].forEach(([x, y], k) => { f.set([x, y, 0, x, y], k * 9); marks.set([0, 0, 127, 0], k * 36 + 20); });
+      for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) pixels[(j * 256 + i) * 4 + (i < 128 && j < 128 ? 2 : 1)] = 255;
+      look.removeCell("a"); look.addCell("flat", { vertices: new Uint8Array(f.buffer), indices: new Uint32Array([0, 1, 2, 0, 2, 3]), box: [-100, -100, 100, 100], props: null, cover: { side: 256, pixels } }); const p = shot("down"); look.removeCell("flat");
+      const sum = (x, y) => { let s = 0; for (let b = -4; b < 5; b++) for (let a = -4; a < 5; a++) { const k = ((Math.round(y * H) + b) * W + Math.round(x * W) + a) * 4; s += p[k] + p[k + 1] + p[k + 2]; } return s / 243; }, q = [sum(0.4, 0.7), sum(0.6, 0.7), sum(0.4, 0.3), sum(0.6, 0.3)];
+      return q[0] > Math.max(q[1], q[2], q[3]) * 1.4 ? "" : `${q}`;
+    });
+    await step("signals keep the clock", () => {
+      const wrong = [];
+      for (const night of [false, true]) for (const { group, offset, t, want } of clock) {
+        const props = new Uint8Array(32), f = new Float32Array(props.buffer); f.set([0, 0, 0, 0, 1, 40]); props.set([group, offset, 0, 0], 24); f[7] = 1; look.addCell("s", { vertices: new Uint8Array(0), indices: new Uint32Array(0), box: [-50, -50, 50, 50], props, cover: null });
+        const p = shot(night ? "signalNight" : "signal", { t }), n = { red: 0, amber: 0, green: 0 }; for (let i = 0; i < p.length; i += 4) { const [r, g, b] = [p[i], p[i + 1], p[i + 2]]; if (r > 130 && g < r * 0.5) n.red++; else if (r > 130 && g > r * 0.5 && b < g * 0.6 && g < r * 0.95) n.amber++; else if (g > 130 && r < g * 0.75 && b < g * 0.95) n.green++; }
+        const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0]; if (best !== want || n[want] < 4 || Object.keys(n).some((k) => k !== want && n[k] > n[want] * 0.4)) wrong.push(`${night ? "night" : "day"} group ${group} offset ${offset} at ${t}: ${JSON.stringify(n)}, not ${want}`);
+      }
+      look.removeCell("s"); notes.clock = clock.length * 2; return wrong.slice(0, 4).join("; ");
+    });
+    await step("mapped lamps stand instead of invented ones", () => { look.removeCell("a"); const c = { vertices: raw(town.v), indices: new Uint32Array(raw(town.i).buffer), box: town.box }; look.addCell("a", c); shot("street"); const invented = look.stats().lamps, props = new Uint8Array(32), f = new Float32Array(props.buffer); f.set([8, -20, 0.2, -1.5, 1, 41, 0, 1]); const dark = shot("streetNight"); look.addCell("a", { ...c, props }); const p = shot("streetNight"), left = look.stats().lamps; return invented > 10 && left === 0 && share(p, dark) > 0.05 ? "" : `${invented} invented, ${left} left, ${share(p, dark)}`; });
+    await step("no props, no calls", () => { look.addCell("a", { vertices: raw(town.v), indices: new Uint32Array(raw(town.i).buffer), box: town.box }); shot("street"); const n = look.stats(); return n.trees || n.wholeTrees || n.signals ? JSON.stringify(n) : ""; });
+
+    // Budget: 3,500 trees, 120 signals and 260 lamps in one cell, against the same cell without them.
+    const crowd = raw(town.crowd), base = { vertices: raw(town.v), indices: new Uint32Array(raw(town.i).buffer), box: town.box };
+    await step("a crowded cell stays within its calls", () => { let most = 0; for (const v of ["street", "streetNight", "over"]) { look.addCell("a", base); shot(v); const plain = look.stats().drawCalls; look.addCell("a", { ...base, props: crowd }); shot(v); most = Math.max(most, look.stats().drawCalls - plain); } notes.calls = most; return most <= 12 ? "" : `${most} more draw calls`; });
+    await step("looking away draws none", () => { shot("away"); const n = look.stats(); return n.trees === 0 ? "" : `${n.trees}`; });
+    // Culled by plots of an eighth of a cell; half of this cell lies within reach in the thick air.
+    await step("nothing is drawn beyond the haze", () => { shot("over"); const clear = look.stats().trees; shot("over", { weather: { visibilityM: 250 } }); const thick = look.stats().trees; notes.haze = [clear, thick]; return thick < clear * 0.5 ? "" : `${clear}, then ${thick}`; });
+    // Far trees are thinned while drawing, so it is the picture that tells: how much of it trees cover.
+    await step("weak machines get fewer trees", () => { const open = { vertices: new Uint8Array(0), indices: new Uint32Array(0), box: base.box }; look.addCell("a", open); const none = shot("over"); look.addCell("a", { ...open, props: crowd }); const all = share(shot("over"), none), some = share(shot("over", { detail: 0.25 }), none); shot("street"); const near1 = look.stats().wholeTrees; shot("street", { detail: 0.4 }); const near2 = look.stats().wholeTrees; notes.detail = [all, some, near1, near2]; return some < all * 0.85 && some > 0.05 && near2 < near1 ? "" : `${all} to ${some}, whole ${near1} to ${near2}`; });
+    await step("script time", () => {
+      const run = (c) => { look.addCell("a", c); const u = floats(views.street), all = []; for (let k = 0; k < 60; k++) { u[17] = -38 + k * 0.4; u[57] = u[17]; const t = performance.now(); look.draw({ u, movers: null, moverCount: 0, weather: still, width: 32, height: 18 }); const took = performance.now() - t; gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); if (k > 5) all.push(took); } all.sort((a, b) => a - b); return { mid: all[all.length >> 1], high: all[Math.floor(all.length * 0.95)], worst: all.at(-1) }; };
+      const plain = run(base), full = run({ ...base, props: crowd }); notes.script = { plain, full }; return full.mid - plain.mid < 1.5 && full.high - plain.high < 1.5 ? "" : JSON.stringify(notes.script);
+    });
+    await step("odd props", () => {
+      const soil = (fn) => { const p = whole.props.slice(), f = new Float32Array(p.buffer); fn(f, p); return p; }, list = { nan: soil((f) => { for (let i = 0; i < f.length; i += 80) f[i] = NaN; }), endless: soil((f) => { f[4] = Infinity; f[15] = -1; }), kinds: soil((f) => { for (let i = 5; i < f.length; i += 24) f[i] = [NaN, -1, 7, 33, 99][i % 5]; }), short: whole.props.subarray(0, 77), empty: new Uint8Array(0), off: (() => { const b = new Uint8Array(whole.props.length + 1); b.set(whole.props, 1); return b.subarray(1); })() }, words = [];
+      for (const [k, props] of Object.entries(list)) { put({ ...whole, props }); const p = shot("park"); let m = 0; for (let i = 0; i < p.length; i += 4) m += p[i + 1]; m /= W * H; if (!(m > 25 && m < 200)) words.push(`${k}: brightness ${m}`); if (k === "off" && share(p, (put(whole), shot("park")), 0)) words.push("off a word: another picture"); }
+      put({ ...whole, cover: { side: 256, pixels: new Uint8Array(9) } }); shot("park"); return words.join("; ");
+    });
+    await step("cells with everything leak nothing", () => { put(whole); shot("park"); const before = living(), was = JSON.stringify(look.stats()); for (let k = 0; k < 12; k++) { look.addCell("a", whole); look.addCell("b", { ...base, props: crowd, cover: whole.cover }); shot("park", { w: 32, h: 18 }); look.removeCell("b"); look.setModels(shapes()); } shot("park"); const now = living(), then = JSON.stringify(look.stats()); return now !== before ? `${before} became ${now}` : was !== then ? `${was} became ${then}` : ""; });
+    await step("a removed cell frees its pictures", () => { const s = () => { const n = look.stats(); return [n.textureBytes, n.bufferBytes]; }; look.removeCell("a"); shot("park"); const a = s(), lived = living(); put(whole); shot("park"); const b = s(); look.removeCell("a"); shot("park"); const c = s(); return b[0] > a[0] && b[1] > a[1] && c.join() === a.join() && living() === lived ? "" : `${a}, ${b}, ${c}`; });
+    await step("trees and water come back with the context", async () => { put(whole); const before = shot("park"), gone = wait("webglcontextlost"); ext.loseContext(); await gone; look.draw({ u: floats(views.park), width: W, height: H }); const here = wait("webglcontextrestored"); ext.restoreContext(); await here; const n = mean(shot("park"), before); return n < 0.5 ? "" : `off by ${n}`; });
+    await step("a new renderer on the restored context", async () => { const before = shot("park"), gone = wait("webglcontextlost"), hold = (e) => { e.preventDefault(); look.dispose(); }; gl.canvas.addEventListener("webglcontextlost", hold, { once: true }); ext.loseContext(); await gone; const here = wait("webglcontextrestored"); ext.restoreContext(); await here; for (const s of Object.values(alive)) s.clear(); look = createLook(gl, { quality: "high" }); look.setModels(shapes()); look.setStars(floats(stars)); look.addCell("a", whole); const n = mean(shot("park"), before); return n < 0.5 ? "" : `off by ${n}`; });
+    await step("models may come after the cell, or not at all", () => { const before = shot("park"); look.setModels([]); shot("park"); if (look.stats().wholeTrees) return "trees without a model"; look.setModels(shapes()); const n = mean(shot("park"), before); return n < 0.01 ? "" : `off by ${n}`; });
+    await step("dispose leaves nothing", () => { look.dispose(); return /^[0 ]+$/.test(living()) ? "" : `left ${Object.keys(alive).join(" ")}: ${living()}`; });
+    for (const quality of ["medium", "low"]) await step(`quality ${quality}`, () => { look = createLook(gl, { quality }); look.setModels(shapes()); look.setStars(floats(stars)); look.addCell("a", treeless); const a = shot("park"); look.addCell("a", whole); const s = share(shot("park"), a); look.dispose(); return s > 0.12 && /^[0 ]+$/.test(living()) ? "" : `${s}, ${living()}`; });
+    return { bad, notes, ran };
+  }, { cell: { v: b64(cell.vertices), i: b64(cell.indices), box: cell.box, props: b64(cell.props), cover: b64(cell.cover.pixels) }, models: models.map((m) => ({ kind: m.kind, v: b64(m.vertices), i: b64(m.indices) })), stars: b64(stars), clock, still, W, H,
+    town: (() => { const t = town(); return { v: b64(t.vertices), i: b64(t.indices), box: t.box, crowd: b64(crowded(rand, t.box)) }; })(),
+    views: { park: at(NATURE["park-day"]), parkDusk: at(NATURE["park-dusk"]), parkNight: at(NATURE["park-night"]), bank: at(NATURE["bank-day"]), bankDusk: at(NATURE["bank-dusk"]), bankNight: at(NATURE["bank-night"]), bird: at(NATURE["bird-day"]), down: at({ eye: [0, 0, 260], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), signal: at(facing), signalNight: at({ ...facing, sunAlt: -0.5 }), street: at({ ...street, sunAz: 3.35, sunAlt: 0.85 }), streetNight: at({ ...street, sunAz: 5.9, sunAlt: -0.5 }), over: at({ eye: [-40, -290, 60], heading: 0.1, pitch: -0.3, sunAz: 4.2, sunAlt: 0.6 }), away: at({ eye: [0, 330, 10], heading: 0, pitch: 0.1, sunAz: 4.2, sunAlt: 0.6 }) } });
+  await page.close(); const bad = [...got.bad, ...said.slice(0, 5)];
+  console.log(`water, trees and signals: ${JSON.stringify(got.notes, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v))}${bad.length ? `\n  FAILED ${bad.join("\n  FAILED ")}` : ` all ${got.ran} steps passed`}`);
   return bad.length;
 }
 
 async function main() {
   const args = process.argv.slice(2), names = args.filter((a) => !a.startsWith("--")), checks = args.includes("--checks"), W = args.includes("--small") ? 480 : 960, H = (W * 9) / 16;
   units(); await mkdir(out, { recursive: true });
+  const wild = names.some((n) => n in NATURE) ? { cell: riverside({ Mesh, road, building, rand }), cars: traffic(-60), models: [...[0, 10].map(model), ...natureModels()] } : null;
   const real = names.some((n) => n.startsWith("real-")) ? await realPlace() : null, made = { cell: town(), cars: traffic(), models: [0, 10].map(model) }, stars = await starField(), b64 = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString("base64");
   const photo = `data:image/jpeg;base64,${(await readFile(join(root, "tests-data/austin/naip_17_29948_53964@2x.jpg"))).toString("base64")}`;
   const server = await serve({ port: 0 }), browser = await launch(); let failed = 0;
   try {
-    if (args.includes("--odd")) { failed += await odd(browser, server.port, made, stars, b64); if (!names.length) return; }
-    const wanted = Object.entries({ ...SHOTS, ...REAL }).filter(([n]) => (names.length ? names.includes(n) : ["day", "dusk", "night"].includes(n)));
+    if (args.includes("--odd")) { failed += await odd(browser, server.port, made, stars, b64); if (!names.length && !args.includes("--nature")) return; }
+    if (args.includes("--nature")) { failed += await nature(browser, server.port, stars, b64); if (!names.length) return; }
+    const wanted = Object.entries({ ...SHOTS, ...REAL, ...NATURE }).filter(([n]) => (names.length ? names.includes(n) : ["day", "dusk", "night"].includes(n)));
     for (const [name, plan] of wanted) {
-      const place = name.startsWith("real-") ? real : made, shot = place.view ? place.view(plan) : plan, { cars } = place, cell = shot.short ? town(true) : place.cell;
+      const place = name.startsWith("real-") ? real : plan.place ? wild : made, shot = place.view ? place.view(plan) : plan, { cars } = place, cell = shot.short ? town(true) : shot.crowd ? { ...town(), props: crowded(rand, made.cell.box) } : place.cell, shapes = shot.crowd ? wild.models : place.models;
       const page = await browser.newPage({ viewport: { width: W, height: H } }), said = [];
       page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !/GPU stall due to ReadPixels/.test(m.text())) said.push(m.text()); }); page.on("pageerror", (e) => said.push(String(e)));
       await page.route("**/look-test.html", (r) => r.fulfill({ contentType: "text/html", body: `<body style="margin:0"><canvas width=${W} height=${H}></canvas>` }));
@@ -275,10 +369,10 @@ async function main() {
         if (shot.noFloat) { const real = gl.getExtension.bind(gl); gl.getExtension = (n) => (/color_buffer|multi_draw/.test(n) ? null : real(n)); }
         const t0 = performance.now(), { createLook } = await import("/look.js"); let back = null;
         const look = createLook(gl, { quality: shot.quality ?? "high", onRestored: (k) => { back = k; } }); gl.finish(); const built = performance.now() - t0;
-        const mesh = { vertices: raw(cell.v), indices: new Uint32Array(raw(cell.i).buffer), box: cell.box }, t1 = performance.now(); look.addCell("a", mesh); const added = performance.now() - t1;
+        const mesh = { vertices: raw(cell.v), indices: new Uint32Array(raw(cell.i).buffer), box: cell.box, props: cell.props && raw(cell.props), cover: cell.cover && { side: 256, pixels: raw(cell.cover) } }, t1 = performance.now(); look.addCell("a", mesh); const added = performance.now() - t1;
         if (shot.aerial) { const i = new Image(); i.src = photo; await i.decode(); const c = new OffscreenCanvas(1024, 1024); c.getContext("2d").drawImage(i, 0, 0, 1024, 1024); look.setAerial("a", c); }
         look.setModels(models.map((m) => ({ kind: m.kind, vertices: raw(m.v), indices: new Uint32Array(raw(m.i).buffer) }))); look.setStars(new Float32Array(raw(stars).buffer));
-        const frame = { u: new Float32Array(raw(u).buffer), movers: raw(cars.v), moverCount: cars.count, weather: shot.weather, width: W, height: H }, px = new Uint8Array(W * H * 4);
+        const frame = { u: new Float32Array(raw(u).buffer), movers: raw(cars.v), moverCount: cars.count, weather: shot.weather, detail: shot.detail, width: W, height: H }, px = new Uint8Array(W * H * 4);
         const take = () => { const t = performance.now(); look.draw(frame); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - t; };
         const first = take(), again = take(), png = gl.canvas.toDataURL("image/png"), error = gl.getError(); let mean = 0; for (let i = 0; i < px.length; i += 4) mean += px[i] * 0.2126 + px[i + 1] * 0.7152 + px[i + 2] * 0.0722; mean /= W * H;
         const res = { built, added, first, again, png, error, mean, stats: { ...look.stats() }, lost: null };
@@ -316,7 +410,7 @@ async function main() {
           next.dispose(); next.dispose(); res.lost.end = gl.getError();
         }
         return res;
-      }, { cell: { v: b64(cell.vertices), i: b64(cell.indices), box: cell.box }, models: place.models.map((m) => ({ kind: m.kind, v: b64(m.vertices), i: b64(m.indices) })), cars: { v: b64(cars.bytes), count: cars.count }, stars: b64(stars), photo, u: b64(uniforms(shot)), turned: b64(uniforms({ ...shot, heading: shot.heading + (shot.fov ?? 1.05) / H / 4 })), down: b64(uniforms({ ...shot, eye: [0, 0, 260], heading: 0, pitch: -1.5707, fov: 1.05, sunAlt: 0.9, sunAz: 3 })), shot, W, H, checks });
+      }, { cell: { v: b64(cell.vertices), i: b64(cell.indices), box: cell.box, props: cell.props && b64(cell.props), cover: cell.cover && !shot.bare ? b64(cell.cover.pixels) : null }, models: shapes.map((m) => ({ kind: m.kind, v: b64(m.vertices), i: b64(m.indices) })), cars: { v: b64(cars.bytes), count: cars.count }, stars: b64(stars), photo, u: b64(uniforms(shot)), turned: b64(uniforms({ ...shot, heading: shot.heading + (shot.fov ?? 1.05) / H / 4 })), down: b64(uniforms({ ...shot, eye: [0, 0, 260], heading: 0, pitch: -1.5707, fov: 1.05, sunAlt: 0.9, sunAz: 3 })), shot, W, H, checks });
       await writeFile(join(out, `${name}.png`), Buffer.from(got.png.split(",")[1], "base64"));
       const s = got.stats, bad = [];
       if (got.error) bad.push(`gl error ${got.error}`); if (said.length) bad.push(said.slice(0, 5).join(" | "));

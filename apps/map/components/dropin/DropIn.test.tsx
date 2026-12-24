@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLACES } from "@/lib/dropin/places";
 import { begin, choose, IDLE, land, miss, useDropIn } from "@/lib/dropin/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import WhatsHerePanel from "@/components/hud/WhatsHerePanel";
-import DropIn, { aimFor, keyAction } from "./DropIn";
+import DropIn, { aimFor, enterAction, keyAction } from "./DropIn";
 import DropInButton from "./DropInButton";
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };
@@ -46,12 +47,13 @@ describe("the drop-in controls", () => {
     expect(renderToStaticMarkup(<DropInButton />)).toContain("Drop in here</button>");
   });
 
-  it("offers nothing at a place the page has no streets for", () => {
+  it("offers nothing past 80 degrees, and says where it stops", () => {
     vi.stubEnv("BREAKWATER_DROP_IN", "page");
     expect(renderToStaticMarkup(<DropInButton spot={{ lat: 30.2672, lon: -97.7431 }} />)).toContain("Drop in here");
-    expect(renderToStaticMarkup(<DropInButton spot={{ lat: 51.5136, lon: -0.089 }} />)).toBe("");
+    expect(renderToStaticMarkup(<DropInButton spot={{ lat: 51.5136, lon: -0.089 }} />)).toContain("Drop in here");
+    expect(renderToStaticMarkup(<DropInButton spot={{ lat: 85, lon: -0.089 }} />)).toBe("");
     show(useDropIn, miss(begin(IDLE, "mouse", "/")));
-    expect(bar()).toContain("Only the contiguous US");
+    expect(bar()).toContain("past 80° north or south, or on the 180° line");
   });
 
   it("waits for the globe", () => {
@@ -75,6 +77,18 @@ describe("the drop-in controls", () => {
       expect(bar()).toContain("Drop in here");
       expect(bar()).toContain("data-drop-target");
     }
+  });
+
+  it("offers the starting places while a spot is being picked, each a full touch target", () => {
+    show(useDropIn, begin(IDLE, "touch", "/"));
+    // The separate game has its own start.
+    expect(bar()).not.toContain("Or start here");
+    vi.stubEnv("BREAKWATER_DROP_IN", "page");
+    const html = bar();
+    expect(html).toContain('role="group" aria-label="Or start here"');
+    for (const { city } of PLACES) expect(html).toMatch(new RegExp(`<button type="button" title="[^"]+" class="min-h-11 [^"]*focus-visible:[^"]*">${city}</button>`));
+    show(useDropIn, choose(begin(IDLE, "touch", "/"), SPOT));
+    expect(bar()).not.toContain("Or start here");
   });
 
   it("reads the instruction out where the focus lands: the bar, or the button for the keyboard", () => {
@@ -109,5 +123,15 @@ describe("the drop-in controls", () => {
     expect(key("a")).toBeNull();
     expect(key("-", { ctrlKey: true })).toBeNull();
     expect(key("ArrowLeft", { altKey: true })).toBeNull();
+  });
+
+  it("drops in on a fresh Enter, never on one still held from the search list", () => {
+    const enter = (repeat: boolean, onButton: boolean, aim: "keys" | "mouse" | "touch" = "keys") => enterAction({ key: "Enter", repeat }, onButton, aim);
+    expect(enter(false, false)).toBe("drop");
+    expect(enter(false, true)).toBeNull(); // the button's own click does it
+    expect(enter(true, false)).toBe("ignore");
+    expect(enter(true, true)).toBe("ignore");
+    expect(enter(false, false, "mouse")).toBeNull();
+    expect(enterAction({ key: "a", repeat: true }, false, "keys")).toBeNull();
   });
 });

@@ -42,16 +42,18 @@ export function createCityMap() {
   return map;
 }
 
+const ARM = [0, 1.9];
 /** RG where the light comes from, B how much. */
 export function createLampMap() {
   const n = LAMPS * LAMPS, pixels = new Uint8Array(n * 4), e = new Float32Array(n * 3);
   const map = {
     pixels, x: 0, y: 0,
-    build(ex, ey, cells) {
+    build(ex, ey, cells, arm = ARM) {
       const size = LAMPS * LAMP_M; map.x = Math.round(ex / LAMP_M) * LAMP_M - size / 2; map.y = Math.round(ey / LAMP_M) * LAMP_M - size / 2; e.fill(0);
-      for (const { lamps } of cells) for (let l = 0; l < lamps.length; l += 4) {
-        // The light hangs over the road at the end of its arm.
-        const lx = (lamps[l] + Math.sin(lamps[l + 3]) * 1.9 - map.x) / LAMP_M - 0.5, ly = (lamps[l + 1] + Math.cos(lamps[l + 3]) * 1.9 - map.y) / LAMP_M - 0.5, r = 10;
+      for (const { lamps, mapped } of cells) for (let l = 0; l < lamps.length; l += 4) {
+        // The light hangs over the road at the end of its arm; where, on a mapped lamp, its model says.
+        const [ax, ay] = mapped ? arm : ARM, sn = Math.sin(lamps[l + 3]), cs = Math.cos(lamps[l + 3]);
+        const lx = (lamps[l] + ax * cs + ay * sn - map.x) / LAMP_M - 0.5, ly = (lamps[l + 1] + ay * cs - ax * sn - map.y) / LAMP_M - 0.5, r = 10;
         if (lx < -r || ly < -r || lx > LAMPS + r || ly > LAMPS + r) continue;
         for (let j = Math.max(0, Math.ceil(ly - r)); j < Math.min(LAMPS, ly + r); j++) for (let i = Math.max(0, Math.ceil(lx - r)); i < Math.min(LAMPS, lx + r); i++) {
           const dx = (lx - i) * LAMP_M, dy = (ly - j) * LAMP_M, d2 = dx * dx + dy * dy, H = LAMP_HEIGHT, edge = Math.max(0, 1 - d2 / (r * r * LAMP_M * LAMP_M));

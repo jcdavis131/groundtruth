@@ -1,18 +1,27 @@
 //! Real streets, footprints and ground turned into a walkable city. See INTERFACES.md.
 //! Lines, outlines, ground and mapped heights are data; widths, unmapped heights, kerbs and bridge lifts are guesses.
 mod city;
+mod cover;
 mod ground;
 mod index;
 mod mesh;
 mod parse;
 mod poly;
+mod props;
+mod region;
 mod streets;
+mod sweep;
+mod water;
 
 pub use city::{City, RoadHit};
+pub use cover::COVER;
 pub use ground::Grid;
 pub use mesh::{Mesh, Vertex, mesh_cell};
 pub use parse::{estimate_height, parse_cell, road_kind};
 pub use poly::{ring_area, triangulate};
+pub use props::{Crossing, Prop, kind};
+
+pub(crate) use mesh::circle;
 
 /// Metres between the draped ground and the road surface drawn on it.
 pub const ROAD_LIFT: f32 = 0.06;
@@ -115,16 +124,41 @@ pub struct Cell {
     pub observed: Option<String>,
     pub known_heights: u32,
     pub area: Area,
+    /// Trees, traffic signals and lamps. Their heights are right once the cell is in a `City`.
+    pub props: Vec<Prop>,
+    /// Crossings with traffic signals, in and just around the cell.
+    pub crossings: Vec<Crossing>,
+    /// `COVER` by `COVER` pixels RGBA over the cell's box, north row first: share of grass, wood, sand and paving. None when nothing is mapped.
+    pub cover: Option<Vec<u8>>,
 }
 impl Cell {
     /// A flat cell with nothing on it.
     pub fn empty(frame: &Frame, key: CellKey) -> Self {
         let area = Area::new(frame, key);
-        Self { key, roads: Vec::new(), buildings: Vec::new(), grid: None, notes: Vec::new(), observed: None, known_heights: 0, area }
+        Self {
+            key,
+            roads: Vec::new(),
+            buildings: Vec::new(),
+            grid: None,
+            notes: Vec::new(),
+            observed: None,
+            known_heights: 0,
+            area,
+            props: Vec::new(),
+            crossings: Vec::new(),
+            cover: None,
+        }
     }
     /// Ground height, held at the border value outside the cell.
     pub fn ground(&self, x: f32, y: f32) -> f32 {
         self.grid.as_ref().map_or(0.0, |g| g.height(x, y))
+    }
+    /// Height of the water's surface at a place in the cell, none on dry land.
+    pub fn water(&self, x: f32, y: f32) -> Option<f32> {
+        self.area.water.as_ref().filter(|w| w.holds(x, y)).map(|w| w.height(x, y))
+    }
+    pub fn has_water(&self) -> bool {
+        self.area.water.is_some()
     }
 }
 
@@ -137,12 +171,19 @@ pub struct Area {
     pub(crate) ways: Vec<streets::Way>,
     /// For each of the cell's roads: its way and where on it the road starts, metres.
     pub(crate) origin: Vec<(u32, f64)>,
+    pub(crate) water: Option<water::Water>,
 }
 impl Area {
     pub fn new(frame: &Frame, key: CellKey) -> Self {
         let [w, s, e, n] = key.bounds();
         let (a, b) = (frame.to_local(w, s), frame.to_local(e, n));
-        Self { bounds: [a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32], exact: [a[0], a[1], b[0], b[1]], ways: Vec::new(), origin: Vec::new() }
+        Self {
+            bounds: [a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32],
+            exact: [a[0], a[1], b[0], b[1]],
+            ways: Vec::new(),
+            origin: Vec::new(),
+            water: None,
+        }
     }
 }
 

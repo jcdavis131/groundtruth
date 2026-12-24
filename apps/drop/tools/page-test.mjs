@@ -13,8 +13,27 @@ import { atSunHour, createScaler, mapAddress, pointName, readAddress, sunHour } 
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const saved = (name) => readFile(join(root, "tests-data/austin", name));
-const scene = await saved("scene.json");
 const terrain = await saved("terrain.json");
+/** The saved block as the new route sends it. The old route's own reply is `oldScene`. */
+const oldScene = await saved("scene.json");
+const scene = (() => {
+  const reply = JSON.parse(oldScene);
+  const { roads, buildings, fetchedAt, notes, source } = reply.data;
+  const at = (lon, lat, r) => [[[lon - r, lat - r], [lon + r, lat - r], [lon + r, lat + r], [lon - r, lat + r], [lon - r, lat - r]]];
+  reply.data = { schema: "arxiviq.scene/3", cell: { cx: -9399, cy: 3363 }, bbox: [-97.7502, 30.2664, -97.7384, 30.2766], fetchedAt, source, roads, buildings,
+    areas: [{ id: "osm:way:1", kind: "water", rings: at(-97.745, 30.27, 0.0005) }, { id: "osm:way:2", kind: "grass", rings: at(-97.742, 30.272, 0.0004) }],
+    lines: [{ id: "osm:way:3", kind: "stream", coordinates: [[-97.745, 30.27], [-97.744, 30.273]], widthM: null }],
+    trees: [[-97.7441, 30.2712, null, null, 1]], signals: [[-97.7443, 30.2714, 42]], lamps: [[-97.7442, 30.2713]], complete: true, notes };
+  return Buffer.from(JSON.stringify(reply));
+})();
+/** Heights as `part=ground` sends them: 117 x 117 samples. */
+const tiles = Buffer.from(JSON.stringify({ data: { schema: "arxiviq.terrain/1", status: "ready", verticalDatum: "mixed, near mean sea level", fetchedAt: 1_800_000_000_000, grid: { width: 117, height: 117, bbox: [-0.115, 51.49, -0.095, 51.51], elevationsM: Array.from({ length: 117 * 117 }, (_, i) => 12 + (i % 7) / 10) } } }));
+/** The full street reply, as opposed to `part=ground` and to the older route, which must not be asked unless a test says so. */
+const isStreets = (path) => /\/api\/world\/cell\?(?!.*part=ground)/.test(path);
+const isTiles = (path) => /\/api\/world\/cell\?.*part=ground/.test(path);
+const isOld = (path) => path.includes("/api/world/scene");
+/** The fixed grid of INTERFACES.md. */
+const cellAt = (lat, lon) => { const cy = Math.floor(lat / 0.009); return { cx: Math.floor(lon / Number((0.009 / Math.cos(((cy + 0.5) * 0.009 * Math.PI) / 180)).toFixed(4))), cy }; };
 const photo = await saved("naip_17_29948_53964@2x.jpg");
 const gone = JSON.stringify({ data: { schema: "arxiviq.terrain/1", status: "unavailable", grid: null, notes: ["x"] } });
 const DAY = 86_400_000;
@@ -30,7 +49,7 @@ async function fakeServer(answer) {
   const server = http.createServer(async (req, res) => {
     const path = req.url;
     seen.push(path);
-    const busy = path.includes("/scene");
+    const busy = isStreets(path);
     if (busy) now.most = Math.max(now.most, ++now.open);
     let ended = false;
     const end = () => { if (busy && !ended) { ended = true; now.open--; } };
@@ -48,10 +67,12 @@ function quick(api, more = {}) {
   const waits = [];
   const time = { ms: 1_800_000_000_000 };
   const events = [];
-  const net = createNet({ api, heightsUrl: null, wait: async (ms, signal) => { signal?.throwIfAborted(); waits.push(ms); time.ms += ms; }, now: () => time.ms, random: () => 0.5, cache: memoryCache(), onProgress: (e) => events.push(e), ...more });
+  const inner = createNet({ api, heightsUrl: null, wait: async (ms, signal) => { signal?.throwIfAborted(); waits.push(ms); time.ms += ms; }, now: () => time.ms, random: () => 0.5, cache: memoryCache(), onProgress: (e) => events.push(e), ...more });
+  // The page names each cell by its place in the grid; these tests by latitude and longitude.
+  const net = { ...inner, cell: (place, signal) => inner.cell({ ...cellAt(place.lat, place.lon), ...place }, signal), drop: (places) => inner.drop(places.map((q) => ({ ...cellAt(q.lat, q.lon), ...q }))) };
   return { net, waits, time, events };
 }
-const normal = (path) => [200, path.includes("/scene") ? scene : terrain];
+const normal = (path) => (isStreets(path) ? [200, scene] : isTiles(path) ? [200, tiles] : isOld(path) ? [500, "the old route was asked"] : [200, terrain]);
 const spot = { lat: 30.2715, lon: -97.7444, radius: 560 };
 
 test("net", "small functions", () => {
@@ -96,11 +117,12 @@ test("net", "passes both replies through byte for byte and reads their facts", a
     assert.equal(got.about.heights, "ready");
     assert.equal(got.about.noBuildings, false);
     assert.equal(got.terrainNote, "");
-    assert.deepEqual(s.seen.sort(), ["/api/world/scene?lat=30.2715&lon=-97.7444&radius=560", "/api/world/terrain?lat=30.2715&lon=-97.7444&radius=560"]);
+    assert.deepEqual([got.about.plain, got.about.ground, got.about.thinned, got.about.cutShort], [false, "usgs", false, false]);
+    assert.deepEqual(s.seen.sort(), ["/api/world/cell?cx=-9399&cy=3363", "/api/world/terrain?lat=30.2715&lon=-97.7444&radius=560"]);
   } finally { s.close(); }
 });
 test("net", "429: never asks again before Retry-After, and others hold back too", async () => {
-  const s = await fakeServer((path, n) => (path.includes("/scene") && n === 1 ? [429, '{"error":"slow down"}', { "retry-after": "12" }] : normal(path)));
+  const s = await fakeServer((path, n) => (isStreets(path) && n === 1 ? [429, '{"error":"slow down"}', { "retry-after": "12" }] : normal(path)));
   try {
     const { net, waits, events } = quick(s.api);
     await net.cell(spot);
@@ -111,36 +133,36 @@ test("net", "429: never asks again before Retry-After, and others hold back too"
   } finally { s.close(); }
 });
 test("net", "a very long Retry-After is handed to the caller, and the source is left alone until then", async () => {
-  const s = await fakeServer((path) => (path.includes("/scene") ? [429, "", { "retry-after": "600" }] : normal(path)));
+  const s = await fakeServer((path) => (isStreets(path) ? [429, "", { "retry-after": "600" }] : normal(path)));
   try {
     const { net, time } = quick(s.api);
     await assert.rejects(net.cell(spot), (e) => e instanceof NetError && e.kind === "busy" && e.retryAfterMs === 600_000);
-    const asked = s.seen.filter((p) => p.includes("/scene")).length;
+    const asked = s.seen.filter((p) => isStreets(p)).length;
     await assert.rejects(net.cell({ ...spot, lat: 31 }), (e) => e.kind === "busy" && e.retryAfterMs > 590_000);
-    assert.equal(s.seen.filter((p) => p.includes("/scene")).length, asked);
+    assert.equal(s.seen.filter((p) => isStreets(p)).length, asked);
     time.ms += 600_001;
     await assert.rejects(net.cell(spot));
-    assert.equal(s.seen.filter((p) => p.includes("/scene")).length, asked + 1);
+    assert.equal(s.seen.filter((p) => isStreets(p)).length, asked + 1);
   } finally { s.close(); }
 });
 test("net", "Retry-After also holds back those already standing in line", async () => {
-  // One is asking and five stand in line when the refusal comes.
-  const s = await fakeServer((path) => (path.includes("/scene") ? [429, "", { "retry-after": "30" }, 20] : normal(path)));
+  // Two are asking and four stand in line when the refusal comes.
+  const s = await fakeServer((path) => (isStreets(path) ? [429, "", { "retry-after": "30" }, 20] : normal(path)));
   try {
     const { net, waits } = quick(s.api, { attempts: 1, wait: async (ms, signal) => { waits.push(ms); await new Promise((ok, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true })); } });
     const stop = new AbortController();
     const asks = [1, 2, 3, 4, 5, 6].map((i) => net.cell({ ...spot, lat: 30 + i / 100 }, stop.signal).catch((e) => e));
     await asks[0];
     await new Promise((r) => setTimeout(r, 200));
-    const scenes = s.seen.filter((p) => p.includes("/scene")).length;
+    const scenes = s.seen.filter((p) => isStreets(p)).length;
     stop.abort();
     await Promise.all(asks);
-    assert.equal(scenes, 1);
-    assert.equal(waits.filter((w) => w > 29_000 && w <= 30_000).length, 5);
+    assert.equal(scenes, 2);
+    assert.equal(waits.filter((w) => w > 29_000 && w <= 30_000).length, 4);
   } finally { s.close(); }
 });
 test("net", "`fresh` passes the cache by and mends it", async () => {
-  const s = await fakeServer((path, n) => (path.includes("/scene") && n === 1 ? [200, '{"data":{"schema":"arxiviq.scene/2","roads":[{'] : normal(path)));
+  const s = await fakeServer((path, n) => (isStreets(path) && n === 1 ? [200, '{"data":{"schema":"arxiviq.scene/2","roads":[{'] : normal(path)));
   try {
     const { net } = quick(s.api);
     const broken = await net.cell(spot);
@@ -153,34 +175,40 @@ test("net", "`fresh` passes the cache by and mends it", async () => {
     assert.ok(kept.about.cached && kept.scene.length === scene.length);
   } finally { s.close(); }
 });
-test("net", "heights: a cell across the edge of the covered window is outside, not a fault", async () => {
+test("net", "heights: a first cell across the edge of the covered window takes the worldwide heights, and is no fault", async () => {
   const edge = JSON.stringify({ data: { schema: "arxiviq.terrain/1", status: "unavailable", grid: null, notes: ["Measured terrain is available for bounded windows in the contiguous United States."] } });
-  const s = await fakeServer((path) => (path.includes("/terrain") ? [200, edge] : [200, scene]));
+  const s = await fakeServer((path) => (path.includes("/terrain") ? [200, edge] : normal(path)));
   try {
-    assert.equal((await quick(s.api).net.cell({ lat: 49.999, lon: -97, radius: 560 })).about.heights, "outside");
+    const got = await quick(s.api).net.cell({ lat: 49.999, lon: -97, radius: 560 });
+    assert.deepEqual([got.about.heights, got.about.ground], ["ready", "tiles"]);
     assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 1);
   } finally { s.close(); }
 });
 test("net", "502: waits grow, then a typed error with the server's words", async () => {
-  const s = await fakeServer((path) => (path.includes("/scene") ? [502, '{"error":"OpenStreetMap could not load this scene."}'] : normal(path)));
+  const s = await fakeServer((path) => (isStreets(path) ? [502, '{"error":"OpenStreetMap could not load this scene."}'] : normal(path)));
   try {
     const { net, events } = quick(s.api);
     await assert.rejects(net.cell(spot), (e) => e.kind === "server" && e.status === 502 && e.message === "OpenStreetMap could not load this scene.");
     const waits = events.filter((e) => e.state === "wait" && e.step === "streets").map((e) => e.waitMs);
-    assert.deepEqual(waits, [1500, 3000, 6000, 12_000]);
+    assert.deepEqual(waits, [1500, 3000]);
+    assert.deepEqual([s.seen.filter(isStreets).length, s.seen.filter(isOld).length], [3, 1], "three tries, then the old route once");
   } finally { s.close(); }
 });
 test("net", "502 twice then an answer", async () => {
-  const s = await fakeServer((path, n) => (path.includes("/scene") && n < 3 ? [502, "<html>bad gateway</html>"] : normal(path)));
-  try { assert.equal((await quick(s.api).net.cell(spot)).scene.length, scene.length); } finally { s.close(); }
+  const s = await fakeServer((path, n) => (isStreets(path) && n < 3 ? [502, "<html>bad gateway</html>"] : normal(path)));
+  try {
+    const got = await quick(s.api).net.cell(spot);
+    assert.deepEqual([got.scene.length, got.about.plain, s.seen.filter(isOld).length], [scene.length, false, 0]);
+  } finally { s.close(); }
 });
 test("net", "400 is not asked twice; a broken reply is", async () => {
-  const s = await fakeServer((path, n) => (path.includes("lat=1&") ? [400, '{"error":"no"}'] : path.includes("/scene") && n === 1 ? [200, "<html>maintenance</html>"] : normal(path)));
+  const s = await fakeServer((path, n) => (path.includes("cy=111") && isStreets(path) ? [400, '{"error":"no"}'] : isStreets(path) && n === 1 ? [200, "<html>maintenance</html>"] : normal(path)));
   try {
     const { net } = quick(s.api);
     await assert.rejects(net.cell({ lat: 1, lon: 1, radius: 560 }), (e) => e.kind === "rejected" && e.status === 400);
-    assert.equal(s.seen.filter((p) => p.includes("/scene")).length, 1);
+    assert.equal(s.seen.filter((p) => isStreets(p)).length, 1);
     assert.equal((await net.cell(spot)).scene.length, scene.length);
+    assert.equal(s.seen.filter(isOld).length, 0, "neither is a reason for the old route");
   } finally { s.close(); }
 });
 test("net", "slow: a timeout is a typed error, no connection is another", async () => {
@@ -188,12 +216,12 @@ test("net", "slow: a timeout is a typed error, no connection is another", async 
   try { await assert.rejects(quick(s.api, { timeoutMs: 40, attempts: 2 }).net.cell(spot), (e) => e.kind === "timeout"); } finally { s.close(); }
   await assert.rejects(quick("http://127.0.0.1:9", { attempts: 2 }).net.cell(spot), (e) => e.kind === "offline");
 });
-test("net", "at most one scene at once, also as places free up", async () => {
+test("net", "at most two cells at once, also as places free up", async () => {
   const s = await fakeServer((path) => [...normal(path), {}, 25]);
   try {
     const { net } = quick(s.api);
     await Promise.all([1, 2, 3, 4, 5, 6].map((i) => net.cell({ ...spot, lat: 30 + i / 100 })));
-    assert.equal(s.now.most, 1);
+    assert.equal(s.now.most, 2);
   } finally { s.close(); }
   // A newcomer that arrives in the very moment of a release must still queue.
   const enter = gate(1);
@@ -203,12 +231,12 @@ test("net", "at most one scene at once, also as places free up", async () => {
   assert.equal(most, 1);
 });
 test("net", "cancel: stops the request, frees its place, and is no NetError", async () => {
-  const s = await fakeServer((path) => (path.includes("lat=30.2715") ? [200, scene, {}, 3000] : normal(path)));
+  const s = await fakeServer((path) => (/lat=30\.2715|cy=3363/.test(path) ? [200, scene, {}, 3000] : normal(path)));
   try {
     const { net, events } = quick(s.api);
     const stops = [1, 2, 3].map(() => new AbortController());
     const asks = stops.map((c, i) => net.cell({ ...spot, lon: -97 - i }, c.signal));
-    await until(() => s.now.open === 1, "an open scene");
+    await until(() => s.now.open === 2, "two open cells");
     const began = Date.now();
     for (const c of stops) c.abort();
     for (const a of asks) await assert.rejects(a, (e) => e.name === "AbortError");
@@ -218,21 +246,21 @@ test("net", "cancel: stops the request, frees its place, and is no NetError", as
     assert.equal(events.filter((e) => e.state === "failed").length, 0);
   } finally { s.close(); }
 });
-test("net", "heights: missing outside the US is final, missing inside is trouble", async () => {
-  const s = await fakeServer((path) => (path.includes("/terrain") ? [200, gone] : [200, scene]));
+test("net", "heights: abroad they come from the worldwide source; missing inside the US is trouble", async () => {
+  const s = await fakeServer((path) => (path.includes("/terrain") ? [200, gone] : normal(path)));
   try {
+    const abroad = await quick(s.api).net.cell({ lat: 51.5, lon: -0.1, radius: 560 });
+    assert.ok(Buffer.from(abroad.terrain).equals(tiles));
+    assert.deepEqual([abroad.about.heights, abroad.about.ground, abroad.terrainNote], ["ready", "tiles", ""]);
+    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 0);
     const { net } = quick(s.api);
-    const abroad = await net.cell({ lat: 51.5, lon: -0.1, radius: 560 });
-    assert.equal(abroad.terrain, null);
-    assert.equal(abroad.about.heights, "outside");
-    assert.match(abroad.terrainNote, /contiguous United States/);
-    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 1);
     const home = await net.cell(spot);
-    assert.equal(home.about.heights, "failed");
-    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 5);
+    assert.deepEqual([home.about.heights, home.about.ground], ["failed", "usgs"]);
+    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 4);
+    assert.equal(s.seen.filter(isTiles).length, 1, "a source that does not answer is no reason for the other one");
     const flat = await net.cell({ ...spot, lat: 33, flat: true });
     assert.equal(flat.about.heights, "flat");
-    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 5);
+    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 4);
   } finally { s.close(); }
 });
 test("net", "cache: second visit asks nothing, 7 days later it does; failed heights are asked for alone", async () => {
@@ -248,6 +276,7 @@ test("net", "cache: second visit asks nothing, 7 days later it does; failed heig
     assert.equal(again.about.heights, "ready");
     assert.ok(Buffer.from(again.scene).equals(scene));
     assert.deepEqual(s.seen.slice(before).map((p) => p.split("?")[0]), ["/api/world/terrain"]);
+    assert.equal(s.seen.filter(isOld).length, 0);
     const third = await visit();
     assert.equal(s.seen.length, before + 1);
     assert.ok(third.about.cached && Buffer.from(third.terrain).equals(terrain));
@@ -261,14 +290,14 @@ test("net", "cache: second visit asks nothing, 7 days later it does; failed heig
 });
 test("net", "cache: a scene that lost its buildings is not kept", async () => {
   const poor = scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
-  const s = await fakeServer((path) => (path.includes("/scene") ? [200, poor] : [200, terrain]));
+  const s = await fakeServer((path) => (isStreets(path) ? [200, poor] : normal(path)));
   try {
     const { net } = quick(s.api);
     const got = await net.cell(spot);
     assert.ok(got.about.buildingsFailed);
     await got.keep();
     await net.cell(spot);
-    assert.equal(s.seen.filter((p) => p.includes("/scene")).length, 2);
+    assert.equal(s.seen.filter((p) => isStreets(p)).length, 2);
   } finally { s.close(); }
 });
 /** The TIFF that USGS sends: 129 x 129 floats in tiles of 128. */
@@ -328,18 +357,19 @@ test("net", "open water: real USGS replies with no heights are an answer, kept, 
     const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs` });
     const out = { lat: 25.7895, lon: -80.105, radius: 560 };
     const heights = (got) => JSON.parse(Buffer.from(got.terrain)).data.grid;
-    const first = await net.cell(out);
-    assert.equal(first.about.heights, "none");
-    assert.match(first.terrainNote, /open water/);
-    assert.deepEqual(new Set(heights(first).elevationsM), new Set([0]), "sea level while nothing near is measured");
-    assert.equal(s.seen.filter((p) => !p.includes("/scene")).length, 1, "asked once, and not of the site too");
-    await first.keep();
     const beach = await net.cell({ ...out, lon: -80.125 });
     const { elevationsM, width, height } = heights(beach);
     assert.equal(beach.about.heights, "partial");
     for (let y = 0; y < height; y++) assert.equal(elevationsM[y * width + width - 1], null, `the east edge, row ${y}`);
     const low = Math.min(...elevationsM.filter((h) => h !== null));
     assert.ok(low > -10 && Math.max(...elevationsM) < 100, `${low}`);
+    const asked = s.seen.filter((p) => !isStreets(p)).length;
+    const first = await net.cell(out);
+    assert.equal(first.about.heights, "none");
+    assert.match(first.terrainNote, /open water/);
+    assert.deepEqual(new Set(heights(first).elevationsM), new Set([low]), "level with the shore");
+    assert.equal(s.seen.filter((p) => !isStreets(p)).length, asked + 1, "asked once, and not of the site or the other source too");
+    await first.keep();
     const before = s.seen.length;
     const again = await net.cell(out);
     assert.equal(s.seen.length, before, "kept");
@@ -351,14 +381,17 @@ test("net", "open water: real USGS replies with no heights are an answer, kept, 
 });
 test("net", "open water: the site's own words for it are an answer too", async () => {
   const none = gone.replace('"x"', '"USGS 3DEP did not return bare-earth elevation samples for this area."');
-  const s = await fakeServer((path) => (path.includes("/terrain") ? [200, none] : normal(path)));
+  const s = await fakeServer((path) => (path.includes("/terrain") && !path.includes("lat=30.2715") ? [200, none] : normal(path)));
   try {
-    assert.equal((await quick(s.api).net.cell(spot)).about.heights, "none");
-    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 1);
+    const { net } = quick(s.api);
+    assert.equal((await net.cell(spot)).about.heights, "ready");
+    assert.equal((await net.cell({ ...spot, lat: 30.2805 })).about.heights, "none");
+    assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 2);
+    assert.equal(s.seen.filter(isTiles).length, 0);
   } finally { s.close(); }
 });
 test("net", "heights: two sources that hang end at one deadline", async () => {
-  const s = await fakeServer((path) => [...normal(path), {}, path.includes("/scene") ? 0 : 5000]);
+  const s = await fakeServer((path) => [...normal(path), {}, isStreets(path) ? 0 : 5000]);
   try {
     const began = Date.now();
     const got = await quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 300 }).net.cell(spot);
@@ -384,7 +417,7 @@ test("net", "heights: when USGS hangs the site still gets its turn, and the next
 });
 test("net", "heights: a second try joins the request in flight, and cancelling the last one stops it", async () => {
   let [up, gone] = [false, 0];
-  const s = await fakeServer((path) => (path.includes("/scene") ? (up ? [200, scene] : [400, "{}"]) : [200, terrain, {}, 400]));
+  const s = await fakeServer((path) => (isStreets(path) && !up ? [400, "{}"] : [...normal(path), {}, isStreets(path) ? 0 : 400]));
   try {
     const { net } = quick(s.api);
     await assert.rejects(net.cell(spot), (e) => e.kind === "rejected");
@@ -392,7 +425,7 @@ test("net", "heights: a second try joins the request in flight, and cancelling t
     assert.equal((await net.cell(spot)).about.heights, "ready");
     assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 1);
   } finally { s.close(); }
-  const held = http.createServer((req, res) => { if (req.url.includes("/scene")) res.end(scene); else res.on("close", () => gone++); });
+  const held = http.createServer((req, res) => { if (isStreets(req.url)) res.end(scene); else res.on("close", () => gone++); });
   await new Promise((r) => held.listen(0, "127.0.0.1", r));
   try {
     const { net } = quick(`http://127.0.0.1:${held.address().port}`);
@@ -422,7 +455,7 @@ test("net", "a reply is stored only when told to, and can be taken out", async (
   } finally { s.close(); }
 });
 test("net", "503: every cell waits, and heights that came are not asked for again", async () => {
-  const s = await fakeServer((path, n) => (path.includes("/scene") && n <= 2 ? [503, '{"error":"busy"}'] : normal(path)));
+  const s = await fakeServer((path, n) => (isStreets(path) && n <= 2 ? [503, '{"error":"busy"}'] : normal(path)));
   try {
     const { net, waits, events } = quick(s.api, { attempts: 1 });
     await assert.rejects(net.cell(spot), (e) => e.kind === "busy" && e.retryAfterMs === 8000);
@@ -433,6 +466,165 @@ test("net", "503: every cell waits, and heights that came are not asked for agai
     assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 1);
     assert.equal(events.filter((e) => e.state === "wait").length, 0);
   } finally { s.close(); }
+});
+const kinds = (seen) => [seen.filter(isStreets).length, seen.filter(isOld).length];
+test("net", "the older street route: once, only when the new one fails for another reason than 400, 429 or 503, marked plain and not kept", async () => {
+  for (const [status, tries] of [[404, 1], [500, 3], [502, 3], [504, 3]]) {
+    const s = await fakeServer((path) => (isStreets(path) ? [status, "{}"] : isOld(path) ? [200, oldScene] : normal(path)));
+    try {
+      const { net, events } = quick(s.api);
+      const got = await net.cell(spot);
+      assert.ok(got.about.plain && Buffer.from(got.scene).equals(oldScene), `${status}`);
+      assert.deepEqual(kinds(s.seen), [tries, 1], `${status}`);
+      assert.equal(s.seen.filter(isOld)[0], "/api/world/scene?lat=30.2715&lon=-97.7444&radius=560");
+      assert.equal(events.filter((e) => e.step === "streets" && e.state === "failed").length, 0);
+      await got.keep();
+      const again = await net.cell(spot);
+      assert.deepEqual([again.about.cached, kinds(s.seen)], [false, [tries * 2, 2]], "not kept, in the store or as a half");
+      await assert.rejects(net.cell({ ...spot, plainToo: false }), (e) => e.status === status);
+      assert.equal(kinds(s.seen)[1], 2, "`plainToo: false` never asks it");
+    } finally { s.close(); }
+  }
+  for (const status of [400, 429, 503]) {
+    const s = await fakeServer((path) => (isStreets(path) ? [status, "{}"] : isOld(path) ? [200, oldScene] : normal(path)));
+    try {
+      await assert.rejects(quick(s.api).net.cell(spot), (e) => e.status === status);
+      assert.deepEqual(kinds(s.seen), [status === 400 ? 1 : 5, 0], `${status}`);
+    } finally { s.close(); }
+  }
+});
+test("net", "one ground source a visit: begun abroad it stays worldwide, also where USGS has heights", async () => {
+  const s = await fakeServer(normal);
+  try {
+    const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs` });
+    const got = await Promise.all([net.cell({ lat: 49.2827, lon: -125.2, radius: 560 }), net.cell(spot), net.cell({ ...spot, lat: 30.2805 })]);
+    assert.deepEqual(got.map((g) => g.about.ground), ["tiles", "tiles", "tiles"], "also for cells asked in the same moment");
+    assert.equal(s.seen.filter((p) => p.startsWith("/usgs") || p.includes("/terrain")).length, 0);
+  } finally { s.close(); }
+});
+test("net", "one ground source a visit: begun on USGS it never takes the other, not even over the border or in trouble", async () => {
+  let down = false;
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? (down ? [502, ""] : [200, tiff(spot.lat, spot.lon, reach, (x) => 100 + x)]) : path.includes("/terrain") && path.includes("lat=51") ? [200, gone] : path.includes("/terrain") && down ? [502, ""] : normal(path)));
+  try {
+    const { net, events } = quick(s.api, { heightsUrl: `${s.api}/usgs` });
+    assert.deepEqual([(await net.cell(spot)).about.ground, events.find((e) => e.step === "heights").source], ["usgs", "usgs"]);
+    const over = await net.cell({ lat: 51, lon: -97, radius: 560 });
+    assert.deepEqual([over.about.heights, over.about.ground], ["none", "usgs"]);
+    assert.equal(JSON.parse(Buffer.from(over.terrain)).data.grid.elevationsM[0], 100, "level with the lowest ground measured nearby");
+    down = true;
+    assert.equal((await net.cell({ ...spot, lat: 30.2805 })).about.heights, "failed");
+    assert.equal(s.seen.filter(isTiles).length, 0);
+  } finally { s.close(); }
+});
+test("net", "one ground source a visit: USGS with nothing at the first cell gives the whole visit to the other", async () => {
+  const sea = await readFile(join(root, "tests-data/usgs/sea.tif"));
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, sea] : normal(path)));
+  try {
+    const { net, events } = quick(s.api, { heightsUrl: `${s.api}/usgs` });
+    const out = { lat: 25.7895, lon: -80.105, radius: 560 };
+    const both = await Promise.all([net.cell(out), net.cell({ ...out, lon: -80.125 })]);
+    assert.deepEqual(both.map((g) => [g.about.ground, g.about.heights]), [["tiles", "ready"], ["tiles", "ready"]]);
+    assert.deepEqual([s.seen.filter((p) => p.startsWith("/usgs")).length, s.seen.filter(isTiles).length, s.seen.filter((p) => p.includes("/terrain")).length], [1, 2, 0]);
+    assert.deepEqual(events.filter((e) => e.step === "heights" && e.state === "start").map((e) => e.source), ["usgs", "tiles", "tiles"]);
+    // The next visit there opens from the store without asking USGS again.
+    for (const g of both) await g.keep();
+  } finally { s.close(); }
+});
+test("net", "one ground source a visit: a first cell that fails or is cancelled leaves the choice open", async () => {
+  let up = false;
+  const s = await fakeServer((path) => (path.includes("/terrain") ? (up ? [200, terrain] : [400, "{}"]) : isTiles(path) ? [200, tiles, {}, 300] : normal(path)));
+  try {
+    const { net } = quick(s.api);
+    const stop = new AbortController();
+    const abroad = net.cell({ lat: 51.5, lon: -0.1, radius: 560 }, stop.signal);
+    const home = net.cell(spot);
+    setTimeout(() => stop.abort(), 60);
+    await assert.rejects(abroad, (e) => e.name === "AbortError");
+    assert.deepEqual([(await home).about.heights, (await home).about.ground], ["failed", "usgs"]);
+    up = true;
+    assert.equal((await net.cell(spot)).about.heights, "ready");
+  } finally { s.close(); }
+});
+test("net", "kept heights serve only a visit on their own source", async () => {
+  const s = await fakeServer(normal);
+  const cache = memoryCache(20);
+  const asks = async (place, net) => { const before = s.seen.length; const got = await net.cell(place); await got.keep(); return [got.about.ground, got.about.cached, ...s.seen.slice(before).map((p) => (isTiles(p) ? "tiles" : p.split("?")[0]))]; };
+  const london = { lat: 51.5, lon: -0.1, radius: 560 };
+  try {
+    const first = quick(s.api, { cache }).net;
+    assert.deepEqual((await asks(spot, first)).slice(0, 2), ["usgs", false]);
+    assert.deepEqual(await asks(spot, quick(s.api, { cache }).net), ["usgs", true], "asked nothing");
+    const abroad = quick(s.api, { cache }).net;
+    await asks(london, abroad);
+    assert.deepEqual(await asks(spot, abroad), ["tiles", true, "tiles"], "streets from the store, heights anew");
+    assert.deepEqual(await asks(spot, abroad), ["tiles", true]);
+    // Begun here, a visit is on USGS, whatever an earlier one left in the store.
+    assert.deepEqual(await asks(spot, quick(s.api, { cache }).net), ["usgs", true, "/api/world/terrain"]);
+    assert.deepEqual(await asks(london, quick(s.api, { cache }).net), ["tiles", true]);
+  } finally { s.close(); }
+});
+test("net", "kept word that USGS has nothing here does not hold a new visit to USGS", async () => {
+  const none = gone.replace('"x"', '"USGS 3DEP did not return bare-earth elevation samples for this area."');
+  let dry = false;
+  const s = await fakeServer((path) => (dry && path.includes("/terrain") ? [200, none] : normal(path)));
+  const cache = memoryCache(20);
+  const next = { ...spot, lon: spot.lon + 0.0104 };
+  try {
+    // One visit begins on land and walks out to where USGS has nothing.
+    const one = quick(s.api, { cache }).net;
+    await one.cell(spot);
+    dry = true;
+    const sea = await one.cell(next);
+    assert.deepEqual([sea.about.ground, sea.about.heights], ["usgs", "none"]);
+    await sea.keep();
+    // The next visit begins there: as with an empty store, it takes the other source.
+    const got = await quick(s.api, { cache }).net.cell(next);
+    assert.deepEqual([got.about.ground, got.about.cached], ["tiles", true]);
+  } finally { s.close(); }
+});
+test("net", "a copy older than a week is taken out when it is met", async () => {
+  const s = await fakeServer(normal);
+  const cache = memoryCache(20);
+  try {
+    const { net, time } = quick(s.api, { cache });
+    await (await net.cell(spot)).keep();
+    assert.equal(await cache.count(), 1);
+    time.ms += 8 * 86_400_000;
+    await net.cell(spot);
+    assert.equal(await cache.count(), 0);
+  } finally { s.close(); }
+});
+test("net", "the store: a place with no USGS heights opens from it, and copies of the older form are cleaned out", async () => {
+  const none = gone.replace('"x"', '"USGS 3DEP did not return bare-earth elevation samples for this area."');
+  const s = await fakeServer((path) => (path.includes("/terrain") ? [200, none] : normal(path)));
+  const cache = memoryCache(20);
+  const old = `1|${spot.lat},${spot.lon},${spot.radius}`;
+  await cache.put({ key: old, at: 1_800_000_000_000, scene: oldScene.buffer.slice(0), streets: {}, terrain: null, heights: null });
+  try {
+    const got = await quick(s.api, { cache }).net.cell(spot);
+    assert.equal(got.about.cached, false, "an old copy never comes back");
+    await got.keep();
+    assert.deepEqual([await cache.get(old), await cache.count(), (await cache.get("2|-9399,3363")).streets.plain], [undefined, 1, false]);
+    const before = s.seen.length;
+    const again = await quick(s.api, { cache }).net.cell(spot);
+    assert.deepEqual([again.about.ground, again.about.cached, s.seen.length], ["tiles", true, before]);
+  } finally { s.close(); }
+});
+test("net", "aerial photos: not one request outside the lower 48 states, in it as before", async () => {
+  const s = await fakeServer(() => [400, "{}"]);
+  try {
+    const { net, events } = quick(s.api);
+    for (const [lon, lat] of [[-0.1, 51.5], [139.7, 35.6], [-157.85, 21.3], [-149.9, 61.2], [-66.1, 18.4], [-97, 50.2]]) await assert.rejects(net.aerial([lon, lat, lon + 0.01, lat + 0.009]), (e) => e.status === 404 && /lower 48/.test(e.message));
+    assert.deepEqual([s.seen, events.map((e) => `${e.state} ${e.outside}`)], [[], Array(6).fill("done true")]);
+    // Node has no canvas; one that takes a drawing is enough here.
+    globalThis.OffscreenCanvas = class { getContext() { return {}; } };
+    try { await assert.rejects(net.aerial([-97.75, 30.267, -97.7396, 30.276])); } finally { delete globalThis.OffscreenCanvas; }
+    assert.ok(s.seen.length > 0 && s.seen.every((p) => p.includes("op=naip")));
+  } finally { s.close(); }
+});
+test("net", "a full reply that had to leave things out says so", async () => {
+  const s = await fakeServer((path) => (isStreets(path) ? [200, scene.toString().replace('"complete":true', '"complete":false')] : normal(path)));
+  try { assert.equal((await quick(s.api).net.cell(spot)).about.thinned, true); } finally { s.close(); }
 });
 test("net", "photo tiles cover the box with no gaps, north first", () => {
   const plan = tilePlan([-97.75, 30.267, -97.7396, 30.276], 2048, 17);
@@ -514,8 +706,11 @@ function fakes() {
   const box = (cx, cy) => [(cx * DX - lon0) * 96_000, (cy * DY - lat0) * 111_000, ((cx + 1) * DX - lon0) * 96_000, ((cy + 1) * DY - lat0) * 111_000];
   // One triangle: 36 bytes a vertex in a cell, 28 in a model.
   const triangle = (bytes) => { const at = bump(bytes + 12); new Float32Array(memory.buffer, at, bytes / 4).fill(0.5); new Uint32Array(memory.buffer, at + bytes, 3).set([0, 1, 2]); return ints([at, bytes, at + bytes, 3]); };
+  // Two trees, a signal and a lamp; the memory grows in the middle of handing them over.
+  const props = () => { const at = bump(4 * 32); const f = new Float32Array(memory.buffer, at, 32); f.fill(0); [30, 31, 40, 41].forEach((kind, i) => f.set([i * 9, 12, 0, 0, kind < 40 ? 8 : 1, kind, 0, kind < 40 ? 3 : 1], i * 8)); grow(); return ints([at, 4]); };
+  const cover = () => { const at = bump(256 * 256 * 4); new Uint8Array(memory.buffer, at, 256 * 256 * 4).fill(200); grow(); return ints([at, 256]); };
   const wasm = {
-    memory, abi: () => 1, alloc: (n) => { const at = bump(n); grow(); return at; }, release: () => { log.freed++; }, message_ptr: () => TEXT, message_len: () => len,
+    memory, abi: () => 2, props, cover, alloc: (n) => { const at = bump(n); grow(); return at; }, release: () => { log.freed++; }, message_ptr: () => TEXT, message_len: () => len,
     open: (lat, lon, h, t) => { [lat0, lon0, unix] = [lat, lon, t]; if (Number.isFinite(h)) heading = (h * Math.PI) / 180; log.opened++; return 0; },
     set_time: (t) => { unix = t; clock = 0; log.times.push(t); },
     wanted: () => { const [cx, cy] = cell(); const list = []; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) if (!loaded.has(`${cx + i},${cy + j}`)) list.push(cx + i, cy + j); return ints([list.length / 2, ...list]); },
@@ -528,7 +723,7 @@ function fakes() {
       loaded.add(`${cx},${cy}`);
       return 0;
     },
-    mesh: () => triangle(108), mesh_done: () => {}, cell_remove: (cx, cy) => { log.removed.push(`${cx},${cy}`); loaded.delete(`${cx},${cy}`); }, model: () => triangle(84),
+    mesh: () => { top = Math.min(top, 1 << 24); return triangle(108); }, mesh_done: () => {}, cell_remove: (cx, cy) => { log.removed.push(`${cx},${cy}`); loaded.delete(`${cx},${cy}`); }, model: () => triangle(84),
     step: (dt, buttons, ahead, side, yaw, look, up) => {
       if (window.fakeTrap) throw new WebAssembly.RuntimeError("unreachable");
       if (buttons || ahead || side || yaw || look || up) log.steps.push([buttons, ahead, side, yaw, look, up]);
@@ -563,11 +758,11 @@ function fakes() {
     const at = gl.getUniformLocation(p, "v");
     return {
       setModels: (m) => { log.models = m.length; if (m.some((q) => q.vertices.length !== 84)) log.bad++; }, setStars: (s) => { log.stars = s.length; },
-      addCell: (key, m) => { if (m.vertices.length !== 108 || m.indices.length !== 3 || m.indices[2] !== 2 || m.box.length !== 4) log.bad++; log.cells.set(key, true); },
+      addCell: (key, m) => { if (m.vertices.length !== 108 || m.indices.length !== 3 || m.indices[2] !== 2 || m.box.length !== 4) log.bad++; if (m.props.length !== 128 || new Float32Array(m.props.slice().buffer)[8 + 5] !== 31 || m.cover?.side !== 256 || m.cover.pixels.length !== 262144 || m.cover.pixels[262143] !== 200) log.bad++; log.cells.set(key, true); },
       setAerial: (key, picture) => { if (!log.cells.has(key)) log.bad++; log.photos.push([key, picture.width]); }, removeCell: (key) => log.cells.delete(key),
       draw: (s) => {
         if (s.u.length !== 80 || !(s.u[79] > 0) || s.movers.length !== s.moverCount * 32) log.bad++;
-        log.weather = s.weather;
+        log.weather = s.weather; log.detail = s.detail; log.calm = s.calm;
         gl.viewport(0, 0, s.width, s.height); gl.useProgram(p); gl.uniform3f(at, s.u[78], s.u[77], s.width / s.height); gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
       stats: () => ({ drawCalls: 1, triangles: 1, textureBytes: 0, bufferBytes: 0 }), dispose() { log.disposed = (log.disposed ?? 0) + 1; },
@@ -599,7 +794,9 @@ async function visit({ realLook = false, size = { width: 1280, height: 720 }, se
     const own = answer?.(url, seen);
     if (own) return route.fulfill(own).catch(() => {});
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body }).catch(() => {});
-    if (url.pathname === "/api/world/scene") return json(scene);
+    if (isStreets(url.href)) return json(scene);
+    if (isTiles(url.href)) return json(tiles);
+    if (isOld(url.href)) return route.fulfill({ status: 500, body: "{}" }).catch(() => {});
     if (url.pathname === "/api/world/terrain") return json(terrain);
     if (url.pathname === "/api/terrain") return json(items);
     if (url.pathname === "/api/weather") return sky ? json(JSON.stringify({ source: "open-meteo", data: { points: [{ time: "2026-12-23T08:00:00.000Z", tempC: 15.3, precipMm: 0, weatherCode: 1, cloudCoverPct: 46, windMs: 4.9 }] } })) : route.fulfill({ status: 400, body: "{}" });
@@ -628,7 +825,7 @@ test("page", "arrives, streams the neighbours, hands over exact bytes and surviv
   await v.page.waitForFunction(() => window.log.photos.length >= 5 && window.page.stats().cells === 5, null, { timeout: 20_000 });
   const got = await v.log(() => ({ added: window.log.added, bad: window.log.bad, photos: window.log.photos, freed: window.log.freed, stars: window.log.stars, models: window.log.models, weather: window.log.weather }));
   assert.equal(got.bad, 0);
-  assert.deepEqual([got.stars, got.models, got.freed], [10, 5, 10]);
+  assert.deepEqual([got.stars, got.models, got.freed], [10, 10, 10]);
   for (const a of got.added) assert.deepEqual([a.scene, a.terrain, a.ends], [scene.length, terrain.length, [scene[0], scene.at(-1), terrain.at(-1)]]);
   assert.equal(new Set(got.added.map((a) => a.key)).size, 5);
   assert.deepEqual(got.photos[0], [got.added[0].key, 2048], "the cell underfoot first, and sharp");
@@ -658,6 +855,124 @@ test("page", "second visit opens from the cache, and the store holds 60 cells at
   });
   assert.deepEqual(kept, [60, false, true, 5000]);
   await v.close();
+});
+test("page", "the browser's store: when the disk is full the older half makes way", async () => {
+  // The limit is set before the store is first used: the browser remembers for a while how much room there was.
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const origin = `http://127.0.0.1:${site.port}`;
+  await page.goto(`${origin}/drop/sources.txt`);
+  await (await ctx.newCDPSession(page)).send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 6_000_000 });
+  const got = await page.evaluate(async () => {
+    const { browserCache } = await import("/drop/net.js");
+    const store = browserCache({ name: "full-test", cap: 60 });
+    const scene = () => { const b = new Uint8Array(1_000_000); for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, i + 65536)); return b.buffer; };
+    const troubles = [];
+    for (let i = 0; i < 12; i++) try { await store.put({ key: `k${i}`, at: 1000 + i, scene: scene() }); } catch (error) { troubles.push(`${i} ${error?.name}`); }
+    return { troubles, count: await store.count(), last: Boolean(await store.get("k11")), first: Boolean(await store.get("k0")) };
+  });
+  assert.deepEqual([got.troubles, got.last, got.first], [[], true, false], JSON.stringify(got));
+  assert.ok(got.count < 12);
+  await ctx.close();
+});
+test("page", "a place the site refuses is asked for once and said so", async () => {
+  let refused = 0;
+  let first = true;
+  const v = await visit({ answer: (url) => { if (!isStreets(url.href)) return null; if (first) { first = false; return null; } refused++; return { status: 400, contentType: "application/json", body: '{"error":"no"}' }; } });
+  await v.page.waitForFunction(() => /no map of part/.test(document.querySelector("#notice").innerText));
+  await v.page.waitForTimeout(6000);
+  assert.ok(refused <= 4, `${refused} requests for four cells`);
+  await v.close();
+});
+test("page", "the browser's store: copies of the older form go, the rest stay", async () => {
+  const v = await visit();
+  await v.page.waitForFunction(() => window.page.stats().cells === 5);
+  const left = await v.page.evaluate(async () => {
+    const { browserCache, createNet } = await import("./net.js");
+    const cache = browserCache({ name: "form-test" });
+    for (const key of ["1|30.2715,-97.7444,560", "0|x", "2|1,2", "3|1,2", "k"]) await cache.put({ key, at: 1, scene: new ArrayBuffer(8) });
+    const net = createNet({ cache, fetch: async () => new Response("{}", { status: 400 }) });
+    await net.cell({ cx: 0, cy: 0, lat: 0.0045, lon: 0.0045, radius: 560 }).catch(() => {});
+    return [await cache.count(), Boolean(await cache.get("2|1,2"))];
+  });
+  assert.deepEqual(left, [1, true]);
+  await v.close();
+});
+test("page", "without the new route the city still opens, says what is missing, and is swapped when the route answers", async () => {
+  let up = false;
+  const v = await visit({ answer: (url) => (isStreets(url.href) && !up ? { status: 404, body: "{}" } : isOld(url.href) ? { status: 200, contentType: "application/json", body: oldScene } : null) });
+  assert.match(await v.page.locator("#notice").innerText(), /Water, green areas, trees and signals have not loaded yet/);
+  await v.page.keyboard.press("KeyI");
+  assert.match(await v.page.locator("#info").innerText(), /missing in part of what you see/);
+  up = true;
+  const first = await v.log(() => window.log.added[0].key);
+  await v.page.waitForFunction((k) => window.log.added.filter((a) => a.key === k).length === 2, first, { timeout: 25_000 });
+  assert.deepEqual(await v.log(() => [window.log.added.find((a, i, all) => i > 0 && a.key === all[0].key).scene, window.log.bad]), [scene.length, 0]);
+  await until(async () => !(await v.page.locator("#notice").isVisible()), "the notice to go", 20_000);
+  assert.doesNotMatch(await v.page.locator("#info").innerText(), /missing in part of what you see/);
+  assert.deepEqual(v.trouble, []);
+  await v.close();
+});
+test("page", "an engine of the older version is refused in plain words", async () => {
+  const page = await browser.newPage();
+  await page.route(/\/test\.html/, async (route) => route.fulfill({ contentType: "text/html", body: (await readFile(join(root, "../map/public/drop/index.html"), "utf8")).replace("start();\n", `const f = (${fakes})(); f.wasm.abi = () => 1; start(f);\n`) }));
+  await page.goto(`http://127.0.0.1:${site.port}/drop/test.html?lat=30.2672&lon=-97.7431`);
+  await page.locator("#retry").waitFor({ state: "visible" });
+  assert.match(await page.locator("#arrival-message").textContent(), /different versions\. Reload the page/);
+  await page.close();
+});
+test("page", "phones: every sheet can be opened, scrolled to its end and closed with a thumb, whatever else is on screen", async () => {
+  for (const [width, height] of [[360, 640], [390, 844]]) {
+    const v = await visit({ size: { width, height }, context: { hasTouch: true, isMobile: true, deviceScaleFactor: 2 }, before: () => { window.fakeSun = -30; } });
+    const { page } = v;
+    // The worst case: a message and a hint with a button are up as well.
+    await page.evaluate(() => { const n = document.querySelector("#notice"); n.firstElementChild.textContent = "Some ground heights are not answering, so part of the city is missing. Trying again."; n.hidden = false; document.querySelector("#hint").classList.remove("gone"); });
+    await page.waitForTimeout(1000);
+    /** What a finger at the middle of this element would touch. */
+    const reach = (selector) => page.evaluate((q) => { const e = document.querySelector(q); const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { hit: e === hit || e.contains(hit), over: hit?.id || hit?.className, w: r.width, h: r.height, inside: r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }; }, selector);
+    for (const name of ["time", "info", "help"]) {
+      const button = await reach(`#${name}-button`);
+      assert.ok(button.hit && button.inside, `${width}: the ${name} button: ${JSON.stringify(button)}`);
+      await page.locator(`#${name}-button`).tap();
+      assert.ok(await page.locator(`#${name}`).isVisible());
+      await page.waitForTimeout(60);
+      if (name === "info") await shot(page, `phone-${width}-info`);
+      const close = await reach(`#${name} [data-close]`);
+      assert.ok(close.hit && close.inside && close.w >= 44 && close.h >= 44, `${width}: closing ${name}: ${JSON.stringify(close)}`);
+      const end = await page.evaluate((n) => { const b = document.querySelector(`#${n} .body`); b.scrollTop = 1e6; const r = b.lastElementChild.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + 8, r.bottom - 6); return { seen: r.bottom <= innerHeight, clear: b.contains(hit), over: hit?.id || hit?.className }; }, name);
+      assert.ok(end.seen && end.clear, `${width}: the end of ${name}: ${JSON.stringify(end)}`);
+      assert.ok((await reach(`#${name} [data-close]`)).hit, `${width}: closing ${name} from its end`);
+      await page.locator(`#${name} [data-close]`).tap();
+      assert.ok(!(await page.locator(`#${name}`).isVisible()), `${width}: ${name} is closed`);
+    }
+    const message = await reach("#notice-close");
+    assert.ok(message.hit && message.inside, `${width}: closing the message: ${JSON.stringify(message)}`);
+    await page.locator("#notice-close").tap();
+    assert.ok(!(await page.locator("#notice").isVisible()));
+    await tidy(page, width, height);
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+    // The arrival sheet with everything it can hold: all its buttons can be reached.
+    const stuck = await visit({ wait: false, size: { width, height }, context: { hasTouch: true, isMobile: true, deviceScaleFactor: 2 }, answer: (url) => (url.pathname === "/api/world/terrain" ? { status: 400, body: "{}" } : null) });
+    await stuck.page.locator("#flat").waitFor({ state: "visible" });
+    for (const q of ["#retry", "#flat", "#arrival [data-back]"]) {
+      const found = await stuck.page.evaluate((s) => { const e = document.querySelector(s); e.scrollIntoView(); const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) && r.bottom <= innerHeight && r.right <= innerWidth; }, q);
+      assert.ok(found, `${width}: ${q} on the arrival sheet`);
+    }
+    await stuck.page.locator("#flat").tap();
+    await stuck.page.waitForFunction(() => window.page?.stats().arrived);
+    await stuck.close();
+  }
+});
+test("page", "a weak machine is told to draw less, and less motion reaches the renderer", async () => {
+  const strong = await visit();
+  assert.deepEqual(await strong.log(() => [window.log.detail === window.page.stats().scale, window.log.calm]), [true, false]);
+  await strong.page.emulateMedia({ reducedMotion: "reduce" });
+  await strong.page.waitForFunction(() => window.log.calm === true);
+  await strong.close();
+  const phone = await visit({ context: { hasTouch: true, isMobile: true } });
+  assert.ok(await phone.log(() => Math.abs(window.log.detail - window.page.stats().scale * 0.6) < 1e-6));
+  await phone.close();
 });
 test("page", "keys", async () => {
   const v = await visit();
@@ -816,7 +1131,7 @@ test("page", "time of day is live, marked once changed, and can go back", async 
 });
 test("page", "streets that fail: plain words, a retry that works, a way back", async () => {
   let up = false;
-  const v = await visit({ wait: false, answer: (url) => (url.pathname === "/api/world/scene" && !up ? { status: 400, contentType: "application/json", body: '{"error":"A scene is unavailable at this location."}' } : null) });
+  const v = await visit({ wait: false, answer: (url) => (isStreets(url.href) && !up ? { status: 400, contentType: "application/json", body: '{"error":"A scene is unavailable at this location."}' } : null) });
   const { page } = v;
   await page.locator("#retry").waitFor({ state: "visible" });
   assert.equal(await page.locator("#arrival-message").textContent(), "The streets here did not load. A scene is unavailable at this location.");
@@ -847,13 +1162,13 @@ test("page", "a reply the engine cannot read is not served from the cache again"
   await v.page.waitForTimeout(200);
   await v.page.locator("#retry").click();
   await v.page.waitForFunction(() => window.page.stats().arrived);
-  const [first] = v.seen.filter((u) => u.startsWith("/api/world/scene"));
+  const [first] = v.seen.filter((u) => isStreets(u));
   assert.equal(v.seen.filter((u) => u === first).length, 2);
   await v.close();
 });
 test("page", "an engine that stops says so, before and after landing", async () => {
   for (const landed of [false, true]) {
-    const v = await visit({ wait: landed, answer: landed ? null : (url) => (url.pathname === "/api/world/scene" ? { status: 503, headers: { "retry-after": "30" }, body: "{}" } : null) });
+    const v = await visit({ wait: landed, answer: landed ? null : (url) => (isStreets(url.href) ? { status: 503, headers: { "retry-after": "30" }, body: "{}" } : null) });
     if (!landed) await v.page.waitForFunction(() => window.page?.stats().frames > 0);
     await v.page.evaluate(() => { window.fakeTrap = true; });
     await v.page.getByRole("button", { name: landed ? "Reload" : "Try again" }).waitFor({ state: "visible", timeout: 3000 });
@@ -872,13 +1187,13 @@ test("page", "replies that were loaded when the engine stopped are not read back
   await v.page.waitForTimeout(200);
   const again = await visit({ share: v.ctx });
   await again.page.waitForFunction(() => window.page.stats().cells === 5);
-  assert.equal(again.seen.filter((u) => u.startsWith("/api/world/scene")).length, 5);
+  assert.equal(again.seen.filter((u) => isStreets(u)).length, 5);
   await v.close();
 });
 test("page", "a place with more than the source sends at once says so", async () => {
-  const cut = scene.toString().replace("Building coverage is partial.", "The scene hit a feature or vertex limit. Some mapped ways are omitted.");
-  assert.notEqual(cut, scene.toString());
-  const v = await visit({ answer: (url) => (url.pathname === "/api/world/scene" ? { status: 200, contentType: "application/json", body: cut } : null) });
+  const cut = oldScene.toString().replace("Building coverage is partial.", "The scene hit a feature or vertex limit. Some mapped ways are omitted.");
+  assert.notEqual(cut, oldScene.toString());
+  const v = await visit({ answer: (url) => (isStreets(url.href) ? { status: 404, body: "{}" } : isOld(url.href) ? { status: 200, contentType: "application/json", body: cut } : null) });
   assert.match(await v.page.locator("#notice").innerText(), /more buildings or streets than the source sends/);
   await v.page.keyboard.press("KeyI");
   assert.match(await v.page.locator("#info").innerText(), /at most 1,200 buildings and 800 streets/);
@@ -899,7 +1214,7 @@ test("page", "open water beside the street is flat ground, and told", async () =
 });
 test("page", "keys pressed while waiting do nothing on landing", async () => {
   let n = 0;
-  const v = await visit({ wait: false, answer: (url) => (url.pathname === "/api/world/scene" && n++ < 1 ? { status: 503, headers: { "retry-after": "1" }, body: "{}" } : null) });
+  const v = await visit({ wait: false, answer: (url) => (isStreets(url.href) && n++ < 1 ? { status: 503, headers: { "retry-after": "1" }, body: "{}" } : null) });
   await v.page.waitForFunction(() => /Trying again/.test(document.querySelector("#step-streets").innerText));
   for (const k of ["KeyF", "KeyE", "KeyC"]) await v.page.keyboard.press(k);
   await v.page.waitForFunction(() => window.page?.stats().arrived, null, { timeout: 9000 });
@@ -947,16 +1262,20 @@ test("page", "dates and heights are told as they are: a span when they differ, f
   assert.match(info, /Some heights are missing/);
   await v.close();
 });
-test("page", "outside the US it says what is missing", async () => {
-  const bare = JSON.stringify({ data: { schema: "arxiviq.scene/2", roads: [], buildings: [], notes: [] } });
-  const v = await visit({ search: "?lat=51.5&lon=-0.1", answer: (url) => (url.pathname === "/api/world/terrain" ? { status: 200, body: gone } : url.pathname === "/api/world/scene" ? { status: 200, body: bare } : url.search.includes("op=naip") ? { status: 200, body: '{"data":{"years":[]}}' } : null) });
-  assert.match(await v.page.locator("#notice").innerText(), /ground heights and buildings are missing here/);
-  await v.page.waitForTimeout(400);
+test("page", "outside the US: worldwide heights, no photo asked for, and both told", async () => {
+  const v = await visit({ search: "?lat=51.5&lon=-0.1" });
+  await v.page.waitForFunction(() => window.page.stats().cells === 5);
+  assert.equal(await v.page.locator("#step-photo span").textContent(), "None outside the lower 48 US states: the ground is coloured from the map");
+  assert.ok(!(await v.page.locator("#notice").isVisible()), "nothing is missing");
+  assert.match(await v.page.locator("#credit").innerText(), /OpenStreetMap contributors · Ground: Terrain Tiles/);
   await v.page.keyboard.press("KeyI");
   const info = await v.page.locator("#info").innerText();
-  assert.match(info, /heights cover the contiguous US only/);
-  assert.match(info, /No photo: There is no USDA aerial photo/);
+  assert.match(info, /Terrain Tiles \(AWS Open Data; sources credited by Tilezen Joerd\)/);
+  assert.match(info, /No photo: USDA photographs only the lower 48 US states/);
   assert.ok(!info.includes("USGS 3DEP"), "no credit for what is not there");
+  assert.deepEqual(v.seen.filter((u) => /op=naip|collection=naip|\/terrain\?lat|scene/.test(u)), []);
+  assert.ok((await v.log(() => window.log.added)).every((a) => a.terrain > 10_000));
+  assert.deepEqual(v.trouble, []);
   await v.close();
 });
 test("page", "photos: gaps at a sheet's edge are left clear, not failed", async () => {
@@ -988,7 +1307,7 @@ test("page", "a lost graphics context comes back with every cell", async () => {
 test("page", "buildings that failed are asked for again and the cell is swapped", async () => {
   const poor = scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
   let n = 0;
-  const v = await visit({ answer: (url) => (url.pathname === "/api/world/scene" && n++ < 1 ? { status: 200, body: poor } : null) });
+  const v = await visit({ answer: (url) => (isStreets(url.href) && n++ < 1 ? { status: 200, body: poor } : null) });
   await v.page.waitForFunction(() => window.page.stats().cells === 5);
   assert.match(await v.page.locator("#notice").innerText(), /outlines have not loaded yet/);
   const key = await v.log(() => window.log.added[0].key);
@@ -1012,7 +1331,7 @@ test("page", "far cells are dropped, the address and the way back follow the wal
 });
 test("page", "a long fast flight: requests are dropped on the way, and engine and renderer end with the same cells", async () => {
   const slow = { n: 0 };
-  const v = await visit({ answer: (url) => (url.pathname === "/api/world/scene" && slow.n++ % 5 === 4 ? { status: 502, body: "{}" } : null) });
+  const v = await visit({ answer: (url) => (isStreets(url.href) && slow.n++ % 5 === 4 ? { status: 502, body: "{}" } : null) });
   for (let i = 0; i < 30; i++) { await v.page.evaluate((m) => { window.fakeJump = m; }, i % 7 === 6 ? -3000 : 900); await v.page.waitForTimeout(140); }
   await v.page.waitForFunction(() => window.page.stats().cells === window.log.cells.size && window.page.status().cells === window.log.cells.size && window.log.cells.size >= 5, null, { timeout: 25_000 });
   const got = await v.log(() => ({ bad: window.log.bad, cells: window.log.cells.size, balance: window.log.added.length - window.log.removed.length }));
@@ -1051,6 +1370,8 @@ test("page", "the real renderer takes what main.js hands it", async () => {
   const v = await visit({ realLook: true });
   await v.page.waitForFunction(() => window.page.stats().cells === 5 && window.page.stats().textureBytes > 2048 * 2048 * 5, null, { timeout: 25_000 });
   assert.ok((await v.page.evaluate(() => window.page.stats().drawCalls)) > 0);
+  // The engine's trees and signals have come through to the drawing.
+  await v.page.waitForFunction(() => { const s = window.page.stats(); return s.trees + s.wholeTrees > 0 && s.signals > 0; }, null, { timeout: 15_000 }).catch(async () => assert.fail(JSON.stringify(await v.page.evaluate(() => window.page.stats()))));
   assert.deepEqual(v.trouble, []);
   await v.close();
 });
@@ -1065,7 +1386,7 @@ test("page", "no place in the address, and less motion", async () => {
 });
 test("page", "arrival tells the truth while it waits (picture)", async () => {
   let n = 0;
-  const v = await visit({ wait: false, answer: (url) => (url.pathname === "/api/world/scene" && n++ < 1 ? { status: 503, headers: { "retry-after": "2" }, contentType: "application/json", body: '{"error":"busy"}' } : null) });
+  const v = await visit({ wait: false, answer: (url) => (isStreets(url.href) && n++ < 1 ? { status: 503, headers: { "retry-after": "2" }, contentType: "application/json", body: '{"error":"busy"}' } : null) });
   await v.page.waitForFunction(() => /Trying again in 2 s \(try 2 of 5\)/.test(document.querySelector("#step-streets").innerText));
   await shot(v.page, "desktop-arrival");
   await v.page.setViewportSize({ width: 390, height: 844 });

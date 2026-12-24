@@ -1,7 +1,7 @@
 //! Plain C exports. One session per module; the page is single threaded, so the state lives in a thread local.
 use crate::{Drop, MODELS, STARS};
 use std::cell::RefCell;
-use uni_city::{CellKey, Mesh};
+use uni_city::{COVER, CellKey, Mesh};
 
 #[derive(Default)]
 struct Shared {
@@ -24,7 +24,7 @@ fn put<T>(to: &mut Vec<T>, from: impl IntoIterator<Item = T>) -> *const T {
 fn pairs(keys: Vec<CellKey>) -> Vec<i32> { std::iter::once(keys.len() as i32).chain(keys.into_iter().flat_map(|k| [k.cx, k.cy])).collect() }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn abi() -> i32 { 1 }
+pub extern "C" fn abi() -> i32 { 2 }
 
 /// Memory for the page to write into; give it back with `release` and the same length.
 #[unsafe(no_mangle)]
@@ -120,7 +120,28 @@ pub extern "C" fn mesh() -> *const u32 {
     })
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn mesh_done() { with(|s| s.mesh = None) }
+pub extern "C" fn mesh_done() {
+    with(|s| {
+        s.mesh = None;
+        s.drop.iter_mut().for_each(Drop::layers_done);
+    })
+}
+/// Trees, signals and lamps of the last `cell_add`, valid as long as `mesh`.
+#[unsafe(no_mangle)]
+pub extern "C" fn props() -> *const u32 {
+    with(|s| {
+        let words = s.drop.as_ref().map_or([0; 2], |d| [d.props().as_ptr() as u32, d.props().len() as u32]);
+        put(&mut s.words, words)
+    })
+}
+/// Ground cover of the last `cell_add` as pointer and side, valid as long as `mesh`. The side is 0 when there is none to read.
+#[unsafe(no_mangle)]
+pub extern "C" fn cover() -> *const u32 {
+    with(|s| {
+        let words = s.drop.as_ref().filter(|d| !d.cover().is_empty()).map_or([0; 2], |d| [d.cover().as_ptr() as u32, COVER as u32]);
+        put(&mut s.words, words)
+    })
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn cell_remove(cx: i32, cy: i32) { with(|s| s.drop.iter_mut().for_each(|d| d.cell_remove(CellKey { cx, cy }))) }
 

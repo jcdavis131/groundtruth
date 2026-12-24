@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   viewer: null as unknown,
   flyTo: vi.fn(),
   stopTeleport: vi.fn(),
+  sampleTerrain: vi.fn(),
 }));
 const rad = (d: number) => (d * Math.PI) / 180;
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -19,6 +20,7 @@ vi.mock("@/lib/globe/cesium", () => ({
   getViewer: () => mocks.viewer,
   getCesium: () => ({
     Math: { toRadians: rad, toDegrees: deg },
+    sampleTerrain: mocks.sampleTerrain,
     Cartesian2: class { constructor(public x: number, public y: number) {} },
     Cartesian3: { fromDegrees: (lon: number, lat: number, h: number) => [lon, lat, h] },
     Cartographic: {
@@ -32,7 +34,7 @@ vi.mock("@/lib/globe/camera", () => ({ flyTo: mocks.flyTo, stopFollowing: vi.fn(
 vi.mock("@/lib/globe/registry", () => ({ getRenderer: () => undefined, allFeatures: () => [], allRenderers: () => [] }));
 vi.mock("@/lib/live/teleportStore", () => ({ useTeleport: { getState: () => ({ stop: mocks.stopTeleport }) } }));
 
-import { cancelDropIn, confirmCentre, divePose, dropInAt, dropInBusy, dropInClick, notePointer, nudge, restoreDropIn, startDropIn } from "./actions";
+import { cancelDropIn, confirmCentre, divePose, dropInAt, dropInBusy, dropInClick, dropInFocus, notePointer, nudge, restoreDropIn, startDropIn } from "./actions";
 import { IDLE, useDropIn } from "./store";
 import { useGlobe } from "@/lib/store/globe";
 import { usePlay } from "@/lib/play/store";
@@ -92,26 +94,114 @@ describe("dropping in", () => {
     expect(flights).toHaveLength(0);
   });
 
-  it("opens the page this app serves, and only over the contiguous US, which is all it has", () => {
+  describe("to a place the map has not shown", () => {
+    const BOULDER = { lat: 40.018, lon: -105.278 };
+    const unseen = () => {
+      const viewer = globe();
+      viewer.scene.globe.getHeight = () => undefined as unknown as number;
+      mocks.viewer = viewer;
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("reads the ground first, so the dive ends above it", async () => {
+      unseen();
+      mocks.sampleTerrain.mockResolvedValue([{ height: 1_650 }]);
+      dropInAt(BOULDER);
+      expect(dropInBusy()).toBe(true);
+      await vi.waitFor(() => expect(flights).toHaveLength(1));
+      expect(flights[0].destination[2]).toBe(divePose(BOULDER, 45, 1_650).height);
+    });
+
+    it("does not trust the coarse ground seen from far above", async () => {
+      const viewer = globe(300);
+      viewer.camera.positionCartographic.height = 9_000_000;
+      mocks.viewer = viewer;
+      mocks.sampleTerrain.mockResolvedValue([{ height: 1_650 }]);
+      dropInAt(BOULDER);
+      await vi.waitFor(() => expect(flights).toHaveLength(1));
+      expect(flights[0].destination[2]).toBe(divePose(BOULDER, 45, 1_650).height);
+    });
+
+    it("goes by what is seen where photo tiles stand in for the globe", () => {
+      const viewer = globe();
+      viewer.camera.positionCartographic.height = 9_000_000;
+      Object.assign(viewer.scene, { sampleHeight: () => 1_640, sampleHeightSupported: true });
+      viewer.scene.globe.show = false;
+      mocks.viewer = viewer;
+      mocks.sampleTerrain.mockResolvedValue([{ height: 0 }]);
+      dropInAt(BOULDER);
+      expect(flights).toHaveLength(1);
+      expect(flights[0].destination[2]).toBe(divePose(BOULDER, 45, 1_640).height);
+    });
+
+    it("dives all the same when the ground does not come", async () => {
+      vi.useFakeTimers();
+      unseen();
+      mocks.sampleTerrain.mockReturnValue(new Promise(() => {}));
+      dropInAt(BOULDER);
+      await vi.advanceTimersByTimeAsync(1_400);
+      expect(flights).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(flights).toHaveLength(1);
+    });
+
+    it("stays put when the visitor cancels while it asks", async () => {
+      unseen();
+      let answer!: (v: unknown) => void;
+      mocks.sampleTerrain.mockReturnValue(new Promise((done) => { answer = done; }));
+      dropInAt(BOULDER);
+      cancelDropIn();
+      answer([{ height: 1_650 }]);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(flights).toHaveLength(0);
+      expect(useDropIn.getState()).toEqual(IDLE);
+    });
+  });
+
+  it("opens the page this app serves, and anywhere but past 80 degrees and on the 180 degree line", () => {
     vi.stubEnv("BREAKWATER_DROP_IN", "page");
-    dropInAt({ lat: 51.5136, lon: -0.089 });
+    dropInAt({ lat: 85, lon: -0.089 });
     expect(useDropIn.getState()).toEqual(IDLE);
     startDropIn("mouse");
-    hit = [-0.089, 51.5136];
+    hit = [180, 51.5136];
     expect(dropInClick({ x: 10, y: 10 })).toBe(true);
     expect(useDropIn.getState()).toMatchObject({ phase: "aiming", missed: true });
     expect(flights).toHaveLength(0);
-    hit = [NYC.lon, NYC.lat];
+    hit = [-0.089, 51.5136];
     dropInClick({ x: 10, y: 10 });
     flights[0].complete();
-    expect(assign.mock.calls[0][0]).toMatch(/^\/drop\/index\.html\?lat=40\.75856&lon=-73\.98553&/);
+    expect(assign.mock.calls[0][0]).toMatch(/^\/drop\/index\.html\?lat=51\.51360&lon=-0\.08900&/);
   });
 
   it("lets the visitor pick when the place on screen has no streets to open", () => {
     vi.stubEnv("BREAKWATER_DROP_IN", "page");
-    useHere.getState().set({ lat: 48.8566, lon: 2.3522 } as never);
+    useHere.getState().set({ lat: 88, lon: 2.3522 } as never);
     startDropIn("mouse");
     expect(useDropIn.getState().phase).toBe("aiming");
+  });
+
+  it("lets the visitor pick when asked to, whatever is on screen", () => {
+    useHere.getState().set({ lon: 2.35, lat: 48.85, seq: 1, parts: {} });
+    startDropIn("mouse", true);
+    expect(useDropIn.getState().phase).toBe("aiming");
+  });
+
+  it("looks the way a starting place asks, else the way the map looks", () => {
+    dropInAt(NYC, 300);
+    expect(deg(flights[0].orientation.heading)).toBeCloseTo(300, 9);
+    flights[0].complete();
+    expect(new URL(assign.mock.calls[0][0], "https://map.example").searchParams.get("hd")).toBe("300");
+    useDropIn.setState(IDLE);
+    dropInAt(NYC);
+    expect(deg(flights[1].orientation.heading)).toBeCloseTo(45, 9);
+  });
+
+  it("has the focus only while it is on", () => {
+    const bar = {};
+    vi.stubGlobal("document", { querySelector: (q: string) => (q === "[data-drop-in]" ? bar : null) });
+    expect(dropInFocus()).toBeNull();
+    startDropIn("keys");
+    expect(dropInFocus()).toBe(bar);
   });
 
   it("leaves clicks to the map until it is started", () => {

@@ -38,9 +38,14 @@ export function dropInOn(): boolean {
   return process.env.BREAKWATER_DROP_IN === "1" || process.env.BREAKWATER_DROP_IN === "page";
 }
 
-/** The page has streets and ground heights for the contiguous US only; the game takes any spot on Earth. */
+/** The game takes any spot on Earth; the page has limits near the poles and at the 180 degree line (./city). */
 export function dropInAnywhere(): boolean {
   return process.env.BREAKWATER_DROP_IN === "1";
+}
+
+/** Whether "Drop in" is this app's own page. Its further ways in (search, chooser, shared links) are not for the separate game. */
+export function dropInPage(): boolean {
+  return dropInOn() && !dropInAnywhere();
 }
 
 /** What "Drop in" opens in this build. */

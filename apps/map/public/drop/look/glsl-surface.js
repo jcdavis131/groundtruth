@@ -1,12 +1,13 @@
 // Ground, roads, pavements and roofs; walls go to the facade.
 import { FRAME, COMMON, LIGHT } from "./glsl-common.js";
 import { STYLE_VS, FACADE } from "./glsl-facade.js";
+import { GROUND } from "./glsl-nature.js";
 export const SURFACE_VS = FRAME + `
 layout(location = 0) in vec3 aPos; layout(location = 1) in vec2 aUv; layout(location = 2) in ivec4 aNormal; layout(location = 3) in uvec4 aData;
 out vec3 vP; out vec2 vUv; out vec3 vN; out float vEnd; flat out int vKind; flat out vec4 vF;
 ` + STYLE_VS + `
 void main() {
-  vP = aPos; vUv = aUv; vN = vec3(aNormal.xyz) / 127.0; vKind = aNormal.w; vF = vec4(aData); vEnd = float(aData.w) * 0.1;
+  vP = aPos; vUv = aUv; vN = vec3(aNormal.xyz) / 127.0; vKind = aNormal.w; vF = vec4(aData); vEnd = float(aNormal.w == 6 ? aData.x : aData.w) * 0.1;
   if (aNormal.w == 3) facadeStyle(aData); else { fA = vec4(0.0); fB = vec4(0.0); fC = vec4(0.0); fD = vec4(0.0); fWall = vec3(0.0); fTrim = vec3(0.0); }
   gl_Position = vp * vec4(aPos, 1.0);
 }`;
@@ -16,7 +17,7 @@ export const SURFACE_FS = FRAME + COMMON + LIGHT + `
 in vec3 vP; in vec2 vUv; in vec3 vN; in float vEnd; flat in int vKind; flat in vec4 vF;
 uniform sampler2D tAerial; uniform vec4 uBox; uniform vec2 uPhoto;   // uPhoto: strength, texels a side
 out vec4 oC;
-` + FACADE + `
+` + FACADE + GROUND + `
 vec3 photo(vec2 p, vec2 dx, vec2 dy, out float green, out float have) {
   vec2 span = uBox.zw - uBox.xy, u = vec2((p.x - uBox.x) / span.x, (uBox.w - p.y) / span.y), k = vec2(1.0, -1.0) / span;
   have = uPhoto.x * step(0.0, min(min(u.x, u.y), min(1.0 - u.x, 1.0 - u.y)));
@@ -131,17 +132,38 @@ Surf ground(vec3 P, vec3 N) {
   vec3 shot = photo(p, dx, dy, green, have);
   vec4 big = grain(p * 0.017, dx * 0.017, dy * 0.017), mid = grain(p * 0.23, dx * 0.23, dy * 0.23), tiny = grain(p * 0.57, dx * 0.57, dy * 0.57);
   // A photo square is over half a metre: from afar it is the ground, from close by it only says how light and how green.
-  float far = smoothstep(35.0, 150.0, distance(eye.xyz, P)), lawn = green * have;
+  float far = smoothstep(35.0, 150.0, distance(eye.xyz, P)), close = 1.0 - smoothstep(0.03, 0.35, fine);
+  vec4 map = coverAt(p, fine, mid, tiny); float bare = 1.0 - have, known = sat(map.r + map.g + map.b + map.a);
+  // The map says what the photo only suggests; where it says nothing the photo decides.
+  float lawn = mix(green * have, max(map.r, map.g), known * mix(0.75, 1.0, bare)), floor1 = map.g, sandy = map.b * (1.0 - map.a), paving = map.a;
+  // Neither photo nor map: yards and lots. Paved near walls, worn earth and thin grass where nothing stands.
+  float blank = bare * (1.0 - known), built = cityAt(p).z, worn = grain(p * 0.0072 + 0.4, dx * 0.0072, dy * 0.0072).r * 0.62 + mix(mid.r, big.r, smoothstep(0.08, 0.5, fine)) * 0.20 + big.g * 0.18;
+  float scrub = bare * smoothstep(0.44, 0.56, worn - built * 0.22 + 0.02), dirt = bare * smoothstep(0.36, 0.46, worn - built * 0.22 + 0.02);
+  // A mapped lawn, wood or beach ends in earth, not in a seam of paving.
+  dirt = max(dirt, have * smoothstep(0.0, 0.2, known - paving) * (1.0 - paving));
   vec3 slab = mix(vec3(0.25, 0.24, 0.215), vec3(0.35, 0.335, 0.30), big.r) * mix(1.0, clamp(lum(shot) / 0.19, 0.72, 1.25), have * 0.7);
-  vec3 grass = mix(vec3(0.060, 0.085, 0.028), vec3(0.105, 0.120, 0.045), mid.r) * mix(1.0, clamp(lum(shot) / 0.12, 0.7, 1.4), have * 0.6);
-  float close = 1.0 - smoothstep(0.03, 0.35, fine);
-  grass *= mix(1.0, (0.35 + 1.3 * tiny.b) * (0.7 + 0.6 * mid.g), close);
+  slab = mix(slab, slab * vec3(0.80, 0.78, 0.76), blank * 0.8);
+  // Mapped paving is laid: big flags with thin joints, near enough to see.
+  float joint = max(bars(p.x * 0.96 + p.y * 0.28, 0.0, 0.02, 1.8, fine * 1.3), bars(p.y * 0.96 - p.x * 0.28, 0.0, 0.02, 1.8, fine * 1.3));
+  slab *= 1.0 - 0.35 * paving * joint * close;
+  // Lawn: broad tones, a little dry, blades close by.
+  float dry = smoothstep(0.50, 0.78, big.r * 0.7 + mid.g * 0.3); vec2 stem = vec2(p.x * 3.1, p.y * 1.3); float blade = grain(stem, vec2(dx.x * 3.1, dx.y * 1.3), vec2(dy.x * 3.1, dy.y * 1.3)).b;
+  vec3 grass = mix(mix(vec3(0.046, 0.078, 0.020), vec3(0.082, 0.112, 0.034), mix(mid.r, big.g, smoothstep(0.08, 0.5, fine) * 0.8)), vec3(0.150, 0.135, 0.062), dry * 0.55) * mix(1.0, clamp(lum(shot) / 0.12, 0.7, 1.4), have * 0.6);
+  grass *= mix(1.0, (0.35 + 0.85 * tiny.b + 0.45 * blade) * (0.7 + 0.6 * mid.g), close) * (0.88 + 0.24 * big.g);
+  // Under woods: old leaves and earth with green coming through.
+  vec3 litter = mix(vec3(0.105, 0.080, 0.048), vec3(0.068, 0.070, 0.034), smoothstep(0.35, 0.65, mid.r)) * mix(1.0, 0.45 + 1.1 * tiny.b, close); litter = mix(litter, grass * 0.7, smoothstep(0.52, 0.70, mid.g) * 0.7);
+  vec3 earth = mix(vec3(0.185, 0.150, 0.108), vec3(0.235, 0.205, 0.160), mid.g) * mix(1.0, 0.62 + 0.76 * tiny.b, close);
+  vec3 sand = mix(vec3(0.44, 0.375, 0.265), vec3(0.54, 0.475, 0.355), mid.r) * (0.94 + 0.12 * big.g) * mix(1.0, 0.80 + 0.40 * tiny.b, close); sand *= 1.0 - 0.10 * close * (0.5 + 0.5 * sin((p.x * 0.8 + p.y * 0.6) * 9.0 + mid.r * 14.0));
   slab *= (0.90 + 0.20 * mid.g) * mix(1.0, 0.70 + 0.60 * tiny.b, close);
   slab *= 1.0 - close * 0.35 * (1.0 - smoothstep(0.01, 0.05, grain(p * 0.06, dx * 0.06, dy * 0.06).a)) * smoothstep(0.5, 0.6, big.g);
-  vec3 made = mix(slab, grass, smoothstep(0.35, 0.65, lawn + (mid.g - 0.5) * 0.5));
-  s.alb = mix(made, shot, have * far);
-  s.N = normalize(N + vec3(tiny.b - 0.5, tiny.g - 0.5, 0.0) * close * mix(0.12, 0.5, lawn));
-  if (green * have < 0.5) wetten(s, p, dx, dy, 0.0); else s.alb *= 1.0 - 0.3 * tone.w;
+  vec3 made = mix(mix(slab, earth, dirt), grass * vec3(1.15, 1.05, 1.1), scrub * (0.55 + 0.4 * mix(0.6, smoothstep(0.35, 0.6, tiny.g), close)));
+  made = mix(made, mix(grass, litter, floor1), smoothstep(0.35, 0.65, lawn + (mid.g - 0.5) * 0.5 * (1.0 - known))); made = mix(made, sand, sandy); made = mix(made, slab, paving * known);
+  // From afar the photo is the ground; the map only takes out its odd greens and greys.
+  vec3 steady = mix(shot, mix(made, shot, 0.6), known);
+  s.alb = mix(made, steady, have * far);
+  float soft = max(lawn, scrub * 0.7);
+  s.N = normalize(N + vec3(tiny.b - 0.5, tiny.g - 0.5, 0.0) * close * mix(0.12, 0.5, max(soft, sandy * 0.6)));
+  if (soft < 0.5) wetten(s, p, dx, dy, -0.10 * max(sandy, dirt) - 5.0 * (1.0 - N.z)); else s.alb *= 1.0 - 0.3 * tone.w;
   return s;
 }
 Surf roof(vec3 P, vec3 N) {
@@ -161,6 +183,7 @@ Surf roof(vec3 P, vec3 N) {
 void main() {
   vec3 to = eye.xyz - vP; float dist = length(to); vec3 V = to / dist, N = dot(vN, vN) > 0.01 ? normalize(vN) : vec3(0.0, 0.0, 1.0), c;
   if (vKind == 3) c = facade(vP, N, V, vUv, vF, dist);
-  else { Surf s; if (vKind == 1 || vKind == 5) s = road(vP, N); else if (vKind == 2) s = pavement(vP, N); else if (vKind == 4) s = roof(vP, N); else s = ground(vP, N); c = shade(s, vP, V, N); }
+  else if (vKind == 6) c = water(vP, V, vEnd);
+  else { Surf s; if (vKind == 1 || vKind == 5) s = road(vP, N); else if (vKind == 2) s = pavement(vP, N); else if (vKind == 4) s = roof(vP, N); else s = ground(vP, N); if (vKind != 4) underTrees(s, vP); c = shade(s, vP, V, N); }
   oC = finish(haze(c, V, dist));
 }`;

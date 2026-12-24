@@ -53,7 +53,7 @@ describe("the drop page", () => {
     const bytes = readFileSync(join(page, "drop.wasm"));
     const { instance } = await WebAssembly.instantiate(new Uint8Array(bytes), {});
     const e = instance.exports as unknown as Exports;
-    expect(e.abi()).toBe(1);
+    expect(e.abi()).toBe(2);
     expect(e.open(30.2672, -97.7431, NaN, 1_798_000_000)).toBe(0);
     const put = (body: Buffer) => {
       const at = e.alloc(body.length) >>> 0;

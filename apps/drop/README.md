@@ -1,15 +1,16 @@
 # Drop in
 
-A page that puts you on the pavement of a mapped place: streets and building outlines from OpenStreetMap, ground heights
-from USGS, aerial photos from USDA, the weather there now, and the sun, moon and stars worked out for the minute. You can
-walk, take a car, and fly. Building fronts, unmapped heights, road widths, traffic and people are invented, and the page says so. A reply holds at
-most 1,200 buildings and 800 streets for a block of about 1 km, so dense places miss some; the page says that too.
+A page that puts you on the pavement of a mapped place: streets, building outlines, water, green areas, trees and traffic signals
+from OpenStreetMap, the weather there now, and the sun, moon and stars worked out for the minute. Ground heights and aerial photos come from USGS and USDA in
+the lower 48 states; elsewhere heights come from the open Terrain Tiles, good to a few metres, and there are no photos. It works anywhere between 80 degrees
+north and south. You can walk, take a car, and fly. Building fronts, unmapped heights, road widths, the shapes of trees, signal timing, traffic and people are
+invented, and the page says so.
 
 - `components/`: the engine, Rust to one plain wasm file. No bindings generator and no JavaScript libraries.
   `uni-frames` (time and coordinates), `uni-bodies` (sun, moon, planets, satellites), `uni-city` (reading a cell, streets, meshes),
   `uni-play` (walking, driving, flying, camera), `uni-life` (traffic and people), `uni-drop` (what the page calls).
 - The page itself is plain JavaScript and WebGL 2: `main.js` (joins it up), `net.js` (all requests), `input.js`, `look.js` and `look/` (drawing).
-- `INTERFACES.md`: how the parts fit. `tests-data/`: saved replies and JPL Horizons tables the tests compare against.
+- `INTERFACES.md` and `CELL3.md`: how the parts fit. The replies come from `apps/map/lib/world/cell`. `tests-data/`: saved replies and JPL Horizons tables the tests compare against.
 
 ```sh
 rustup target add wasm32-unknown-unknown
