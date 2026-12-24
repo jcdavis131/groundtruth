@@ -1,9 +1,11 @@
 // Open-Meteo current-conditions proxy. Keyless, global, no signup:
 //   /api/weather?lats=52.52,48.85&lons=13.41,2.35
-// Up to 36 coordinate pairs per call; cached 10 min per coordinate set.
+// Up to 36 coordinate pairs per call; cached 10 min per coordinate set, in this process and at the edge together.
+// One visitor can have only so many new places read: past that a 429 with Retry-After. Kept answers are free.
 // Returns the publisher's current-conditions product, with a nearby NWS station
 // observation for a covered US location if Open-Meteo refuses its quota.
 
+import { createHash, randomBytes } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { haversine } from "@/lib/globe/geo";
 import { cached } from "@/lib/server/cache";
@@ -21,6 +23,19 @@ const OPEN_METEO_CACHE_MS = 600_000;
 const OPEN_METEO_QUOTA_COOLDOWN_MS = 600_000;
 const MAX_OBSERVATION_AGE_MS = 45 * 60_000;
 const MAX_STATION_DISTANCE_M = 150_000;
+/**
+ * After those ten minutes the edge may hand an answer out this much longer while a new one is fetched. Short: a busy
+ * place is asked for again within a minute, and for a quiet one it only adds age.
+ */
+const EDGE_STALE_S = 60;
+/**
+ * New places one visitor may have read. Places and not questions: the globe asks for 25 at once, Drop in for one.
+ * Room for ten minutes of moving the globe every other second (7,500 places). This slows a flood down and is no
+ * ceiling for the site: each server process counts for itself, and small questions pass as fast as the gate lets them.
+ */
+const VISITOR = { most: 7_200, perSecond: 3, remembered: 5_000 } as const;
+const purses = new Map<string, { left: number; at: number }>();
+const salt = randomBytes(16);
 let primaryQuota: { error: UpstreamError; until: number } | undefined;
 
 export const maxDuration = 30;
@@ -113,6 +128,73 @@ function nwsUnit(measure: NwsValue | undefined, unit: string): number | null {
 
 function freshAt(time: number, now: number): boolean {
   return Number.isFinite(time) && time <= now && now - time <= MAX_OBSERVATION_AGE_MS;
+}
+
+/** A reading that is not old and holds at least one value. */
+function isCurrent(point: WeatherPoint, now: number): boolean {
+  return point.time != null && freshAt(Date.parse(point.time), now) &&
+    (point.tempC != null || point.windMs != null || point.weatherCode != null);
+}
+
+/**
+ * Lets the edge keep a whole answer for the rest of its life here, so that the two ages never add up, and never
+ * past the age at which a reading counts as old. An answer with a gap, or one that has outlived its life, is not kept.
+ */
+function keepAtEdge(response: Response, points: WeatherPoint[], asked: number, lifeMs: number, age: number): Response {
+  const now = Date.now();
+  if (points.length !== asked || !points.every((point) => isCurrent(point, now))) return response;
+  const oldest = Math.min(...points.map((point) => Date.parse(point.time!)));
+  const current = Math.floor((MAX_OBSERVATION_AGE_MS - (now - oldest)) / 1000);
+  const fresh = Math.min(current, Math.floor((lifeMs - age) / 1000));
+  const stale = Math.min(EDGE_STALE_S, current - fresh);
+  if (fresh > 0) response.headers.set("cache-control", `public, max-age=0, s-maxage=${fresh}, stale-while-revalidate=${stale}`);
+  return response;
+}
+
+/** This visitor has had enough new places read for now. */
+class OverBudget extends Error {
+  constructor(readonly retryAfterS: number) {
+    super("over budget");
+  }
+}
+
+/**
+ * What counts as one visitor: an IPv4 address, or a home's IPv6 network (/64). A copy of visitorName in
+ * lib/world/cell/service.ts, because importing that file brings the whole cell service along.
+ */
+function visitorName(address: string): string {
+  const a = address.trim().toLowerCase().replace(/^\[|\]$|%.*$/g, "");
+  if (!a.includes(":")) return a;
+  const v4 = /^(?:0*:)*:?(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+  if (v4) return v4[1];
+  const [head, tail] = a.split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) groups.push(...Array(Math.max(0, 8 - groups.length - (tail ? tail.split(":").length : 0))).fill("0"), ...(tail ? tail.split(":") : []));
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
+/**
+ * Takes the price of new places from the visitor's purse, or refuses; gives back a way to return the price. The
+ * address is hashed with a secret of this process, held in memory only and never logged.
+ */
+function pay(request: Request, places: number): () => void {
+  const said = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
+  const address = visitorName(said.split(",")[0]);
+  // Nobody can be told apart without an address, and one purse for them all could switch the weather off for everybody.
+  if (!address) return () => {};
+  const name = createHash("sha256").update(salt).update(address).digest("base64").slice(0, 16);
+  const now = Date.now();
+  const old = purses.get(name);
+  const left = old ? Math.min(VISITOR.most, old.left + ((now - old.at) / 1000) * VISITOR.perSecond) : VISITOR.most;
+  const enough = left >= places;
+  purses.delete(name);
+  purses.set(name, { left: enough ? left - places : left, at: now });
+  if (purses.size > VISITOR.remembered) purses.delete(purses.keys().next().value!);
+  if (!enough) throw new OverBudget(Math.ceil((places - left) / VISITOR.perSecond));
+  return () => {
+    const mine = purses.get(name);
+    if (mine) mine.left += places;
+  };
 }
 
 function isPrimaryQuota(error: unknown): error is UpstreamError {
@@ -258,7 +340,7 @@ async function fallback(lats: number[], lons: number[]): Promise<Response | null
       deadlineMs: NWS_DEADLINE_MS, coolMs: 60_000,
     });
     if (r.value?.time && freshAt(Date.parse(r.value.time), Date.now())) {
-      return proxied({ points: [r.value], count: 1 }, { source: "nws-api", cacheAge: r.age });
+      return keepAtEdge(proxied({ points: [r.value], count: 1 }, { source: "nws-api", cacheAge: r.age }), [r.value], 1, NWS_CACHE_MS, r.age);
     }
   } catch {
     // The original quota error remains the public failure when the fallback has no fresh answer.
@@ -275,7 +357,7 @@ function parseList(v: string | null, min: number, max: number): number[] | null 
   return xs.length > 0 ? xs : null;
 }
 
-export async function GET(req: NextRequest) {
+async function answer(req: NextRequest): Promise<Response> {
   const lats = parseList(req.nextUrl.searchParams.get("lats"), -90, 90);
   const lons = parseList(req.nextUrl.searchParams.get("lons"), -180, 180);
   if (!lats || !lons || lats.length !== lons.length)
@@ -290,28 +372,49 @@ export async function GET(req: NextRequest) {
     );
   const key = lats.map((x) => x.toFixed(2)).join(",") + "|" + lons.map((x) => x.toFixed(2)).join(",");
   try {
-    const r = await cached(`openmeteo:utc:${key}`, OPEN_METEO_CACHE_MS, () =>
-      polite("open-meteo-current", 100, OPEN_METEO_QUOTA_COOLDOWN_MS, () => fetchOpenMeteo(lats, lons)),
-      { deadlineMs: 20_000 },
-    );
+    const r = await cached(`openmeteo:utc:${key}`, OPEN_METEO_CACHE_MS, () => {
+      // Only a question that no kept answer covers and nobody is waiting for gets here. A refusal is thrown before
+      // there is a promise to share, so it stays with this visitor.
+      const giveBack = pay(req, lats.length);
+      let sent = false;
+      return polite("open-meteo-current", 100, OPEN_METEO_QUOTA_COOLDOWN_MS, () => {
+        sent = true;
+        return fetchOpenMeteo(lats, lons);
+      }).catch((error) => {
+        // Turned away by a closed gate or a full queue: Open-Meteo was asked nothing, so nothing is owed.
+        if (!sent) giveBack();
+        throw error;
+      });
+    }, { deadlineMs: 20_000 });
     const raw = Array.isArray(r.value) ? r.value : [r.value];
     const points = raw.map(toPoint);
     const now = Date.now();
     const refusal = primaryQuota;
     if (r.age >= OPEN_METEO_CACHE_MS && refusal && now < refusal.until &&
-        !points.some((point) => point.time != null && freshAt(Date.parse(point.time), now) &&
-          (point.tempC != null || point.windMs != null || point.weatherCode != null))) {
+        !points.some((point) => isCurrent(point, now))) {
       return (await fallback(lats, lons)) ?? jsonError(refusal.error);
     }
-    return proxied(
+    return keepAtEdge(proxied(
       { points, count: points.length },
       { source: "open-meteo", cacheAge: r.age },
-    );
+    ), points, lats.length, OPEN_METEO_CACHE_MS, r.age);
   } catch (err) {
+    if (err instanceof OverBudget)
+      return Response.json(
+        { error: `Too many new places at once. Ask again in ${err.retryAfterS} s.`, retryAfterS: err.retryAfterS },
+        { status: 429, headers: { "retry-after": String(err.retryAfterS) } },
+      );
     if (isPrimaryQuota(err)) {
       const alternate = await fallback(lats, lons);
       if (alternate) return alternate;
     }
     return jsonError(err);
   }
+}
+
+export async function GET(req: NextRequest) {
+  const response = await answer(req);
+  // What was not marked as whole above is kept nowhere, errors included.
+  if (!response.headers.has("cache-control")) response.headers.set("cache-control", "no-store");
+  return response;
 }
