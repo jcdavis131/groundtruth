@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import path from "node:path";
-import { breakwaterRewrites, dropInMode, hiddenCity } from "./lib/dropin/setting";
+import { breakwaterOrigin, breakwaterRewrites } from "./lib/dropin/setting";
 
 // Cesium pulls @spz-loader/core (Gaussian-splat decoder with ~250 KB of
 // WebAssembly inlined as a JS string) into the client bundle. Turbopack's
@@ -12,16 +12,10 @@ const SPZ_STUB = "./lib/vendor/spz-loader-stub.ts";
 
 const nextConfig: NextConfig = {
   // "Drop in" (lib/dropin/setting.ts) opens public/drop, or the game at /breakwater when
-  // BREAKWATER_ORIGIN serves one. DROP_IN=1 adds /city, for any city on Earth. The browser is told
-  // which, never the origin.
-  env: { BREAKWATER_DROP_IN: dropInMode(process.env.BREAKWATER_ORIGIN, process.env.DROP_IN) },
+  // BREAKWATER_ORIGIN serves one. The browser is told which, never the origin.
+  env: { BREAKWATER_DROP_IN: breakwaterOrigin(process.env.BREAKWATER_ORIGIN) ? "1" : "page" },
   async rewrites() {
-    return {
-      // Before the files of public/, so that these answer 404 instead.
-      beforeFiles: hiddenCity(dropInMode(process.env.BREAKWATER_ORIGIN, process.env.DROP_IN)),
-      afterFiles: breakwaterRewrites(process.env.BREAKWATER_ORIGIN),
-      fallback: [],
-    };
+    return breakwaterRewrites(process.env.BREAKWATER_ORIGIN);
   },
   // app/global-not-found.tsx: the app has two root layouts, so an unmatched
   // URL needs its own themed 404 rather than the framework's white default.

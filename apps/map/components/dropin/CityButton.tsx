@@ -5,7 +5,7 @@
 
 import { Footprints } from "lucide-react";
 import { useEffect } from "react";
-import { dropInAt } from "@/lib/dropin/door";
+import { dropInAt } from "@/lib/dropin/actions";
 import type { DropOffer } from "@/lib/dropin/city";
 import { followCamera, useOffer } from "@/lib/dropin/offer";
 import { dropInOn } from "@/lib/dropin/setting";

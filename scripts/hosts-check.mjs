@@ -1,5 +1,5 @@
 // hosts-check: AGENTS.md's "Public, keyless sources only. No paid APIs", as a check.
-// Every host that non-test source under apps/map, or the built engine in apps/map/public/city, names must be classified in apps/map/lib/server/hosts.allow.json:
+// Every host that non-test source under apps/map names must be classified in apps/map/lib/server/hosts.allow.json:
 // what it is (request, link or identifier), and for a host the app requests, who publishes it and whether it needs
 // a key. A new host fails until someone writes that entry; an entry no code names any more fails too.
 //

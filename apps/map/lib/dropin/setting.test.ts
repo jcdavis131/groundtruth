@@ -59,27 +59,16 @@ describe("next.config", () => {
   it("opens the page this app serves when the setting is unset or invalid, with no rewrite", async () => {
     for (const raw of [undefined, "", "http://game.example.com", `${ORIGIN}/breakwater`]) {
       const c = await config(raw);
-      expect(await c.rewrites?.()).toMatchObject({ afterFiles: [], fallback: [] });
+      expect(await c.rewrites?.()).toEqual([]);
       expect(c.env).toEqual({ BREAKWATER_DROP_IN: "page" });
     }
   });
 
   it("gives the client a yes and never the origin", async () => {
     const c = await config(ORIGIN);
-    expect(((await c.rewrites?.()) as { afterFiles: unknown[] }).afterFiles).toHaveLength(2);
+    expect(await c.rewrites?.()).toHaveLength(2);
     expect(c.env).toEqual({ BREAKWATER_DROP_IN: "1" });
     expect(JSON.stringify(c.env)).not.toContain("example.com");
-  });
-
-  it("serves no file of the city page in a build without it", async () => {
-    const before = async (origin?: string, on?: string) => {
-      vi.stubEnv("DROP_IN", on);
-      return ((await (await config(origin)).rewrites?.()) as { beforeFiles: Array<{ source: string }> }).beforeFiles.map((r) => r.source);
-    };
-    expect(await before()).toEqual(["/city/:path+"]);
-    expect(await before(undefined, "0")).toEqual(["/city/:path+"]);
-    expect(await before(ORIGIN, "1")).toEqual(["/city/:path+"]);
-    expect(await before(undefined, "1")).toEqual([]);
   });
 
   it("is off for the client unless the build said yes", () => {

@@ -3,7 +3,7 @@
 // /drop asks for first. Pure, so every edge of it is tested without a globe.
 
 import { CONUS_TERRAIN_BOUNDS } from "@/lib/liveWorld/terrain";
-import { cityOn, dropInAnywhere, US_PAGE } from "./setting";
+import { dropInAnywhere } from "./setting";
 import type { Spot } from "./url";
 
 export type LonLat = readonly [lon: number, lat: number];
@@ -84,12 +84,7 @@ export function inLower48([lon, lat]: LonLat): boolean {
 
 /** Whether this build has something to open at a spot. */
 export function canDropAt({ lat, lon }: Spot): boolean {
-  return dropInAnywhere() || cityOn() || inLower48([lon, lat]);
-}
-
-/** Whether Drop in at a spot opens /city; else it opens what ./setting's dropInPath names. */
-export function opensCity({ lat, lon }: Spot, us = US_PAGE): boolean {
-  return cityOn() && (us === "city" || !inLower48([lon, lat]));
+  return dropInAnywhere() || inLower48([lon, lat]);
 }
 
 export type DropOffer =

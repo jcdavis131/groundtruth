@@ -5,8 +5,8 @@ import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
-import DropIn from "@/components/dropin/Door";
-import { beenToCity, cancelDropIn, dropInBusy } from "@/lib/dropin/door";
+import DropIn from "@/components/dropin/DropIn";
+import { cancelDropIn, dropInBusy } from "@/lib/dropin/actions";
 import { useDrive } from "@/lib/store/drive";
 import HudFrame from "./HudFrame";
 import TopBar from "./TopBar";
@@ -111,7 +111,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const ask = window.setTimeout(
       () => {
-        if (bare && !(process.env.BREAKWATER_DROP_IN === "city" && (dropInBusy() || beenToCity())) && !useDrive.getState().active && useLens.getState().personaId == null) useLens.getState().setPickerOpen(true);
+        if (bare && !useDrive.getState().active && useLens.getState().personaId == null) useLens.getState().setPickerOpen(true);
       },
       reduced ? 0 : 1600,
     );

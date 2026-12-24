@@ -4,7 +4,6 @@
 // the globe, or from ⌘K for the camera target.
 
 import { Crosshair, Droplets, Landmark, MapPin, MessageCircleQuestionMark, X } from "lucide-react";
-import { DropLinkButton } from "@/components/dropin/Door";
 import DropInButton from "@/components/dropin/DropInButton";
 import { useHere, closeHere, hereNearest, type HereState, type SurveyAnswer } from "@/lib/whatshere/here";
 import { useGlobe } from "@/lib/store/globe";
@@ -86,7 +85,6 @@ export default function WhatsHerePanel() {
           iconClassName="size-3.5 shrink-0"
           className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 border border-primary/50 px-3 text-[12px] text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         />
-        <DropLinkButton spot={{ lat: pick.lat, lon: pick.lon }} className="mt-1 min-h-11 w-full px-3 text-[12px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" />
       </div>
 
       {jev && (

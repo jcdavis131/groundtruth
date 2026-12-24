@@ -22,17 +22,12 @@ export interface DropInState {
   back: string;
   /** The last try was not on the globe. */
   missed: boolean;
-  // The last two belong to the way into /city (./work.ts); the dive of ./actions.ts never sets them.
-  /** The last dive found no page to open. */
-  failed: boolean;
-  /** The camera is nearly there and the city is not: it glides on, slowly. */
-  late: boolean;
 }
 
-export const IDLE: DropInState = { phase: "idle", aim: "mouse", spot: null, back: "/", missed: false, failed: false, late: false };
+export const IDLE: DropInState = { phase: "idle", aim: "mouse", spot: null, back: "/", missed: false };
 
 export function begin(s: DropInState, aim: Aim, back: string): DropInState {
-  return s.phase === "idle" ? { ...IDLE, phase: "aiming", aim, back } : s;
+  return s.phase === "idle" ? { phase: "aiming", aim, spot: null, back, missed: false } : s;
 }
 
 export function aimWith(s: DropInState, aim: Aim): DropInState {
@@ -40,27 +35,18 @@ export function aimWith(s: DropInState, aim: Aim): DropInState {
 }
 
 export function miss(s: DropInState): DropInState {
-  return s.phase === "aiming" ? { ...s, missed: true, failed: false } : s;
+  return s.phase === "aiming" ? { ...s, missed: true } : s;
 }
 
 /** A spot was chosen: while aiming, or from idle for a place already on screen (then `back` comes with it). */
 export function choose(s: DropInState, spot: Spot | null, back = s.back): DropInState {
   if (s.phase !== "aiming" && s.phase !== "idle") return s;
   if (!validSpot(spot)) return miss(s);
-  return { ...s, phase: "diving", spot, back, missed: false, failed: false, late: false };
-}
-
-export function hold(s: DropInState, late: boolean): DropInState {
-  return s.phase === "diving" && s.late !== late ? { ...s, late } : s;
-}
-
-/** There is no page to go to: the visitor may pick again or stop. */
-export function fail(s: DropInState): DropInState {
-  return s.phase === "diving" ? { ...s, phase: "aiming", spot: null, failed: true, late: false } : s;
+  return { ...s, phase: "diving", spot, back, missed: false };
 }
 
 export function land(s: DropInState): DropInState {
-  return s.phase === "diving" ? { ...s, phase: "leaving", late: false } : s;
+  return s.phase === "diving" ? { ...s, phase: "leaving" } : s;
 }
 
 export function cancel(): DropInState {
