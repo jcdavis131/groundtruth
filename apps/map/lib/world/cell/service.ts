@@ -1,7 +1,7 @@
 // What /api/world/cell answers with, and what it remembers. Three memories, nearest first:
-//   the CDN        one address per cell and part, a week, then a month of "serve it and refresh behind"
+//   the CDN        one address per cell and part, a week, then a month of "serve it and refresh behind"; a deploy ends both
 //   this process   finished scenes and grounds
-//   Next's cache   the same, packed, shared by all server instances (on the host only)
+//   Next's cache   the same, packed, shared by all server instances (on the host only), also after a deploy
 // Only good answers are kept that long. An old copy of the map stays an hour, an unconfirmed empty place is not
 // kept outside this process, and a failure is remembered for as long as it tells the visitor to wait, as a failure.
 
@@ -157,13 +157,15 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
   const run = (async () => {
     let value: T;
     if (k.shared && process.env.VERCEL === "1") {
-      // What the closure holds is not part of Next's key, so the key itself is named beside the version.
-      const shared = unstable_cache(async () => {
+      // What the closure holds is not part of Next's key, so the key itself is named beside the version. The text of
+      // the function is part of it, and a new build may print that with other names: a text that never changes keeps
+      // the cells through releases. So only the number empties the store. Raise it when what is kept changes.
+      const shared = unstable_cache(Object.assign(async () => {
         const made = await make();
         const packed = k.life(made) === KEEP_MS ? await k.pack(made) : "";
         if (!packed || packed.length > PACKED_MOST) throw new NotKept(made);
         return packed;
-      }, ["world-cell-1", key], { revalidate: KEEP_S });
+      }, { toString: () => "world-cell" }), ["world-cell-1", key], { revalidate: KEEP_S, tags: ["world-cell", key] });
       try {
         value = await k.unpack(await shared());
       } catch (error) {
