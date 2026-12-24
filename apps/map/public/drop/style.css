@@ -59,6 +59,14 @@ a { color: var(--amber); text-underline-offset: 2px; }
 #going abbr { text-decoration: none; color: var(--muted); }
 #mode { color: var(--muted); }
 #credit { position: fixed; right: var(--right); bottom: var(--low); z-index: 6; padding: 3px 8px; font-size: 12px; }
+/* Mini-map: desktop only, bottom-right above the credit, clear of the speed readout. */
+#minimap { display: none; position: fixed; right: var(--right); bottom: calc(var(--low) + 34px); z-index: 3; padding: 0; cursor: pointer; line-height: 0; }
+#minimap canvas { display: block; width: 176px; height: 176px; }
+#minimap[aria-expanded="true"] canvas { width: 320px; height: 320px; }
+@media (min-width: 721px) and (hover: hover) and (pointer: fine) {
+  #minimap { display: block; }
+  .arriving #minimap, .touching #minimap { visibility: hidden; }
+}
 #credit a { color: var(--ink); }
 
 #notes { position: fixed; left: 50%; bottom: calc(var(--low) + 40px); transform: translateX(-50%); width: min(460px, calc(100vw - 280px)); display: grid; gap: 8px; justify-items: center; pointer-events: none; }
