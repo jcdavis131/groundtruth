@@ -7,6 +7,10 @@
 // copied from the engine and no field is read out of the scene, so a name changed in one half only is seen. The last
 // test proves that for every field, and lists those it cannot see. Not covered: the ground heights (part=ground), a
 // tree's crown and leaf, and what the page itself takes from the reply (public/drop/net.js, minimap.js).
+//
+// Every recorded street in the open must be drawn, so a recording may hold only streets the service sends. It leaves
+// out those with a limit in access, vehicle, motor_vehicle or motorcar, or with a rule for some hours (a tag that ends
+// in :conditional). Cut a recording with every tag that ../osm.ts reads, or such a street looks like an open one.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,7 +28,7 @@ const load = (file: string) => JSON.parse(readFileSync(join(__dirname, file), "u
 const CITIES = [
   { name: "Austin: streets and houses", cell: { cx: -9399, cy: 3363 }, answer: load("austin.json") },
   { name: "Paris: bridges, a river, a pond, a courtyard, trees, lamps and signals", cell: { cx: 170, cy: 5428 }, answer: load("paris.json") },
-  { name: "Shibuya: a high road, passages through houses, wood and sand", cell: { cx: 12585, cy: 3962 }, answer: load("shibuya.json") },
+  { name: "Shibuya: a high road, a passage through a house, wood and sand", cell: { cx: 12585, cy: 3962 }, answer: load("shibuya.json") },
 ];
 
 /** The service's half: its reply for a recorded answer, without the receipts. */
