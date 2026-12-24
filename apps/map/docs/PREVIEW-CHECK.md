@@ -31,6 +31,23 @@ node apps/map/scripts/live-check.mjs <origin> [--cookie-jar <file>] [--bypass-he
 
 The scheduled and manually dispatched production workflow runs the same front door, MCP initialization and tool list checks. Its county assertion checks the live response against the expected server version and `world_context` output schema in `lib/mcp/server.lock.json`. It requires the Census identity for county `01097`, the eight default topics, substantive sourced data, and typed coverage for missing data. Live counts and optional coverage fields can change as publishers update their data. Query caps and publisher absences remain visible in the log. Failed, timed out, uncited, or unloaded data reported in the response fails the check.
 
+Production mode also checks Drop in, after the checks above. A preview is never asked these: it has no kept cells, so each pull request would send a question to a volunteer's map server.
+
+| Check | Fails when |
+|---|---|
+| `/drop` leads to the page | it does not redirect to `/drop/index.html` on the same site, the page is not there, or it does not load `main.js` |
+| `main.js` is there | it is not there, not served as JavaScript, or does not load the engine |
+| `drop.wasm` is there | it is not there, not served as `application/wasm`, or not a whole wasm file |
+| The kept cell in Austin, `/api/world/cell?cx=-9399&cy=3363`, has streets | the reply is not a city cell, or has no streets |
+| The ground of that cell, the same address with `&part=ground`, has heights | the reply has no ground heights, or not all. This is the page's question everywhere outside the US; inside, it asks USGS first |
+| The weather there, `/api/weather?lats=30.27&lons=-97.74`, answers | the reply has no reading, or one more than 3 hours old |
+
+Busy is not broken. A 429, a 503 of the cell service that says when to come back, and a refusal of Open-Meteo (also when the US weather service stands in for it) are printed as `busy <check>: <why>`. A busy check has neither passed nor failed: it is in neither number of the last line, which then ends in `, 1 busy (neither passed nor failed)`, and it does not change the exit code. The page, `main.js` and `drop.wasm` are never busy. Nobody is mailed about a busy check, so one that is busy week after week needs somebody who looks at the runs.
+
+What it costs: at most 8 requests a run, seven and one repeat in the whole run. Only a request that got no answer or a 5xx is asked again, after the time the reply names, and not if that is over 30 seconds. The site keeps the cell for a week and then serves the old one while it makes a new one, so a weekly run may cause one new cell. That is one question to one volunteer's map server, a second one when the first is silent for 3 seconds, and more only when they fail; a visitor who lands in a new place needs that cell and the ones around it. The ground comes from open data on S3, the weather is one question to Open-Meteo.
+
+What it does not see: whether the page runs in a browser, and whether a place that nobody has opened yet can be built. A kept cell answers also when all map servers are down.
+
 From the repository root, with the map app's locked dependencies installed:
 
 ```sh
