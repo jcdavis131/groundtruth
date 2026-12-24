@@ -45,9 +45,17 @@ or 9 stands in, and a note says so.
 
 ## Keeping, waiting, failing
 
-- Good: a week at the CDN, then a month of "serve it and refresh behind". An old copy of the map: an hour. An empty place
-  that only one service vouches for, old or new: not kept. A failure: `no-store`, `retry-after`, and never an empty city;
-  this process remembers it for as long as `retry-after` says, 8 s to 10 minutes, and does not ask again before.
+- Good: a week at the CDN, then a month of "serve it and refresh behind", but only until the next deploy: Vercel keeps
+  copies at the edge for one deployment (its docs, read on 24 December 2026, not measured). An old copy of the map: an
+  hour. An empty place that only one service vouches for, old or new: not kept. A failure: `no-store`, `retry-after`, and
+  never an empty city; this process remembers it for as long as `retry-after` says, 8 s to 10 minutes, and does not ask
+  again before.
+- Good cells also lie in the store that all processes on the host share, and stay there through deploys: a week, then the
+  old one is served while a new one is made. A deploy does not empty this store. So when what is kept changes, raise the
+  number in `world-cell-1` (`service.ts`), or old cells go on being served. When the store is full, Vercel drops what was
+  asked for least lately. Each cell carries the tags `world-cell` and its own key, such as `scene/-9399/3363` or `ground/-9399/3363`, so that `revalidateTag` can
+  throw it away. Nothing calls that yet, and it does not reach the copies at the edge and in running processes: those go
+  with the next deploy.
 - `sources.ts` asks one question at a time per service, 2 s apart, shares its gates with `/api/world/scene`, lets a service that
   failed rest, asks a second one after 3 s of silence and believes in an empty place only when two say so.
 - Too much for one question: the cell is asked in quarters, two at a time. Quarters that came are kept in this process, so
