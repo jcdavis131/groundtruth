@@ -1,9 +1,13 @@
 # Weekly run of apps/map/scripts/live-check.mjs against production (https://www.arxiviq.com): the front door,
-# MCP initialize instructions, tools/list against EXPECTED_TOOL_NAMES, and world_context for county 01097 against
-# the locked production contract. Production is public and the check is keyless, so there is no secret and no
+# MCP initialize instructions, tools/list against EXPECTED_TOOL_NAMES, world_context for county 01097 against
+# the locked production contract, and Drop in: its page, program and engine, one kept cell, the ground and the
+# weather there, with at most 8 requests. Production is public and the check is keyless, so there is no secret and no
 # preview to reach. It is the schedule half of the status line: the run's assertion count, failures and exit
 # code are written to status.json (printed in the log and in the job summary) and the job fails when any
 # assertion does, which GitHub emails to the repository owner.
+#
+# A Drop in service that says "not now" is told as busy and does not fail the job. It is in neither number of
+# status.json, so assertions is lower by one for each; its "busy" line says why, in the log and in the job summary.
 #
 # status.json is not uploaded as an artifact yet: no workflow here pins actions/upload-artifact, and a pin has
 # to be a sha copied from a workflow already in the repo. Adding the action is one step after that pin is

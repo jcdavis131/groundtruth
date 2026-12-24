@@ -8,7 +8,11 @@
 //   4. tools/call world_context {fips: "01097"} passes the selected check.
 //      Preview mode compares the strict baseline shape. Production mode
 //      verifies the locked schema, county response and reported coverage.
+//   5. Drop in, in production mode only: /drop leads to the page, main.js,
+//      drop.wasm, one kept cell with its streets, its ground, the weather
 // It prints "live-check: N assertions, M failed" and exits 1 on any failure.
+// A Drop in service that says "not now" is told as busy: a line of its own and
+// a count at the end of the last line, neither passed nor failed.
 // Before the checks it prints one run-id line, "live-check-run: <origin>
 // ref=<ref|none> at=<ISO time>", which a merge's ledger row records.
 //
@@ -45,6 +49,22 @@ const UA = "groundtruth-live-check/1 (preview pass; https://github.com/jcdavis13
 const FIPS = "01097";
 // The MCP route can run for 60 seconds on the deployment.
 const PRODUCTION_TIMEOUT_MS = 75_000;
+
+// Drop in. The page is PAGE_PATH in lib/dropin/setting.ts; the cell and the weather are the ones of its own example
+// place, asked in the page's own words (public/drop/net.js). The site keeps that cell for a week, then serves the old
+// one while it makes a new one: a run costs the volunteers' map servers at most one cell, less than one visitor does.
+const DROP_PAGE = "/drop/index.html";
+const DROP_CELL = "/api/world/cell?cx=-9399&cy=3363";
+const DROP_WEATHER = "/api/weather?lats=30.27&lons=-97.74";
+const DROP_FILE_MS = 15_000;
+/** The cell service repeats a failure for at least 8 s (FAILED_MS in lib/world/cell/service.ts), whatever time it names. */
+const DROP_LEAST_WAIT_MS = 9_000;
+/** The cell route may run for 60 seconds. */
+const DROP_SERVICE_MS = 62_000;
+/** For all of Drop in: with the old checks at their slowest the job still ends by itself, within its ten minutes. */
+const DROP_TOTAL_MS = 200_000;
+const DROP_LONGEST_WAIT_MS = 30_000;
+const OLDEST_WEATHER_MS = 3 * 3_600_000;
 
 /** Cookie header value for `host` from a Netscape cookie-jar text; "" when none match. */
 export function cookieHeaderFor(jar, host) {
@@ -129,9 +149,92 @@ async function worldReply(origin, headers, requireEnvelope = false) {
   return reply ? { reply } : { error: "no structuredContent or JSON text in the reply" };
 }
 
+/** What a reply says went wrong: its status and, from a service, its own words, on one line. */
+function said({ status, json, error }) {
+  if (!status) return error;
+  return `HTTP ${status}${typeof json?.error === "string" ? ": " + json.error.replace(/\s+/g, " ").slice(0, 160) : ""}`;
+}
+
 /**
- * Run the checks. opts: origin, ref, baseline (a shape object), productionContract, cookieHeader, bypassSecret, log.
- * Returns { assertions, failures, exitCode }.
+ * Busy is not broken: a 429, the cell service's own 503 with a time to come back, or the 502 in which the weather
+ * route passes on a 429 of Open-Meteo. A 503 without those words comes from the host and is a fault.
+ */
+const isBusy = ({ status, json }) => status === 429 || (status === 503 && json?.retryAfterS > 0) || (status === 502 && json?.status === 429);
+
+/** Drop in, six checks. At most 8 requests: seven, and one repeat in the whole run for a request that failed. */
+async function checkDropIn({ origin, headers, log, wait, check, tellBusy }) {
+  const endsAt = Date.now() + DROP_TOTAL_MS;
+  let repeats = 1;
+  async function ask(path, mostMs) {
+    for (;;) {
+      const left = endsAt - Date.now();
+      if (left <= 0) return { status: 0, error: "not asked, the time for these checks is used up" };
+      let r;
+      try {
+        const res = await fetch(origin + path, { headers, redirect: "manual", signal: AbortSignal.timeout(Math.min(mostMs, left)) });
+        const [type, bytes] = [res.headers.get("content-type") ?? "", new Uint8Array(await res.arrayBuffer())];
+        r = { status: res.status, type, bytes, text: () => new TextDecoder().decode(bytes), location: res.headers.get("location"), json: null };
+        if (/json/.test(type)) try { r.json = JSON.parse(r.text()); } catch { /* the check names what is missing */ }
+      } catch (e) {
+        r = { status: 0, error: String(e) };
+      }
+      // Asked sooner than this, a service would only say the same again.
+      const waitMs = Math.max(DROP_LEAST_WAIT_MS, (Number(r.json?.retryAfterS) || 0) * 1000);
+      if (!repeats || (r.status > 0 && r.status < 500) || isBusy(r) || waitMs > DROP_LONGEST_WAIT_MS) return r;
+      repeats--;
+      log(`drop in: ${path}: ${said(r)}; asked once more in ${waitMs / 1000} s`);
+      await wait(waitMs);
+    }
+  }
+  const file = async (name, path, faultOf) => {
+    const r = await ask(path, DROP_FILE_MS);
+    const fault = r.status === 200 ? faultOf(r) : said(r);
+    check(name, !fault, fault);
+  };
+  // Only a service may say "not now". For a file that is a fault: nobody else has it.
+  const service = async (name, path, faultOf) => {
+    const r = await ask(path, DROP_SERVICE_MS);
+    const fault = r.status === 200 ? faultOf(r) : said(r);
+    if (isBusy(r)) tellBusy(name, fault);
+    // The weather route turns to the US weather service only when Open-Meteo refuses. Told as passed, that would hide it.
+    else if (!fault && r.json.source === "nws-api") tellBusy(name, "Open-Meteo refuses the site for now. The US weather service stands in here; nobody does outside the US");
+    else check(name, !fault, fault);
+  };
+
+  const short = await ask("/drop", DROP_FILE_MS);
+  const page = await ask(DROP_PAGE, DROP_FILE_MS);
+  const to = short.status >= 300 && short.status < 400 && URL.canParse(short.location, origin + "/drop") ? new URL(short.location, origin + "/drop") : null;
+  const lost = !to ? `/drop answers ${said(short)} and leads nowhere`
+    : to.origin !== new URL(origin).origin || to.pathname !== DROP_PAGE ? `/drop leads to ${to}, not to ${DROP_PAGE}`
+    : page.status !== 200 ? `${DROP_PAGE} answers ${said(page)}`
+    : !page.text().includes("./main.js") ? `${DROP_PAGE} does not load main.js` : "";
+  check("drop in: /drop leads to the page", !lost, lost);
+
+  // A browser does not run a script that comes under another type.
+  await file("drop in: main.js is there", "/drop/main.js", (r) =>
+    !/^(text|application)\/javascript\b/i.test(r.type) ? `served as ${r.type || "nothing"}, not as JavaScript` : !r.text().includes("./drop.wasm") ? "it does not load drop.wasm" : "");
+  await file("drop in: drop.wasm is there, as application/wasm", "/drop/drop.wasm", (r) =>
+    !/^application\/wasm$/i.test(r.type) ? `served as ${r.type || "nothing"}, not as application/wasm` : !WebAssembly.validate(r.bytes) ? "it is not a whole wasm file" : "");
+
+  await service("drop in: the kept cell -9399/3363 (Austin) has streets", DROP_CELL, ({ json }) =>
+    !String(json?.data?.schema).startsWith("arxiviq.scene/") ? "the reply is not a city cell" : !(Array.isArray(json.data.roads) && json.data.roads.length) ? "it has no streets" : "");
+  // The page's question for the ground outside the US. Inside, it asks USGS first and this only where USGS has nothing.
+  await service("drop in: the ground of that cell has heights", `${DROP_CELL}&part=ground`, ({ json }) => {
+    const heights = json?.data?.grid?.elevationsM;
+    return String(json?.data?.schema).startsWith("arxiviq.terrain/") && Array.isArray(heights) && heights.length && heights.every(Number.isFinite) ? "" : "the reply has no ground heights, or not all";
+  });
+  await service("drop in: the weather there answers", DROP_WEATHER, ({ json }) => {
+    const point = json?.data?.points?.[0];
+    // A station that stands in for Open-Meteo may report the sky in words only (nwsPoint in app/api/weather/route.ts).
+    const words = json?.source === "nws-api" && point?.conditions;
+    if (!words && ![point?.tempC, point?.windMs, point?.weatherCode].some(Number.isFinite)) return "the reply has no reading";
+    return Date.now() - Date.parse(point.time) <= OLDEST_WEATHER_MS ? "" : `the reading is of ${point.time}, too old for the weather of now`;
+  });
+}
+
+/**
+ * Run the checks. opts: origin, ref, baseline (a shape object), productionContract, cookieHeader, bypassSecret, log,
+ * wait (ms, before a repeat). Returns { assertions, failures, busy, exitCode }.
  */
 export async function liveCheck(opts) {
   const origin = opts.origin.replace(/\/+$/, "");
@@ -141,6 +244,7 @@ export async function liveCheck(opts) {
   if (opts.bypassSecret) headers["x-vercel-protection-bypass"] = opts.bypassSecret;
   const assertions = [];
   const failures = [];
+  const busy = [];
   const check = (name, ok, detail = "") => {
     assertions.push({ name, ok, detail });
     log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail ? ": " + detail : ""}`);
@@ -214,8 +318,17 @@ export async function liveCheck(opts) {
     }
   }
 
-  log(`live-check: ${assertions.length} assertions, ${failures.length} failed (${origin})`);
-  return { assertions, failures, exitCode: failures.length ? 1 : 0 };
+  // 5. Drop in. Never on a preview: it has no kept cells, so each pull request would ask a volunteer's map server.
+  if (opts.productionContract) {
+    await checkDropIn({
+      origin, headers, log, check, wait: opts.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms))),
+      tellBusy: (name, detail) => { busy.push(name); log(`busy ${name}: ${detail}`); },
+    });
+  }
+
+  // The weekly workflow reads this line up to the bracket. Busy checks are in neither number.
+  log(`live-check: ${assertions.length} assertions, ${failures.length} failed (${origin})${busy.length ? `, ${busy.length} busy (neither passed nor failed)` : ""}`);
+  return { assertions, failures, busy, exitCode: failures.length ? 1 : 0 };
 }
 
 async function main(argv) {
