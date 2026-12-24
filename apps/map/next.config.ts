@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import path from "node:path";
-import { breakwaterOrigin, breakwaterRewrites } from "./lib/dropin/setting";
+import { breakwaterOrigin, breakwaterRewrites, PAGE_PATH } from "./lib/dropin/setting";
 
 // Cesium pulls @spz-loader/core (Gaussian-splat decoder with ~250 KB of
 // WebAssembly inlined as a JS string) into the client bundle. Turbopack's
@@ -16,8 +16,12 @@ const nextConfig: NextConfig = {
   env: { BREAKWATER_DROP_IN: breakwaterOrigin(process.env.BREAKWATER_ORIGIN) ? "1" : "page" },
   // /practice (typed/shared) must land on the static page; without this the
   // trailing-slash redirect strips to /practice and its relative assets 404.
+  // /drop likewise, with or without BREAKWATER_ORIGIN; the query (?lat=&lon=) goes along.
   async redirects() {
-    return [{ source: "/practice", destination: "/practice/index.html", permanent: false }];
+    return [
+      { source: "/practice", destination: "/practice/index.html", permanent: false },
+      { source: "/drop", destination: PAGE_PATH, permanent: false },
+    ];
   },
   async rewrites() {
     return breakwaterRewrites(process.env.BREAKWATER_ORIGIN);
