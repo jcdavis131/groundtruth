@@ -51,9 +51,9 @@ or 9 stands in, and a note says so.
   never an empty city; this process remembers it for as long as `retry-after` says, 8 s to 10 minutes, and does not ask
   again before.
 - Good cells also lie in the store that all processes on the host share, and stay there through deploys: a week, then the
-  old one is served while a new one is made. When the store is full, Vercel drops what was asked for least lately. So when
-  what is kept changes, raise the number in `world-cell-1` (`service.ts`), or old cells go on being served. Each one carries
-  the tags `world-cell` and its own key, such as `scene/-9399/3363` or `ground/-9399/3363`, so that `revalidateTag` can
+  old one is served while a new one is made. A deploy does not empty this store. So when what is kept changes, raise the
+  number in `world-cell-1` (`service.ts`), or old cells go on being served. When the store is full, Vercel drops what was
+  asked for least lately. Each cell carries the tags `world-cell` and its own key, such as `scene/-9399/3363` or `ground/-9399/3363`, so that `revalidateTag` can
   throw it away. Nothing calls that yet, and it does not reach the copies at the edge and in running processes: those go
   with the next deploy.
 - `sources.ts` asks one question at a time per service, 2 s apart, shares its gates with `/api/world/scene`, lets a service that
