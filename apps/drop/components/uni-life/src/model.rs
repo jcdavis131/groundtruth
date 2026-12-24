@@ -1,9 +1,10 @@
-//! Shapes of the cars and of a person, made here rather than loaded.
+//! Shapes of the cars, of a person, and of the trees, signals and lamps that stand in the street, made here rather than loaded.
 //!
 //! Model space: x right, y forward, z up, origin on the ground under the middle, metres. `limb` is
 //! (id, pivot height). Cars: 0 body, 1 front wheels, 2 rear wheels, turning about their own axle.
 //! Person: 0 trunk and head, 1 left leg, 2 right leg, 3 left arm, 4 right arm, swinging about the
-//! hip or shoulder. Every part is a closed shell wound anticlockwise seen from outside.
+//! hip or shoulder. Trees are one high with a crown one in radius, to be scaled; their limb is 0, 0. Signals and lamps
+//! are in metres; a signal's lamps look towards +y, and a street lamp's arm reaches that way. Every part is a closed shell wound anticlockwise seen from outside.
 
 use crate::cars::SIZE;
 use std::collections::HashMap;
@@ -16,7 +17,8 @@ type V = [f32; 3];
 pub struct ModelVertex {
     pub pos: [f32; 3],
     pub normal: [i8; 4],
-    /// Alpha says what it is: 255 paint, 200 glass, 150 tyre and trim, 100 head lamp, 90 tail lamp, 50 skin, 40 clothes.
+    /// Alpha says what it is: 255 paint, 200 glass, 150 tyre and trim, 100 head lamp, 90 tail lamp, 50 skin, 40 clothes,
+    /// 30 leaves (and hair, trousers and shoes), 20 bark, 80, 81 and 82 the red, amber and green lamp of a signal.
     pub colour: [u8; 4],
     pub limb: [f32; 2],
 }
@@ -36,8 +38,9 @@ const TAIL: [u8; 4] = [176, 20, 18, 90];
 #[derive(Default)]
 struct Shape {
     tris: Vec<([V; 3], [u8; 4])>,
-    /// First triangle and limb of each part. Shading is smooth within a part only.
-    parts: Vec<(usize, [f32; 2])>,
+    /// First triangle and limb of each part, and the cosine of the sharpest edge that is shaded smooth.
+    /// Shading is smooth within a part only.
+    parts: Vec<(usize, [f32; 2], f32)>,
 }
 
 fn less(a: V, b: V) -> V {
@@ -56,7 +59,10 @@ fn norm(a: V) -> V {
 
 impl Shape {
     fn part(&mut self, limb: [f32; 2]) {
-        self.parts.push((self.tris.len(), limb));
+        self.parts.push((self.tris.len(), limb, 0.76));
+    }
+    fn soft_part(&mut self, crease: f32) {
+        self.parts.push((self.tris.len(), [0.0; 2], crease));
     }
     fn tri(&mut self, a: V, b: V, c: V, colour: [u8; 4]) {
         self.tris.push(([a, b, c], colour));
@@ -180,7 +186,7 @@ impl Shape {
         type Key = ([i32; 3], [i8; 4], [u8; 4], [u32; 2]);
         let mut seen: HashMap<Key, u32> = HashMap::new();
         let key = |p: V| p.map(|v| (v * 1e4).round() as i32);
-        for (n, &(from, limb)) in self.parts.iter().enumerate() {
+        for (n, &(from, limb, crease)) in self.parts.iter().enumerate() {
             let tris = &self.tris[from..self.parts.get(n + 1).map_or(self.tris.len(), |p| p.0)];
             let faces: Vec<V> = tris.iter().map(|(t, _)| wedge(less(t[1], t[0]), less(t[2], t[0]))).collect();
             let mut round: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
@@ -194,7 +200,7 @@ impl Shape {
                 for p in t {
                     let mut sum = [0.0; 3];
                     for &k in &round[&key(*p)] {
-                        if inner(norm(faces[k]), own) > 0.76 {
+                        if inner(norm(faces[k]), own) > crease {
                             sum = [sum[0] + faces[k][0], sum[1] + faces[k][1], sum[2] + faces[k][2]];
                         }
                     }
@@ -463,11 +469,193 @@ fn person() -> Shape {
     m
 }
 
-/// The shape for a mover's `kind`; empty for a kind there is no shape for.
+const LEAF: [u8; 4] = [64, 92, 42, 30];
+const NEEDLE: [u8; 4] = [42, 70, 46, 30];
+const FROND: [u8; 4] = [84, 110, 50, 30];
+const BARK: [u8; 4] = [92, 76, 60, 20];
+const POLE: [u8; 4] = [74, 78, 80, 150];
+const CASE: [u8; 4] = [26, 28, 27, 150];
+
+/// A number from 0 to 1, always the same for the same two.
+fn chance(a: usize, b: usize) -> f32 {
+    let mut h = (a as u32).wrapping_mul(0x9E37_79B9) ^ (b as u32).wrapping_add(0x7F4A_7C15).wrapping_mul(0x85EB_CA6B);
+    h = (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ h >> 12).wrapping_mul(0x297A_2D39);
+    ((h ^ h >> 15) & 0xFFFF) as f32 / 65535.0
+}
+
+impl Shape {
+    /// A lump of foliage: a ball of 32 triangles pushed in and out. `size` is half its width and half its height.
+    fn lobe(&mut self, seed: usize, at: V, size: [f32; 2], colour: [u8; 4]) {
+        self.soft_part(0.2);
+        let spin = chance(seed, 99) * TAU;
+        let place = |d: V| -> V {
+            // Told apart by direction, so that triangles that share a corner share its bump.
+            let n = d.map(|v| (v * 2.0).round() as i32 + 2);
+            let k = 1.0 + 0.30 * (chance(seed, (n[0] * 25 + n[1] * 5 + n[2]) as usize) - 0.55);
+            let (s, c) = spin.sin_cos();
+            // Flatter below than above.
+            let z = if d[2] < 0.0 { d[2] * 0.8 } else { d[2] };
+            [at[0] + (d[0] * c - d[1] * s) * k * size[0], at[1] + (d[0] * s + d[1] * c) * k * size[0], at[2] + z * k * size[1]]
+        };
+        for corner in 0..8 {
+            let side = |bit: usize| if corner >> bit & 1 == 0 { 1.0 } else { -1.0 };
+            let (a, b, c) = ([side(0), 0.0, 0.0], [0.0, side(1), 0.0], [0.0, 0.0, side(2)]);
+            let (b, c) = if side(0) * side(1) * side(2) > 0.0 { (b, c) } else { (c, b) };
+            let half = |p: V, q: V| norm([p[0] + q[0], p[1] + q[1], p[2] + q[2]]);
+            let (ab, bc, ca) = (half(a, b), half(b, c), half(c, a));
+            for [p, q, r] in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] {
+                self.tri(place(p), place(q), place(r), colour);
+            }
+        }
+    }
+
+    /// Makes what grows exactly one high, and its crown exactly one in radius.
+    fn unit(mut self) -> Self {
+        let green = |c: &[u8; 4]| c[3] == LEAF[3];
+        let (mut wide, mut high) = (0.0f32, 0.0f32);
+        for p in self.tris.iter().filter(|t| green(&t.1)).flat_map(|t| t.0) {
+            (wide, high) = (wide.max(p[0].hypot(p[1])), high.max(p[2]));
+        }
+        for p in self.tris.iter_mut().flat_map(|t| &mut t.0) {
+            *p = [p[0] / wide, p[1] / wide, p[2] / high];
+        }
+        self
+    }
+
+    /// A round lamp looking towards +y.
+    fn lens(&mut self, z: f32, y: [f32; 2], r: f32, colour: [u8; 4]) {
+        const N: usize = 10;
+        self.part([0.0; 2]);
+        let at = |y: f32, i: usize| {
+            let (s, c) = ((i % N) as f32 * TAU / N as f32).sin_cos();
+            [r * c, y, z + r * s]
+        };
+        for i in 0..N {
+            self.quad(at(y[0], i + 1), at(y[0], i), at(y[1], i), at(y[1], i + 1), CASE);
+            if i > 0 && i + 1 < N {
+                self.tri(at(y[1], 0), at(y[1], i + 1), at(y[1], i), colour);
+                self.tri(at(y[0], 0), at(y[0], i), at(y[0], i + 1), CASE);
+            }
+        }
+    }
+}
+
+fn broad_tree() -> Shape {
+    let mut m = Shape::default();
+    m.tube([0.0; 2], 5, &[[0.0, 0.0, -0.02, 0.095, 0.095], [0.02, 0.01, 0.16, 0.06, 0.06], [0.0, 0.03, 0.52, 0.045, 0.045]], |_, _| BARK);
+    m.lobe(1, [0.02, 0.0, 0.62], [0.62, 0.27], LEAF);
+    for (i, (away, z, r)) in [(0.50, 0.47, 0.50), (0.46, 0.60, 0.53), (0.52, 0.50, 0.46), (0.42, 0.68, 0.50)].into_iter().enumerate() {
+        let (s, c) = (i as f32 * TAU / 4.0 + 0.5 * chance(i, 7)).sin_cos();
+        m.lobe(i + 2, [away * c, away * s, z], [r, r * 0.40], LEAF);
+    }
+    m.lobe(9, [0.10, -0.08, 0.80], [0.44, 0.19], LEAF);
+    m.unit()
+}
+
+fn needle_tree() -> Shape {
+    const TIERS: usize = 6;
+    const POINTS: usize = 14;
+    let mut m = Shape::default();
+    m.tube([0.0; 2], 5, &[[0.0, 0.0, -0.02, 0.10, 0.10], [0.0, 0.0, 0.30, 0.07, 0.07]], |_, _| BARK);
+    for t in 0..TIERS {
+        let up = t as f32 / TIERS as f32;
+        let (foot, r) = (0.12 + 0.76 * up, (1.0 - up).powf(0.85) * (0.94 + 0.12 * chance(t, 3)));
+        let tip = if t + 1 == TIERS { 1.0 } else { foot + 0.30 - 0.10 * up };
+        let turn = chance(t, 5) * TAU;
+        // Boughs hang at their ends and draw in between.
+        let ring = |i: usize| {
+            let i = i % POINTS;
+            let (s, c) = (turn + i as f32 * TAU / POINTS as f32).sin_cos();
+            let (far, z) = if i.is_multiple_of(2) { (r * (0.9 + 0.1 * chance(t * 20 + i, 1)), foot - 0.035) } else { (r * 0.66, foot + 0.015) };
+            [far * c, far * s, z]
+        };
+        m.soft_part(0.35);
+        for i in 0..POINTS {
+            m.tri(ring(i), ring(i + 1), [0.0, 0.0, tip], NEEDLE);
+            m.tri(ring(i + 1), ring(i), [0.0, 0.0, foot + 0.06], NEEDLE);
+        }
+    }
+    m.unit()
+}
+
+fn palm() -> Shape {
+    const FRONDS: usize = 11;
+    let mut m = Shape::default();
+    let trunk = [[0.0, 0.0, -0.02, 0.11, 0.11], [0.05, 0.0, 0.25, 0.075, 0.075], [0.06, 0.02, 0.58, 0.065, 0.065], [0.0, 0.0, 0.90, 0.07, 0.07]];
+    m.tube([0.0; 2], 6, &trunk, |_, _| BARK);
+    for i in 0..FRONDS {
+        let (s, c) = (i as f32 * TAU / FRONDS as f32 * 1.0 + 0.3 * chance(i, 11)).sin_cos();
+        // Every other one stands up more, the rest hang.
+        let lift = if i % 2 == 0 { 0.085 } else { 0.02 };
+        let long = 0.88 + 0.12 * chance(i, 12);
+        // Outwards, half as wide, height of the edges: the rib runs above them.
+        let at = [(0.30, 0.085, 0.905 + lift * 0.9), (0.62, 0.125, 0.90 + lift), (0.86, 0.075, 0.845 + lift * 0.6)];
+        let place = |far: f32, side: f32, z: f32| [far * long * c - side * s, far * long * s + side * c, z];
+        let ring = |k: usize| {
+            let (far, half, z) = at[k];
+            [place(far, -half, z), place(far, half, z), place(far, 0.0, z + 0.028)]
+        };
+        let (root, tip) = (place(0.02, 0.0, 0.88), place(1.0, 0.0, 0.775 + lift * 0.4));
+        m.soft_part(0.5);
+        for e in 0..3 {
+            let f = (e + 1) % 3;
+            m.tri(root, ring(0)[f], ring(0)[e], FROND);
+            for k in 0..2 {
+                m.quad(ring(k)[e], ring(k)[f], ring(k + 1)[f], ring(k + 1)[e], FROND);
+            }
+            m.tri(tip, ring(2)[e], ring(2)[f], FROND);
+        }
+    }
+    m.unit()
+}
+
+fn signal() -> Shape {
+    let mut m = Shape::default();
+    m.tube([0.0; 2], 8, &[[0.0, 0.0, 0.0, 0.11, 0.11], [0.0, 0.0, 0.35, 0.10, 0.10], [0.0, 0.0, 0.42, 0.06, 0.06], [0.0, 0.0, 3.62, 0.055, 0.055]], |_, _| {
+        POLE
+    });
+    m.block([-0.17, 0.09, 2.50], [0.17, 0.30, 3.55], CASE);
+    m.block([-0.04, 0.03, 2.75], [0.04, 0.12, 2.83], POLE);
+    m.block([-0.04, 0.03, 3.22], [0.04, 0.12, 3.30], POLE);
+    for (z, colour) in [(3.36, [200, 30, 24, 80]), (3.025, [214, 146, 30, 81]), (2.69, [40, 176, 96, 82])] {
+        m.lens(z, [0.27, 0.325], 0.115, colour);
+        m.block([-0.14, 0.28, z + 0.118], [0.14, 0.47, z + 0.142], CASE);
+    }
+    m
+}
+
+fn lamp() -> Shape {
+    let mut m = Shape::default();
+    m.tube([0.0; 2], 8, &[[0.0, 0.0, 0.0, 0.13, 0.13], [0.0, 0.0, 0.8, 0.11, 0.11], [0.0, 0.0, 0.9, 0.075, 0.075], [0.0, 0.0, 6.9, 0.05, 0.05]], |_, _| POLE);
+    // The arm rises a little on its way out.
+    m.part([0.0; 2]);
+    let ring = |y: f32, z: f32| [[-0.035, y, z - 0.035], [0.035, y, z - 0.035], [0.035, y, z + 0.035], [-0.035, y, z + 0.035]];
+    let line = [ring(0.0, 6.70), ring(0.7, 6.95), ring(1.55, 7.02)];
+    for w in line.windows(2) {
+        for i in 0..4 {
+            let k = (i + 1) % 4;
+            m.quad(w[0][k], w[0][i], w[1][i], w[1][k], POLE);
+        }
+    }
+    let ([a, b, c, d], [e, f, g, h]) = (line[0], line[2]);
+    m.quad(a, b, c, d, POLE);
+    m.quad(h, g, f, e, POLE);
+    m.block([-0.15, 1.45, 6.99], [0.15, 2.05, 7.10], POLE);
+    m.block([-0.12, 1.52, 6.955], [0.12, 1.99, 6.995], [250, 236, 206, 100]);
+    m
+}
+
+/// The shape for a mover's or a prop's `kind`; empty for a kind there is no shape for.
 pub fn model(kind: u8) -> (Vec<ModelVertex>, Vec<u32>) {
     match kind {
         0..=3 => car(kind as usize).finish(),
         10 => person().finish(),
+        30 => broad_tree().finish(),
+        31 => needle_tree().finish(),
+        32 => palm().finish(),
+        40 => signal().finish(),
+        41 => lamp().finish(),
         _ => (vec![], vec![]),
     }
 }

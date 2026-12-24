@@ -2,6 +2,8 @@
 use crate::ground::{Grid, SIDE};
 use crate::index::{Bins, F2, closest, dist2};
 use crate::poly::inside;
+use crate::props::Crossing;
+use crate::water::{Bank, FREEBOARD, banks};
 use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT};
 
 /// How far inside a new cell its ground is bent to meet a neighbour already loaded, metres.
@@ -10,6 +12,25 @@ const BLEND: f32 = 64.0;
 const SLACK: f32 = 5e-4;
 /// A wall lower than this above the feet does not stop anyone.
 const STEP: f32 = 0.5;
+
+/// Feet this far above the bank are over the water, not in it.
+const OVER: f32 = 2.5;
+
+/// Who asks for room: how high a wall has to be to stop them, how wide they are, and whether water stops them.
+#[derive(Clone, Copy)]
+struct Who {
+    floor: f32,
+    r: f32,
+    damp: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Deck {
+    On,
+    /// Past its side, or too near it.
+    Edge,
+    Off,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Wall {
@@ -29,6 +50,8 @@ struct Slot {
     /// Road and point index of each street piece; tunnels are left out.
     pieces: Vec<(u32, u32)>,
     piece_bins: Bins,
+    banks: Vec<Bank>,
+    bank_bins: Bins,
 }
 impl Slot {
     fn new(cell: Cell) -> Self {
@@ -53,13 +76,28 @@ impl Slot {
                 lines.push(([w[0][0], w[0][1]], [w[1][0], w[1][1]]));
             }
         }
+        let (banks, bank_bins) = cell.area.water.as_ref().map_or_else(Default::default, |w| banks(w, cell.area.bounds, |x, y| cell.ground(x, y)));
         let wall_lines: Vec<(F2, F2)> = walls.iter().map(|w| (w.a, w.b)).collect();
-        Self { wall_bins: Bins::build(&wall_lines, false), body_bins: Bins::build(&bodies, true), piece_bins: Bins::build(&lines, false), cell, walls, pieces }
+        Self {
+            wall_bins: Bins::build(&wall_lines, false),
+            body_bins: Bins::build(&bodies, true),
+            piece_bins: Bins::build(&lines, false),
+            cell,
+            walls,
+            pieces,
+            banks,
+            bank_bins,
+        }
     }
     #[inline]
     fn holds(&self, x: f32, y: f32) -> bool {
         let [w, s, e, n] = self.cell.area.bounds;
         x >= w && x <= e && y >= s && y <= n
+    }
+    /// Water at a place this cell answers for.
+    #[inline]
+    fn water(&self, x: f32, y: f32) -> Option<f32> {
+        if self.cell.has_water() && self.holds(x, y) { self.cell.water(x, y) } else { None }
     }
     fn solid_at(&self, p: F2, floor: f32) -> Option<u32> {
         self.body_bins.point(p).iter().copied().find(|&k| {
@@ -96,12 +134,30 @@ impl City {
     pub fn add(&mut self, mut cell: Cell) {
         self.remove(cell.key);
         if let Some(before) = cell.grid.clone() {
-            let after = self.blend(before.clone());
+            let after = self.blend(before.clone(), |s, p| if s.cell.grid.is_some() { s.cell.ground(p[0], p[1]) } else { f32::NAN });
             settle(&mut cell, &before, &after);
             cell.grid = Some(after);
         }
+        if let Some(mut water) = cell.area.water.take() {
+            water.level = self.blend(water.level, |s, p| s.cell.area.water.as_ref().map_or(f32::NAN, |w| w.height(p[0], p[1])));
+            water.sink(cell.grid.as_ref());
+            cell.area.water = Some(water);
+        }
         self.join_decks(&mut cell);
         self.slots.push(Slot::new(cell));
+        self.stand();
+    }
+    /// Puts the props of the last cell on what is under them, now that its ground is settled.
+    fn stand(&mut self) {
+        let Some(last) = self.slots.last() else { return };
+        let (cell, mut props) = (&last.cell, last.cell.props.clone());
+        for p in &mut props {
+            let ([x, y, paved], ground) = (p.pos, cell.ground(p.pos[0], p.pos[1]));
+            p.pos[2] = if paved == 0.0 { ground } else { self.surface(x, y, ground + 0.3).unwrap_or(ground) };
+        }
+        if let Some(last) = self.slots.last_mut() {
+            last.cell.props = props;
+        }
     }
     pub fn remove(&mut self, key: CellKey) {
         self.slots.retain(|s| s.cell.key != key);
@@ -119,13 +175,28 @@ impl City {
         self.slots.iter().find(|s| s.holds(x, y)).map(|s| s.cell.ground(x, y))
     }
 
-    /// What a foot or tyre at height `z` stands on: terrain, road, pavement or the deck of a bridge it can step on to.
+    /// Height of the water's surface, or none on dry land. Bridges do not count: the water runs on under them.
+    #[inline]
+    pub fn water(&self, x: f32, y: f32) -> Option<f32> {
+        self.slots.iter().find_map(|s| s.water(x, y))
+    }
+    /// True when someone with their feet at `z` is in the water here, not on a bridge over it or high above.
+    pub fn in_water(&self, x: f32, y: f32, z: f32) -> bool {
+        self.water(x, y).is_some_and(|w| z < w + FREEBOARD + OVER) && self.deck([x, y], z, 0.0).0 != Deck::On
+    }
+    /// Crossings with traffic signals. Two cells can both name one that lies near their border.
+    pub fn crossings(&self) -> impl Iterator<Item = &Crossing> {
+        self.cells().flat_map(|c| &c.crossings)
+    }
+
+    /// What a foot or tyre at height `z` stands on: terrain, road, pavement, water, or the deck of a bridge it can step on to.
     pub fn surface(&self, x: f32, y: f32, z: f32) -> Option<f32> {
         let ground = self.ground(x, y)?;
         let reach = 22.0;
         let mut best = ground;
         let (mut on_road, mut on_kerb) = (false, false);
-        let mut deck = f32::MIN;
+        // Decks beside which the place lies, and those it only is near the end of.
+        let (mut deck, mut end) = (f32::MIN, f32::MIN);
         for s in &self.slots {
             s.piece_bins.near([x - reach, y - reach], [x + reach, y + reach], |k| {
                 let (r, i) = s.pieces[k as usize];
@@ -142,7 +213,8 @@ impl City {
                 if road.bridge && road.level > 0 {
                     let top = height + ROAD_LIFT + if on { 0.0 } else { KERB_HEIGHT };
                     if top <= z + 0.6 {
-                        deck = deck.max(top);
+                        let to = if t > 0.0 && t < 1.0 { &mut deck } else { &mut end };
+                        *to = to.max(top);
                     }
                 } else if on {
                     on_road = true;
@@ -156,6 +228,12 @@ impl City {
             best = ground + ROAD_LIFT
         } else if on_kerb {
             best = ground + ROAD_LIFT + KERB_HEIGHT
+        } else if let Some(water) = self.water(x, y) {
+            best = water
+        }
+        // On a ramp the end of the next piece is higher, but its slope only starts there.
+        if deck == f32::MIN || end > deck + 1.0 {
+            deck = deck.max(end);
         }
         Some(best.max(deck))
     }
@@ -175,30 +253,51 @@ impl City {
         top
     }
 
-    /// Nearest place where a circle with its feet at `z` is clear of every wall that rises more than 0.5 m above `z`.
+    /// Nearest place where a circle with its feet at `z` is clear of every wall that rises more than 0.5 m above `z`,
+    /// and of water: shores count as low walls, and so do the sides of a bridge over water for someone on it.
     pub fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
+        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()))
+    }
+    /// The same for walls alone.
+    pub fn push_walls(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
+        self.push(x, y, z, radius, false)
+    }
+    fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool) -> [f32; 2] {
         let p = [x, y];
         if !(x.is_finite() && y.is_finite() && z.is_finite() && radius.is_finite()) {
             return p;
         }
-        let (floor, r) = (z + STEP, radius.clamp(0.01, 20.0));
-        if self.free(p, floor, r) {
+        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp };
+        if self.free(p, who) {
             return p;
         }
         // One wall or one outer corner: the way straight out is the nearest.
-        let Some(out) = self.straight_out(p, floor, r) else { return p };
-        if self.free(out, floor, r) {
+        let shore = if damp { self.ashore(p, who) } else { None };
+        let out = match (self.straight_out(p, who.floor, who.r), shore) {
+            (None, None) => return p,
+            // Both have to be left behind, so the longer way is the least there is.
+            (Some(a), Some(b)) => {
+                if dist2(p, a) > dist2(p, b) {
+                    a
+                } else {
+                    b
+                }
+            }
+            (a, b) => a.or(b).unwrap_or(p),
+        };
+        if self.free(out, who) {
             return out;
         }
         // No free place can be nearer than straight out of the nearest wall.
         let least = dist2(p, out).sqrt();
-        if let Some(q) = self.squeeze(p, floor, r, least) {
+        if let Some(q) = self.squeeze(p, who, least, shore) {
             return q;
         }
-        self.search(p, floor, r, least)
+        self.search(p, who, least)
     }
 
-    fn free(&self, p: F2, floor: f32, r: f32) -> bool {
+    fn free(&self, p: F2, who: Who) -> bool {
+        let Who { floor, r, damp } = who;
         let keep = (r - 1e-3).max(0.0);
         // Most places asked about in a row of buildings are inside one, and that is the quicker question.
         self.slots.iter().all(|s| s.solid_at(p, floor).is_none())
@@ -208,6 +307,108 @@ impl City {
                     w.top <= floor || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
                 })
             })
+            && (!damp || self.dry(p, who))
+    }
+
+    /// Clear of shores, and not about to step off a bridge into the water.
+    fn dry(&self, p: F2, who: Who) -> bool {
+        let Who { floor, r, .. } = who;
+        let keep = (r - 1e-3).max(0.0);
+        let water = self.water(p[0], p[1]);
+        let near = || {
+            !self.slots.iter().all(|s| {
+                s.bank_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
+                    let b = &s.banks[k as usize];
+                    b.top <= floor || dist2(p, closest(p, b.a, b.b).0) >= keep * keep
+                })
+            })
+        };
+        let wet = water.is_some_and(|w| floor - STEP < w + FREEBOARD + OVER) || near();
+        if water.is_none() && !wet {
+            return true;
+        }
+        match self.deck(p, floor - STEP, r).0 {
+            Deck::On => true,
+            Deck::Edge => false,
+            Deck::Off => !wet,
+        }
+    }
+
+    /// Where a circle stands on the bridges it could be on, and the nearest place where one would hold it.
+    fn deck(&self, p: F2, z: f32, r: f32) -> (Deck, Option<F2>) {
+        let reach = 22.0 + 2.0 * r;
+        let mut found = Deck::Off;
+        let mut best: Option<(f32, F2)> = None;
+        for s in &self.slots {
+            s.piece_bins.near([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach], |k| {
+                let (road, i) = s.pieces[k as usize];
+                let road = &s.cell.roads[road as usize];
+                if !(road.bridge && road.level > 0) {
+                    return true;
+                }
+                let (a, b) = (road.points[i as usize], road.points[i as usize + 1]);
+                let (q, t) = closest(p, [a[0], a[1]], [b[0], b[1]]);
+                let top = a[2] + (b[2] - a[2]) * t + ROAD_LIFT;
+                // From a kerb's height below to a jump above.
+                if !(-0.8..2.0).contains(&(z - top)) {
+                    return true;
+                }
+                let edge = road.half_width + if (1..=3).contains(&road.class) { PAVEMENT_WIDTH } else { 0.0 };
+                let (hold, d) = ((edge - r).max(0.25 * edge), dist2(p, q).sqrt());
+                if d <= hold + 1e-3 {
+                    found = Deck::On;
+                    return false;
+                }
+                if d < edge + r + 1.5 {
+                    found = Deck::Edge;
+                }
+                if best.is_none_or(|b| d - hold < b.0) {
+                    let k = (hold - SLACK) / d;
+                    best = Some((d - hold, [q[0] + (p[0] - q[0]) * k, q[1] + (p[1] - q[1]) * k]));
+                }
+                true
+            });
+            if found == Deck::On {
+                break;
+            }
+        }
+        (found, best.map(|b| b.1))
+    }
+
+    /// Straight out of the water, or back from its edge. None for a place that is dry.
+    fn ashore(&self, p: F2, who: Who) -> Option<F2> {
+        if self.dry(p, who) {
+            return None;
+        }
+        let Who { floor, r, .. } = who;
+        let deck = self.deck(p, floor - STEP, r).1;
+        let within = self.water(p[0], p[1]).is_some();
+        let mut best: Option<(f32, F2, &Bank)> = None;
+        let mut reach = r + 2.0;
+        while best.is_none_or(|b| b.0 > reach * reach) && reach < 2000.0 {
+            for s in &self.slots {
+                s.bank_bins.near([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach], |k| {
+                    let bank = &s.banks[k as usize];
+                    let c = closest(p, bank.a, bank.b).0;
+                    let d = dist2(p, c);
+                    if bank.top > floor && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, c, bank));
+                    }
+                    true
+                });
+            }
+            reach *= 3.0;
+        }
+        let bank = best.map(|(d2, c, bank)| {
+            let d = d2.sqrt();
+            let k = if within { -1.0 } else { 1.0 } / d;
+            let out = if d > 1e-3 { [(p[0] - c[0]) * k, (p[1] - c[1]) * k] } else { outward(bank.a, bank.b) };
+            [c[0] + out[0] * (r + SLACK), c[1] + out[1] * (r + SLACK)]
+        });
+        match (bank, deck) {
+            (Some(a), Some(b)) => Some(if dist2(p, a) < dist2(p, b) { a } else { b }),
+            (a, b) => a.or(b),
+        }
     }
 
     fn straight_out<'a>(&'a self, p: F2, floor: f32, r: f32) -> Option<F2> {
@@ -240,32 +441,33 @@ impl City {
                 });
             }
         }
-        let (d2, c, w) = best?;
+        // The bins also give walls further off, which are not what stops this circle.
+        let (d2, c, w) = best.filter(|b| within || b.0 < r * r)?;
         let d = d2.sqrt();
         let out = if d > 1e-3 {
             let k = if within { -1.0 } else { 1.0 } / d;
             [(p[0] - c[0]) * k, (p[1] - c[1]) * k]
         } else {
-            outward(w)
+            outward(w.a, w.b)
         };
         Some([c[0] + out[0] * (r + SLACK), c[1] + out[1] * (r + SLACK)])
     }
 
     /// Tries every place where the circle rests against one or two of the walls close by, and keeps the nearest free one.
-    fn squeeze(&self, p: F2, floor: f32, r: f32, least: f32) -> Option<F2> {
+    fn squeeze(&self, p: F2, who: Who, least: f32, shore: Option<F2>) -> Option<F2> {
+        let Who { floor, r, damp } = who;
         let reach = least + 2.0 * r + 2.0;
         let enough = (least - 0.01).max(0.0).powi(2);
         const MOST: usize = 48;
         let mut found = [(f32::MAX, [0.0f32; 2], [0.0f32; 2], [0.0f32; 2]); MOST];
         let mut n = 0;
         for s in &self.slots {
-            s.wall_bins.near([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach], |k| {
-                let w = &s.walls[k as usize];
-                if w.top <= floor {
+            let mut take = |a: F2, b: F2, top: f32| {
+                if top <= floor {
                     return true;
                 }
-                let d = dist2(p, closest(p, w.a, w.b).0);
-                if d > reach * reach || found[..n].iter().any(|f| f.1 == w.a && f.2 == w.b) {
+                let d = dist2(p, closest(p, a, b).0);
+                if d > reach * reach || found[..n].iter().any(|f| f.1 == a && f.2 == b) {
                     return true;
                 }
                 if n == MOST && d >= found[n - 1].0 {
@@ -279,19 +481,32 @@ impl City {
                     found[at] = found[at - 1];
                     at -= 1;
                 }
-                found[at] = (d, w.a, w.b, outward(w));
+                found[at] = (d, a, b, outward(a, b));
                 true
+            };
+            let (lo, hi) = ([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach]);
+            s.wall_bins.near(lo, hi, |k| {
+                let w = &s.walls[k as usize];
+                take(w.a, w.b, w.top)
             });
+            if damp {
+                // The dry side of a shore is on its right, as the outside of a wall is.
+                s.bank_bins.near(lo, hi, |k| {
+                    let b = &s.banks[k as usize];
+                    take(b.a, b.b, b.top)
+                });
+            }
         }
         let r = r + SLACK;
         let mut best: Option<(f32, F2)> = None;
         let mut offer = |q: F2| {
             let d = dist2(p, q);
             // Nearly parallel walls cross far away, where nothing that was looked at counts.
-            if d >= enough && d <= reach * reach && best.is_none_or(|b| d < b.0) && self.free(q, floor, r - SLACK) {
+            if d >= enough && d <= reach * reach && best.is_none_or(|b| d < b.0) && self.free(q, Who { r: r - SLACK, ..who }) {
                 best = Some((d, q));
             }
         };
+        shore.into_iter().for_each(&mut offer);
         let walls = &found[..n];
         for (i, &(_, a, b, o)) in walls.iter().enumerate() {
             let side = [a[0] + o[0] * r, a[1] + o[1] * r];
@@ -326,19 +541,19 @@ impl City {
     }
 
     /// Widening rings, for starts deep inside a row of touching buildings.
-    fn search(&self, p: F2, floor: f32, r: f32, least: f32) -> F2 {
+    fn search(&self, p: F2, who: Who, least: f32) -> F2 {
         let (mut near, mut far) = (0.0, least.max(0.1));
-        while far < 600.0 {
+        while far < 2000.0 {
             let n = ((far * 6.3 / 0.8) as usize).clamp(12, 240);
             for k in 0..n {
                 let (sin, cos) = (k as f32 / n as f32 * core::f32::consts::TAU).sin_cos();
-                if !self.free([p[0] + cos * far, p[1] + sin * far], floor, r) {
+                if !self.free([p[0] + cos * far, p[1] + sin * far], who) {
                     continue;
                 }
                 let (mut lo, mut hi) = (near, far);
                 for _ in 0..12 {
                     let mid = 0.5 * (lo + hi);
-                    if self.free([p[0] + cos * mid, p[1] + sin * mid], floor, r) { hi = mid } else { lo = mid }
+                    if self.free([p[0] + cos * mid, p[1] + sin * mid], who) { hi = mid } else { lo = mid }
                 }
                 return [p[0] + cos * hi, p[1] + sin * hi];
             }
@@ -456,8 +671,9 @@ impl City {
         })
     }
 
-    /// Bends the borders of a new grid to those of the cells already here.
-    fn blend(&self, mut grid: Grid) -> Grid {
+    /// Bends the borders of a new grid to those of the cells already here. `known` gives what a cell has at a place on
+    /// its border, not a number for nothing.
+    fn blend(&self, mut grid: Grid, known: impl Fn(&Slot, F2) -> f32) -> Grid {
         let [w, s, e, n] = grid.bounds;
         for side in 0..4 {
             let index = |k: usize, inward: usize| match side {
@@ -471,9 +687,9 @@ impl City {
             for (k, gap) in gap.iter_mut().enumerate() {
                 let (i, j) = index(k, 0);
                 let p = grid.node(i, j);
-                let there = self.slots.iter().find(|s| s.cell.grid.is_some() && s.holds(p[0] + out[0], p[1] + out[1]));
-                if let Some(s) = there {
-                    *gap = s.cell.ground(p[0], p[1]) - p[2];
+                let there = self.slots.iter().filter(|s| s.holds(p[0] + out[0], p[1] + out[1])).map(|s| known(s, [p[0], p[1]])).find(|z| !z.is_nan());
+                if let Some(z) = there {
+                    *gap = z - p[2];
                 }
             }
             if gap.iter().all(|g| g.is_nan()) {
@@ -580,8 +796,9 @@ fn settle(cell: &mut Cell, before: &Grid, after: &Grid) {
     }
 }
 
-fn outward(w: &Wall) -> F2 {
-    let d = [w.b[0] - w.a[0], w.b[1] - w.a[1]];
+/// To the right of the way from a to b: out of a building, or away from water.
+fn outward(a: F2, b: F2) -> F2 {
+    let d = [b[0] - a[0], b[1] - a[1]];
     let l = d[0].hypot(d[1]).max(1e-6);
     [d[1] / l, -d[0] / l]
 }

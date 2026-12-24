@@ -23,11 +23,8 @@ import { canDropAt } from "./city";
 import { spotAt, toSpot } from "./ground";
 import { dropInOn } from "./setting";
 import { aimWith, begin, cancel, choose, IDLE, land, miss, useDropIn, type Aim } from "./store";
-import { dropInUrl, validSpot, type Spot } from "./url";
+import { DIVE_HEIGHT_M, DIVE_PITCH_DEG, dropInUrl, validSpot, type Spot } from "./url";
 
-/** Where the dive ends: this high above the spot, looking down at it. */
-export const DIVE_HEIGHT_M = 300;
-const DIVE_PITCH_DEG = -55;
 const DIVE_S = 2.6;
 
 function reducedMotion(): boolean {
@@ -39,6 +36,11 @@ const phase = () => useDropIn.getState().phase;
 /** True while drop-in owns the globe's clicks. Always false when the setting is off. */
 export function dropInBusy(): boolean {
   return phase() !== "idle";
+}
+
+/** The bar while drop-in is on, for a dialog that closes into it: the focus goes there and not back to what opened the dialog. */
+export function dropInFocus(): HTMLElement | null {
+  return dropInBusy() ? document.querySelector<HTMLElement>("[data-drop-in]") : null;
 }
 
 /** The place already on screen: the selected object where it is now, else an open What's here point. */
@@ -61,6 +63,21 @@ function groundM({ scene }: CesiumNS.Viewer, spot: Spot): number | undefined {
   return scene.sampleHeightSupported ? scene.sampleHeight(at) : undefined;
 }
 
+/** Beyond this height the map holds only coarse ground for a place, or none when it is out of view. */
+const GROUND_KNOWN_BELOW_M = 200_000;
+const GROUND_WAIT_MS = 1_500;
+/** Terrain level read for a dive: samples some 300 m apart, one small tile. */
+const GROUND_LEVEL = 10;
+
+/** The ground as the map's own terrain has it, for a place that is not on screen; undefined when it does not come in time. */
+async function askGround(viewer: CesiumNS.Viewer, spot: Spot): Promise<number | undefined> {
+  const C = getCesium();
+  const late = new Promise<undefined>((done) => setTimeout(done, GROUND_WAIT_MS));
+  const sampled = C.sampleTerrain(viewer.terrainProvider, GROUND_LEVEL, [C.Cartographic.fromDegrees(spot.lon, spot.lat)])
+    .then(([at]) => (Number.isFinite(at?.height) ? at.height : undefined), () => undefined);
+  return Promise.race([sampled, late]);
+}
+
 /** One thing owns the click and the camera at a time. */
 function parkOthers() {
   const g = useGlobe.getState();
@@ -78,10 +95,10 @@ function parkOthers() {
   stopFollowing();
 }
 
-/** "Drop in": dive to the place already on screen, or let the visitor pick a spot. */
-export function startDropIn(aim: Aim): void {
+/** "Drop in": dive to the place already on screen, or let the visitor pick a spot (always, with `pick`). */
+export function startDropIn(aim: Aim, pick = false): void {
   if (!dropInOn() || !getViewer() || dropInBusy()) return;
-  const spot = knownSpot();
+  const spot = pick ? null : knownSpot();
   if (spot && canDropAt(spot)) {
     dropInAt(spot);
     return;
@@ -96,15 +113,15 @@ function backPath(): string {
   return `/${shareQuery(currentShare())}`;
 }
 
-/** Dive to a spot and open the game there. A bad spot changes nothing. */
-export function dropInAt(spot: Spot | null): void {
+/** Dive to a spot and open the street there, looking along `hd` (else the way the map looks). A bad spot changes nothing. */
+export function dropInAt(spot: Spot | null, hd?: number): void {
   if (!dropInOn() || !getViewer()) return;
   const before = useDropIn.getState();
   const next = choose(before, spot && canDropAt(spot) ? spot : null, before.phase === "idle" ? backPath() : before.back);
   if (next === before) return;
   if (next.phase === "diving" && before.phase === "idle") parkOthers();
   useDropIn.setState(next);
-  if (next.phase === "diving") dive(next.spot!);
+  if (next.phase === "diving") dive(next.spot!, hd);
 }
 
 /** The button under the centre target. */
@@ -186,15 +203,25 @@ export function divePose(spot: Spot, headingDeg: number, ground: number | undefi
 
 let dives = 0;
 
-function dive(spot: Spot) {
+function dive(spot: Spot, heading?: number) {
   const viewer = getViewer()!;
   const C = getCesium();
   const id = ++dives;
   const mine = (then: () => void) => () => {
     if (id === dives) then();
   };
-  const hd = C.Math.toDegrees(viewer.camera.heading);
-  const pose = divePose(spot, hd, groundM(viewer, spot));
+  const hd = heading ?? C.Math.toDegrees(viewer.camera.heading);
+  const known = groundM(viewer, spot);
+  // Without the globe's own ground (photo tiles in its place) nobody can be asked, and what is seen is what counts.
+  const only = !viewer.scene.globe.show;
+  if (known !== undefined && (only || viewer.camera.positionCartographic.height <= GROUND_KNOWN_BELOW_M)) return fall(viewer, spot, hd, known, mine);
+  // Search and the starting places name spots the map has not shown yet: aimed at sea level, the camera would end inside a hill.
+  void askGround(viewer, spot).then((ground) => mine(() => fall(viewer, spot, hd, ground ?? known, mine))());
+}
+
+function fall(viewer: CesiumNS.Viewer, spot: Spot, hd: number, ground: number | undefined, mine: (then: () => void) => () => void) {
+  const C = getCesium();
+  const pose = divePose(spot, hd, ground);
   viewer.camera.flyTo({
     destination: C.Cartesian3.fromDegrees(pose.lon, pose.lat, pose.height),
     orientation: { heading: C.Math.toRadians(hd), pitch: C.Math.toRadians(DIVE_PITCH_DEG), roll: 0 },

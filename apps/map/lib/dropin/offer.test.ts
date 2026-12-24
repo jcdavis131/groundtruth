@@ -3,7 +3,7 @@ import { useAscend } from "@/lib/fabric/strataClient";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
-import { dropCell, sceneAddress } from "./city";
+import { cellAddress, dropCell } from "./city";
 import { followCamera, useOffer } from "./offer";
 import { dropInUrl } from "./url";
 import { STILL_MS } from "./warm";
@@ -110,7 +110,7 @@ describe("following the globe's camera", () => {
     move({ height: 5_000 });
     await vi.advanceTimersByTimeAsync(STILL_MS);
     expect(asked.mock.calls.map(([url]) => url)).toEqual([
-      "/api/world/scene?lat=30.2715&lon=-97.7444&radius=560",
+      "/api/world/cell?cx=-9399&cy=3363",
     ]);
   });
 
@@ -122,7 +122,7 @@ describe("following the globe's camera", () => {
     const [lon, lat] = offer.state === "ready" ? offer.target : [NaN, NaN];
     const params = new URL(dropInUrl({ lat, lon }, { h: 300, hd: 0, p: -55 }, "/")!, "https://x.test").searchParams;
     const page = dropCell([Number(params.get("lon")), Number(params.get("lat"))]);
-    expect(asked.mock.calls.map(([url]) => url)).toEqual([sceneAddress(page)]);
+    expect(asked.mock.calls.map(([url]) => url)).toEqual([cellAddress(page)]);
   });
 
   it("follows the ground when it sharpens under a camera that has stopped", () => {

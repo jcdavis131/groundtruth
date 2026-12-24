@@ -18,6 +18,10 @@ export interface Arrival {
   p: number;
 }
 
+/** Where the way down ends and the street begins: this high above the spot, looking down at it. */
+export const DIVE_HEIGHT_M = 300;
+export const DIVE_PITCH_DEG = -55;
+
 /** Longer than any permalink the map writes, short enough for every server on the way. */
 const MAX_RETURN_CHARS = 4000;
 

@@ -5,7 +5,7 @@ mod abi;
 mod view;
 
 use std::collections::HashMap;
-use uni_city::{Cell, CellKey, City, Frame, Mesh, mesh_cell, parse_cell};
+use uni_city::{COVER, Cell, CellKey, City, Frame, Mesh, Prop, kind, mesh_cell, parse_cell};
 use uni_frames::{AU_M, Instant, Site, V3, dot, norm, scale, sub, unit};
 use uni_life::{Life, Mover};
 use uni_play::{Car, Eye, Input, Mode, Player, World};
@@ -13,7 +13,7 @@ use uni_play::{Car, Eye, Input, Mode, Player, World};
 pub const UNIFORMS: usize = 80;
 /// Naked-eye stars, five f32 each: J2000 unit vector, Hipparcos magnitude, B-V colour. Built from data/hipparcos_bright.csv.
 pub static STARS: &[u8] = include_bytes!("../stars.bin");
-pub const MODELS: [u8; 5] = [0, 1, 2, 3, 10];
+pub const MODELS: [u8; 10] = [0, 1, 2, 3, 10, 30, 31, 32, 40, 41];
 
 const KEEP_M: f32 = 1700.0;
 const WANT_M: f32 = 800.0;
@@ -34,11 +34,16 @@ pub mod button {
 struct Streets<'a> {
     city: &'a City,
     z: f32,
+    /// Water stops whoever walks or drives, not someone flying.
+    flying: bool,
 }
 
 impl World for Streets<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.city.surface(x, y, self.z) }
-    fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] { self.city.push_out(x, y, z, radius) }
+    fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
+        // A circle this thin is a question about walls and roofs: the shore has neither.
+        if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
+    }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
 }
 
@@ -125,6 +130,8 @@ pub struct Drop {
     sky: Sky,
     sky_at: f64,
     movers: Vec<Mover>,
+    props: Vec<Prop>,
+    cover: Vec<u8>,
     pub uniforms: [f32; UNIFORMS],
 }
 
@@ -150,6 +157,8 @@ impl Drop {
             sky: sky(site, Instant::from_unix(unix_s))?,
             sky_at: 0.0,
             movers: Vec::with_capacity(256),
+            props: Vec::new(),
+            cover: Vec::new(),
             uniforms: [0.0; UNIFORMS],
         })
     }
@@ -206,26 +215,57 @@ impl Drop {
         self.city.cells().map(|c| c.key).filter(|&k| self.away(k, p[0], p[1]) > KEEP_M).collect()
     }
 
-    /// Adds a cell and returns its mesh.
+    /// Adds a cell and returns its mesh. `props` and `cover` then speak of this cell.
     pub fn cell_add(&mut self, key: CellKey, scene: &[u8], terrain: Option<&[u8]>) -> Result<Mesh, String> {
         let first = self.city.cells().next().is_none();
-        let cell = parse_cell(&mut self.frame, key, scene, terrain)?;
+        let mut cell = parse_cell(&mut self.frame, key, scene, terrain)?;
+        // A quarter of a megabyte that only the page needs, and only once.
+        self.cover = cell.cover.take().unwrap_or_else(|| vec![0; COVER * COVER * 4]);
         self.city.add(cell);
         self.life.cells_changed(&self.city);
-        let mesh = mesh_cell(self.city.cell(key).ok_or("the cell was not kept")?, &self.city);
+        let cell = self.city.cell(key).ok_or("the cell was not kept")?;
+        self.props.clone_from(&cell.props);
+        let mesh = mesh_cell(cell, &self.city);
         if first || !self.placed { self.land(); }
         Ok(mesh)
     }
+    /// Trees, signals and lamps of the last cell added.
+    pub fn props(&self) -> &[Prop] { &self.props }
+    /// Ground cover of the last cell added: `COVER` by `COVER` pixels RGBA, north row first.
+    pub fn cover(&self) -> &[u8] { &self.cover }
+    /// Gives back the memory of both.
+    pub fn layers_done(&mut self) { (self.props, self.cover) = Default::default(); }
     pub fn cell_remove(&mut self, key: CellKey) {
         self.city.remove(key);
         self.life.cells_changed(&self.city);
     }
 
-    fn streets(&self) -> Streets<'_> { Streets { city: &self.city, z: if self.player.arriving() { self.landing_z } else { self.player.pos[2] } } }
+    fn streets(&self) -> Streets<'_> {
+        Streets { city: &self.city, z: if self.player.arriving() { self.landing_z } else { self.player.pos[2] }, flying: matches!(self.player.mode, Mode::Fly) }
+    }
+    /// What feet would stand on away from streets: the ground, or the water over it.
+    fn level(&self, x: f32, y: f32) -> Option<f32> {
+        let ground = self.city.ground(x, y)?;
+        Some(self.city.water(x, y).map_or(ground, |w| w.min(ground)))
+    }
+
+    /// Where there is no street to look along: the way that is open furthest, so that nobody lands facing a wall.
+    fn widest_view(&self, feet: [f32; 3]) -> f32 {
+        const WAYS: usize = 16;
+        const FAR_M: f32 = 150.0;
+        let turn = |k: usize| k as f32 * std::f32::consts::TAU / WAYS as f32;
+        let clear: [f32; WAYS] = std::array::from_fn(|k| {
+            let (east, north) = turn(k).sin_cos();
+            self.city.ray([feet[0], feet[1], feet[2] + 2.5], [feet[0] + east * FAR_M, feet[1] + north * FAR_M, feet[2] + 6.0])
+        });
+        // Its neighbours count as well: a gap between two houses is not a view.
+        let open = |k: usize| clear[k] + 0.5 * (clear[(k + 1) % WAYS] + clear[(k + WAYS - 1) % WAYS]);
+        turn((0..WAYS).fold(0, |best, k| if open(k) > open(best) + 1e-3 { k } else { best }))
+    }
 
     /// Puts the player on the pavement of the nearest street once there is ground under them.
     fn land(&mut self) {
-        let Some(ground) = self.city.ground(0.0, 0.0) else { return };
+        let Some(ground) = self.level(0.0, 0.0) else { return };
         let (mut spot, mut along) = ([0.0f32, 0.0], None);
         let [lon, lat] = self.frame.to_geo([0.0, 0.0]);
         if let Some((at, heading, half)) = self.city.cell(CellKey::at(lat, lon)).and_then(landing_street) {
@@ -241,12 +281,12 @@ impl Drop {
             spot = [sign, -sign].map(place).into_iter().find(|&p| free(p)).unwrap_or(at);
             along = Some(heading);
         }
-        let z = self.city.ground(spot[0], spot[1]).unwrap_or(ground);
+        let z = self.level(spot[0], spot[1]).unwrap_or(ground);
         let free = self.city.push_out(spot[0], spot[1], z, 0.35);
         let low = self.city.ground(free[0], free[1]).unwrap_or(z);
         let z = self.city.surface(free[0], free[1], low + 0.2).unwrap_or(low);
         self.landing_z = z;
-        self.player = Player::new([free[0], free[1], z], self.heading.or(along).unwrap_or(0.0));
+        self.player = Player::new([free[0], free[1], z], self.heading.or(along).unwrap_or_else(|| self.widest_view([free[0], free[1], z])));
         self.player.arrive(260.0);
         self.placed = true;
     }
@@ -265,6 +305,8 @@ impl Drop {
             self.sky_at = f64::NEG_INFINITY;
         }
     }
+    /// The clock the cars see the signals by; the picture has it as uniform 19.
+    pub fn signal_clock(&self) -> f64 { self.life.clock() }
     pub fn now(&self) -> f64 { self.unix_s + self.clock }
 
     #[allow(clippy::too_many_arguments)]
@@ -289,13 +331,15 @@ impl Drop {
         // Never walk off the loaded world: the edge holds until the next cell is in.
         let before = (self.player.pos, self.player.car);
         if input.action { self.door(); }
-        let z = self.streets().z;
-        self.player.step(&Streets { city: &self.city, z }, &input, dt);
+        let Streets { z, flying, .. } = self.streets();
+        self.player.step(&Streets { city: &self.city, z, flying }, &input, dt);
         if self.city.ground(self.player.pos[0], self.player.pos[1]).is_none() {
             self.player.pos = before.0;
             self.player.speed = 0.0;
             if let (Some(car), Some(old)) = (self.player.car.as_mut(), before.1) { *car = Car { speed: 0.0, ..old }; }
         }
+        // The signals run by the clock the page draws them with.
+        self.life.set_clock(self.clock - dt as f64);
         self.life.step(&self.city, self.player.pos, self.velocity(), self.player.car.is_some(), dt);
         self.gather();
     }
@@ -303,8 +347,8 @@ impl Drop {
     /// Get into the nearest free car, or out of this one.
     fn door(&mut self) {
         if self.player.car.is_some() {
-            let z = self.streets().z;
-            if let Some(car) = self.player.leave(&Streets { city: &self.city, z }) { self.life.give_car(as_mover(&car)); }
+            let Streets { z, flying, .. } = self.streets();
+            if let Some(car) = self.player.leave(&Streets { city: &self.city, z, flying }) { self.life.give_car(as_mover(&car)); }
         } else if let Some(m) = self.life.take_car(self.player.pos, 4.5) {
             self.player.enter(Car { pos: m.pos, heading: m.heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: m.phase, paint: m.paint, kind: m.kind as u8 });
         }
@@ -360,10 +404,13 @@ impl Drop {
 
     pub fn status(&self) -> String {
         let [lat, lon] = self.place();
-        let (mut known, mut total) = (0, 0);
+        let (mut known, mut total, mut trees, mut signals, mut water) = (0, 0, 0, 0, false);
         for c in self.city.cells() {
             known += c.known_heights as usize;
             total += c.buildings.len();
+            signals += c.props.iter().filter(|p| p.kind == kind::SIGNAL).count();
+            trees += c.props.iter().filter(|p| [kind::BROAD, kind::NEEDLE, kind::PALM].contains(&p.kind)).count();
+            water |= c.has_water();
         }
         let mode = match self.player.mode { Mode::Walk => "walk", Mode::Drive => "drive", Mode::Fly => "fly" };
         let speed = self.player.car.map_or(self.player.speed, |c| c.speed);
@@ -371,7 +418,7 @@ impl Drop {
             m.kind < 10.0 && (m.pos[2] - self.player.pos[2]).abs() < 2.5 && (m.pos[0] - self.player.pos[0]).hypot(m.pos[1] - self.player.pos[1]) < 4.5
         });
         format!(
-            r#"{{"placed":{},"mode":"{mode}","speed":{speed:.2},"heading":{:.4},"lat":{lat:.6},"lon":{lon:.6},"z":{:.2},"cells":{},"heightsKnown":{known},"buildings":{total},"nearCar":{can_enter},"sunAltitude":{:.3},"unix":{:.0}}}"#,
+            r#"{{"placed":{},"mode":"{mode}","speed":{speed:.2},"heading":{:.4},"lat":{lat:.6},"lon":{lon:.6},"z":{:.2},"cells":{},"heightsKnown":{known},"buildings":{total},"trees":{trees},"signals":{signals},"water":{water},"nearCar":{can_enter},"sunAltitude":{:.3},"unix":{:.0}}}"#,
             self.placed, self.player.heading, self.player.pos[2] + self.frame.z0, self.city.cells().count(), self.sky.sun[2].asin().to_degrees(), self.now()
         )
     }

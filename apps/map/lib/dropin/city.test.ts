@@ -1,13 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { heightForPlace } from "@/components/hud/SearchCommand";
-import { parseSceneWindow } from "@/lib/liveWorld/scene";
-import { CELL_RADIUS_M, sceneAddress, DROP_MAX_HEIGHT_M, dropCell, dropOffer, dropTarget, inLower48, openedCell, type LonLat, type Look } from "./city";
+import { canDropAt, cellAddress, DROP_MAX_HEIGHT_M, dropCell, dropOffer, dropTarget, openedCell, withinLimits, type LonLat, type Look } from "./city";
 import { dropInUrl } from "./url";
 
 const AUSTIN: LonLat = [-97.7431, 30.2672];
 const CHICAGO: LonLat = [-87.636, 41.879];
 const VIEW = { h: 300, hd: 0, p: -55 };
 const over = (centre: LonLat | null, patch: Partial<Look> = {}): Look => ({ centre, under: centre ?? AUSTIN, height: 4_000, ...patch });
+
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("where a drop lands", () => {
   it("is the middle of the view, not the ground under a tilted camera", () => {
@@ -38,28 +39,63 @@ describe("where a drop lands", () => {
   });
 });
 
-describe("the contiguous US", () => {
+describe("where it is offered", () => {
   it.each<[string, number, number]>([
-    ["Austin", ...AUSTIN], ["Chicago", ...CHICAGO], ["Seattle", -122.3321, 47.6062], ["Bellingham", -122.4787, 48.7519],
-    ["San Francisco", -122.4194, 37.7749], ["Los Angeles", -118.2437, 34.0522], ["San Diego", -117.1611, 32.7157],
-    ["El Paso", -106.485, 31.7619], ["Ysleta", -106.31, 31.7], ["Laredo", -99.5075, 27.5064], ["McAllen", -98.23, 26.2034], ["Brownsville", -97.4975, 25.9017],
-    ["New Orleans", -90.0715, 29.9511], ["Miami", -80.1918, 25.7617], ["Key West", -81.78, 24.5551], ["Boston", -71.0589, 42.3601],
-    ["New York", -74.006, 40.7128], ["Eastport", -66.984, 44.9062], ["Buffalo", -78.8784, 42.8864], ["Detroit", -83.0458, 42.3314],
-    ["Port Huron", -82.4249, 42.9709], ["Duluth", -92.1005, 46.7867], ["Cleveland", -81.6944, 41.4993],
-  ])("holds %s", (_name, lon, lat) => expect(inLower48([lon, lat])).toBe(true));
+    ["Austin", ...AUSTIN], ["Honolulu", -157.8583, 21.3069], ["Anchorage", -149.9003, 61.2181], ["San Juan", -66.1057, 18.4655],
+    ["Toronto", -79.3832, 43.6532], ["Ciudad Juarez", -106.4245, 31.6904], ["Rio de Janeiro", -43.1823, -22.9712], ["Ushuaia", -68.303, -54.8019],
+    ["London", -0.1276, 51.5072], ["Paris", 2.3338, 48.8536], ["Longyearbyen", 15.6356, 78.2232], ["Istanbul", 28.9784, 41.0082],
+    ["Lagos", 3.3792, 6.5244], ["Nairobi", 36.8219, -1.2921], ["Cape Town", 18.4241, -33.9249],
+    ["Tokyo", 139.7005, 35.6595], ["Mumbai", 72.8777, 19.076], ["Singapore", 103.8198, 1.3521],
+    ["Sydney", 151.2078, -33.8676], ["Auckland", 174.7633, -36.8485], ["Suva", 178.4419, -18.1416], ["McMurdo Station", 166.6863, -77.8419],
+    ["the open Atlantic", -30, 40], ["the zero point", 0, 0], ["80 north", 10, 80], ["80 south", 10, -80],
+  ])("holds %s", (_name, lon, lat) => {
+    expect(withinLimits([lon, lat])).toBe(true);
+    expect(dropOffer(over([lon, lat]))).toEqual({ state: "ready", target: [lon, lat] });
+    expect(canDropAt({ lat, lon })).toBe(true);
+  });
 
   it.each<[string, number, number]>([
-    ["Toronto", -79.3832, 43.6532], ["Windsor", -83.0364, 42.3149], ["London, Ontario", -81.2453, 42.9849], ["Ottawa", -75.6972, 45.4215],
-    ["Montreal", -73.5673, 45.5017], ["Vancouver", -123.1207, 49.2827], ["Victoria", -123.3656, 48.4284], ["Winnipeg", -97.1384, 49.8951],
-    ["Matamoros", -97.504, 25.869], ["Tijuana", -117.0382, 32.5149], ["Ciudad Juarez", -106.4245, 31.6904], ["northern Juarez", -106.44, 31.735], ["Monterrey", -100.3161, 25.6866], ["Hermosillo", -110.9559, 29.0729],
-    ["Nassau", -77.3504, 25.0443], ["Honolulu", -157.8583, 21.3069], ["Anchorage", -149.9003, 61.2181], ["San Juan", -66.1057, 18.4655],
-    ["London", -0.1276, 51.5072], ["the north pole", 0, 90], ["the south pole", 0, -90], ["the antimeridian", 180, 40], ["the other side of it", -180, 40],
-  ])("leaves out %s", (_name, lon, lat) => expect(inLower48([lon, lat])).toBe(false));
+    ["the north pole", 0, 90], ["the south pole", 0, -90], ["just past 80 north", 10, 80.00001], ["just past 80 south", 10, -80.00001],
+    ["the 180 degree line", 180, 40], ["the other side of it", -180, 40], ["Taveuni, on the line", 179.9999, -16.8], ["a step east of it", -179.9999, -16.8],
+  ])("leaves out %s", (_name, lon, lat) => {
+    expect(withinLimits([lon, lat])).toBe(false);
+    expect(dropOffer(over([lon, lat])).state).toBe("outside");
+    expect(canDropAt({ lat, lon })).toBe(false);
+  });
+
+  it("goes by the numbers in the link at 80 degrees, as the page does", () => {
+    expect(withinLimits([10, 80.000004])).toBe(true);
+    expect(withinLimits([10, 80.000006])).toBe(false);
+  });
+
+  it("gives up only cells whose window touches the 180 degree line: two or fewer on each side", () => {
+    for (let lat = -80; lat <= 80; lat += 0.4567) {
+      const { cy } = dropCell([0, lat]);
+      const row = ((cy + 0.5) * 0.009 * Math.PI) / 180;
+      const step = Number((0.009 / Math.cos(row)).toFixed(4));
+      const margin = 0.0006 / Math.cos(row);
+      for (const side of [-1, 1]) {
+        let left = 0;
+        for (let k = 0; k < 6; k++) {
+          const lon = side * (179.99999 - k * step);
+          const { cx } = dropCell([lon, lat]);
+          const touches = cx * step - margin <= -180 || (cx + 1) * step + margin >= 180;
+          expect([lat, lon, withinLimits([lon, lat])]).toEqual([lat, lon, !touches]);
+          if (touches) left++;
+        }
+        expect(left).toBeGreaterThan(0);
+        expect(left).toBeLessThanOrEqual(2);
+      }
+    }
+  });
 
   it("leaves out coordinates that are not numbers", () => {
-    expect(inLower48([NaN, 30])).toBe(false);
-    expect(inLower48([-97, NaN])).toBe(false);
-    expect(inLower48([-Infinity, Infinity])).toBe(false);
+    for (const p of [[NaN, 30], [-97, NaN], [-Infinity, Infinity], [181, 0], [0, 91]] as LonLat[]) expect(withinLimits(p)).toBe(false);
+  });
+
+  it("has no limits in a build with the separate game", () => {
+    vi.stubEnv("BREAKWATER_DROP_IN", "1");
+    for (const [lon, lat] of [[0, 90], [180, 40]]) expect(canDropAt({ lat, lon })).toBe(true);
   });
 });
 
@@ -80,12 +116,12 @@ describe("the offer", () => {
     expect(dropOffer(over(AUSTIN, { height: DROP_MAX_HEIGHT_M })).state).toBe("ready");
     expect(dropOffer(over(AUSTIN, { height: DROP_MAX_HEIGHT_M + 1 })).state).toBe("too-high");
     // Too high wins over outside: from space the useful advice is to zoom in.
-    expect(dropOffer(over([2.35, 48.85], { height: 14_000_000 })).state).toBe("too-high");
+    expect(dropOffer(over([0, 90], { height: 14_000_000 })).state).toBe("too-high");
   });
 
   it("goes by the point looked at, not by where the camera hangs", () => {
-    expect(dropOffer({ centre: [-79.3832, 43.6532], under: [-79.04, 43.12], height: 30_000 }).state).toBe("outside");
-    expect(dropOffer({ centre: [-78.8784, 42.8864], under: [-79.0, 43.2], height: 30_000 }).state).toBe("ready");
+    expect(dropOffer({ centre: [15, 80.1], under: [15, 79.9], height: 30_000 }).state).toBe("outside");
+    expect(dropOffer({ centre: [15, 79.9], under: [15, 80.1], height: 30_000 }).state).toBe("ready");
   });
 
   it("is not made at the poles, across the antimeridian or without numbers", () => {
@@ -97,6 +133,15 @@ describe("the offer", () => {
 });
 
 describe("the data cell", () => {
+  // Worked out apart from this code: row 0.009 degrees high, width 0.009 / cos(its middle) to four decimals.
+  it.each<[string, number, number, number, number]>([
+    ["Paris", 48.8536, 2.3338, 170, 5428], ["Shibuya", 35.6595, 139.7005, 12585, 3962],
+    ["Manhattan", 40.758, -73.9855, -6218, 4528], ["Sydney", -33.8676, 151.2078, 14000, -3764],
+  ])("has a fixed number for %s", (_name, lat, lon, cx, cy) => {
+    expect(dropCell([lon, lat])).toMatchObject({ cx, cy });
+    expect(cellAddress(openedCell([lon, lat]))).toBe(`/api/world/cell?cx=${cx}&cy=${cy}`);
+  });
+
   it("matches the drop page's grid", () => {
     expect(dropCell(AUSTIN)).toEqual({ cx: -9399, cy: 3363, lat: 30.2715, lon: -97.7444 });
     expect(dropCell(CHICAGO)).toEqual({ cx: -7243, cy: 4653, lat: 41.8815, lon: -87.63425 });
@@ -108,7 +153,7 @@ describe("the data cell", () => {
     expect(openedCell(edge)).not.toEqual(dropCell(edge));
     for (let i = 0; i < 20_000; i++) {
       // Within 2 cm to 2 m of a row edge and a column edge.
-      const { lat, lon } = dropCell([-124 + (i * 0.0137) % 56, 25 + (i * 0.0071) % 24]);
+      const { lat, lon } = dropCell([-179 + (i * 0.137) % 358, -79.9 + (i * 0.0471) % 159.8]);
       const near: LonLat = i === 0 ? edge : [lon + 0.0000003 * (i % 7), lat + 0.0045 + 0.0000013 * ((i % 9) - 4)];
       const params = new URL(dropInUrl({ lat: near[1], lon: near[0] }, VIEW, "/")!, "https://x.test").searchParams;
       expect(openedCell(near)).toEqual(dropCell([Number(params.get("lon")), Number(params.get("lat"))]));
@@ -120,28 +165,25 @@ describe("the data cell", () => {
     expect(dropCell([0.001, 0.001])).toMatchObject({ cx: 0, cy: 0 });
   });
 
-  it("sends its centre back to itself, and its radius reaches every corner", () => {
-    for (let lat = 24.5; lat < 49.4; lat += 0.0371) {
-      for (const lon of [-124.3, -97.7431, -67.01]) {
+  it("sends its centre back to itself, from 80 south to 80 north", () => {
+    for (let lat = -80; lat <= 80; lat += 0.0371) {
+      for (const lon of [-179.3, -97.7431, -0.01, 2.35, 151.2, 179.3]) {
         const cell = dropCell([lon, lat]);
         expect(dropCell([cell.lon, cell.lat])).toEqual(cell);
-        const north = Math.abs(lat - cell.lat) * 110_500;
-        const east = Math.abs(lon - cell.lon) * 111_320 * Math.cos((lat * Math.PI) / 180);
-        expect(Math.max(north, east)).toBeLessThan(CELL_RADIUS_M);
+        expect(Math.abs(cell.lat)).toBeLessThanOrEqual(80);
       }
     }
   });
 
   it("has no row whose width sits on a rounding tie, where another language could round the other way", () => {
-    for (let cy = Math.floor(24 / 0.009); cy <= Math.floor(50 / 0.009); cy++) {
+    for (let cy = Math.floor(-80 / 0.009); cy <= Math.floor(80 / 0.009); cy++) {
       const width = (0.009 / Math.cos(((cy + 0.5) * 0.009 * Math.PI) / 180)) * 1e4;
       expect(Math.abs((width % 1) - 0.5)).toBeGreaterThan(1e-6);
     }
   });
 
-  it("asks the scene route in a form it accepts", () => {
-    const address = sceneAddress(dropCell(AUSTIN));
-    expect(address).toBe("/api/world/scene?lat=30.2715&lon=-97.7444&radius=560");
-    expect(parseSceneWindow(new URL(address, "https://x.test").searchParams)).toHaveProperty("window");
+  it("is asked for by whole numbers, without a -0", () => {
+    expect(cellAddress(dropCell(AUSTIN))).toBe("/api/world/cell?cx=-9399&cy=3363");
+    expect(cellAddress(openedCell([-1e-9, -1e-9]))).toBe("/api/world/cell?cx=0&cy=0");
   });
 });

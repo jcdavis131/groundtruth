@@ -4274,190 +4274,78 @@
         }
       }
     },
-    "/api/world/block": {
+    "/api/world/cell": {
       "get": {
         "tags": [
           "live"
         ],
-        "summary": "Off unless the site is built with DROP_IN=1 (404): one 400 m square of a city, OpenStreetMap elements and ground heights",
-        "operationId": "worldBlock",
-        "description": "Serves the Drop in view. Answers 404 to every request unless the site was built with DROP_IN=1, which is not the default. A place is named by UTM zone and whole square numbers only; free coordinates are refused. A square has one address, the documented parameters in the documented order; another order is redirected to it. The plain request returns OpenStreetMap elements in Overpass' own shape (ODbL 1.0, credit OpenStreetMap contributors) and a first ground computed from the worldwide terrain tiles; stage=first returns that ground alone; stage=fine returns USGS 3DEP heights in NAVD88 metres where a survey covers the square. near returns the list of squares to ask for next and no data. fx and fy in place of bx and by return the skyline of a 2 km square: buildings, parts and towers that the map gives 28 m or more, and bridges over wide water, kept for four weeks. Water of 200 and more members comes as its shore lines near the square and a flag that says whether the square's middle lies in it. Public services are read once per group of four squares and complete answers are kept at the edge for a week; an old copy of the map (30 days to a year) and a survey picture without one height are marked partial and kept for an hour, and a copy older than a year is refused. A source that fails gives an error or a square marked partial, never an empty city. Addresses, owners, contacts and the names of homes are left out. Fields: apps/map/lib/world/block/README.md.",
+        "summary": "One map cell of about 1 km, anywhere on Earth: streets, buildings, water, green and trees, or the ground heights",
+        "operationId": "worldCell",
+        "description": "The cells form a fixed grid, so that everybody who opens a street shares one cached answer. Row cy = floor(lat / 0.009); column cx = floor(lon / step), where step is 0.009 / cos(latitude of the row's middle) rounded to 4 decimals. The reply covers the cell and 0.0006 degrees of latitude (some 66 m) around it. Without part it is the scene from OpenStreetMap (ODbL 1.0), read through public Overpass services: roads and buildings that touch the window come whole, areas and waterways are cut to it, and the sea is put together from coastline ways. Names, shops, offices, addresses, owners and uses are never included. With part=ground it is a 117 by 117 lattice of heights from the public AWS terrain tiles, with the false hills of dense building taken out; an estimate, not a survey. Coordinates, addresses and boxes are not accepted.",
         "parameters": [
           {
-            "name": "epsg",
+            "name": "cx",
             "in": "query",
             "required": true,
-            "description": "WGS84 UTM zone.",
+            "description": "Column, a whole number written plainly.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cy",
+            "in": "query",
+            "required": true,
+            "description": "Row, a whole number written plainly. The middle of the row must lie within 80 degrees north and south.",
             "schema": {
               "type": "integer",
-              "minimum": 32601,
-              "maximum": 32760
+              "minimum": -8889,
+              "maximum": 8888
             }
           },
           {
-            "name": "bx",
+            "name": "part",
             "in": "query",
-            "description": "Square number: floor(easting / 400). Required unless fx and fy are given.",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "by",
-            "in": "query",
-            "description": "Square number: floor(northing / 400). Required unless fx and fy are given.",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "fx",
-            "in": "query",
-            "description": "Skyline square number: floor(easting / 2000). With epsg and the other of the two only.",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "fy",
-            "in": "query",
-            "description": "Skyline square number: floor(northing / 2000). With epsg and the other of the two only.",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "stage",
-            "in": "query",
-            "description": "Leave out for the map and the first ground.",
+            "description": "Leave out for the scene.",
             "schema": {
               "type": "string",
               "enum": [
-                "first",
-                "fine"
+                "ground"
               ]
-            }
-          },
-          {
-            "name": "near",
-            "in": "query",
-            "description": "Return a list for this direction of travel on the grid instead of data.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "N",
-                "NE",
-                "E",
-                "SE",
-                "S",
-                "SW",
-                "W",
-                "NW",
-                "here"
-              ]
-            }
-          },
-          {
-            "name": "ahead",
-            "in": "query",
-            "description": "Squares to look ahead; with near only.",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 6,
-              "default": 2
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Provenance envelope. data.status is partial when data.gaps names something missing.",
+            "description": "The scene or the ground, with source receipts. An old copy of the map is kept for an hour at most, and an empty place that only one service vouches for is not kept.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "$ref": "#/components/headers/Cors"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "example": "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data",
-                    "provenance",
-                    "generatedAt"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "schema",
-                        "epsg"
-                      ],
-                      "properties": {
-                        "schema": {
-                          "type": "string",
-                          "enum": [
-                            "arxiviq.block/1",
-                            "arxiviq.block-far/1",
-                            "arxiviq.block-list/1"
-                          ]
-                        },
-                        "epsg": {
-                          "type": "integer"
-                        },
-                        "bx": {
-                          "type": "integer"
-                        },
-                        "by": {
-                          "type": "integer"
-                        },
-                        "fx": {
-                          "type": "integer"
-                        },
-                        "fy": {
-                          "type": "integer"
-                        },
-                        "water": {
-                          "type": [
-                            "object",
-                            "null"
-                          ],
-                          "description": "Skyline only, an estimate: which points of an n by n grid every stepM metres lie in water (bits) and which of those have the level of the sea (tide), one bit a point, row by row from the south-west corner, lowest bit first, as base64. An empty string means none; null means the map does not tell."
-                        }
-                      },
-                      "additionalProperties": true
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorldCellSceneResponse"
                     },
-                    "provenance": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/Provenance"
-                      }
-                    },
-                    "generatedAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "caveats": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
+                    {
+                      "$ref": "#/components/schemas/WorldCellGroundResponse"
                     }
-                  }
+                  ]
                 }
               }
             }
-          },
-          "308": {
-            "description": "The same square under its one address. Location is set."
           },
           "400": {
-            "description": "Not one of the documented forms, a number in another spelling, or a square outside its zone.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "This build has Drop in switched off.",
+            "description": "Anything but cx, cy and part=ground, a parameter twice, a number written another way, a row past 80 degrees, or a window that touches the 180 degree line.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4467,7 +4355,22 @@
             }
           },
           "429": {
-            "description": "One address (IPv6: one /64, or the lines of one /48 together) caused too many new readings, or has several on the way. Retry-After is set.",
+            "description": "This visitor has asked for too many new cells. Cells that are already built stay free.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4477,7 +4380,22 @@
             }
           },
           "502": {
-            "description": "No source gave a usable answer, or only a copy of the map that is too old. Retry-After is set.",
+            "description": "The public services failed or sent something unusable, or the cell is too much for one reply. Never sent as an empty city.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4487,7 +4405,22 @@
             }
           },
           "503": {
-            "description": "The sources are resting, have given their share of this hour, or the queue is full. Retry-After is set.",
+            "description": "The public services are resting or the queue is full.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4497,7 +4430,22 @@
             }
           },
           "504": {
-            "description": "The sources were too slow.",
+            "description": "The public services were too slow for this cell.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4510,149 +4458,10 @@
       },
       "options": {
         "summary": "CORS preflight",
-        "operationId": "worldBlockOptions",
+        "operationId": "worldCellOptions",
         "responses": {
           "204": {
             "description": "No content."
-          }
-        }
-      }
-    },
-    "/api/world/district": {
-      "get": {
-        "tags": [
-          "live"
-        ],
-        "summary": "Off unless the site is built with DROP_IN=1 (404): the name of the district around a square of a city",
-        "operationId": "worldDistrict",
-        "description": "Serves the sign in the Drop in view. Answers 404 to every request unless the site was built with DROP_IN=1, which is not the default. Takes a square of /api/world/block and answers for the 800 m square around it, read at that square's middle from OpenStreetMap's Nominatim (ODbL 1.0, credit OpenStreetMap contributors); name is null where no district or town is known. The answer is kept at the edge for a month. The service behind it also answers this site's address search and is asked for districts at most 120 times an hour per server process, only while nobody searches; otherwise the answer is 503. House numbers, streets and names of places in the source's reply are left out.",
-        "parameters": [
-          {
-            "name": "epsg",
-            "in": "query",
-            "required": true,
-            "description": "WGS84 UTM zone.",
-            "schema": {
-              "type": "integer",
-              "minimum": 32601,
-              "maximum": 32760
-            }
-          },
-          {
-            "name": "bx",
-            "in": "query",
-            "required": true,
-            "description": "Square number: floor(easting / 400).",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "by",
-            "in": "query",
-            "required": true,
-            "description": "Square number: floor(northing / 400).",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Provenance envelope.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "data",
-                    "provenance",
-                    "generatedAt"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "schema",
-                        "epsg",
-                        "bx",
-                        "by",
-                        "sizeM",
-                        "name"
-                      ],
-                      "properties": {
-                        "schema": {
-                          "type": "string",
-                          "enum": [
-                            "arxiviq.district/1"
-                          ]
-                        },
-                        "epsg": {
-                          "type": "integer"
-                        },
-                        "bx": {
-                          "type": "integer",
-                          "description": "First 400 m square of the 800 m square."
-                        },
-                        "by": {
-                          "type": "integer"
-                        },
-                        "sizeM": {
-                          "type": "integer"
-                        },
-                        "name": {
-                          "type": [
-                            "string",
-                            "null"
-                          ],
-                          "description": "District and town, as mapped there."
-                        }
-                      }
-                    },
-                    "provenance": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/Provenance"
-                      }
-                    },
-                    "generatedAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not one square in its plain spelling, or outside its zone.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "This build has Drop in switched off.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Not known yet and not asked now: people are searching, this hour's share is given, or the service rests. Retry-After is set.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
           }
         }
       }
@@ -7489,6 +7298,478 @@
           "terrain": {
             "$ref": "#/components/schemas/WorldTerrain",
             "description": "Attached by the browser after the separate terrain request; absent in the road/building response."
+          }
+        }
+      },
+      "WorldCellSceneResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WorldCellScene"
+              }
+            }
+          }
+        ]
+      },
+      "WorldCellGroundResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WorldCellGround"
+              }
+            }
+          }
+        ]
+      },
+      "WorldCellScene": {
+        "type": "object",
+        "required": [
+          "schema",
+          "cell",
+          "bbox",
+          "fetchedAt",
+          "source",
+          "roads",
+          "buildings",
+          "areas",
+          "lines",
+          "trees",
+          "signals",
+          "lamps",
+          "complete",
+          "notes"
+        ],
+        "properties": {
+          "schema": {
+            "const": "arxiviq.scene/3"
+          },
+          "cell": {
+            "type": "object",
+            "required": [
+              "cx",
+              "cy"
+            ],
+            "properties": {
+              "cx": {
+                "type": "integer"
+              },
+              "cy": {
+                "type": "integer"
+              }
+            }
+          },
+          "bbox": {
+            "type": "array",
+            "description": "The window: west, south, east, north.",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "number"
+            }
+          },
+          "fetchedAt": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "name",
+              "publisher",
+              "url",
+              "license",
+              "observedAt"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "publisher": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "license": {
+                "type": "string"
+              },
+              "observedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "roads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "nodeIds",
+                "coordinates",
+                "highway",
+                "oneway",
+                "bridge",
+                "tunnel",
+                "level",
+                "widthM",
+                "widthSource"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^osm:way:[1-9][0-9]*$"
+                },
+                "nodeIds": {
+                  "type": "array",
+                  "minItems": 2,
+                  "description": "OpenStreetMap node numbers in the order of the coordinates. Roads that meet share one.",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "coordinates": {
+                  "type": "array",
+                  "minItems": 2,
+                  "items": {
+                    "$ref": "#/components/schemas/WorldScenePoint"
+                  }
+                },
+                "highway": {
+                  "type": "string"
+                },
+                "oneway": {
+                  "enum": [
+                    "forward",
+                    "reverse",
+                    "both"
+                  ]
+                },
+                "bridge": {
+                  "type": "boolean"
+                },
+                "tunnel": {
+                  "type": "boolean"
+                },
+                "level": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "widthM": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "As mapped, or null."
+                },
+                "widthSource": {
+                  "enum": [
+                    "osm-width",
+                    "osm-width:carriageway",
+                    "unknown"
+                  ]
+                }
+              }
+            }
+          },
+          "buildings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "rings",
+                "heightM",
+                "heightSource"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^osm:(way:[1-9][0-9]*|relation:[1-9][0-9]*(:[1-9][0-9]*)?)$"
+                },
+                "rings": {
+                  "type": "array",
+                  "minItems": 1,
+                  "description": "The outline, then its courtyards.",
+                  "items": {
+                    "type": "array",
+                    "minItems": 4,
+                    "items": {
+                      "$ref": "#/components/schemas/WorldScenePoint"
+                    }
+                  }
+                },
+                "heightM": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Metres, or null."
+                },
+                "heightSource": {
+                  "enum": [
+                    "published",
+                    "levels",
+                    "unknown"
+                  ],
+                  "description": "As mapped, 3 metres per mapped level, or unknown."
+                }
+              }
+            }
+          },
+          "areas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "rings"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "water",
+                    "grass",
+                    "wood",
+                    "sand",
+                    "paved"
+                  ]
+                },
+                "rings": {
+                  "type": "array",
+                  "minItems": 1,
+                  "description": "Even-odd rule: a point is inside when an odd number of rings holds it. Edges can lie on the window's border.",
+                  "items": {
+                    "type": "array",
+                    "minItems": 4,
+                    "items": {
+                      "$ref": "#/components/schemas/WorldScenePoint"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "lines": {
+            "type": "array",
+            "description": "Waterways above ground, outside the water areas.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "coordinates",
+                "widthM"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "river",
+                    "stream",
+                    "canal"
+                  ]
+                },
+                "coordinates": {
+                  "type": "array",
+                  "minItems": 2,
+                  "items": {
+                    "$ref": "#/components/schemas/WorldScenePoint"
+                  }
+                },
+                "widthM": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "As mapped, or null."
+                }
+              }
+            }
+          },
+          "trees": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 5,
+              "maxItems": 5,
+              "description": "Longitude, latitude, height and crown width in metres or null, leaf: 0 unknown, 1 broad, 2 needle, 3 palm.",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "Longitude, latitude, OpenStreetMap node number.",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "lamps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorldScenePoint"
+            }
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "False when something mapped here is left out; notes say what."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "WorldCellGround": {
+        "type": "object",
+        "required": [
+          "schema",
+          "cell",
+          "status",
+          "fetchedAt",
+          "verticalDatum",
+          "source",
+          "grid",
+          "notes"
+        ],
+        "properties": {
+          "schema": {
+            "const": "arxiviq.terrain/1"
+          },
+          "cell": {
+            "type": "object",
+            "required": [
+              "cx",
+              "cy"
+            ],
+            "properties": {
+              "cx": {
+                "type": "integer"
+              },
+              "cy": {
+                "type": "integer"
+              }
+            }
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "partial",
+              "unavailable"
+            ]
+          },
+          "fetchedAt": {
+            "type": "integer"
+          },
+          "verticalDatum": {
+            "const": "mixed, near mean sea level"
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "name",
+              "publisher",
+              "url",
+              "license",
+              "observedAt"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "publisher": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "license": {
+                "type": "string"
+              },
+              "observedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "grid": {
+            "type": "object",
+            "required": [
+              "width",
+              "height",
+              "bbox",
+              "elevationsM"
+            ],
+            "properties": {
+              "width": {
+                "const": 117
+              },
+              "height": {
+                "const": 117
+              },
+              "bbox": {
+                "type": "array",
+                "description": "Middles of the outer samples: west, south, east, north.",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "elevationsM": {
+                "type": "array",
+                "minItems": 13689,
+                "maxItems": 13689,
+                "description": "Metres, the northernmost row first, each row from west to east. 100 steps across the cell and 8 more on each side.",
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

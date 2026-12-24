@@ -1,11 +1,13 @@
-// Warms the server for the cell a visitor would drop into. The route answers
-// no-store, so the browser keeps nothing and the reply body is not read: the
-// gain is the server's own cache, which turns a cold read of the public sources
-// (seconds) into a warm one when the drop page asks for the same address.
+// Warms the cell a visitor would drop into. A good reply of the route may be kept
+// by the CDN for a week, and every visitor to a cell asks for the same address, so
+// one early request turns a cold read of the public sources (seconds) into a kept
+// answer when the drop page asks. This page has no use for the reply: its body is not read.
 
-import { sceneAddress, type DropCell } from "./city";
+import { cellAddress, type DropCell } from "./city";
 
 export const STILL_MS = 1_500;
+/** Guesses in one visit to the map. Whoever only looks around must not use up what landings need. */
+export const WARM_MOST = 3;
 
 export interface LinkInfo {
   saveData?: boolean;
@@ -59,7 +61,7 @@ export function createWarmer({ fetch, allowed }: {
     asked.add(key);
     const mine = { key, abort: new AbortController() };
     running = mine;
-    void ask(sceneAddress(cell), mine.abort.signal).then(() => {
+    void ask(cellAddress(cell), mine.abort.signal).then(() => {
       if (running === mine) running = null;
     });
   }
@@ -69,7 +71,7 @@ export function createWarmer({ fetch, allowed }: {
       unschedule();
       const key = cell && `${cell.cx},${cell.cy}`;
       if (running && running.key !== key) cancel();
-      if (!cell || !key || refused || asked.has(key)) return;
+      if (!cell || !key || refused || asked.size >= WARM_MOST || asked.has(key)) return;
       timer = setTimeout(() => start(key, cell), STILL_MS);
     },
     stop() {

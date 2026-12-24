@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use uni_life::{car_size, model};
 
 const KINDS: [u8; 5] = [0, 1, 2, 3, 10];
+/// Trees, a signal and a street lamp.
+const STANDING: [u8; 5] = [30, 31, 32, 40, 41];
 
 fn key(p: [f32; 3]) -> [i32; 3] {
     p.map(|v| (v * 1e4).round() as i32)
@@ -36,9 +38,9 @@ fn shells(kind: u8) -> Vec<Vec<[[f32; 3]; 3]>> {
 
 #[test]
 fn every_part_is_closed_and_faces_out() {
-    for kind in KINDS {
+    for kind in KINDS.into_iter().chain(STANDING) {
         let all = shells(kind);
-        assert!(all.len() >= 5);
+        assert!(all.len() >= if kind == 41 { 4 } else { 5 });
         for s in all {
             let mut edges: HashMap<([i32; 3], [i32; 3]), i32> = HashMap::new();
             let mut volume = 0.0f64;
@@ -60,7 +62,7 @@ fn every_part_is_closed_and_faces_out() {
 
 #[test]
 fn normals_agree_with_the_winding() {
-    for kind in KINDS {
+    for kind in KINDS.into_iter().chain(STANDING) {
         let (v, n) = model(kind);
         for t in n.chunks(3) {
             let p = [0, 1, 2].map(|k| v[t[k] as usize]);
@@ -132,4 +134,44 @@ fn no_daylight_over_the_wheels() {
         });
         assert!(stops.count() >= 2, "kind {kind}: one can look through above the wheel at {y} {z}");
     }
+}
+
+#[test]
+fn trees_are_unit_sized_and_cheap() {
+    for kind in [30, 31, 32] {
+        let (v, n) = model(kind);
+        println!("kind {kind}: {} triangles, {} vertices", n.len() / 3, v.len());
+        assert!((100..=250).contains(&(n.len() / 3)));
+        let high = v.iter().map(|p| p.pos[2]).fold(f32::MIN, f32::max);
+        let wide = v.iter().filter(|p| p.colour[3] == 30).map(|p| p.pos[0].hypot(p.pos[1])).fold(0.0, f32::max);
+        assert!((high - 1.0).abs() < 1e-4 && (wide - 1.0).abs() < 1e-4, "kind {kind} is {high} high and {wide} wide");
+        assert!(v.iter().all(|p| [30, 20].contains(&p.colour[3]) && p.limb == [0.0; 2]));
+        assert!(v.iter().any(|p| p.colour[3] == 20 && p.pos[2] <= 0.0), "kind {kind}: the trunk does not reach the ground");
+        // Room to walk under or beside the crown, except for a needle tree.
+        let low = v.iter().filter(|p| p.colour[3] == 30).map(|p| p.pos[2]).fold(f32::MAX, f32::min);
+        assert!(kind == 31 || low > 0.2, "kind {kind}: leaves down to {low}");
+    }
+}
+
+#[test]
+fn a_signal_has_three_lamps_that_look_ahead() {
+    let (v, n) = model(40);
+    let mut last = f32::MAX;
+    for code in [80, 81, 82] {
+        let lamp: Vec<_> = v.iter().filter(|p| p.colour[3] == code).collect();
+        assert!(lamp.len() >= 6 && lamp.iter().all(|p| p.normal[1] > 120), "lamp {code} looks elsewhere");
+        let z = lamp.iter().map(|p| p.pos[2]).sum::<f32>() / lamp.len() as f32;
+        assert!(z < last && (2.2..4.0).contains(&z), "red on top, green below");
+        last = z;
+        // Nothing of the housing in front of it.
+        let y = lamp[0].pos[1];
+        let covered = n.chunks(3).any(|t| {
+            let p = [0, 1, 2].map(|k| v[t[k] as usize]);
+            p[0].colour[3] != code && p.iter().all(|q| q.pos[1] > y + 1e-3 && (q.pos[2] - z).abs() < 0.1)
+        });
+        assert!(!covered);
+    }
+    let (v, _) = model(41);
+    let lens: Vec<_> = v.iter().filter(|p| p.colour[3] == 100).collect();
+    assert!(!lens.is_empty() && lens.iter().all(|p| p.pos[1] > 1.0 && p.pos[2] > 5.0), "the lamp hangs over the street");
 }

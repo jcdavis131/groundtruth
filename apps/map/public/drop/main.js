@@ -2,7 +2,9 @@
 import { createNet, loadWasm, NetError } from "./net.js";
 import { createInput } from "./input.js";
 
-const MODELS = [0, 1, 2, 3, 10];
+const ABI = 2;
+/** Cars and people, then broad, needle and palm trees, a signal and a street lamp. */
+const MODELS = [0, 1, 2, 3, 10, 30, 31, 32, 40, 41];
 const WORDS = ["Walking", "Driving", "Flying"];
 const MPH = 2.236936;
 const EXAMPLE = "?lat=30.2672&lon=-97.7431";
@@ -95,12 +97,18 @@ export function createEngine(wasm) {
     return found;
   };
   const put = (bytes) => { const ptr = wasm.alloc(bytes.length) >>> 0; fresh(); u8.set(bytes, ptr); return ptr; };
-  const mesh = (ptr) => {
+  const words = (ptr, n) => { fresh(); return Array.from(u32.subarray(ptr >>> 2, (ptr >>> 2) + n)); };
+  const shape = ([v, bytes, i, count]) => ({ vertices: u8.subarray(v, v + bytes), indices: u32.subarray(i >>> 2, (i >>> 2) + count) });
+  const mesh = (ptr) => shape(words(ptr, 4));
+  /** What the last cell is drawn from. Each call may move the memory, so the views are made after all of them. */
+  const layers = () => {
+    const body = words(wasm.mesh(), 4);
+    const [props, count] = words(wasm.props(), 2);
+    const [cover, side] = words(wasm.cover(), 2);
     fresh();
-    const [v, bytes, i, count] = u32.subarray(ptr >>> 2, (ptr >>> 2) + 4);
-    return { vertices: u8.subarray(v, v + bytes), indices: u32.subarray(i >>> 2, (i >>> 2) + count) };
+    return { ...shape(body), props: u8.subarray(props, props + count * 32), cover: side ? { side, pixels: u8.subarray(cover, cover + side * side * 4) } : null };
   };
-  if (wasm.abi() !== 1) throw new Error("The page and its engine are from different versions. Reload the page.");
+  if (wasm.abi() !== ABI) throw new Error("The page and its engine are from different versions. Reload the page.");
   return {
     open(lat, lon, heading, unix) { if (wasm.open(lat, lon, heading, unix)) throw new Error(message()); },
     setTime: (unix) => wasm.set_time(unix),
@@ -121,7 +129,7 @@ export function createEngine(wasm) {
       wasm.release(a, scene.length);
       if (terrain) wasm.release(b, terrain.length);
       if (failed) throw new Error(why);
-      try { use(mesh(wasm.mesh())); } finally { wasm.mesh_done?.(); }
+      try { use(layers()); } finally { wasm.mesh_done?.(); }
     },
     removeCell: (cx, cy) => wasm.cell_remove(cx, cy),
     models: () => MODELS.map((kind) => { const m = mesh(wasm.model(kind)); return { kind, vertices: m.vertices.slice(), indices: m.indices.slice() }; }),
@@ -225,28 +233,29 @@ export async function start({ search = location.search, wasm = null, createLook 
   let centre = null;
   let flat = false;
   let redo = [];
-  const facts = { osm: new Set(), heights: null, heightGaps: false, unmeasured: false, cutShort: false, photo: new Set(), sky: null };
+  const facts = { osm: new Set(), heights: null, heightGaps: false, unmeasured: false, cutShort: false, thinned: false, photo: new Set(), sky: null };
   const count = (state) => { let n = 0; for (const c of cells.values()) if (c.state === state) n++; return n; };
 
   const progress = (p) => {
     if (arrival.over) return;
     // The photo has no key; until the centre is in, only its photo is asked for.
-    if (p.key && centre && p.key !== centre.ask) return;
+    if (p.key && centre && p.key !== centre.key) return;
     if (!["streets", "heights", "photo"].includes(p.step)) return;
-    const source = { streets: "OpenStreetMap", heights: "USGS", photo: "USDA photos" }[p.step];
+    const source = p.step === "photo" ? "USDA photos" : p.source === "tiles" ? "the worldwide height tiles" : "USGS";
     if (p.state === "start") step(p.step, "busy", p.step === "streets" ? "Asking OpenStreetMap. A place nobody has visited lately can take half a minute." : `Asking ${source}`);
     if (p.state === "part") step(p.step, "busy", `${p.done} of ${p.total} pieces`);
     if (p.state === "wait") step(p.step, "busy", `${p.kind === "busy" ? "The source is busy" : p.kind === "offline" ? "No connection" : p.kind === "timeout" ? "No answer yet" : "The source had an error"}. Trying again in ${Math.max(1, Math.round(p.waitMs / 1000))} s (try ${p.attempt + 1} of ${p.tries})`);
     if (p.state === "failed") step(p.step, "failed", p.message);
-    if (p.state === "done") step(p.step, "done", p.outside ? "Not measured here, so the ground is flat" : p.none ? "None here, as over open water: drawn flat" : p.cached ? "Kept from your last visit" : p.missing ? "Loaded, with gaps" : "Loaded");
+    if (p.state === "done") step(p.step, "done", p.outside ? "None outside the lower 48 US states: the ground is coloured from the map" : p.none ? "None here, as over open water: drawn flat" : p.cached ? "Kept from your last visit" : p.missing ? "Loaded, with gaps" : "Loaded");
   };
   net ??= createNet({ api: "", onProgress: progress });
 
+  const asked = ({ cx, cy, lat, lon, radius }) => ({ cx, cy, lat, lon, radius });
   async function load(cell) {
     cell.state = "asking";
     cell.stop = new AbortController();
     try {
-      const reply = await net.cell({ lat: cell.lat, lon: cell.lon, radius: cell.radius, flat, fresh: cell.fresh }, cell.stop.signal);
+      const reply = await net.cell({ ...asked(cell), flat, fresh: cell.fresh }, cell.stop.signal);
       cell.fresh = false;
       if (reply.about.heights === "failed") {
         cell.reply = null;
@@ -265,6 +274,13 @@ export async function start({ search = location.search, wasm = null, createLook 
       const words = error instanceof NetError ? error.message : "The streets could not be read.";
       if (cell === centre && !arrival.over) return stopCentre(cell, `The streets here did not load. ${words}`, false);
       cell.state = "failed";
+      if (error.status === 400) {
+        // The site will say the same every time.
+        cell.again = Infinity;
+        // Not on its way any more, so it holds up no passing message.
+        cell.tries = 0;
+        return notice("There is no map of part of the area ahead.");
+      }
       cell.again = performance.now() + Math.max(error.retryAfterMs ?? 0, later(cell.tries++));
       notice("Part of the city ahead did not load. Trying again.", true);
     }
@@ -273,7 +289,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     cell.renewing = true;
     cell.stop = new AbortController();
     try {
-      const reply = await net.cell({ lat: cell.lat, lon: cell.lon, radius: cell.radius, flat }, cell.stop.signal);
+      const reply = await net.cell({ ...asked(cell), flat, plainToo: false }, cell.stop.signal);
       // Taken only when it is better than what stands there.
       if (!reply.about.buildingsFailed && (reply.terrain || !cell.reply.terrain)) { cell.reply = reply; cell.state = "ready"; }
     } catch (error) {
@@ -322,7 +338,7 @@ export async function start({ search = location.search, wasm = null, createLook 
         cell.reply.keep?.();
         cell.state = "in";
         cell.standing = true;
-        cell.lacking = cell.reply.about.buildingsFailed;
+        cell.lacking = Boolean(cell.reply.about.buildingsFailed || cell.reply.about.plain);
         cell.again = performance.now() + later(cell.tries);
         learn(cell.reply.about);
         if (cell === centre && !arrival.over) land(cell);
@@ -372,14 +388,14 @@ export async function start({ search = location.search, wasm = null, createLook 
     const wanted = engine.wanted();
     const names = new Set(wanted.map(([cx, cy]) => `${cx},${cy}`));
     for (const cell of [...cells.values()]) if (!cell.standing && cell !== centre && !names.has(cell.key)) forget(cell);
-    // Streets that came without their buildings: ask again, and swap the cell when they arrive.
+    // Streets that came without their buildings, or without water and trees: ask again, and swap the cell when they arrive.
     for (const cell of cells.values()) if (arrival.over && cell.state === "in" && cell.lacking && !cell.renewing && now >= cell.again && count("asking") < 2) renew(cell);
     for (const [cx, cy] of wanted) {
       const key = `${cx},${cy}`;
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, ask: `${r.lat},${r.lon},${r.radius}`, state: "new", tries: 0, again: 0, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
         cells.set(key, cell);
         centre ??= cell;
       }
@@ -411,10 +427,10 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (about.heights === "none") facts.unmeasured = true;
     if (about.cutShort && !facts.cutShort) { facts.cutShort = true; notice("This place has more buildings or streets than the source sends at once, so some mapped ones are missing."); setTimeout(() => { if ($("notice").firstElementChild.textContent.startsWith("This place has more")) $("notice").hidden = true; }, 12_000); }
     if (!facts.heights || !["flat", "none"].includes(about.heights)) facts.heights = about;
-    if (about.heights === "outside") {
-      flat = true;
-      notice(about.noBuildings || about.buildingsFailed ? "Outside the contiguous US: ground heights and buildings are missing here, so the ground is flat." : "Outside the contiguous US: ground heights are missing, so the ground is flat. Building outlines are only where they are mapped.");
-    } else if (about.buildingsFailed) notice("Some building outlines have not loaded yet. Asking again.", true);
+    say($("credit-ground"), facts.heights.ground === "tiles" ? " \u00b7 Ground: Terrain Tiles" : facts.heights.ground === "usgs" ? " \u00b7 Ground: USGS 3DEP" : "");
+    if (about.thinned) facts.thinned = true;
+    if (about.buildingsFailed) notice("Some building outlines have not loaded yet. Asking again.", true);
+    else if (about.plain && !about.cutShort) notice("Water, green areas, trees and signals have not loaded yet. Asking again.", true);
     else if (about.noRoads && about.noBuildings && !arrival.over) notice("No streets or buildings are mapped here.");
   }
 
@@ -524,7 +540,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       const sky = await net.weather(here.lat, here.lon);
       facts.sky = sky;
       Object.assign(scene.weather, { cloud: sky.cloud, wet: sky.wet, visibilityM: sky.visibilityM, wind: sky.wind });
-      say($("sky"), `${sky.words}${sky.tempC == null ? "" : `, ${Math.round(sky.tempC * 1.8 + 32)} °F`}`);
+      say($("sky"), `${sky.words}${sky.tempC == null ? "" : `, ${Math.round(sky.tempC * 1.8 + 32)} °F (${Math.round(sky.tempC)} °C)`}`);
       say($("sky-source"), `Weather: ${sky.source}`);
     } catch (error) {
       if (!(error instanceof NetError)) console.error(error);
@@ -537,11 +553,12 @@ export async function start({ search = location.search, wasm = null, createLook 
   const told = { sky: undefined, live: true };
   function fillInfo() {
     say($("osm-date"), facts.osm.size ? `Map data ${facts.osm.size > 1 ? "dated" : "as of"} ${span(facts.osm)}.` : "The source gave no date.");
-    say($("osm-gaps"), facts.cutShort ? "Some buildings are not mapped, and here some mapped buildings or streets are left out: the source sends at most 1,200 buildings and 800 streets for a block of about 1 km." : "Some buildings are not mapped.");
+    say($("osm-gaps"), `Not everything is mapped, least of all single trees.${facts.cutShort ? " Here some mapped buildings or streets are left out too: the older source sends at most 1,200 buildings and 800 streets for a block of about 1 km." : ""}${facts.thinned ? " This place holds more than one reply carries, so some mapped lamps, trees or green areas are left out." : ""}${[...cells.values()].some((c) => c.standing && c.reply?.about.plain) ? " Water, green areas, trees and signals are missing in part of what you see: their source did not answer." : ""}`);
     const h = facts.heights;
-    const measured = h && ["ready", "partial"].includes(h.heights);
-    $("heights-source").hidden = Boolean(h) && !measured && h.heights !== "stale";
-    say($("heights-date"), !h ? "Not loaded yet." : h.heights === "none" ? "USGS has none here, as over open water. The ground is drawn flat at sea level." : h.heights === "outside" ? "Missing: heights cover the contiguous US only. The ground is flat." : h.heights === "flat" ? "Did not load. The ground is flat." : `Read ${h.heightsFetchedAt ? day(h.heightsFetchedAt) : "on an unknown date"}; survey dates are not published.${facts.heightGaps ? " Some heights are missing." : ""}${facts.unmeasured ? " Where USGS has none, as over open water, the ground is drawn flat, level with the lowest ground measured nearby, or at sea level when none was measured yet." : ""}`);
+    const measured = h && ["ready", "partial", "stale"].includes(h.heights);
+    $("heights-usgs").hidden = !(measured && h.ground === "usgs");
+    $("heights-tiles").hidden = !(measured && h.ground === "tiles");
+    say($("heights-date"), !h ? "Not loaded yet." : h.heights === "none" ? "USGS has none here, as over open water. The ground is drawn flat at sea level." : h.heights === "flat" ? "Did not load. The ground is flat." : `Read ${h.heightsFetchedAt ? day(h.heightsFetchedAt) : "on an unknown date"}; survey dates are not ${h.ground === "tiles" ? "given" : "published"}.${facts.heightGaps ? " Some heights are missing." : ""}${facts.unmeasured ? " Where USGS has none, as over open water, the ground is drawn flat, level with the lowest ground measured nearby, or at sea level when none was measured yet." : ""}`);
     const p = facts.photo.size > 0;
     $("photo-source").hidden = !p && Boolean(facts.photoTrouble);
     say($("photo-date"), p ? `Taken ${span(facts.photo)}.` : facts.photoTrouble ? `No photo: ${facts.photoTrouble}` : "Not loaded yet.");
@@ -609,7 +626,7 @@ export async function start({ search = location.search, wasm = null, createLook 
 
   // Frame loop
   const still = { buttons: 0, ahead: 0, side: 0, yaw: 0, pitch: 0, up: 0 };
-  const scene = { u: null, x: NaN, y: NaN, mode: 0, movers: null, moverCount: 0, weather: { cloud: 0.3, wet: 0, visibilityM: 30_000, wind: 0 }, width: 0, height: 0 };
+  const scene = { u: null, x: NaN, y: NaN, mode: 0, movers: null, moverCount: 0, weather: { cloud: 0.3, wet: 0, visibilityM: 30_000, wind: 0 }, width: 0, height: 0, detail: 1, calm: false };
   const scaler = createScaler({ min: small ? 0.45 : 0.4 });
   let [last, streamAt, skip, handle, frames, lost, faults, dead] = [performance.now(), 0, 0, 0, 0, false, 0, false];
 
@@ -622,6 +639,9 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
     scene.width = w;
     scene.height = h;
+    // A machine that has to draw smaller also draws fewer far trees.
+    scene.detail = scaler.scale * (small ? 0.6 : 1);
+    scene.calm = calm.matches;
   }
 
   function tick(now) {

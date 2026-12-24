@@ -3,7 +3,7 @@
 // (lib/dropin/setting.ts).
 
 import { ArrowDownToDot } from "lucide-react";
-import { dropInAt, startDropIn } from "@/lib/dropin/door";
+import { dropInAt, startDropIn } from "@/lib/dropin/actions";
 import { canDropAt } from "@/lib/dropin/city";
 import { dropInOn } from "@/lib/dropin/setting";
 import type { Spot } from "@/lib/dropin/url";

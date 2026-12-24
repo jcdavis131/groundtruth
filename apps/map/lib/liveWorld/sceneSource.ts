@@ -15,7 +15,7 @@ const PROVIDERS = {
 } as const;
 type Provider = keyof typeof PROVIDERS;
 type ScenePart = "roads" | "buildings";
-const OSM_LICENSE = "https://www.openstreetmap.org/copyright";
+export const OSM_LICENSE = "https://www.openstreetmap.org/copyright";
 const SOURCE = source("openstreetmap");
 const ROAD_BUDGET_MS = 20_000;
 const BUILDING_BUDGET_MS = 8_000;
@@ -36,7 +36,7 @@ const MAX_PENDING_SCENES = 8;
 const MAX_PERSISTED_BYTES = 1_900_000;
 const PROVIDER_BACKOFF_STATUS = [429, ...Array.from({ length: 100 }, (_, i) => 500 + i)];
 
-const HIGHWAYS = [
+export const HIGHWAYS = [
   "motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link",
   "secondary", "secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street",
 ];
@@ -50,7 +50,7 @@ const BASE_NOTES = [
   "OpenStreetMap selects ways within the query box. Returned ways retain their full source geometry.",
   "Road widths use explicit OpenStreetMap contributor values where available. Other roads have centerlines only.",
 ];
-const METRES_PER_LEVEL = 3;
+export const METRES_PER_LEVEL = 3;
 
 export class SceneSourceError extends Error {
   constructor(message: string, readonly status = 502, readonly retryable = false) {
@@ -73,7 +73,7 @@ export function buildSceneQuery([west, south, east, north]: SceneWindow["bbox"],
   ].join("\n");
 }
 
-type Fields = Record<string, unknown>;
+export type Fields = Record<string, unknown>;
 type RoadMeasurements = Required<Pick<SceneRoad, "widthM" | "widthSource" | "tunnel">>;
 type ParsedGeometry = Pick<WorldScene, "fetchedAt" | "buildings" | "notes"> & {
   observedAt: WorldScene["source"]["observedAt"];
@@ -102,7 +102,7 @@ function observedTime(metadata: Fields): string | null {
   return Number.isFinite(ms) && new Date(ms).toISOString() === value.replace(/Z$/, ".000Z") ? value : null;
 }
 
-function sourceGeometry(way: Fields): { nodeIds: number[]; coordinates: ScenePoint[] } | null {
+export function sourceGeometry(way: Fields): { nodeIds: number[]; coordinates: ScenePoint[] } | null {
   const { nodes, geometry } = way;
   if (!Array.isArray(nodes) || !Array.isArray(geometry) || nodes.length !== geometry.length || nodes.length < 2 || !nodes.every(osmId)) return null;
   const coordinates: ScenePoint[] = [];
@@ -123,13 +123,13 @@ function sourceGeometry(way: Fields): { nodeIds: number[]; coordinates: ScenePoi
   return { nodeIds: nodes, coordinates };
 }
 
-function publicRoad(tags: Fields): tags is Fields & { highway: string } {
+export function publicRoad(tags: Fields): tags is Fields & { highway: string } {
   return typeof tags.highway === "string" && HIGHWAY_SET.has(tags.highway) && tags.area !== "yes" && tags.building === undefined
     && ACCESS_TAGS.every((key) => tags[key] === undefined || (typeof tags[key] === "string" && PUBLIC_ACCESS.includes(tags[key])))
     && CONDITIONAL_TAGS.every((key) => tags[key] === undefined);
 }
 
-function roadDirection(tags: Fields & { highway: string }): SceneRoad["oneway"] | null {
+export function roadDirection(tags: Fields & { highway: string }): SceneRoad["oneway"] | null {
   const value = tags["oneway:motorcar"] ?? tags["oneway:motor_vehicle"] ?? tags.oneway;
   if (value === "-1" || value === "reverse") return "reverse";
   if (value === "yes" || value === "1" || value === "true") return "forward";
@@ -138,7 +138,7 @@ function roadDirection(tags: Fields & { highway: string }): SceneRoad["oneway"] 
   return tags.highway === "motorway" || tags.highway === "motorway_link" || tags.junction === "roundabout" ? "forward" : "both";
 }
 
-function roadLevel(value: unknown): number | null {
+export function roadLevel(value: unknown): number | null {
   if (typeof value !== "string" || !/^[+-]?\d{1,2}$/.test(value)) return null;
   const level = Number(value);
   return Math.abs(level) <= 10 ? level : null;
@@ -159,7 +159,7 @@ function parsedWidth(value: unknown): number | null {
   return metres > 0 && metres <= 100 ? metres : null;
 }
 
-function roadMeasurements(tags: Fields): RoadMeasurements {
+export function roadMeasurements(tags: Fields): RoadMeasurements {
   const rawTunnel = tags.tunnel;
   const tunnel = rawTunnel !== undefined && (typeof rawTunnel !== "string" || !["no", "false", "0"].includes(rawTunnel.trim().toLowerCase()));
   const carriageway = parsedWidth(tags["width:carriageway"]);
@@ -168,7 +168,7 @@ function roadMeasurements(tags: Fields): RoadMeasurements {
   return { tunnel, widthM, widthSource: widthM === null ? "unknown" : "osm-width" };
 }
 
-function buildingHeight(tags: Fields): Pick<SceneBuilding, "heightM" | "heightSource"> {
+export function buildingHeight(tags: Fields): Pick<SceneBuilding, "heightM" | "heightSource"> {
   const value = typeof tags.height === "string" ? tags.height.trim() : "";
   const metres = /^(\d+(?:\.\d+)?)\s*m?$/.exec(value);
   const imperial = /^(\d+)'(?:(\d(?:\.\d+)?|1[01](?:\.\d+)?)")?$/.exec(value);
@@ -194,7 +194,7 @@ function segmentsTouch(a: ScenePoint, b: ScenePoint, c: ScenePoint, d: ScenePoin
   return cross(a, b, c) * cross(a, b, d) <= 0 && cross(c, d, a) * cross(c, d, b) <= 0;
 }
 
-function usableRing(nodeIds: number[], coordinates: ScenePoint[]): boolean {
+export function usableRing(nodeIds: number[], coordinates: ScenePoint[]): boolean {
   if (nodeIds.length < 4 || nodeIds[0] !== nodeIds.at(-1)) return false;
   const unique = new Set(coordinates.slice(0, -1).map(([lon, lat]) => `${lon},${lat}`));
   if (unique.size !== coordinates.length - 1) return false;

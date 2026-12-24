@@ -15,6 +15,9 @@ layout(std140) uniform Frame {
   vec4 screen;    // w, h, 1/w, 1/h
   vec4 bounce;    // light thrown back by the street
   vec4 grey;      // overcast brightness; w 1 when the light is the sun
+  vec4 wave;      // clock for water and leaves, wave steepness, _, _
+  vec4 wind;      // way it blows x, y; sway of a tree's top as a share of its height; share of far trees drawn
+  vec4 trees;     // whole models up to, blend over, cards up to (metres)
 };
 uniform sampler2D tNoise, tSky, tCity, tLamps;
 const float PI = 3.14159265;

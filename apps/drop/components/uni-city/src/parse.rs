@@ -1,7 +1,11 @@
 //! Turns the two site replies into a cell.
+use crate::cover::{Painter, channel};
 use crate::ground::{Grid, Survey};
-use crate::poly::{inside, is_simple, ring_area, rings_meet, tidy, triangulate};
+use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
+use crate::props::{self, RawTree, Site};
+use crate::region::Region;
 use crate::streets::{self, Way};
+use crate::water::{self, Outlines, Water};
 use crate::{Building, Cell, CellKey, Frame, hash};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -20,6 +24,31 @@ struct Scene {
     #[serde(default)]
     complete: bool,
     source: Option<Source>,
+    // From arxiviq.scene/3 on.
+    #[serde(default)]
+    areas: Vec<RawArea>,
+    #[serde(default)]
+    lines: Vec<RawLine>,
+    /// Longitude, latitude, height, crown, leaf.
+    #[serde(default)]
+    trees: Vec<Vec<Option<f64>>>,
+    /// Longitude, latitude, OSM node id.
+    #[serde(default)]
+    signals: Vec<(f64, f64, i64)>,
+    #[serde(default)]
+    lamps: Vec<[f64; 2]>,
+}
+#[derive(Deserialize)]
+struct RawArea {
+    kind: String,
+    rings: Vec<Vec<[f64; 2]>>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawLine {
+    kind: String,
+    coordinates: Vec<[f64; 2]>,
+    width_m: Option<f64>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,9 +144,11 @@ pub fn parse_cell(frame: &mut Frame, key: CellKey, scene: &[u8], terrain: Option
         return Err("the drop point is not a usable latitude and longitude".into());
     }
     let scene: Scene = read("street", scene)?;
-    if !scene.schema.starts_with("arxiviq.scene/") {
+    let Some(layout) = scene.schema.strip_prefix("arxiviq.scene/") else {
         return Err(format!("the street reply has the unknown layout {}", scene.schema));
-    }
+    };
+    // The first two layouts know neither water nor plants.
+    let nature = !matches!(layout, "1" | "2");
     let mut notes = Vec::new();
     let survey = match terrain {
         None => {
@@ -141,7 +172,7 @@ pub fn parse_cell(frame: &mut Frame, key: CellKey, scene: &[u8], terrain: Option
         s.at(lon, lat) - frame.z0
     };
     let mut cell = Cell::empty(&frame, key);
-    cell.observed = scene.source.and_then(|s| s.observed_at);
+    cell.observed = scene.source.as_ref().and_then(|s| s.observed_at.clone());
     if let Some(s) = &survey {
         let [w, south, e, n] = key.bounds();
         let step = (s.bbox[3] - s.bbox[1]) / (s.height - 1) as f64;
@@ -151,12 +182,38 @@ pub fn parse_cell(frame: &mut Frame, key: CellKey, scene: &[u8], terrain: Option
         }
         cell.grid = Some(Grid::build(cell.area.bounds, |x, y| ground([x, y])));
     }
-    let near_ground = |cell: &Cell, x: f32, y: f32| {
-        let [w, s, e, n] = cell.area.bounds;
-        if x >= w && x <= e && y >= s && y <= n { cell.ground(x, y) } else { ground([x as f64, y as f64]) }
-    };
 
     let mut shapes = shapes(&frame, key, &scene.buildings, &mut notes);
+    // Water comes before anything that stands on the ground, and after the streets that keep it out.
+    let mut street_notes = Vec::new();
+    let mut ways = ways(&frame, &scene.roads, nature, &mut street_notes);
+    let walls: Vec<_> = shapes.iter().flat_map(|s| &s.rings).flat_map(|r| (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()]))).collect();
+    let (narrowed, tight) = streets::narrow(&mut ways, &walls, cell.area.exact);
+    let calm = match if nature { flood(&frame, &cell, &scene, &mut notes) } else { None } {
+        None => None,
+        Some(mut region) => {
+            let sea = if survey.is_some() { -frame.z0 } else { 0.0 };
+            let calm = water::heights(&region, sea, ground);
+            if let Some(grid) = &mut cell.grid {
+                *grid = calm.own(grid.bounds, &calm.ground);
+            }
+            let dams = water::dams(&ways, &region);
+            if region.subtract(&dams) {
+                let level = calm.own(cell.area.bounds, &calm.level);
+                cell.area.water = Some(Water::new(region, level));
+            }
+            survey.is_some().then_some(calm)
+        }
+    };
+    let near_ground = |cell: &Cell, x: f32, y: f32| {
+        let [w, s, e, n] = cell.area.bounds;
+        if x >= w && x <= e && y >= s && y <= n {
+            return cell.ground(x, y);
+        }
+        let p = [x as f64, y as f64];
+        calm.as_ref().and_then(|c| c.at(p)).unwrap_or_else(|| ground(p))
+    };
+
     let known: Vec<([f64; 2], f64)> = shapes.iter().filter_map(|s| Some((s.middle, s.known? as f64))).collect();
     if known.is_empty() && shapes.iter().any(|s| s.owned) {
         notes.push("No mapped building heights nearby: all are estimated from footprint size.".into());
@@ -195,14 +252,15 @@ pub fn parse_cell(frame: &mut Frame, key: CellKey, scene: &[u8], terrain: Option
         notes.push(format!("{raised} mapped heights were raised to clear the uphill side of the building."));
     }
 
-    let mut ways = ways(&frame, &scene.roads, &mut notes);
-    let walls: Vec<_> = shapes.iter().flat_map(|s| &s.rings).flat_map(|r| (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()]))).collect();
-    let (narrowed, tight) = streets::narrow(&mut ways, &walls, cell.area.exact);
+    notes.append(&mut street_notes);
     if narrowed > 0 {
         notes.push(format!("{narrowed} street stretches were narrowed to fit between buildings."));
     }
     if tight > 0 {
         notes.push(format!("{tight} street stretches run closer than 2.4 m to a mapped building or through one."));
+    }
+    if nature {
+        plant(&frame, &mut cell, &scene, &shapes, &walls, &ways, &mut notes);
     }
     // The deck of a bridge that leaves the reply's window is taken to carry on at height.
     let far = 40.0;
@@ -220,6 +278,90 @@ pub fn parse_cell(frame: &mut Frame, key: CellKey, scene: &[u8], terrain: Option
     }
     cell.notes = notes;
     Ok(cell)
+}
+
+/// Local points of a list of coordinates; none when one of them is nowhere near the cell.
+fn local(frame: &Frame, cell: &Cell, list: &[[f64; 2]]) -> Option<Vec<P2>> {
+    let [w, s, ..] = cell.area.exact;
+    let points: Vec<P2> = list.iter().map(|p| frame.to_local(p[0], p[1])).collect();
+    points.iter().all(|p| (p[0] - w).abs() < 2e4 && (p[1] - s).abs() < 2e4).then_some(points)
+}
+fn rings(frame: &Frame, cell: &Cell, raw: &RawArea) -> Option<Vec<Vec<P2>>> {
+    let rings: Option<Vec<_>> = raw.rings.iter().filter(|r| r.len() >= 3).map(|r| local(frame, cell, r)).collect();
+    rings.filter(|r| !r.is_empty())
+}
+
+/// Everything mapped as water, whether as an area or as a line with a width.
+fn flood(frame: &Frame, cell: &Cell, scene: &Scene, notes: &mut Vec<String>) -> Option<Region> {
+    let mut outlines = Outlines::default();
+    let mut lost = 0;
+    for a in scene.areas.iter().filter(|a| a.kind == "water") {
+        lost += usize::from(!rings(frame, cell, a).is_some_and(|r| outlines.area(&r)));
+    }
+    let mut guessed = 0;
+    for l in &scene.lines {
+        let known = l.width_m.filter(|w| (0.3..3000.0).contains(w));
+        let width = known.unwrap_or_else(|| water::default_width(&l.kind)).max(1.0);
+        let sound = local(frame, cell, &l.coordinates).is_some_and(|p| p.len() >= 2 && outlines.line(&p, width));
+        lost += usize::from(!sound);
+        guessed += usize::from(sound && known.is_none());
+    }
+    if lost > 0 {
+        notes.push(format!("{lost} mapped waters were left out: their outlines are of no use."));
+    }
+    if guessed > 0 {
+        notes.push(format!("The width of {guessed} waterways is a guess."));
+    }
+    outlines.region(&cell.area.bounds).unwrap_or_else(|()| {
+        notes.push("The mapped water is left out: its outlines are too tangled to follow.".into());
+        None
+    })
+}
+
+/// Ground cover, trees, signals and lamps.
+fn plant(frame: &Frame, cell: &mut Cell, scene: &Scene, shapes: &[Shape], walls: &[([f32; 2], [f32; 2])], ways: &[Way], notes: &mut Vec<String>) {
+    let mut painter = None;
+    let mut lost = 0;
+    for a in &scene.areas {
+        let Some(channel) = channel(&a.kind) else { continue };
+        let painter = painter.get_or_insert_with(|| Painter::new(cell.area.exact));
+        lost += usize::from(!rings(frame, cell, a).is_some_and(|r| painter.paint(&r, channel)));
+    }
+    if lost > 0 {
+        notes.push(format!("{lost} mapped green or paved areas were left out: their outlines are of no use."));
+    }
+    let cover = painter.map(Painter::finish);
+    let wood = cover.as_ref().is_some_and(|c| c.as_chunks::<4>().0.iter().any(|p| p[1] >= 128));
+    if !wood && scene.trees.is_empty() && scene.signals.is_empty() && scene.lamps.is_empty() {
+        cell.cover = cover;
+        return;
+    }
+    let mut bad = 0;
+    let trees: Vec<RawTree> = scene
+        .trees
+        .iter()
+        .filter_map(|t| {
+            let number = |k: usize| t.get(k).copied().flatten();
+            let (Some(lon), Some(lat)) = (number(0), number(1)) else {
+                bad += 1;
+                return None;
+            };
+            let seed = hash(&[(lon * 1e7).round() as i64 as u64, (lat * 1e7).round() as i64 as u64]);
+            Some(RawTree { at: frame.to_local(lon, lat), seed, high: number(2), crown: number(3), leaf: number(4).map_or(0, |v| v as u8) })
+        })
+        .collect();
+    if bad > 0 {
+        notes.push(format!("{bad} mapped trees have no place."));
+    }
+    let bodies = shapes.iter().map(|s| &s.rings[..]).collect();
+    let site = Site::new(cell.area.exact, walls, bodies, ways, cell.area.water.as_ref());
+    let mut all = props::trees(&site, cell.key, &trees, cover.as_deref().filter(|_| wood), notes);
+    let ids: Vec<i64> = scene.signals.iter().map(|s| s.2).collect();
+    let (posts, crossings) = props::signals(&site, &ids, notes);
+    all.extend(posts);
+    let lamps: Vec<P2> = scene.lamps.iter().map(|p| frame.to_local(p[0], p[1])).collect();
+    all.extend(props::lamps(&site, &lamps, notes));
+    (cell.props, cell.crossings, cell.cover) = (all, crossings, cover);
 }
 
 fn survey(bytes: &[u8], notes: &mut Vec<String>) -> Result<Option<Survey>, String> {
@@ -342,7 +484,8 @@ fn five_nearest(known: &[([f64; 2], f64)], at: [f64; 2]) -> Option<f64> {
     (n > 0).then(|| best[..n].iter().map(|b| b.1).sum::<f64>() / n as f64)
 }
 
-fn ways(frame: &Frame, raw: &[RawRoad], notes: &mut Vec<String>) -> Vec<Way> {
+/// `lift` puts a bridge that has no layer on the first one: it has to clear what it was built over.
+fn ways(frame: &Frame, raw: &[RawRoad], lift: bool, notes: &mut Vec<String>) -> Vec<Way> {
     let mut bad = 0;
     let mut order = Vec::with_capacity(raw.len());
     for r in raw {
@@ -380,7 +523,7 @@ fn ways(frame: &Frame, raw: &[RawRoad], notes: &mut Vec<String>) -> Vec<Way> {
             oneway: (r.oneway != "both") as i8,
             bridge: r.bridge,
             tunnel: r.tunnel.unwrap_or(false),
-            level: r.level.unwrap_or(0.0).clamp(-9.0, 9.0) as i8,
+            level: (r.level.unwrap_or(0.0).clamp(-9.0, 9.0) as i8).max(if lift && r.bridge { 1 } else { -9 }),
             reach: [0.0; 2],
         };
         order.push((class, number(&r.id), way));

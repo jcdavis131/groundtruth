@@ -78,3 +78,26 @@ Frame uniforms (f32): 0-15 view-projection (column major, clip z -1..1), 16-18 e
 `web/look.js`: `export function createLook(gl, options)` -> `{ addCell(key,{vertices:Uint8Array,indices:Uint32Array,box:[w,s,e,n] /*local metres of the aerial picture*/}), setAerial(key, ImageBitmap|canvas), removeCell(key), setModels([{kind,vertices,indices}]), setStars(Float32Array), draw({u:Float32Array, movers:Uint8Array, moverCount, weather:{cloud 0..1, wet 0..1, visibilityM, wind}, width, height}), stats() -> {drawCalls,triangles,textureBytes,bufferBytes}, dispose() }`.
 `web/net.js`: `export function createNet({api, onProgress})` -> `{ cell({lat,lon,radius}, signal) -> {scene:Uint8Array, terrain:Uint8Array|null, terrainNote}, aerial(bounds[w,s,e,n], signal) -> {bitmap, date, credit}, weather(lat,lon) }`. At most 2 scene requests at once, honours Retry-After, backs off, cancels. Aerial = `/api/terrain?op=naip&lon&lat` for the newest item id, then z17 `@2x.jpg` tiles from `https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad/{z}/{x}/{y}@2x.jpg?collection=naip&item={id}&assets=image&asset_bidx=image%7C1,2,3`, resampled to the box on a 2048 canvas.
 `web/main.js` + `web/index.html`: joins them; `?lat=&lon=&heading=&from=` in the address; back link to the globe at the same place.
+
+## ABI 2 (additions of CELL3.md; everything above still holds)
+`uni-city`
+```rust
+#[repr(C)] pub struct Prop { pub pos:[f32;3], pub heading:f32, pub high:f32, pub kind:f32, pub paint:u32, pub wide:f32 }  // 32 bytes; `kind::{BROAD 30, NEEDLE 31, PALM 32, SIGNAL 40, LAMP 41}`
+pub struct Crossing { pub nodes:Vec<(i64,[f32;2])>, pub axis:f32, pub offset:u8 /*half seconds*/ }   // one clock per crossing: signal nodes within 40 m
+impl Crossing { pub fn group(&self, heading:f32 /*direction of travel*/)->u8; pub fn phase(&self, group:u8, time:f64)->f32; }  // phase 0..20 green, 20..23 amber, then red to 50
+Cell { .., pub props:Vec<Prop>, pub crossings:Vec<Crossing>, pub cover:Option<Vec<u8>> /*COVER*COVER*4, None when nothing is mapped*/ }
+impl Cell { pub fn water(&self,x,y)->Option<f32>; pub fn has_water(&self)->bool; }
+impl City { pub fn water(&self,x:f32,y:f32)->Option<f32>;                  // height of the surface; bridges do not count, the water runs on under them
+  pub fn in_water(&self,x:f32,y:f32,z:f32)->bool;                         // feet at z are in it: not on a bridge, not more than 2.5 m over the bank
+  pub fn surface(&self,x:f32,y:f32,z:f32)->Option<f32>;                   // now also the water's surface
+  pub fn push_out(..);                                                    // shores are low walls, the sides of a bridge over water too
+  pub fn push_walls(&self,x:f32,y:f32,z:f32,radius:f32)->[f32;2];          // walls alone, as push_out was: for roofs and for flying
+  pub fn crossings(&self)->impl Iterator<Item=&Crossing>; }
+```
+- Vertex kind 6, water: `uv` = local x,y; `data[0]` = decimetres to the shore. It is cut to the ground's squares (under 8 m), narrow streams get a middle vertex. Beyond 60 m the distance is only a lower bound near the cell's border, so that neighbours agree. Banks and bed are kind 0; a short skirt hangs from the surface along the border.
+- Water height: lowest survey heights nearby, averaged, 0.35 m under the ground of every corner; both neighbours work it out from the shared window, and `City::add` bends a new cell's water to its neighbours as it does the ground. A street that is no bridge or tunnel stays dry with a 1 m shoulder. Widths where none is mapped: river 20 m, canal 10 m, others 2.5 m.
+- Props: tree `paint` = leaf colour. `heading` of a signal is where its lamps look (towards the drivers it stops), of a lamp where its arm reaches. Heights are right once the cell is in a `City`. A lamp mapped on a house wall becomes a post in front of it.
+
+`uni-life`: `set_clock(seconds)` before each `step` gives the time before that step (the page's clock, uniform 19); `clock()` reads it. `model(kind)` also serves 30, 31, 32, 40, 41; signals and lamps look towards +y. Tunnels under water carry no cars.
+
+`uni-drop`: `abi()` = 2, `props()`, `cover()` and the status fields as in CELL3.md; `mesh_done` frees both along with the mesh. `cover()` gives side 0 only when there is nothing to read (before any cell, after `mesh_done`). A cell without streets lands the visitor at the nearest dry, clear place to the point asked for, facing north unless a heading was given.

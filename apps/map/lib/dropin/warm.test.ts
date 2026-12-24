@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dropCell } from "./city";
-import { createWarmer, linkAllowsWarming, STILL_MS } from "./warm";
+import { createWarmer, linkAllowsWarming, STILL_MS, WARM_MOST } from "./warm";
 
 const AUSTIN = dropCell([-97.7431, 30.2672]);
 const CHICAGO = dropCell([-87.636, 41.879]);
@@ -31,7 +31,7 @@ describe("warming the cell under a still camera", () => {
     expect(calls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(calls.map((c) => c.url)).toEqual([
-      "/api/world/scene?lat=30.2715&lon=-97.7444&radius=560",
+      "/api/world/cell?cx=-9399&cy=3363",
     ]);
   });
 
@@ -63,6 +63,15 @@ describe("warming the cell under a still camera", () => {
       warmer.look(next);
       expect(calls.map((c) => c.signal.aborted)).toEqual([true]);
     }
+  });
+
+  it("asks for a few cells a visit and no more", async () => {
+    const { calls, warmer } = setup();
+    for (let i = 0; i < 20; i++) {
+      warmer.look({ ...AUSTIN, cx: AUSTIN.cx + i });
+      await vi.advanceTimersByTimeAsync(STILL_MS);
+    }
+    expect(calls).toHaveLength(WARM_MOST);
   });
 
   it("drops a pending wait and a running request when stopped", async () => {

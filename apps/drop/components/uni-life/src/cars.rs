@@ -9,7 +9,7 @@
 //! crates/nantes-life/src/traffic.rs at commit 6d39514.
 
 use crate::math::*;
-use crate::net::{BRAKE, NONE, Net, Way};
+use crate::net::{AMBER, BRAKE, GREEN, NONE, Net, Way};
 use uni_city::City;
 
 pub const KINDS: usize = 4;
@@ -27,6 +27,8 @@ pub const GAP: f32 = 2.0;
 const HEADWAY: f32 = 1.2;
 const LOOK: f32 = 75.0;
 const ROUTE: usize = 8;
+/// Braking a driver is ready for when a light changes, m/s^2.
+const FIRM: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pose {
@@ -206,6 +208,8 @@ pub struct Traffic {
     next_id: u32,
     cursor: usize,
     clock: f32,
+    /// Time by which the signals run, seconds.
+    pub time: f64,
     pub fresh: bool,
 }
 
@@ -486,6 +490,35 @@ impl Traffic {
         taken + long + GAP <= net.paths[lane as usize].len && open >= long + 1.0
     }
 
+    /// May a car `away` metres from the line drive on by the signals? Always where there are none.
+    fn lit(&self, net: &Net, turn: u32, v: f32, away: f32) -> bool {
+        net.phase(turn, self.time).is_none_or(|t| t < GREEN || (t < AMBER && away < v * v / (2.0 * FIRM)))
+    }
+
+    /// Takes back what was let in on green from whoever can still stop before the line.
+    fn stop_at_lights(&mut self, net: &Net) {
+        for i in 0..self.cars.len() {
+            let c = &self.cars[i];
+            if c.lost {
+                continue;
+            }
+            let mut begin = 0.0;
+            for k in 0..c.n {
+                let (p, away) = (c.route[k], begin - c.front());
+                if c.granted >> k & 1 == 0 {
+                    break;
+                }
+                if away >= 0.0 && net.paths[p as usize].way == Way::Turn && !self.lit(net, p, c.v, away) && away >= c.v * c.v / (2.0 * FIRM) {
+                    let (id, route, n) = (c.id, c.route, c.n);
+                    self.cars[i].granted &= (1 << k) - 1;
+                    self.holds.retain(|h| h.car != id || !route[k..n].contains(&h.turn));
+                    break;
+                }
+                begin += net.paths[p as usize].len;
+            }
+        }
+    }
+
     /// Hands out crossings to whoever asked first.
     fn give_way(&mut self, net: &Net, blocks: &[Block]) {
         self.asks.clear();
@@ -507,6 +540,10 @@ impl Traffic {
             let Some((k, line)) = found else { continue };
             let (away, turn) = (line - c.front(), c.route[k]);
             if away > 12.0 + c.v * 1.4 + c.v * c.v / (2.0 * BRAKE) {
+                continue;
+            }
+            if !self.lit(net, turn, c.v, away) {
+                self.cars[i].asked = f32::MAX;
                 continue;
             }
             // Only the first in the lane may ask.
@@ -655,6 +692,7 @@ impl Traffic {
             return;
         }
         self.sit(net);
+        self.stop_at_lights(net);
         self.give_way(net, blocks);
         for i in 0..self.cars.len() {
             if self.cars[i].lost {
@@ -943,8 +981,8 @@ impl Traffic {
     }
 
     /// May someone set out from `a` over the road to `b`, needing `need` seconds, having waited `waited`?
-    /// Looks along the way each car is really going to take.
-    pub fn may_cross(&self, net: &Net, a: P3, b: P2, need: f32, waited: f32) -> bool {
+    /// Looks along the way each car is really going to take. With `held`, the signals keep back whoever has not been let in.
+    pub fn may_cross(&self, net: &Net, a: P3, b: P2, need: f32, waited: f32, held: bool) -> bool {
         let (a, z) = (flat(a), a[2]);
         let over = sub(b, a);
         let l2 = dot(over, over).max(0.01);
@@ -961,7 +999,7 @@ impl Traffic {
             for k in 0..c.n {
                 let open = c.granted >> k & 1 == 1;
                 // Someone who has stood at the line longer goes first.
-                if !open && !(c.v < 0.1 && c.still > waited + 3.0) {
+                if !open && (held || !(c.v < 0.1 && c.still > waited + 3.0)) {
                     break;
                 }
                 let p = c.route[k];

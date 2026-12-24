@@ -3,18 +3,20 @@
 use crate::ground::{Grid, SIDE, node};
 use crate::index::Bins;
 use crate::poly::{P2, Poly, ring_area, triangulate};
+use crate::region::{DRY, PAD};
 use crate::streets::Way;
+use crate::water::{self, BED, Offing, Water};
 use crate::{Cell, City, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT};
 use std::collections::BTreeMap;
 
-/// Kinds, in `normal[3]`: 0 ground, 1 road, 2 pavement, kerb and bridge sides, 3 wall, 4 roof.
+/// Kinds, in `normal[3]`: 0 ground, 1 road, 2 pavement, kerb and bridge sides, 3 wall, 4 roof, 6 water.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vertex {
     pub pos: [f32; 3],
     pub uv: [f32; 2],
     pub normal: [i8; 4],
-    /// Road and pavement: class, half width in cm, oneway + 1, dm to the edge of the nearest crossing (0 inside one).
+    /// Water: decimetres to the shore. Road and pavement: class, half width in cm, oneway + 1, dm to the edge of the nearest crossing (0 inside one).
     pub data: [u16; 4],
     /// Always 0; keeps the promised 36 bytes.
     pub spare: u32,
@@ -32,6 +34,7 @@ const ROAD: i8 = 1;
 const PAVEMENT: i8 = 2;
 const WALL: i8 = 3;
 const ROOF: i8 = 4;
+const WATER: i8 = 6;
 
 /// How far the ground sinks under streets, plus as much again as it bends there: a street piece is flat, the ground is not.
 const SUNK: f32 = 0.35;
@@ -129,7 +132,7 @@ fn paved(class: u8) -> bool {
     (1..=3).contains(&class)
 }
 
-fn circle(c: P2, r: f64, tag: u8) -> Poly {
+pub(crate) fn circle(c: P2, r: f64, tag: u8) -> Poly {
     let r = r / (core::f64::consts::PI / 16.0).cos();
     let p: [P2; 16] = core::array::from_fn(|k| {
         let (sin, cos) = (k as f64 * core::f64::consts::TAU / 16.0).sin_cos();
@@ -139,11 +142,11 @@ fn circle(c: P2, r: f64, tag: u8) -> Poly {
 }
 
 impl Streets {
-    fn build(ways: &[Way], grid: Option<&Grid>, bounds: [f64; 4]) -> Self {
+    fn build(ways: &[Way], grid: Option<&Grid>, water: Option<&Water>, bounds: [f64; 4]) -> Self {
         let mut o = Self::default();
         let mut crossings: BTreeMap<i64, (P2, Vec<Arm>)> = BTreeMap::new();
         for way in ways.iter().filter(|w| !w.tunnel && w.points.len() > 1) {
-            o.way(way, grid, bounds);
+            o.way(way, grid, water, bounds);
             let n = way.points.len();
             for last in [false, true] {
                 let at = |k: usize| if last { n - 1 - k } else { k };
@@ -180,7 +183,7 @@ impl Streets {
         o
     }
 
-    fn way(&mut self, way: &Way, grid: Option<&Grid>, bounds: [f64; 4]) {
+    fn way(&mut self, way: &Way, grid: Option<&Grid>, water: Option<&Water>, bounds: [f64; 4]) {
         let n = way.points.len();
         let half = way.half as f64;
         let edge = if paved(way.class) { half + PAVEMENT_WIDTH as f64 } else { half };
@@ -229,7 +232,8 @@ impl Streets {
                 [at(0.0, -edge), at(0.0, edge), at(1.0, -edge), at(1.0, edge)]
             });
             let buried = sides.is_some_and(|c| c.iter().any(|&c| c < 0.25));
-            let hangs = !low || sides.is_some_and(|c| c.iter().any(|&c| c >= LOW_DECK));
+            let hangs =
+                !low || strip.deck.is_some() && water.is_some_and(|w| w.under(whole.bounds())) || sides.is_some_and(|c| c.iter().any(|&c| c >= LOW_DECK));
             if low || buried {
                 let inset = if paved(way.class) { edge - 0.25 } else { edge - 0.2 };
                 let cut = strip.patch([0.0, 1.0], -inset, inset, [0; 4]);
@@ -600,6 +604,13 @@ impl Builder<'_> {
                 }
             }
         }
+        let water = cell.area.water.as_ref();
+        if let Some(w) = water {
+            for k in 0..ROW * ROW {
+                // Not a number away from water, and then nothing changes.
+                sink[k] = sink[k].max(nodes[k][2] - w.level.heights[k] + BED);
+            }
+        }
         let cuts = &streets.cuts;
         let bins = boxes(cuts.iter());
         let mut open = vec![u32::MAX; ROW * ROW];
@@ -613,9 +624,16 @@ impl Builder<'_> {
                 work.gather(&bins, [lo[0], lo[1], hi[0], hi[1]].map(f64::from), u32::MAX);
                 for (half, tri) in ids.iter().enumerate() {
                     let mut hit = false;
-                    if !work.near.is_empty() {
+                    let wet = water.filter(|w| w.state(i, j) != DRY);
+                    if !work.near.is_empty() || wet.is_some() {
                         work.now.clear();
                         work.now.push(Poly::new(&tri.map(|t| [nodes[t][0] as f64, nodes[t][1] as f64]), &[0; 3]));
+                        if let Some(w) = wet {
+                            let square = Water::square(i, j);
+                            for p in water::pieces(&w.region, square, &w.region.lattice.corners(i + PAD, j + PAD)) {
+                                hit |= work.cut(&Poly::new(p, &[]), 0);
+                            }
+                        }
                         for q in 0..work.near.len() {
                             if work.now.is_empty() {
                                 break;
@@ -664,11 +682,110 @@ impl Builder<'_> {
                         let [w, s, e, n] = c.area.bounds;
                         c.key != cell.key && x >= w - 0.05 && x <= e + 0.05 && y >= s - 0.05 && y <= n + 0.05
                     });
-                    let z = if down { there.map(|c| c.ground(x, y)).fold(z, f32::min) - 3.0 } else { z - if is_cut[square][half] { sink[t] } else { 0.01 } };
+                    let z = if down {
+                        let low = there.map(|c| c.ground(x, y)).fold(z, f32::min) - 3.0;
+                        if water.is_some() { low.min(z - sink[t] - 1.0) } else { low }
+                    } else {
+                        z - if is_cut[square][half] { sink[t] } else { 0.01 }
+                    };
                     self.soil([x, y, z])
                 };
                 let quad = [end(a, true), end(b, true), end(b, false), end(a, false)];
                 self.mesh.quad(quad);
+            }
+        }
+    }
+    /// The surface of the water, and the banks down to its bed.
+    fn water(&mut self, cell: &Cell, w: &Water) {
+        const ROW: usize = SIDE + 1;
+        let offing = Offing::new(w);
+        let level = &w.level;
+        let lattice = &w.region.lattice;
+        let vertex = |p: P2, square: usize| {
+            let (x, y) = (p[0] as f32, p[1] as f32);
+            Vertex { pos: [x, y, w.height(x, y)], uv: [x, y], normal: [0, 0, 127, WATER], data: [offing.at(p, square), 0, 0, 0], spare: 0 }
+        };
+        let mut shared = vec![u32::MAX; ROW * ROW];
+        for j in 0..SIDE {
+            for i in 0..SIDE {
+                let (square, k) = (Water::square(i, j), j * ROW + i);
+                let corners = lattice.corners(i + PAD, j + PAD);
+                match w.region.state[square] {
+                    DRY => {}
+                    crate::region::FULL => {
+                        let ids = [(k, 0), (k + 1, 1), (k + ROW + 1, 2), (k + ROW, 3)].map(|(node, c)| {
+                            if shared[node] == u32::MAX {
+                                shared[node] = self.mesh.vertices.len() as u32;
+                                let z = level.heights[node];
+                                self.mesh.vertices.push(Vertex { pos: [corners[c][0] as f32, corners[c][1] as f32, z], ..vertex(corners[c], square) });
+                            }
+                            shared[node]
+                        });
+                        self.mesh.indices.extend_from_slice(&[ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]]);
+                    }
+                    _ => {
+                        let z = [k, k + 1, k + ROW, k + ROW + 1].map(|q| level.heights[q]);
+                        let bent = (z[0] + z[3] - z[1] - z[2]).abs() > 1e-3;
+                        for piece in w.region.pieces(square) {
+                            let whole = Poly::new(piece, &[]);
+                            let (left, right) = if bent { whole.split(corners[0], corners[2], 0) } else { (whole, Poly::EMPTY) };
+                            for part in [left, right] {
+                                let n = part.points().len();
+                                if n < 3 || part.area() < 1e-6 {
+                                    continue;
+                                }
+                                let first = self.mesh.vertices.len() as u32;
+                                self.mesh.vertices.extend(part.points().iter().map(|&p| vertex(p, square)));
+                                // A narrow stream has a shore at every corner: only its middle tells that it is deeper there.
+                                let mean = self.mesh.vertices[first as usize..].iter().map(|v| u32::from(v.data[0])).sum::<u32>() / n as u32;
+                                let middle = vertex(part.middle(), square);
+                                if u32::from(middle.data[0]) > mean + 4 {
+                                    self.mesh.vertices.push(middle);
+                                    for e in 0..n as u32 {
+                                        self.mesh.indices.extend_from_slice(&[first + n as u32, first + e, first + (e + 1) % n as u32]);
+                                    }
+                                } else {
+                                    self.fan(first, n);
+                                }
+                            }
+                        }
+                    }
+                }
+                if w.region.state[square] != DRY {
+                    self.brim(&w.region, square, [i, j], &corners, &vertex);
+                }
+                for &[a, b] in w.along(square) {
+                    let end = |p: P2| {
+                        let (x, y) = (p[0] as f32, p[1] as f32);
+                        self.soil([x, y, cell.ground(x, y)])
+                    };
+                    // Seen from the water, which lies on the left.
+                    let (a, b) = (end(b), end(a));
+                    let d = [b.pos[0] - a.pos[0], b.pos[1] - a.pos[1]];
+                    let normal = pack([d[1], -d[0], 0.0], GROUND);
+                    let low = |v: Vertex| Vertex { pos: [v.pos[0], v.pos[1], w.height(v.pos[0], v.pos[1]) - BED - 0.05], normal, ..v };
+                    self.mesh.quad([low(a), low(b), Vertex { normal, ..b }, Vertex { normal, ..a }]);
+                }
+            }
+        }
+    }
+    /// A narrow edge down from the surface along the cell's border, over the hair's breadth to the next cell's water.
+    fn brim(&mut self, region: &crate::region::Region, square: usize, [i, j]: [usize; 2], corners: &[P2; 4], vertex: &impl Fn(P2, usize) -> Vertex) {
+        for (at_border, axis, line) in
+            [(j == 0, 1, corners[0][1]), (i == SIDE - 1, 0, corners[1][0]), (j == SIDE - 1, 1, corners[2][1]), (i == 0, 0, corners[0][0])]
+        {
+            if !at_border {
+                continue;
+            }
+            for p in water::pieces(region, square, corners) {
+                for e in 0..p.len() {
+                    let (a, b) = (p[e], p[(e + 1) % p.len()]);
+                    if (a[axis] - line).abs() < 1e-6 && (b[axis] - line).abs() < 1e-6 {
+                        let (a, b) = (vertex(a, square), vertex(b, square));
+                        let low = |v: Vertex| Vertex { pos: [v.pos[0], v.pos[1], v.pos[2] - 0.3], ..v };
+                        self.mesh.quad([low(a), low(b), b, a]);
+                    }
+                }
             }
         }
     }
@@ -781,8 +898,11 @@ pub fn mesh_cell(cell: &Cell, city: &City) -> Mesh {
     };
     let e = cell.area.bounds.map(f64::from);
     let bounds = Poly::new(&[[e[0], e[1]], [e[2], e[1]], [e[2], e[3]], [e[0], e[3]]], &[0; 4]);
-    let streets = Streets::build(ways, grid, e);
+    let streets = Streets::build(ways, grid, cell.area.water.as_ref(), e);
     b.terrain(cell, city, &streets, &mut work);
+    if let Some(w) = &cell.area.water {
+        b.water(cell, w);
+    }
     b.streets(&streets, &bounds, &mut work);
     b.buildings(cell);
     b.mesh

@@ -39,7 +39,6 @@ beforeEach(() => {
   fetcher.mockImplementation(async (url, init) => sourceResponse(url, init));
   vi.stubGlobal("fetch", fetcher);
   vi.stubEnv("VERCEL", "");
-  vi.stubEnv("BREAKWATER_DROP_IN", "city");
   vi.setSystemTime(CLOCK);
 });
 
@@ -50,24 +49,12 @@ afterEach(() => {
 });
 
 describe("GET /api/world/scene", () => {
-  it("tells the CDN nothing in a build without Drop in", async () => {
-    vi.stubEnv("BREAKWATER_DROP_IN", "page");
-    const response = await GET(request("lon=-85.7655&lat=38.2805"));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(response.headers.has("vercel-cdn-cache-control")).toBe(false);
-  });
-
   it("returns one anonymous licensed scene while coalescing identical requests", async () => {
     const req = () => request("lon=-85.7645&lat=38.2805");
     const [response, simultaneous] = await Promise.all([GET(req()), GET(req())]);
     expect(response.status).toBe(200);
     expect(simultaneous.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(response.headers.get("vercel-cdn-cache-control")).toBe("max-age=900");
-    vi.setSystemTime(CLOCK + 600_000);
-    expect((await GET(req())).headers.get("vercel-cdn-cache-control")).toBe("max-age=300");
-    vi.setSystemTime(CLOCK);
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
     const json = await response.text();
     expect(json).not.toMatch(/fixture road name|fixture address|fixture owner|fixture contact|addr:|contact:email/);
@@ -136,7 +123,6 @@ describe("GET /api/world/scene", () => {
       .mockResolvedValueOnce(Response.json({ elements: [] }));
     const retained = await GET(req());
     expect(retained.status).toBe(200);
-    expect(retained.headers.has("vercel-cdn-cache-control")).toBe(false);
     const stale = await retained.json() as Enveloped<WorldScene>;
     expect(stale.data.fetchedAt).toBe(CLOCK);
     expect(stale.data.notes).toContain(SCENE_CACHED_NOTE);
@@ -157,7 +143,6 @@ describe("GET /api/world/scene", () => {
     fetcher.mockImplementation(async () => new Response("private upstream error", { status: 503 }));
     const response = await GET(req());
     expect(response.status).toBe(502);
-    expect(response.headers.has("vercel-cdn-cache-control")).toBe(false);
     expect(await response.text()).not.toMatch(/roads|private upstream error/);
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
@@ -180,7 +165,6 @@ describe("GET /api/world/scene", () => {
       .mockResolvedValueOnce(Response.json({ elements: [] }));
     const response = await GET(request("lon=-80&lat=38.28&radius=250"));
     expect(response.status).toBe(200);
-    expect(response.headers.has("vercel-cdn-cache-control")).toBe(false);
     const { data, provenance } = await response.json() as Enveloped<WorldScene>;
     expect(data.roads).toHaveLength(1);
     expect(data.buildings).toEqual([]);
