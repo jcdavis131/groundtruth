@@ -11,7 +11,9 @@ const SantaTracker = dynamic(() => import("./SantaTracker"), { ssr: false });
 export default function Santa() {
   const open = useSanta((s) => s.open);
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("santa") === "1") useSanta.getState().start(null);
+    const query = new URLSearchParams(window.location.search);
+    // An embed has no way out of it.
+    if (query.get("santa") === "1" && query.get("embed") !== "1") useSanta.getState().start(null);
   }, []);
   return open ? <SantaTracker /> : null;
 }

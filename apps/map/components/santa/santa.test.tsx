@@ -19,9 +19,10 @@ describe("what the card says", () => {
     expect([headline(santaAt(now)), nextLine(santaAt(now), now)]).toEqual([says, next]);
   });
 
-  it("counts to midnight on the visitor's clock, then says he has been", () => {
-    expect(midnightLine(utc(25, 0), utc(25, 6))).toBe("6 h 0 min until midnight where you are");
-    expect(midnightLine(utc(25, 6), utc(25, 6))).toBe("Santa has been to your part of the world!");
+  it("counts to Christmas Day on the visitor's clock", () => {
+    expect([utc(25, 0), utc(25, 6), utc(26, 6)].map((now) => midnightLine(now, utc(25, 6)))).toEqual([
+      "6 h 0 min until Christmas Day where you are", "It is Christmas Day where you are!", "Merry Christmas!",
+    ]);
   });
 
   it("says that it is a story and not a source, and has big buttons", () => {

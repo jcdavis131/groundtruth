@@ -7,6 +7,7 @@ import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
 import DropIn from "@/components/dropin/DropIn";
 import Santa from "@/components/santa/Santa";
+import { closeSanta } from "@/lib/santa/close";
 import { useSanta } from "@/lib/santa/store";
 import { cancelDropIn, dropInBusy } from "@/lib/dropin/actions";
 import { useDrive } from "@/lib/store/drive";
@@ -192,7 +193,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
         const st = useGlobe.getState();
         // First Escape leaves drop-in or a field trip; then a measure tool (the shape
         // stays); the next one deselects.
-        if (useSanta.getState().open) useSanta.getState().stop();
+        if (useSanta.getState().open) closeSanta();
         else if (dropInBusy()) cancelDropIn();
         else if (useFieldTrip.getState().open) closeFieldTrip();
         else if (st.measure.mode !== "off") st.setMeasure({ mode: "off" });

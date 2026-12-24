@@ -4,12 +4,13 @@
 // here is a layer, a record or a source, and the card says so. Everything it adds goes on closing.
 
 import { LocateFixed, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { flyTo, homeView } from "@/lib/globe/camera";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { flyTo } from "@/lib/globe/camera";
 import { getCesium, getViewer } from "@/lib/globe/cesium";
 import { projectVisible } from "@/lib/globe/project";
-import { STOPS, countdown, landsAt, santaAt, yourMidnight, type Santa, type Stop } from "@/lib/santa/route";
-import { useSanta } from "@/lib/santa/store";
+import { closeSanta } from "@/lib/santa/close";
+import { createRide } from "@/lib/santa/ride";
+import { STOPS, countdown, eve, landsAt, santaAt, yourMidnight, type Santa, type Stop } from "@/lib/santa/route";
 import { useGlobe } from "@/lib/store/globe";
 import Sleigh from "./Sleigh";
 
@@ -17,7 +18,7 @@ import Sleigh from "./Sleigh";
 const HEIGHT = 3_200_000;
 const SAYS = ["Ho ho ho!", "Merry Christmas!", "On, Dasher! On, Dancer!", "Is everyone asleep yet?", "Mmm, cookies!"];
 
-const place = (s: Stop) => `${s.name}, ${s.country}`;
+const place = (s: Stop) => (s.name === s.country ? s.name : `${s.name}, ${s.country}`);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /** What the card says he is doing. */
@@ -37,18 +38,23 @@ export function nextLine(s: Santa, now: number): string | null {
 }
 
 export function midnightLine(now: number, midnight: number): string {
-  return now < midnight ? `${countdown(midnight - now)} until midnight where you are` : "Santa has been to your part of the world!";
+  if (now < midnight) return `${countdown(midnight - now)} until Christmas Day where you are`;
+  return now < midnight + 86_400_000 ? "It is Christmas Day where you are!" : "Merry Christmas!";
 }
 
 export default function SantaTracker() {
   const ready = useGlobe((s) => s.ready);
   const [now, setNow] = useState(() => Date.now());
-  const [following, setFollowing] = useState(true);
-  const [said, setSaid] = useState(-1);
+  const [said, setSaid] = useState<string | null>(null);
+  const hellos = useRef(0);
+  const [listOpen, setListOpen] = useState(false);
+  const [ride] = useState(() => createRide((landed) => {
+    const s = santaAt(Date.now());
+    flyTo(s.lon, s.lat, { height: HEIGHT, durationS: 2.5, onComplete: landed });
+  }));
+  const card = useRef<HTMLDivElement>(null);
   const sleigh = useRef<HTMLDivElement>(null);
   const flag = useRef<HTMLDivElement>(null);
-  /** The camera rides along once its flight to him is done, until a finger or the mouse takes the globe. */
-  const riding = useRef(false);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -56,18 +62,13 @@ export default function SantaTracker() {
   }, []);
 
   useEffect(() => {
-    if (said < 0) return;
-    const id = setTimeout(() => setSaid(-1), 2500);
+    if (!said) return;
+    const id = setTimeout(() => setSaid(null), 2500);
     return () => clearTimeout(id);
   }, [said]);
 
-  // Go to him: at the start, and when "Find Santa" is pressed.
-  useEffect(() => {
-    if (!ready || !following) return;
-    const s = santaAt(Date.now());
-    flyTo(s.lon, s.lat, { height: HEIGHT, durationS: 2.5, onComplete: () => { riding.current = true; } });
-    return () => { riding.current = false; };
-  }, [ready, following]);
+  // The button that opened this is hidden now, so the keyboard goes on from the card.
+  useEffect(() => { card.current?.focus({ preventScroll: true }); }, []);
 
   useEffect(() => {
     const viewer = getViewer();
@@ -97,7 +98,7 @@ export default function SantaTracker() {
           dots.forEach((d, i) => { d.color = i < drawn ? gold : C.Color.WHITE.withAlpha(0.55); d.pixelSize = i < drawn ? 7 : 5; });
           trail.polyline!.positions = new C.ConstantProperty(drawn > 1 ? STOPS.slice(0, drawn).map(at) : []);
         }
-        if (riding.current) {
+        if (ride.riding()) {
           viewer.camera.setView({
             destination: C.Cartesian3.fromDegrees(s.lon, s.lat, viewer.camera.positionCartographic.height),
             orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 },
@@ -108,28 +109,25 @@ export default function SantaTracker() {
       } catch { /* the next frame tries again */ }
     };
     const off = viewer.scene.postRender.addEventListener(draw);
-    const letGo = () => setFollowing(false);
-    viewer.canvas.addEventListener("pointerdown", letGo);
+    const canvas = viewer.canvas;
+    canvas.addEventListener("pointerdown", ride.stop);
+    ride.start();
     return () => {
+      ride.stop();
       off();
-      viewer.canvas.removeEventListener("pointerdown", letGo);
+      canvas.removeEventListener("pointerdown", ride.stop);
       if (viewer.isDestroyed()) return;
       viewer.scene.primitives.remove(points);
       viewer.entities.remove(trail);
       viewer.entities.remove(last);
     };
-  }, [ready]);
-
-  const close = () => {
-    const { from, stop } = useSanta.getState();
-    stop();
-    if (from) flyTo(from.lon, from.lat, { height: from.height, pitchDeg: from.pitch, headingDeg: from.heading, durationS: 1.5 });
-    else homeView(1.5);
-  };
+  }, [ready, ride]);
 
   const s = santaAt(now);
   const midnight = yourMidnight(now);
   const next = nextLine(s, now);
+  const start = eve(now);
+  const times = useMemo(() => STOPS.map((stop) => clock(landsAt(stop, start))), [start]);
   return (
     <section aria-label="Santa tracker" className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
       <style>{CSS}</style>
@@ -144,19 +142,21 @@ export default function SantaTracker() {
         <button
           type="button"
           aria-label="Say hello to Santa"
-          onClick={() => setSaid((n) => (n + 1) % SAYS.length)}
+          onClick={() => setSaid(SAYS[hellos.current++ % SAYS.length])}
           className="santa-bob pointer-events-auto absolute -left-24 -top-16 w-48 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-white"
         >
           <Sleigh className={`w-full drop-shadow-[0_0_10px_rgba(255,220,140,.7)] ${s.facesWest ? "" : "-scale-x-100"}`} />
         </button>
-        {said >= 0 && (
-          <p role="status" className="absolute -top-28 left-0 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-white px-4 py-2 text-lg font-bold text-[#b3131b] shadow-lg">{SAYS[said]}</p>
+        {said && (
+          <p role="status" className="absolute -top-28 left-0 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-white px-4 py-2 text-lg font-bold text-[#b3131b] shadow-lg">{said}</p>
         )}
       </div>
 
       <div
+        ref={card}
+        tabIndex={-1}
         data-hud-occluder
-        className="pointer-events-auto absolute inset-x-2 mx-auto max-w-md rounded-2xl border-2 border-white/80 bg-[#7d0f16] p-4 text-white shadow-2xl"
+        className="pointer-events-auto absolute inset-x-2 mx-auto max-w-md rounded-2xl border-2 border-white/80 bg-[#7d0f16] p-4 text-white shadow-2xl outline-none"
         style={{ bottom: "max(8px, env(safe-area-inset-bottom))" }}
       >
         <h2 aria-live="polite" className="text-xl font-bold leading-tight">{headline(s)}</h2>
@@ -165,22 +165,24 @@ export default function SantaTracker() {
         <p className="text-sm tabular-nums">
           {s.presents.toLocaleString()} presents, {s.visited} of {STOPS.length} stops
         </p>
-        <details className="mt-2 text-sm">
+        <details className="mt-2 text-sm" onToggle={(e) => setListOpen(e.currentTarget.open)}>
           <summary className="flex min-h-11 cursor-pointer items-center font-semibold underline underline-offset-4">When does Santa land where?</summary>
-          <ol className="max-h-40 overflow-y-auto pr-2 [scrollbar-width:thin]">
-            {STOPS.map((stop, i) => (
-              <li key={stop.name} className={`flex justify-between gap-3 py-0.5 ${i < s.visited ? "opacity-60" : ""}`}>
-                <span>{i < s.visited ? "✓ " : ""}{place(stop)}</span>
-                <span className="shrink-0 tabular-nums">{clock(landsAt(stop, now))}</span>
-              </li>
-            ))}
-          </ol>
+          {listOpen && (
+            <ol tabIndex={0} aria-label="All stops" className="max-h-40 overflow-y-auto pr-2 [scrollbar-width:thin]">
+              {STOPS.map((stop, i) => (
+                <li key={stop.name} className={`flex justify-between gap-3 py-0.5 ${i < s.visited ? "opacity-70" : ""}`}>
+                  <span>{i < s.visited ? "✓ " : ""}{place(stop)}</span>
+                  <span className="shrink-0 tabular-nums">{times[i]}</span>
+                </li>
+              ))}
+            </ol>
+          )}
           <p className="mt-1 text-xs">Times on your clock.</p>
         </details>
         <div className="mt-2 flex gap-2">
           <button
             type="button"
-            onClick={() => { setFollowing(false); requestAnimationFrame(() => setFollowing(true)); }}
+            onClick={ride.start}
             className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-white px-4 text-base font-bold text-[#7d0f16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             <LocateFixed aria-hidden className="size-5" />
@@ -188,7 +190,7 @@ export default function SantaTracker() {
           </button>
           <button
             type="button"
-            onClick={close}
+            onClick={closeSanta}
             className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 border-white/80 px-4 text-base font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             <X aria-hidden className="size-5" />
