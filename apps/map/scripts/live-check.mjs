@@ -57,6 +57,8 @@ const DROP_PAGE = "/drop/index.html";
 const DROP_CELL = "/api/world/cell?cx=-9399&cy=3363";
 const DROP_WEATHER = "/api/weather?lats=30.27&lons=-97.74";
 const DROP_FILE_MS = 15_000;
+/** The cell service repeats a failure for at least 8 s (FAILED_MS in lib/world/cell/service.ts), whatever time it names. */
+const DROP_LEAST_WAIT_MS = 9_000;
 /** The cell route may run for 60 seconds. */
 const DROP_SERVICE_MS = 62_000;
 /** For all of Drop in: with the old checks at their slowest the job still ends by itself, within its ten minutes. */
@@ -176,8 +178,8 @@ async function checkDropIn({ origin, headers, log, wait, check, tellBusy }) {
       } catch (e) {
         r = { status: 0, error: String(e) };
       }
-      // A service keeps a failure for as long as it says: asked sooner, it would only say the same again.
-      const waitMs = Math.max(5_000, (Number(r.json?.retryAfterS) || 0) * 1000);
+      // Asked sooner than this, a service would only say the same again.
+      const waitMs = Math.max(DROP_LEAST_WAIT_MS, (Number(r.json?.retryAfterS) || 0) * 1000);
       if (!repeats || (r.status > 0 && r.status < 500) || isBusy(r) || waitMs > DROP_LONGEST_WAIT_MS) return r;
       repeats--;
       log(`drop in: ${path}: ${said(r)}; asked once more in ${waitMs / 1000} s`);
@@ -223,7 +225,9 @@ async function checkDropIn({ origin, headers, log, wait, check, tellBusy }) {
   });
   await service("drop in: the weather there answers", DROP_WEATHER, ({ json }) => {
     const point = json?.data?.points?.[0];
-    if (![point?.tempC, point?.windMs, point?.weatherCode].some(Number.isFinite)) return "the reply has no reading";
+    // A station that stands in for Open-Meteo may report the sky in words only (nwsPoint in app/api/weather/route.ts).
+    const words = json?.source === "nws-api" && point?.conditions;
+    if (!words && ![point?.tempC, point?.windMs, point?.weatherCode].some(Number.isFinite)) return "the reply has no reading";
     return Date.now() - Date.parse(point.time) <= OLDEST_WEATHER_MS ? "" : `the reading is of ${point.time}, too old for the weather of now`;
   });
 }

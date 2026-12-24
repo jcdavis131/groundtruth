@@ -497,9 +497,11 @@ describe("live-check of Drop in, on the live site only", () => {
     ["cell", "the cell is not a cell", { [CELL]: { type: "text/html", body: "<h1>Hello</h1>" } }, /not a city cell/],
     ["ground", "there is no ground", { [GROUND]: json({ data: { ...ground, status: "unavailable", grid: null } }) }, /no ground heights/],
     ["ground", "the ground has holes", { [GROUND]: json({ data: { ...ground, grid: { ...ground.grid, elevationsM: [1, null, 2, 3] } } }) }, /no ground heights/],
+    ["ground", "the ground has no heights at all", { [GROUND]: json({ data: { ...ground, grid: { ...ground.grid, elevationsM: [] } } }) }, /no ground heights/],
     ["ground", "the ground is the cell", { [GROUND]: json({ data: scene }) }, /no ground heights/],
     ["weather", "the weather source is down", { [WEATHER]: json({ error: "open-meteo 500: oops", upstream: "open-meteo", status: 500 }, 502) }, /HTTP 502: open-meteo 500: oops/],
     ["weather", "the stand-in has no reading either", { [WEATHER]: weather({ time: null }, "nws-api") }, /no reading/],
+    ["weather", "Open-Meteo sends words only, which it never does", { [WEATHER]: weather(reading({ tempC: null, windMs: null, weatherCode: null, conditions: "Cloudy" })) }, /no reading/],
     ["weather", "the weather is empty", { [WEATHER]: weather(reading({ tempC: null, windMs: null, weatherCode: null })) }, /no reading/],
     ["weather", "the weather is of yesterday", { [WEATHER]: weather(reading({ time: new Date(Date.now() - 86_400_000).toISOString() })) }, /of \S+Z, too old/],
   ];
@@ -521,6 +523,8 @@ describe("live-check of Drop in, on the live site only", () => {
     ["weather", "this address had its share", async () => ({ [WEATHER]: refusal(429, "Too many new places at once. Ask again in 9 s.", 9) }), /HTTP 429: Too many new places/],
     ["weather", "Open-Meteo refuses the site's address", async () => ({ [WEATHER]: await quota() }), /HTTP 502: open-meteo 429: .*Daily API request limit exceeded/],
     ["weather", "the US weather service stands in for Open-Meteo", async () => ({ [WEATHER]: weather(reading({ weatherCode: null, station: "KATT" }), "nws-api") }), /Open-Meteo refuses.*outside the US/],
+    // nwsPoint in app/api/weather/route.ts lets a station through that reports the sky in words and measures nothing.
+    ["weather", "the station that stands in reports only words", async () => ({ [WEATHER]: weather(reading({ tempC: null, windMs: null, weatherCode: null, station: "KATT", conditions: "Cloudy" }), "nws-api") }), /Open-Meteo refuses.*outside the US/],
   ];
   it.each(busy)("tells the %s as busy when %s: seen, not passed, not failed, not asked again", async (which, _what, drop, sentence) => {
     const r = await live(await drop());
@@ -559,12 +563,20 @@ describe("live-check of Drop in, on the live site only", () => {
     expect([long.failures.length, long.waits, long.asked.length]).toEqual([1, [], 11]);
   });
 
+  it("does not ask again while the cell service still repeats its old failure", async () => {
+    // The ground names 5 seconds, but the service keeps every failure for FAILED_MS.
+    const kept = Number(/^const FAILED_MS = ([\d_]+);/m.exec(readFileSync(new URL("../lib/world/cell/service.ts", import.meta.url), "utf8"))![1].replaceAll("_", ""));
+    const r = await live({ [GROUND]: [refusal(502, "The terrain tiles for this cell did not load.", 5), json({ data: ground })] });
+    expect([r.failures, r.waits.length]).toEqual([[], 1]);
+    expect(r.waits[0]).toBeGreaterThan(kept);
+  });
+
   it("sends at most 8 requests more, also when everything is down", async () => {
     const down = { status: 500 };
     const r = await live(Object.fromEntries(Object.keys(DROP()).map((path) => [path, down])));
     expect(r.failures.map((f: string) => f.slice(0, f.indexOf(": ", 9)))).toEqual(Object.values(NEW));
     expect(r.asked.length - OLD_ASKED.length).toBe(8);
-    expect(r.waits).toEqual([5_000]);
+    expect(r.waits).toEqual([9_000]);
   });
 
   it("gives every request a limit, and all of them fit into the job", async () => {
