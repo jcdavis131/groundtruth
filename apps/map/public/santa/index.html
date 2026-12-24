@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="/santa/">
+<title>Santa Tracker — arXivIQ</title>
+<meta name="description" content="Track Santa's Christmas Eve route on arXivIQ, from Google Santa Tracker's published route.">
+<style>
+  :root{--paper:#101418;--ink:#e8e3d5;--muted:#9aa3a8;--red:#e5484d;--amber:#f5b544;--green:#46a758;--line:#2a3138;--lcd:#0a0f0c;--lcdink:#7ee2a0}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:14px 16px 8px;flex-wrap:wrap}
+  h1{font-size:20px;letter-spacing:.18em;margin:0}h1 .dot{color:var(--red)}
+  .sub{color:var(--muted);font-size:12px;letter-spacing:.08em}
+  main{padding:0 16px 16px;max-width:1100px;margin:0 auto}
+  #mapwrap{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0b1016}
+  canvas{display:block;width:100%;height:auto}
+  .pads{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}
+  @media(min-width:720px){.pads{grid-template-columns:repeat(4,1fr)}}
+  .pad{background:var(--lcd);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:inset 0 0 18px rgba(0,0,0,.6)}
+  .pad .k{color:var(--muted);font-size:10px;letter-spacing:.16em;text-transform:uppercase}
+  .pad .v{color:var(--lcdink);font-size:19px;margin-top:4px;word-break:break-word}
+  .pad .v small{font-size:11px;color:var(--muted)}
+  section{margin-top:16px;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  h2{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--amber);margin:0 0 8px}
+  ol{margin:0;padding-left:22px;line-height:1.7;font-size:14px}
+  .done{color:var(--muted);text-decoration:line-through}
+  footer{color:var(--muted);font-size:11px;line-height:1.6;padding:14px 16px 22px;max-width:1100px;margin:0 auto}
+  a{color:var(--amber)}
+  .live{color:var(--green)} .model{color:var(--amber)}
+</style>
+</head>
+<body>
+<header>
+  <h1>SANTA<span class="dot">●</span>TRACKER</h1>
+  <div class="sub">arXivIQ · CHRISTMAS EVE · <span id="src" class="live">CONNECTING…</span></div>
+</header>
+<main>
+  <div id="mapwrap"><canvas id="map" width="1080" height="540" aria-label="World map with Santa's route, trail and current position"></canvas></div>
+  <div class="pads">
+    <div class="pad"><div class="k">Status</div><div class="v" id="status">—</div></div>
+    <div class="pad"><div class="k">Presents delivered</div><div class="v" id="presents">—</div></div>
+    <div class="pad"><div class="k">Next stop</div><div class="v" id="next">—</div></div>
+    <div class="pad"><div class="k">Countdown · Austin, TX</div><div class="v" id="austin">—</div></div>
+  </div>
+  <section>
+    <h2>Coming up</h2>
+    <ol id="stops"><li>Loading route…</li></ol>
+  </section>
+</main>
+<footer>
+  Source: <a href="https://santatracker.google.com">Google Santa Tracker</a> published route
+  (<span id="routeinfo">420 stops</span>), fetched live from Google's Santa API. Santa's marker is
+  interpolated between published stops — a model of the route, not a GPS feed. NORAD's tracker
+  (<a href="https://www.noradsanta.org">noradsanta.org</a>) publishes no public API.
+  Austin is not a published stop; the countdown targets Dallas, the closest published stop,
+  so Santa passes Austin in roughly that window. Presents count is Google's published figure,
+  interpolated between stops. If Google's API is unreachable this page falls back to a labelled
+  modelled route along local midnight and says so above.
+</footer>
+<script>
+"use strict";
+const INFO = "https://santa-api.appspot.com/info?client=web&language=en&route=0";
+const AUSTIN = { lat: 30.2672, lng: -97.7431 };
+let stops = null, takeoff = null, modelled = false;
+
+const $ = id => document.getElementById(id);
+const fmt = n => Math.round(n).toLocaleString("en-US");
+function countdown(ms){
+  if (ms <= 0) return "arrived";
+  const s = Math.floor(ms/1000), h = Math.floor(s/3600), m = Math.floor(s%3600/60), ss = s%60;
+  return h + "h " + String(m).padStart(2,"0") + "m " + String(ss).padStart(2,"0") + "s";
+}
+// Modelled fallback: depart North Pole, follow local midnight westward for 25h.
+function modelledRoute(){
+  const year = new Date().getUTCFullYear();
+  takeoff = Date.UTC(year, 11, 24, 10, 0, 0);
+  stops = [];
+  for (let i = 0; i <= 24; i++){
+    const lng = 180 - i * 15;
+    stops.push({ city: "Midnight line", region: "", lat: 20, lng: lng > 180 ? lng - 360 : lng,
+      arr: i * 3600e3, dep: i * 3600e3, presents: 7.7e9 * i / 24 });
+  }
+  modelled = true;
+}
+async function load(){
+  try {
+    const info = await (await fetch(INFO)).json();
+    const route = await (await fetch(info.route[0])).json();
+    const d = route.destinations, t0 = d[0].arrival;
+    takeoff = info.takeoff;
+    stops = d.map(x => ({ city: x.city, region: x.region, lat: x.location.lat, lng: x.location.lng,
+      arr: x.arrival - t0, dep: x.departure - t0, presents: x.presentsDelivered }));
+    $("routeinfo").textContent = stops.length + " stops";
+    $("src").textContent = "LIVE ROUTE · GOOGLE";
+  } catch (e) {
+    modelledRoute();
+    $("src").textContent = "MODELLED ROUTE (API UNREACHABLE)";
+    $("src").className = "model";
+  }
+  tick(); setInterval(tick, 1000);
+}
+function position(now){
+  const t = now - takeoff;
+  if (t < 0) return { i: 0, lat: stops[0].lat, lng: stops[0].lng, presents: 0, phase: "before" };
+  for (let i = 0; i < stops.length - 1; i++){
+    const a = stops[i], b = stops[i+1];
+    if (t < b.arr){
+      if (t <= a.dep) return { i, lat: a.lat, lng: a.lng, presents: a.presents, phase: "at" };
+      const f = (t - a.dep) / Math.max(1, b.arr - a.dep);
+      let dlng = b.lng - a.lng; if (dlng > 180) dlng -= 360; if (dlng < -180) dlng += 360;
+      return { i, lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + dlng * f,
+        presents: a.presents + (b.presents - a.presents) * f, phase: "flying" };
+    }
+  }
+  const last = stops[stops.length - 1];
+  return { i: stops.length - 1, lat: last.lat, lng: last.lng, presents: last.presents, phase: "done" };
+}
+function draw(pos, now){
+  const c = $("map"), ctx = c.getContext("2d"), W = c.width, H = c.height;
+  const X = lng => (lng + 180) / 360 * W, Y = lat => (90 - lat) / 180 * H;
+  ctx.fillStyle = "#0b1016"; ctx.fillRect(0, 0, W, H);
+  // night side: subsolar longitude approx from UTC
+  const utcH = (now / 3600e3) % 24, sunLng = 180 - utcH * 15;
+  ctx.fillStyle = "rgba(0,0,20,.45)";
+  for (let x = 0; x < W; x += 4){
+    const lng = x / W * 360 - 180;
+    let d = Math.abs(lng - sunLng); if (d > 180) d = 360 - d;
+    if (d > 90) ctx.fillRect(x, 0, 4, H);
+  }
+  ctx.strokeStyle = "#1c242e"; ctx.lineWidth = 1;
+  for (let lng = -150; lng < 180; lng += 30){ ctx.beginPath(); ctx.moveTo(X(lng), 0); ctx.lineTo(X(lng), H); ctx.stroke(); }
+  for (let lat = -60; lat <= 60; lat += 30){ ctx.beginPath(); ctx.moveTo(0, Y(lat)); ctx.lineTo(W, Y(lat)); ctx.stroke(); }
+  // all stops (forms the world), trail done, route ahead
+  ctx.fillStyle = "#3d4a57";
+  for (const s of stops){ ctx.beginPath(); ctx.arc(X(s.lng), Y(s.lat), 1.6, 0, 7); ctx.fill(); }
+  const line = (from, to, style, width) => {
+    ctx.strokeStyle = style; ctx.lineWidth = width; ctx.beginPath();
+    let pen = false;
+    for (let i = from; i <= to; i++){
+      const s = stops[i];
+      if (i > from && Math.abs(s.lng - stops[i-1].lng) > 180) pen = false;
+      if (!pen){ ctx.moveTo(X(s.lng), Y(s.lat)); pen = true; } else ctx.lineTo(X(s.lng), Y(s.lat));
+    }
+    ctx.stroke();
+  };
+  line(pos.i, stops.length - 1, "rgba(245,181,68,.35)", 1.2);
+  line(0, pos.i, "#e5484d", 2);
+  // Austin
+  ctx.fillStyle = "#f5b544"; ctx.beginPath(); ctx.arc(X(AUSTIN.lng), Y(AUSTIN.lat), 3.5, 0, 7); ctx.fill();
+  ctx.fillStyle = "#e8e3d5"; ctx.font = "13px monospace"; ctx.fillText("AUSTIN", X(AUSTIN.lng) + 7, Y(AUSTIN.lat) + 4);
+  // Santa marker: sleigh dot + halo + label
+  const sx = X(((pos.lng + 540) % 360) - 180), sy = Y(pos.lat);
+  ctx.fillStyle = "rgba(229,72,77,.25)"; ctx.beginPath(); ctx.arc(sx, sy, 16, 0, 7); ctx.fill();
+  ctx.fillStyle = "#e5484d"; ctx.beginPath(); ctx.arc(sx, sy, 6, 0, 7); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(sx, sy, 2.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#e8e3d5"; ctx.font = "bold 14px monospace"; ctx.fillText("SANTA", sx + 12, sy - 8);
+}
+function tick(){
+  if (!stops) return;
+  const now = Date.now(), pos = position(now);
+  draw(pos, now);
+  const cur = stops[pos.i], nxt = stops[pos.i + 1];
+  $("status").textContent =
+    pos.phase === "before" ? "At the North Pole" :
+    pos.phase === "done" ? "Home — Merry Christmas" :
+    pos.phase === "at" ? "Delivering in " + cur.city :
+    "Flying to " + (nxt ? nxt.city : "home");
+  $("presents").textContent = fmt(pos.presents);
+  $("next").innerHTML = nxt
+    ? nxt.city + " <small>" + nxt.region + " · " + countdown(takeoff + nxt.arr - now) + "</small>"
+    : "North Pole";
+  // Austin countdown: closest published stop to Austin (Dallas on Google's route)
+  let best = null, bd = 1e9;
+  for (const s of stops){
+    const d = Math.hypot(s.lat - AUSTIN.lat, (s.lng - AUSTIN.lng) * 0.87);
+    if (d < bd){ bd = d; best = s; }
+  }
+  const eta = takeoff + best.arr - now;
+  $("austin").innerHTML = eta > 0
+    ? countdown(eta) + " <small>to " + best.city + ", closest stop</small>"
+    : "Santa's been by <small>(" + best.city + " done)</small>";
+  const up = stops.slice(pos.i + 1, pos.i + 9);
+  $("stops").innerHTML = up.length
+    ? up.map(s => "<li>" + s.city + (s.region ? ", " + s.region : "") +
+        " — " + countdown(takeoff + s.arr - now) + "</li>").join("")
+    : "<li>Route complete. Merry Christmas.</li>";
+}
+load();
+</script>
+</body>
+</html>
