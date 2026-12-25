@@ -38,13 +38,15 @@ function fakeElement(tag: string, doc: object) {
     nodeType: 1, nodeName: tag, tagName: tag, namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: doc, style: {}, dataset: {},
     setAttribute: noop, removeAttribute: noop, addEventListener: noop, removeEventListener: noop,
     appendChild(child: { parentNode?: unknown }) { child.parentNode = this; }, insertBefore: noop, removeChild: noop, focus: noop,
+    // An element that holds nothing but words gets them without a text node of its own.
+    nodeValue: "", set textContent(words: string) { this.nodeValue = words; texts.push(this); },
   };
 }
 
 let root: Root;
 /** The parts of the page that are stand-ins here and were drawn. */
 const drawn = new Set<string>();
-/** Every text React wrote, each inside its element. */
+/** Every text React wrote: the text nodes, and the elements that hold nothing else. */
 const texts: Array<{ nodeValue: string }> = [];
 /** React hears every click at its root. */
 const clickListeners: Array<(e: unknown) => void> = [];
@@ -159,6 +161,32 @@ describe("the keys of the globe page", () => {
 describe("the globe page", () => {
   it("has the drive on it, which the link /?play=hudson starts (DriveMode.test.tsx)", () => {
     expect(drawn).toContain("@/components/globe/DriveMode");
+  });
+
+  it.each([
+    ["Market report", "market"], ["Water report", "water"], ["Signals", "indicators"], ["Screener", "screener"],
+    ["Releases", "releases"], ["Watchlists", "watch"], ["Space weather", "space"], ["What's here", "here"],
+  ])("Reports > %s opens its panel and brings it into sight", async (label, panel) => {
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("no network here")));
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f(); return 0; });
+    const sought: string[] = [];
+    const doc = document as unknown as { querySelector: (s: string) => unknown };
+    const before = doc.querySelector;
+    doc.querySelector = (s) => ({ scrollIntoView: () => { sought.push(s); } });
+    try {
+      await act(async () => closeAllPanels());
+      await click(label);
+      expect(openPanels()).toEqual([panel]);
+      expect(sought).toEqual([`[data-panel="${panel}"]`]);
+      // In the desk workspace the column of panels is hidden.
+      await act(async () => { closeAllPanels(); useDesk.getState().setMode("desk"); useDesk.getState().setTab("notes"); });
+      await click(label);
+      expect(openPanels()).toEqual([panel]);
+      expect([useDesk.getState().mode, useDesk.getState().tab]).toEqual(["market", "water"].includes(panel) ? ["desk", "report"] : panel === "screener" ? ["desk", "notes"] : ["hud", "notes"]);
+    } finally {
+      doc.querySelector = before;
+      await act(async () => { closeAllPanels(); useDesk.getState().setMode("hud"); });
+    }
   });
 
   it("Clear selection in the Tools menu lets go of what is selected", async () => {

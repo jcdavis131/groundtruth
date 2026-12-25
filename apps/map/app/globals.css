@@ -1245,8 +1245,10 @@ body {
   max-width: 100% !important;
   max-height: none !important;
 }
+/* No panel gives way to another: a report hides what runs over it, so next to a second panel it shrank to 2 px. */
 .mobile-sheet .mobile-sheet-body > * {
   width: 100%;
+  flex-shrink: 0;
 }
 /* Inner scroll regions become part of the sheet's single scroll. */
 .mobile-sheet .hud-panel .overflow-y-auto {

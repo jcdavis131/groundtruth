@@ -343,7 +343,7 @@ export default function ReleasesPanel() {
   const vintage = useReleases((s) => s.vintage);
   if (!open) return null;
   return (
-    <div className="hud-panel pointer-events-auto flex max-h-[min(62vh,720px)] flex-col">
+    <div data-panel="releases" className="hud-panel pointer-events-auto flex max-h-[min(62vh,720px)] flex-col">
       <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
         <div className="min-w-0">
           <div className="hud-label" style={{ color: "#F5B849" }}>

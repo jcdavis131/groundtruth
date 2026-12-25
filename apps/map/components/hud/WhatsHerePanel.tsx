@@ -14,10 +14,9 @@ import { LAYER_BY_ID } from "@/lib/layers";
 import { ageRange, type GeologyAnswer } from "@/lib/infra/geology";
 import { useNow } from "@/lib/hooks/useNow";
 import { askJevAboutPoint } from "@/lib/jev/store";
+import { panelInSight } from "@/lib/mobile/store";
 import { useJevOn } from "./AskJevOverlay";
 import { startFieldTrip } from "@/lib/fieldtrip/actions";
-
-const ACCENT = "#7DD3FC";
 
 function Part<T>({ title, who, state, children }: { title: string; who: string; state: HereState<T> | undefined; children: (data: T) => React.ReactNode }) {
   if (!state) return null;
@@ -48,12 +47,13 @@ export default function WhatsHerePanel() {
     const g = useGlobe.getState();
     if (open === "water") g.setWaterReportOpen(true);
     if (open === "market") g.setMarketReportOpen(true);
+    if (open) panelInSight(open);
   };
   return (
-    <div className="hud-panel pointer-events-auto">
+    <div data-panel="here" className="hud-panel pointer-events-auto">
       <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
         <div className="min-w-0">
-          <div className="hud-label" style={{ color: ACCENT }}>
+          <div className="hud-label">
             <MapPin className="mr-1 inline size-3" />
             What&apos;s here
           </div>

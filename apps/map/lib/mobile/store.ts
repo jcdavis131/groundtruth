@@ -85,6 +85,11 @@ export function openPanels(): string[] {
   return out;
 }
 
+/** Every open panel stands in one column, so a new one can open below its edge: bring it to the top. */
+export function panelInSight(id: string): void {
+  requestAnimationFrame(() => document.querySelector(`[data-panel="${id}"]`)?.scrollIntoView({ block: "start" }));
+}
+
 /** Close every panel and drop the selection; the sheet disappears. */
 export function closeAllPanels(): void {
   useLiveWorldSession.getState().close();

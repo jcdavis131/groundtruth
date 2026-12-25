@@ -117,7 +117,7 @@ export default function ScreenerPanel() {
   };
 
   return (
-    <div className="hud-panel pointer-events-auto flex max-h-[min(70vh,760px)] w-[min(760px,calc(100vw-24px))] flex-col">
+    <div data-panel="screener" className="hud-panel pointer-events-auto flex max-h-[min(70vh,760px)] w-[min(760px,calc(100vw-24px))] flex-col">
       <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
         <div className="min-w-0">
           <div className="hud-label" style={{ color: "#F472B6" }}>

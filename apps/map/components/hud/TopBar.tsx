@@ -5,7 +5,8 @@ import SantaButton from "@/components/santa/SantaButton";
 import { setPanel } from "@/lib/personas/actions";
 import { CatalogLink, ExampleChips, SiteSearch } from "./FrontDoor";
 import { PROOF_LINE } from "@/lib/seo/base";
-import MapToolsMenu, { MapAction, MapBrand, MapExploreButton, MapLayersButton, MapRoleButton } from "./MapToolsMenu";
+import MapToolsMenu, { MapAction, MapBrand, MapExploreButton, MapLayersButton } from "./MapToolsMenu";
+import ReportsMenu from "./ReportsMenu";
 
 export function fmtUtc(ms: number): string {
   if (!ms) return "—";
@@ -20,7 +21,7 @@ export default function TopBar() {
         <SiteSearch className="flex-1" />
         <nav aria-label="Map controls" className="flex shrink-0 items-center gap-0.5 lg:gap-1">
           <MapLayersButton mobile={false} />
-          <MapRoleButton mobile={false} />
+          <ReportsMenu mobile={false} />
           <MapExploreButton mobile={false} />
           <MapAction mobile={false} icon={Link2} title="Copy a link to this view" onClick={() => setPanel("share", true)}>Share</MapAction>
           <MapToolsMenu mobile={false} />
