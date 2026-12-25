@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PITCH, Pool, aim, createGallop, createTurn, ease, giftAt, placeAt, seeded, spring, stand } from "./fx";
+import { MAX_PITCH, Pool, aim, createGallop, createTurn, cssPose, ease, giftAt, placeAt, pose, seeded, spring, stand } from "./fx";
 
 it("the same seed gives the same night", () => {
   const [a, b, c] = [seeded(7), seeded(7), seeded(8)];
@@ -111,6 +111,38 @@ it("a present leaves the sleigh, hops, and lands small on the place", () => {
   expect(giftAt(0.12, 10, -80, 4, 0, out).y).toBeLessThan(-80);
   expect(giftAt(0.5, 10, -80, 4, 0, out).alpha).toBe(1);
   expect(giftAt(1, 10, -80, 4, 0, out)).toEqual({ x: 4, y: 0, scale: expect.closeTo(0.15), alpha: 0 });
+});
+
+describe("how the team stands, for the picture and for the finger", () => {
+  const level = () => ({ a: 1, b: 0, c: 0, d: 1, lift: 0 });
+  const at = (p: ReturnType<typeof level>, x: number, y: number) => [p.a * x + p.c * y, p.b * x + p.d * y - p.lift];
+  /** Rudolph's nose from the anchor, in widths of the team. */
+  const nose = [-0.69, -0.35] as const;
+  const up = (10 * Math.PI) / 180;
+
+  it("lifts him, raises Rudolph with his nose up and lowers him with it down", () => {
+    expect(at(pose(1, 0, 0.17, level()), ...nose)).toEqual([-0.69, expect.closeTo(-0.52)]);
+    expect(at(pose(1, up, 0.17, level()), ...nose)[1]).toBeCloseTo(-0.52 - 0.69 * Math.sin(up) + 0.35 * (1 - Math.cos(up)));
+    expect(at(pose(1, -up, 0.17, level()), ...nose)[1]).toBeGreaterThan(-0.52);
+    expect(at(pose(-0.4, up, 0.1, level()), 0, 0)).toEqual([expect.closeTo(0), -0.1]);
+  });
+  it("east is the mirror of west, just as high, also in the middle of the turn", () => {
+    for (const tilt of [-up, 0, up]) for (const side of [1, 0.3]) {
+      const [west, east] = [at(pose(side, tilt, 0.17, level()), ...nose), at(pose(-side, tilt, 0.17, level()), ...nose)];
+      expect(east).toEqual([expect.closeTo(-west[0]), expect.closeTo(west[1])]);
+    }
+  });
+  it("the style sheet moves the button just as the canvas moves the picture", () => {
+    const high = 0.54;
+    for (const [side, tilt, lift] of [[1, up, 0.17], [-1, up, 0.17], [-0.06, -up, 0.1], [1, 0, 0]]) {
+      const p = pose(side, tilt, lift, level());
+      const css = cssPose(p, high);
+      const [, rise, a, b, c, d] = /^translateY\((\S+)%\) matrix\((\S+), (\S+), (\S+), (\S+), 0, 0\)$/.exec(css)!.map(Number);
+      const shown = [a * nose[0] + c * nose[1], b * nose[0] + d * nose[1] + (rise / 100) * high];
+      expect(shown).toEqual(at(p, ...nose).map((v) => expect.closeTo(v, 3)));
+      expect(css).not.toContain("e-");
+    }
+  });
 });
 
 describe("room for the card and for Rudolph", () => {

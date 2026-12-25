@@ -3,7 +3,7 @@
 // he flies a little above it. One call a frame; nothing is allocated while it runs.
 
 import { GIFTS, TEAM, WAVE, type Sheet } from "@/lib/santa/art";
-import { Pool, createGallop, createTurn, giftAt, seeded, spring, type Falling } from "@/lib/santa/fx";
+import { Pool, createGallop, createTurn, giftAt, pose, seeded, spring, type Falling, type Pose } from "@/lib/santa/fx";
 
 /** The tracker writes this on every frame of the globe; the painter only reads it. */
 export interface Feed {
@@ -55,6 +55,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
   const falling: Falling = { x: 0, y: 0, scale: 0, alpha: 0 };
   const lift = { x: 0.13, v: 0 };
   const pitch = { x: 0, v: 0 };
+  const stance = pose(feed.west ? 1 : -1, 0, lift.x, { a: 1, b: 0, c: 0, d: 1, lift: 0 });
   let time = 0;
   let mode: Feed["mode"] | null = null;
   let taps = feed.taps;
@@ -112,8 +113,8 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     f.drawImage(sheets.wave, col(WAVE, k), row(WAVE, k), WAVE.w, WAVE.h, WAVE.x, WAVE.y, WAVE.w, WAVE.h);
   }
 
-  /** Draw the next frame, `dt` seconds after the last. */
-  return function paint(dt: number) {
+  /** Draw the next frame, `dt` seconds after the last, and tell how he stands in it. */
+  return function paint(dt: number): Pose {
     const w = canvas.width / ROOM.w;
     const k = w / TEAM.w;
     const cx = canvas.width / 2;
@@ -124,7 +125,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (!feed.shown || w === 0) return;
+    if (!feed.shown || w === 0) return stance;
 
     // What he is doing now.
     const flying = feed.mode === "fly";
@@ -151,11 +152,10 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     }
 
     // From the art to the canvas: about the anchor, nose up, then turned.
-    const cos = Math.cos(pitch.x);
-    const sin = Math.sin(pitch.x);
-    const up = lift.x * w;
-    const px = (x: number, y: number) => cx + side * ((x - TEAM.anchor[0]) * k * cos - (y - TEAM.anchor[1]) * k * sin);
-    const py = (x: number, y: number) => cy - up + (x - TEAM.anchor[0]) * k * sin + (y - TEAM.anchor[1]) * k * cos;
+    const { a, b, c, d } = pose(side, pitch.x, lift.x, stance);
+    const high = cy - lift.x * w;
+    const px = (x: number, y: number) => cx + (a * (x - TEAM.anchor[0]) + c * (y - TEAM.anchor[1])) * k;
+    const py = (x: number, y: number) => high + (b * (x - TEAM.anchor[0]) + d * (y - TEAM.anchor[1])) * k;
 
     // The halo takes the city lights back a little behind him.
     ctx.drawImage(halo, px(TEAM.w * 0.47, TEAM.h * 0.5) - 0.66 * w, py(TEAM.w * 0.47, TEAM.h * 0.5) - 0.4 * w, 1.32 * w, 0.8 * w);
@@ -189,11 +189,11 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
       pool.step(dt, 0.045 * w, 0.75);
       ctx.globalCompositeOperation = "lighter";
       for (let i = 0; i < pool.n; i++) {
-        const a = pool.fade(i);
-        if (a === 0) continue;
+        const light = pool.fade(i);
+        if (light === 0) continue;
         const kind = pool.kind[i];
         const s = pool.size[i];
-        ctx.globalAlpha = a * (0.62 + 0.38 * Math.sin(time * BLINK[kind] * 2 + pool.seed[i]));
+        ctx.globalAlpha = light * (0.62 + 0.38 * Math.sin(time * BLINK[kind] * 2 + pool.seed[i]));
         ctx.drawImage(sparks[kind], pool.x[i] - s / 2, pool.y[i] - s / 2, s, s);
       }
       ctx.globalCompositeOperation = "source-over";
@@ -206,7 +206,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     }
 
     compose(frame);
-    ctx.setTransform(side * cos, sin, -side * sin, cos, cx, cy - up);
+    ctx.setTransform(a, b, c, d, cx, high);
     ctx.drawImage(figure.canvas, -TEAM.anchor[0] * k, -TEAM.anchor[1] * k, TEAM.w * k, TEAM.h * k);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
@@ -233,6 +233,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
       ctx.drawImage(sheets.gifts, turned * GIFTS.w, g.kind * GIFTS.h, GIFTS.w, GIFTS.h, falling.x - size / 2, falling.y - size / 2, size, size);
     }
     ctx.globalAlpha = 1;
+    return stance;
   };
 }
 
