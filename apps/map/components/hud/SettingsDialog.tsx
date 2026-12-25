@@ -28,10 +28,10 @@ export default function SettingsDialog() {
         </DialogHeader>
         <Tabs defaultValue="display" className="px-5 pb-5 pt-3">
           <TabsList className="mb-3 pointer-coarse:h-[52px]!">
-            <TabsTrigger value="display" className="px-3">Display</TabsTrigger>
-            <TabsTrigger value="data" className="px-3">Data</TabsTrigger>
-            <TabsTrigger value="keys" className="px-3">API keys</TabsTrigger>
-            <TabsTrigger value="messages" className="px-3">Messages</TabsTrigger>
+            <TabsTrigger value="display" className="px-2">Display</TabsTrigger>
+            <TabsTrigger value="data" className="px-2">Data</TabsTrigger>
+            <TabsTrigger value="keys" className="px-2">API keys</TabsTrigger>
+            <TabsTrigger value="messages" className="px-2">Messages</TabsTrigger>
           </TabsList>
           <TabsContent value="keys" className="space-y-5">
             <p className="text-xs text-muted-foreground">
