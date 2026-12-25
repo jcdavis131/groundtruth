@@ -5,7 +5,7 @@ import { begin, choose, IDLE, land, miss, useDropIn } from "@/lib/dropin/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import WhatsHerePanel from "@/components/hud/WhatsHerePanel";
-import DropIn, { aimFor, enterAction, keyAction } from "./DropIn";
+import DropIn, { aimFor, enterAction, giveFocusBack, keyAction } from "./DropIn";
 import DropInButton from "./DropInButton";
 
 const SPOT = { lat: 40.75856, lon: -73.98553 };
@@ -115,6 +115,20 @@ describe("the drop-in controls", () => {
     expect(aimFor(true, 0)).toBe("touch");
     expect(aimFor(false, 0)).toBe("keys");
     expect(aimFor(false, 1)).toBe("mouse");
+  });
+
+  it("gives the focus back to the first that takes it, and to nobody when the visitor has moved on", () => {
+    let at = "body";
+    const lost = () => at === "body";
+    const control = (name: string, takes: boolean) => ({ focus: vi.fn(() => { if (takes) at = name; }) });
+    const [gone, map, tools] = [control("opener", false), control("map", true), control("tools", true)];
+    giveFocusBack([gone, null, map, tools], lost);
+    expect(at).toBe("map");
+    expect(gone.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(tools.focus).not.toHaveBeenCalled();
+    at = "search";
+    giveFocusBack([map], lost);
+    expect(at).toBe("search");
   });
 
   it("reads the arrows, plus and minus, and leaves shortcuts alone", () => {

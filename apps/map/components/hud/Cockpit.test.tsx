@@ -98,6 +98,15 @@ afterAll(async () => {
   vi.unstubAllGlobals();
 });
 
+describe("the Drop in button", () => {
+  it("is on the page, on a phone above the open panels and on a computer beside the clock", () => {
+    expect(drawn).toContain("@/components/dropin/CityButton");
+    const source = readFileSync(new URL("./Cockpit.tsx", import.meta.url), "utf8");
+    expect(source).toMatch(/<CityButton mobile \/>\s*<MobileSheet>/);
+    expect(source).toMatch(/<CityButton mobile=\{false\} \/>/);
+  });
+});
+
 describe("the keys of the globe page", () => {
   beforeEach(() => act(async () => {
     closeAllPanels();

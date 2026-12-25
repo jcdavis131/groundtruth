@@ -45,6 +45,11 @@ export function enterAction(e: Pick<KeyboardEvent, "key" | "repeat">, onButton: 
   return onButton || aim === "mouse" ? null : "drop";
 }
 
+/** To the first of these that takes it, and only if the focus went away with the bar: someone who moved on keeps their place. */
+export function giveFocusBack(to: Array<Pick<HTMLElement, "focus"> | null>, lost: () => boolean): void {
+  for (const element of to) if (lost()) element?.focus({ preventScroll: true });
+}
+
 const HINT: Record<Aim, string> = {
   mouse: "Click anywhere, land or sea.",
   touch: "Move the map until the target is on your spot.",
@@ -96,16 +101,15 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
 
   useEffect(() => (active ? watchOthers() : undefined), [active]);
 
-  // Focus comes to the bar, and goes back to where it was (or to Tools) on cancel.
+  // Focus comes to the bar, and on cancel goes back to where it was. The button on the map is taken away while
+  // the bar is there, and a menu closes, so what opened the bar may be gone: then to that button, or to Tools.
   useEffect(() => {
     if (!active) return;
     const opener = document.activeElement as HTMLElement | null;
     bar.current?.focus({ preventScroll: true });
     return () => {
-      // Only if the focus went away with the bar: someone who moved on keeps their place.
-      if (document.activeElement && document.activeElement !== document.body) return;
-      opener?.focus({ preventScroll: true });
-      if (document.activeElement !== opener) document.getElementById("map-tools-trigger")?.focus({ preventScroll: true });
+      const lost = () => !document.activeElement || document.activeElement === document.body;
+      giveFocusBack([opener, document.getElementById("drop-in-button"), document.getElementById("map-tools-trigger")], lost);
     };
   }, [active]);
   useEffect(() => {

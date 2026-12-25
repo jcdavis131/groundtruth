@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
+import CityButton from "@/components/dropin/CityButton";
 import DropIn from "@/components/dropin/DropIn";
 import Santa from "@/components/santa/Santa";
 import { closeSanta } from "@/lib/santa/close";
@@ -238,13 +239,14 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       ) : mobile ? (
         <>
           <MobileTopBar />
-          {/* Bottom stack: sheet with every open panel, compact timeline, nav strip. Nothing overlaps. */}
+          {/* Bottom stack: Drop in, sheet with every open panel, compact timeline, nav strip. Nothing overlaps. */}
           <div
             data-hud-occluder
             className="mobile-stack pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 px-2"
             style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom))" }}
           >
             <DropIn mobile />
+            <CityButton mobile />
             <MobileSheet>
               <LiveWorldPanel />
               <FieldTripPanel />
@@ -308,7 +310,11 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
           <div data-hud-occluder className="pointer-events-none absolute bottom-16 right-3 z-30 max-w-[calc(100vw-24px)]">
             <ScreenerPanel />
           </div>
-          <Timeline />
+          {/* One row at the bottom, under the captions, the legend and the screener: the clock in the middle, Drop in beside it. */}
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end justify-center gap-2">
+            <Timeline />
+            <CityButton mobile={false} />
+          </div>
           <FieldLegendHud />
           <TourCaption />
           <TeleportCaption />

@@ -1441,6 +1441,27 @@ body {
 .mobile-stack:has(.mobile-sheet) .map-time-controls {
   max-height: min(45dvh, max(0px, calc(100dvh - 276px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))));
 }
+/* Where an open panel or the opened clock needs all the room there is, the Drop in button gives way. */
+.mobile-stack:has(.mobile-sheet):has(.map-time-controls:not([hidden])) .map-drop-in {
+  display: none;
+}
+@media (max-height: 711px) {
+  /* A half-open panel would lift the button into the rows at the top. */
+  .mobile-stack:has(.mobile-sheet) .map-drop-in {
+    display: none;
+  }
+}
+@media (max-height: 620px) {
+  /* The card of a tour, a teleport or an ascent reaches down to the button: on a phone held sideways, or under an opened clock. */
+  main:has([data-tour-controls], [data-teleport-controls], [data-ascend-controls]) .mobile-stack .map-drop-in {
+    display: none;
+  }
+}
+@media (max-height: 480px) {
+  .mobile-stack:has(.map-time-controls:not([hidden])) .map-drop-in {
+    display: none;
+  }
+}
 .mobile-sheet-dragging {
   transition: none;
 }
