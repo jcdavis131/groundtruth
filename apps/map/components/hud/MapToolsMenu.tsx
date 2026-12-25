@@ -1,7 +1,7 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { Activity, Bell, CalendarDays, ChevronDown, CircleStop, Clock, Compass, Crosshair, Droplets, Ellipsis, Gamepad2, Home, Landmark, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Sun, Table2, Zap, type LucideIcon } from "lucide-react";
+import { ChevronDown, CircleStop, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Zap, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import DropInButton from "@/components/dropin/DropInButton";
 import FadeContent from "@/components/react-bits/FadeContent";
@@ -10,8 +10,7 @@ import { setMeasureMode } from "@/lib/globe/measure";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { closeAllPanels, useMobile, useOpenPanels } from "@/lib/mobile/store";
 import { isPanelOpen, setPanel } from "@/lib/personas/actions";
-import { GUIDE_BY_ID } from "@/lib/personas/guides";
-import { PERSONA_BY_ID, type PanelId, type PersonaId } from "@/lib/personas/registry";
+import { PERSONA_BY_ID, type PanelId } from "@/lib/personas/registry";
 import { useLens } from "@/lib/personas/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
@@ -20,47 +19,21 @@ import { useDesk } from "@/lib/desk/store";
 import { useAscend } from "@/lib/fabric/strataClient";
 import AboutButton from "./AboutDialog";
 import DeskToggle from "./DeskToggle";
-import { CatalogLink } from "./FrontDoor";
 import { applyTheme, currentTheme } from "./ThemeToggle";
 import { openClock } from "./Timeline";
 import VoiceControl from "./VoiceControl";
 
-const PANELS = {
-  strata: { label: "Boundary stack", short: "Boundaries", icon: Layers3, sheet: "strata" },
-  water: { label: "Water report", short: "Water", icon: Droplets, sheet: "water" },
-  market: { label: "Market report", short: "Market", icon: Landmark, sheet: "market" },
-  signals: { label: "Signals", short: "Signals", icon: Activity, sheet: "indicators" },
-  screen: { label: "Screener", short: "Screen", icon: Table2, sheet: "screener" },
-  releases: { label: "Releases", short: "Releases", icon: CalendarDays, sheet: "releases" },
-  watch: { label: "Watchlists", short: "Watch", icon: Bell, sheet: "watch" },
-  space: { label: "Space weather", short: "Space", icon: Sun, sheet: "space" },
-} satisfies Partial<Record<PanelId, { label: string; short: string; icon: LucideIcon; sheet: string }>>;
-
-type ReportId = keyof typeof PANELS;
-const REPORTS = Object.keys(PANELS) as ReportId[];
 const focusStyle = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 /** Two columns. An entry left over at the end stands in the middle of a whole row, and the voice messages take one of their own, so no place stays empty. */
-const sectionStyle = "mt-1 grid grid-flow-dense grid-cols-2 gap-x-1 [&>:last-child:nth-child(odd)]:col-span-2 [&>:last-child:nth-child(odd)]:justify-center";
-const menuItemStyle = `inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2.5 py-1 text-left text-[13px] leading-tight text-foreground hover:bg-accent aria-pressed:bg-accent aria-pressed:text-primary ${focusStyle}`;
+export const sectionStyle = "mt-1 grid grid-flow-dense grid-cols-2 gap-x-1 [&>:last-child:nth-child(odd)]:col-span-2 [&>:last-child:nth-child(odd)]:justify-center";
+export const menuItemStyle = `inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2.5 py-1 text-left text-[13px] leading-tight text-foreground hover:bg-accent aria-pressed:bg-accent ${focusStyle}`;
 
-function isReport(id: PanelId): id is ReportId {
-  return id in PANELS;
-}
-
-export function primaryPanelFor(personaId: PersonaId | null): ReportId {
-  const id = personaId ?? "explorer";
-  for (const { action } of GUIDE_BY_ID[id].steps) {
-    if ("panel" in action && isReport(action.panel)) return action.panel;
-  }
-  return PERSONA_BY_ID[id].nav.find(isReport) ?? "water";
-}
-
-function expandSheet(mobile: boolean) {
+export function expandSheet(mobile: boolean) {
   const state = useMobile.getState();
   if (mobile && state.sheet === "peek") state.setSheet("half");
 }
 
-function toggleReport(id: ReportId, mobile: boolean) {
+export function togglePanel(id: PanelId, mobile: boolean) {
   const show = !isPanelOpen(id);
   if (show) expandSheet(mobile);
   setPanel(id, show);
@@ -73,8 +46,18 @@ export function toggleMapMeasure(mobile: boolean) {
   setMeasureMode(measuring ? "off" : "distance");
 }
 
-function toolbarButtonStyle(mobile: boolean) {
-  return `relative flex min-w-0 items-center justify-center gap-1 rounded-md font-medium text-foreground transition-colors hover:bg-accent aria-expanded:bg-accent aria-expanded:text-primary aria-pressed:bg-accent aria-pressed:text-primary motion-reduce:transition-none ${focusStyle} ${mobile ? "min-h-[50px] flex-col px-1 text-xs" : "min-h-11 shrink-0 px-2 text-[13px] xl:gap-1.5 xl:px-3"}`;
+/** On a phone the menus open above the Drop in button while that stands right on the bar, so it stays in sight. */
+export function menuOffset(): number {
+  const bar = document.querySelector(".mobile-nav")?.getBoundingClientRect();
+  const button = document.getElementById("drop-in-button")?.getBoundingClientRect();
+  if (!bar || !button?.height) return 8;
+  const above = bar.top - button.top;
+  return above > 0 && above < 72 ? above + 8 : 8;
+}
+
+/** The pressed button has a darker ground and keeps its dark letters: in red they had a contrast of 3.9 to 1. */
+export function toolbarButtonStyle(mobile: boolean) {
+  return `relative flex min-w-0 items-center justify-center gap-1 rounded-md font-medium text-foreground transition-colors hover:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent motion-reduce:transition-none ${focusStyle} ${mobile ? "min-h-[50px] flex-col px-1 text-xs" : "min-h-11 shrink-0 px-2 text-[13px] xl:gap-1.5 xl:px-3"}`;
 }
 
 export function MapAction({ mobile, icon: Icon, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { mobile: boolean; icon: LucideIcon }) {
@@ -139,18 +122,6 @@ export function MapLayersButton({ mobile }: { mobile: boolean }) {
   );
 }
 
-export function MapRoleButton({ mobile }: { mobile: boolean }) {
-  const personaId = useLens((state) => state.personaId);
-  const openPanels = useOpenPanels();
-  const id = primaryPanelFor(personaId);
-  const panel = PANELS[id];
-  return (
-    <MapAction id="map-role-trigger" mobile={mobile} icon={panel.icon} title={panel.label} aria-pressed={openPanels.includes(panel.sheet)} onClick={() => toggleReport(id, mobile)}>
-      {panel.short}
-    </MapAction>
-  );
-}
-
 export function MapExploreButton({ mobile }: { mobile: boolean }) {
   return (
     <MapAction
@@ -181,8 +152,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const transfersFocus = useRef(false);
   const openPanels = useOpenPanels();
-  // The bar shows this report as a button of its own, always beside this menu.
-  const inBar = useLens((state) => primaryPanelFor(state.personaId));
   const selected = useGlobe((state) => state.selected != null);
   const measuring = useGlobe((state) => state.measure.mode !== "off");
   const insights = useGlobe((state) => state.insightsOpen);
@@ -212,7 +181,7 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
       </Popover.Trigger>
       {/* Keep voice sessions and keyboard shortcuts mounted when the menu closes. */}
       <Popover.Portal keepMounted>
-        <Popover.Positioner align="end" side={mobile ? "top" : "bottom"} sideOffset={8} collisionPadding={12} className="z-50">
+        <Popover.Positioner align="end" side={mobile ? "top" : "bottom"} sideOffset={mobile ? menuOffset : 8} collisionPadding={12} className="z-50">
           <Popover.Popup
             data-hud-occluder
             finalFocus={() => !transfersFocus.current}
@@ -220,11 +189,8 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
           >
             <Popover.Title className="hud-display px-2.5 py-1 text-base font-semibold text-foreground">Map tools</Popover.Title>
             <FadeContent>
-              <section aria-label="Reports and analysis" className={sectionStyle}>
-                {REPORTS.filter((id) => id !== inBar).map((id) => {
-                  const panel = PANELS[id];
-                  return <ToolItem key={id} icon={panel.icon} aria-pressed={openPanels.includes(panel.sheet)} onClick={() => run(() => toggleReport(id, mobile))}>{panel.label}</ToolItem>;
-                })}
+              <section aria-label="Analysis" className={sectionStyle}>
+                <ToolItem icon={Layers3} aria-pressed={openPanels.includes("strata")} onClick={() => run(() => togglePanel("strata", mobile))}>Boundary stack</ToolItem>
                 <ToolItem icon={Sparkles} aria-pressed={insights} onClick={() => run(() => {
                   if (!insights) expandSheet(mobile);
                   useGlobe.getState().setInsightsOpen(!insights);
@@ -275,7 +241,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                   dismissForDialog();
                   useGlobe.getState().setSettingsOpen(true);
                 }}>Settings and keys</ToolItem>
-                <CatalogLink className="min-h-11 rounded-md px-2.5 text-[13px] hover:bg-accent" />
                 <AboutButton compact onOpen={dismissForDialog} finalFocus={() => trigger.current ?? true} />
               </section>
             </FadeContent>
