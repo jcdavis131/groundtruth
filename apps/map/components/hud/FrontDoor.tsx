@@ -64,7 +64,7 @@ export function CatalogLink({ className = "" }: { className?: string }) {
 }
 
 /** Real places to start from, so first value is one tap instead of a blank field. */
-export const EXAMPLE_QUERIES = ["Austin, Texas", "Travis County, Texas"] as const;
+export const EXAMPLE_QUERIES = ["Austin, Texas", "Chicago, Illinois"] as const;
 
 export function ExampleChips({ className = "" }: { className?: string }) {
   const setSearchOpen = useGlobe((s) => s.setSearchOpen);
@@ -76,8 +76,7 @@ export function ExampleChips({ className = "" }: { className?: string }) {
           key={q}
           type="button"
           onClick={() => setSearchOpen(true, q, true)}
-          // Without the "!" the class does nothing: .hud-btn in globals.css sets its padding outside the layers.
-          className="hud-btn min-h-9 shrink-0 px-2.5 text-[12px] max-[399px]:px-2! focus-visible:outline-2 focus-visible:outline-primary"
+          className="hud-btn min-h-9 shrink-0 px-2.5 text-[12px] focus-visible:outline-2 focus-visible:outline-primary"
         >
           {q}
         </button>
