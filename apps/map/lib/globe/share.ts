@@ -67,6 +67,7 @@
 // The URL is rewritten with replaceState about once a second while things
 // change; nothing here ever pushes history entries.
 
+import { create } from "zustand";
 import { LAYER_IDS, type LayerId } from "@/lib/layers/types";
 import { useGlobe, type Selection, type Shape } from "@/lib/store/globe";
 import { MAX_POINTS } from "./measure";
@@ -629,13 +630,26 @@ export function applyShare(s: ShareState, opts: { fly?: boolean } = {}): void {
   }
 }
 
-export async function copyShareLink(): Promise<string> {
-  const url = shareUrl();
+/** What the screen says about a link (components/hud/LinkNotice.tsx): that it was copied, or the link itself where the browser kept the clipboard shut. */
+export const useLinkNotice = create<{ notice: { blocked?: string } | null }>(() => ({ notice: null }));
+
+/** Copy a link. A browser that does not allow it gets the link on the screen instead. */
+export async function copyLink(url: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(url);
-    useGlobe.getState().pushLog({ level: "info", text: "Link copied. It carries the view, the layers, the clock, the vintage, the selection (an identified parcel as its point), open reports, any comparison and a drawn shape." });
+    return true;
   } catch {
+    useLinkNotice.setState({ notice: { blocked: url } });
     useGlobe.getState().pushLog({ level: "warn", text: `Clipboard blocked; the link is ${url}` });
+    return false;
+  }
+}
+
+export async function copyShareLink(): Promise<string> {
+  const url = shareUrl();
+  if (await copyLink(url)) {
+    useLinkNotice.setState({ notice: {} });
+    useGlobe.getState().pushLog({ level: "info", text: "Link copied. It carries the view, the layers, the clock, the vintage, the selection (an identified parcel as its point), open reports, any comparison and a drawn shape." });
   }
   return url;
 }
