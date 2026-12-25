@@ -29,7 +29,6 @@ const TITLES: Record<string, string> = {
   measure: "Measure",
   area: "Area",
   here: "What's here",
-  insights: "Insights",
 };
 
 function pixels(value: string): number {

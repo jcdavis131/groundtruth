@@ -1,7 +1,7 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Link2, Ruler, Settings2, Sparkles, type LucideIcon } from "lucide-react";
+import { ChevronDown, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Link2, Ruler, Settings2, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
@@ -149,7 +149,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
   const transfersFocus = useRef(false);
   const selected = useGlobe((state) => state.selected != null);
   const measuring = useGlobe((state) => state.measure.mode !== "off");
-  const insights = useGlobe((state) => state.insightsOpen);
   const worldOpen = useLiveWorldSession((state) => state.open);
 
   function run(action: () => void) {
@@ -202,10 +201,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 {selected && <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>}
               </section>
               <section aria-label="More" className={`${sectionStyle} border-t border-border pt-1`}>
-                <ToolItem icon={Sparkles} aria-pressed={insights} onClick={() => run(() => {
-                  if (!insights) expandSheet(mobile);
-                  useGlobe.getState().setInsightsOpen(!insights);
-                })}>Insights</ToolItem>
                 <ToolItem id="map-live-world-trigger" icon={Gamepad2} aria-pressed={worldOpen} onClick={() => {
                   transfersFocus.current = true;
                   run(() => {
