@@ -2,7 +2,7 @@
 // The drop-in bar and target: "Pick a spot to play", then the dive, then the street's page.
 // Renders nothing unless the build has it on and the visitor started it.
 
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { cancelDropIn, confirmCentre, dropInAt, notePointer, nudge, restoreDropIn } from "@/lib/dropin/actions";
 import { PLACES } from "@/lib/dropin/places";
 import { dropInAnywhere, dropInOn } from "@/lib/dropin/setting";
@@ -37,18 +37,22 @@ export function keyAction(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" |
 
 /**
  * What Enter does while someone aims. Held down, it is still the press that chose Drop in from the search list:
- * it is used up here, or its repeats would press "Drop in here" before anyone had aimed.
+ * it is used up here, or its repeats would press "Drop in here" before anyone had aimed. A button and the link
+ * to Hudson do their own work with it.
  */
-export function enterAction(e: Pick<KeyboardEvent, "key" | "repeat">, onButton: boolean, aim: Aim): "drop" | "ignore" | null {
+export function enterAction(e: Pick<KeyboardEvent, "key" | "repeat">, at: Pick<Element, "closest">, aim: Aim): "drop" | "ignore" | null {
   if (e.key !== "Enter") return null;
   if (e.repeat) return "ignore";
-  return onButton || aim === "mouse" ? null : "drop";
+  return at.closest("a, button") || aim === "mouse" ? null : "drop";
 }
 
 /** To the first of these that takes it, and only if the focus went away with the bar: someone who moved on keeps their place. */
 export function giveFocusBack(to: Array<Pick<HTMLElement, "focus"> | null>, lost: () => boolean): void {
   for (const element of to) if (lost()) element?.focus({ preventScroll: true });
 }
+
+/** The drive on the globe itself. It reads its link when the page loads, so this is a plain link: the page is loaded anew. */
+const HUDSON = "/?play=hudson";
 
 const HINT: Record<Aim, string> = {
   mouse: "Click anywhere, land or sea.",
@@ -140,7 +144,7 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
       const at = e.target as HTMLElement;
       if (at !== document.body && !at.closest?.("canvas, [data-drop-in]")) return;
       const action = keyAction(e);
-      const enter = enterAction(e, at.tagName === "BUTTON", useDropIn.getState().aim);
+      const enter = enterAction(e, at, useDropIn.getState().aim);
       if (action) nudge(action);
       else if (enter === "drop") confirmCentre();
       else if (!enter) return;
@@ -152,6 +156,7 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
 
   if (!active) return null;
   const { title, hint } = words(state);
+  const city = "inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
   const button = "inline-flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-md border px-4 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
   return (
     <>
@@ -186,15 +191,10 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
         {aiming && !dropInAnywhere() && (
           <div role="group" aria-label="Or start here" className="-mx-3 flex gap-1.5 overflow-x-auto px-3 py-1 [scrollbar-width:thin]">
             {PLACES.map((place) => (
-              <button
-                key={place.city}
-                type="button"
-                title={place.at}
-                onClick={() => dropInAt(place, place.hd)}
-                className="min-h-11 shrink-0 whitespace-nowrap rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-              >
-                {place.city}
-              </button>
+              <Fragment key={place.city}>
+                <button type="button" title={place.at} onClick={() => dropInAt(place, place.hd)} className={city}>{place.city}</button>
+                {place.city === "New York" && <a href={HUDSON} title="A drive along the Hudson waterfront, on the globe" className={city}>Hudson</a>}
+              </Fragment>
             ))}
           </div>
         )}

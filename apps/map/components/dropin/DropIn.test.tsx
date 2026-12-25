@@ -86,7 +86,9 @@ describe("the drop-in controls", () => {
     vi.stubEnv("BREAKWATER_DROP_IN", "page");
     const html = bar();
     expect(html).toContain('role="group" aria-label="Or start here"');
-    for (const { city } of PLACES) expect(html).toMatch(new RegExp(`<button type="button" title="[^"]+" class="min-h-11 [^"]*focus-visible:[^"]*">${city}</button>`));
+    for (const { city } of PLACES) expect(html).toMatch(new RegExp(`<button type="button" title="[^"]+" class="[^"]*min-h-11 [^"]*focus-visible:[^"]*">${city}</button>`));
+    // The drive on the globe reads its link when the page loads: a plain link, not a button.
+    expect(html).toMatch(/New York<\/button><a href="\/\?play=hudson" title="[^"]+" class="[^"]*min-h-11 [^"]*focus-visible:[^"]*">Hudson<\/a><button/);
     show(useDropIn, choose(begin(IDLE, "touch", "/"), SPOT));
     expect(bar()).not.toContain("Or start here");
   });
@@ -140,12 +142,14 @@ describe("the drop-in controls", () => {
   });
 
   it("drops in on a fresh Enter, never on one still held from the search list", () => {
-    const enter = (repeat: boolean, onButton: boolean, aim: "keys" | "mouse" | "touch" = "keys") => enterAction({ key: "Enter", repeat }, onButton, aim);
-    expect(enter(false, false)).toBe("drop");
-    expect(enter(false, true)).toBeNull(); // the button's own click does it
-    expect(enter(true, false)).toBe("ignore");
-    expect(enter(true, true)).toBe("ignore");
-    expect(enter(false, false, "mouse")).toBeNull();
-    expect(enterAction({ key: "a", repeat: true }, false, "keys")).toBeNull();
+    // The focus is on an element of this kind.
+    const on = (tag: string) => ({ closest: (selector: string) => (selector.split(", ").includes(tag) ? {} : null) }) as unknown as Element;
+    const enter = (repeat: boolean, tag: string, aim: "keys" | "mouse" | "touch" = "keys") => enterAction({ key: "Enter", repeat }, on(tag), aim);
+    expect(enter(false, "section")).toBe("drop");
+    expect(enter(false, "button")).toBeNull(); // the button's own click does it
+    expect(enter(false, "a")).toBeNull(); // the link to Hudson opens by itself
+    for (const tag of ["section", "button", "a"]) expect(enter(true, tag)).toBe("ignore");
+    expect(enter(false, "section", "mouse")).toBeNull();
+    expect(enterAction({ key: "a", repeat: true }, on("section"), "keys")).toBeNull();
   });
 });
