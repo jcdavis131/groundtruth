@@ -54,7 +54,7 @@ export default function PersonaPicker() {
           if (!guide) return true;
           const target = document.getElementById("professional-guide-title");
           target?.scrollIntoView({ block: "nearest", behavior: "auto" });
-          return target ?? document.getElementById("professional-lens-trigger") ?? true;
+          return target ?? document.getElementById("map-explore-trigger") ?? true;
         }}
         className="hud-panel max-h-[88dvh] w-[min(640px,calc(100vw-24px))] gap-0 overflow-y-auto rounded-none border-t-2 border-t-foreground p-0 sm:max-w-[640px] motion-reduce:animate-none"
       >

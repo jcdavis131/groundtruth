@@ -110,7 +110,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
     applyShare(share, { fly: false });
     // The field picker never auto-opens: on a first visit it covered the
     // primary search input (dogfood 2026-12-23, 24/30 typed searches dead).
-    // It stays one tap away via "Change field" / map tools.
+    // It is in Explore.
     const stopSync = startUrlSync();
     return () => {
       stopSync();

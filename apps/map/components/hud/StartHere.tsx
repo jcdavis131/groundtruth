@@ -25,7 +25,7 @@ export default function StartHere({ collapsible = false }: { collapsible?: boole
   const show = !collapsible || expanded;
   const state = () => useLens.getState();
   const dismiss = () => {
-    document.getElementById("professional-lens-trigger")?.focus();
+    document.getElementById("map-explore-trigger")?.focus();
     state().dismissSteps(id);
   };
 

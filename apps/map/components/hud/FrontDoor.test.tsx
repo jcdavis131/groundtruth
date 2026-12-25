@@ -33,26 +33,22 @@ describe("the front door in the server HTML", () => {
     expect(html).toMatch(SEARCH);
     expect(html).toMatch(CATALOG);
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
-    // The bar is the field and the search: no Play button, and no choice of one beside it.
+    // The bar is the site's name and the search. It has no button, so no Play and no choice of a field.
     expect(html).not.toMatch(/\bplay\b/i);
-    expect(bar(html)).toHaveLength(1);
+    expect(bar(html)).toEqual([]);
     expect(html).not.toContain("aria-current");
   });
 
-  it("on a phone the search text is whole from 360 px up, and so is the field's name beside it", () => {
+  it("on a phone the search text is whole from 320 px up", () => {
     const html = renderToStaticMarkup(<MobileTopBar />);
-    const [least, kept, most] = (/max-w-\[clamp\((\d+)px,calc\(100vw-(\d+)px\),(\d+)px\)\]/.exec(html) ?? []).slice(1).map(Number);
-    const field = (screen: number) => Math.min(Math.max(screen - kept, least), most);
-    // Measured in Chromium in the page's own type. The rest is the bar's edges and gap and the search field's own edges.
-    const [CHOOSE, LONGEST_FIELD] = [119, 132];
-    const search = (screen: number) => (screen < 400 ? 80 + 156 : 88 + 167);
-    for (const screen of [360, 375, 390, 412, 430]) {
-      expect(field(screen), `Choose a field at ${screen}`).toBeGreaterThanOrEqual(CHOOSE);
-      if (screen >= 375) expect(field(screen), `Water & ecology at ${screen}`).toBeGreaterThanOrEqual(LONGEST_FIELD);
-      expect(screen - Math.min(field(screen), LONGEST_FIELD), `the search text at ${screen}`).toBeGreaterThanOrEqual(search(screen));
-    }
-    // The narrower search field this counts on, on small phones only.
-    expect(html).toMatch(/<input[^>]*max-\[399px\]:pr-2 max-\[399px\]:pl-8 max-\[399px\]:placeholder:text-sm/);
+    // Measured in Chromium in the page's own type: the name with its lamp, and the search text in both of its sizes.
+    // The rest is the bar's edges and gap and the search field's own edges.
+    const NAME = 80;
+    const search = (screen: number) => (screen < 340 ? 80 + 156 : 88 + 167);
+    for (const screen of [320, 340, 360, 375, 390, 412, 430]) expect(screen - NAME, `the search text at ${screen}`).toBeGreaterThanOrEqual(search(screen));
+    expect(html).toContain('<h1 class="flex h-11 shrink-0 items-center gap-2 px-1.5 lg:px-2">');
+    // The narrower search field this counts on, on the smallest screens only.
+    expect(html).toMatch(/<input[^>]*max-\[339px\]:pr-2 max-\[339px\]:pl-8 max-\[339px\]:placeholder:text-sm/);
   });
 
   it("the desktop header carries the h1, the search field and the catalogue link", () => {
@@ -64,7 +60,7 @@ describe("the front door in the server HTML", () => {
     expect(html).not.toMatch(/\bplay\b/i);
     expect(html).not.toContain("aria-current");
     // Explore is one of the bar's plain buttons, in the phone's order.
-    expect(bar(html).slice(1)).toEqual(["Layers", "Reports", "Explore", "Share", "Tools"]);
+    expect(bar(html)).toEqual(["Layers", "Reports", "Explore", "Share", "Tools"]);
   });
 });
 

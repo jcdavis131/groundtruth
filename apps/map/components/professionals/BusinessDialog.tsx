@@ -154,8 +154,7 @@ export default function BusinessDialog() {
 
   function resolveFinalFocus() {
     if (opener.current?.isConnected && opener.current.getClientRects().length) return true;
-    const triggers = document.querySelectorAll<HTMLElement>("#professional-lens-trigger");
-    return Array.from(triggers).find((trigger) => trigger.getClientRects().length > 0) ?? true;
+    return document.getElementById("map-explore-trigger") ?? true;
   }
 
   return (

@@ -1,6 +1,6 @@
 "use client";
-// Explore: the tour, what is happening now, prepared places (each one a permalink) and the loaded
-// data as files. Eight places first; the others are one tap away.
+// Explore: the tour, what is happening now, the choice of a field, prepared places (each one a permalink) and the
+// loaded data as files. Eight places first; the others are one tap away.
 
 import { useState, type ReactNode } from "react";
 import { ArrowRight, ChevronDown, Compass, Download, Link2, Play, Zap, type LucideIcon } from "lucide-react";
@@ -112,14 +112,16 @@ export default function ExploreDialog() {
             <Start icon={Zap} onClick={liveNow}>Live now</Start>
           </div>
 
-          {persona && own.length > 0 && (
-            <section aria-labelledby="explore-own">
-              <h3 id="explore-own" className={`${headingStyle} mb-2`}>For your field: {persona.title}</h3>
-              <div className="flex flex-wrap gap-2">
-                {own.map((p) => <button key={p.id} type="button" onClick={() => goTo(p)} title={p.blurb} className={buttonStyle}>{p.title}</button>)}
-              </div>
-            </section>
-          )}
+          <section aria-labelledby="explore-own">
+            <h3 id="explore-own" className={`${headingStyle} mb-2`}>{persona ? `For your field: ${persona.title}` : "For your work"}</h3>
+            <div className="flex flex-wrap gap-2">
+              {own.map((p) => <button key={p.id} type="button" onClick={() => goTo(p)} title={p.blurb} className={buttonStyle}>{p.title}</button>)}
+              <button type="button" aria-haspopup="dialog" title="Start with the layers, a place and a walkthrough for your work" onClick={() => { setOpen(false); useLens.getState().setPickerOpen(true); }} className={buttonStyle}>
+                {persona ? "Change field" : "Choose a field"}
+                <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+              </button>
+            </div>
+          </section>
 
           <section aria-labelledby="explore-places" className="space-y-3">
             <h3 id="explore-places" className={headingStyle}>Places</h3>
