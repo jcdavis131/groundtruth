@@ -86,7 +86,9 @@ describe("the drop-in controls", () => {
     vi.stubEnv("BREAKWATER_DROP_IN", "page");
     const html = bar();
     expect(html).toContain('role="group" aria-label="Or start here"');
-    for (const { city } of PLACES) expect(html).toMatch(new RegExp(`<button type="button" title="[^"]+" class="min-h-11 [^"]*focus-visible:[^"]*">${city}</button>`));
+    for (const { city } of PLACES) expect(html).toMatch(new RegExp(`<button type="button" title="[^"]+" class="[^"]*min-h-11 [^"]*focus-visible:[^"]*">${city}</button>`));
+    // The drive on the globe reads its link when the page loads: a plain link, not a button.
+    expect(html).toMatch(/New York<\/button><a href="\/\?play=hudson" title="[^"]+" class="[^"]*min-h-11 [^"]*focus-visible:[^"]*">Hudson<\/a><button/);
     show(useDropIn, choose(begin(IDLE, "touch", "/"), SPOT));
     expect(bar()).not.toContain("Or start here");
   });

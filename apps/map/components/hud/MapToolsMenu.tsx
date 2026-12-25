@@ -198,10 +198,7 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                   useGlobe.getState().setSettingsOpen(true);
                 }}>Settings</ToolItem>
                 <AboutButton compact onOpen={dismissForDialog} finalFocus={() => trigger.current ?? true} />
-                {selected && <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>}
-              </section>
-              <section aria-label="More" className={`${sectionStyle} border-t border-border pt-1`}>
-                <ToolItem id="map-live-world-trigger" icon={Gamepad2} aria-pressed={worldOpen} onClick={() => {
+                {!mobile && <ToolItem id="map-live-world-trigger" icon={Gamepad2} aria-pressed={worldOpen} onClick={() => {
                   transfersFocus.current = true;
                   run(() => {
                     if (worldOpen) closeLiveWorld();
@@ -209,12 +206,11 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                       closeAllPanels();
                       useDesk.getState().setMode("hud");
                       useAscend.getState().stop();
-                      expandSheet(mobile);
                       void startLiveWorld();
                     }
                   });
-                }}>{worldOpen ? "Exit live world" : "Enter live world"}</ToolItem>
-                <a href="/practice/index.html#play" className={menuItemStyle}><Gamepad2 aria-hidden="true" className="size-4 shrink-0" />Practice course</a>
+                }}>{worldOpen ? "Exit live world" : "Live world"}</ToolItem>}
+                {selected && <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>}
               </section>
             </FadeContent>
           </Popover.Popup>

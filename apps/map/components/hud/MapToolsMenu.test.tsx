@@ -33,9 +33,7 @@ const sections = (mobile: boolean) => sectionsAfter("map-tools-trigger", mobile)
 const menu = (mobile: boolean, of = sections(mobile)) =>
   of.map((s) => [...s.matchAll(/<(button|a|p)[ >].*?<\/\1>/g)].map(([entry]) => entry.replace(/<[^>]*>/g, "")));
 
-const tools = (mobile: boolean) => ["Measure", "Time", "Home view", mobile ? "Share map" : "Desk workspace", "Settings", "About &amp; sources"];
-/** Here until they have a new place. */
-const MORE = ["Enter live world", "Practice course"];
+const tools = (mobile: boolean) => ["Measure", "Time", "Home view", mobile ? "Share map" : "Desk workspace", "Settings", "About &amp; sources", ...(mobile ? [] : ["Live world"])];
 const selected = () => show(useGlobe, { selected: { layer: "water", id: "a" } });
 
 describe("the Tools menu", () => {
@@ -43,8 +41,9 @@ describe("the Tools menu", () => {
     for (const back of undo.splice(0).reverse()) back();
   });
 
-  it("starts with six tools, and has Share on a phone where a computer has the workspace", () => {
-    for (const mobile of [true, false]) expect(menu(mobile)).toEqual([tools(mobile), MORE]);
+  it("has six tools on a phone, with Share; a computer has the workspace and the live world", () => {
+    expect(tools(true)).toHaveLength(6);
+    for (const mobile of [true, false]) expect(menu(mobile)).toEqual([tools(mobile)]);
   });
 
   it("offers Clear selection while something is selected, also when its record is not loaded, and not otherwise", () => {
@@ -55,15 +54,14 @@ describe("the Tools menu", () => {
   });
 
   // Entries fill two columns. One left over at the end takes the whole row, so no cell stays empty.
-  it.each<[string, number[], () => void]>([
-    ["nothing selected", [0, 0], () => {}],
-    ["a selection", [1, 0], selected],
-  ])("fills its two columns with %s", (_, left, set) => {
+  it.each<[string, () => void]>([
+    ["nothing selected", () => {}],
+    ["a selection", selected],
+  ])("fills its two columns with %s", (_, set) => {
     set();
     for (const mobile of [true, false]) {
-      expect(menu(mobile).map((entries) => entries.length % 2)).toEqual(left);
       for (const s of sections(mobile)) expect(s).toMatch(/^[^>]*grid-cols-2[^>]*:last-child:nth-child\(odd\)\]:col-span-2/);
-      expect(sections(mobile).join("").match(/col-span-2/g)).toHaveLength(2);
+      expect(sections(mobile).join("").match(/col-span-2/g)).toHaveLength(1);
     }
   });
 });

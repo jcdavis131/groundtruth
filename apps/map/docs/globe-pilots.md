@@ -1,6 +1,6 @@
 # Globe pilots
 
-The link `/?play=hudson` opens a drive on the main globe. The drive
+**Drop in → Hudson**, or the link `/?play=hudson`, opens a drive on the main globe. The drive
 spawns seven named autonomous pilots (Learner, Courier, Drifter, Scout,
 Racer, Skipper, Rescue) alongside your car, all on one shared fixed
 60 Hz tick. Tap a roster name to spectate, **Drive**
