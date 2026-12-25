@@ -72,21 +72,21 @@ export default function AscendCaption() {
   const last = a.index >= a.steps.length - 1;
   const left = Math.max(0, Math.ceil((STEP_MS - (now - a.startedAt)) / 1000));
   const power = node.areaKm2 && node.areaKm2 > 0 ? Math.floor(Math.log10(node.areaKm2)) : null;
-  const btn = "flex h-8 flex-1 items-center justify-center gap-2 border border-border px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-primary disabled:opacity-40";
+  const btn = "flex min-h-11 flex-1 items-center justify-center gap-2 border border-border px-3 text-[13px] text-foreground/80 hover:bg-accent hover:text-primary disabled:opacity-40";
 
   return (
     <div
       data-ascend-controls
       role="status"
       aria-live="polite"
-      className="pointer-events-auto absolute inset-x-2 top-[calc(max(8px,env(safe-area-inset-top))_+_102px)] z-30 md:inset-x-auto md:bottom-[104px] md:left-1/2 md:top-auto md:w-[480px] md:-translate-x-1/2"
+      className="pointer-events-auto absolute inset-x-2 top-[calc(max(8px,env(safe-area-inset-top))_+_58px)] z-30 md:inset-x-auto md:bottom-[104px] md:left-1/2 md:top-auto md:w-[480px] md:-translate-x-1/2"
     >
       <div className="hud-panel hud-panel-lit hud-enter" key={id}>
         <div className="flex h-9 items-center justify-between border-b border-border px-3">
           <span className="hud-label text-signal">
             Ascend · {a.index + 1}/{a.steps.length}
           </span>
-          <span className="text-[9px] tabular-nums text-muted-foreground">
+          <span className="text-xs tabular-nums text-muted-foreground">
             {a.manual ? "step with ← →" : last ? "top of the stack" : `next in ${left}s · tap to stop`}
           </span>
         </div>
@@ -114,19 +114,19 @@ export default function AscendCaption() {
         </div>
         <div className="flex gap-2 border-t border-border p-2">
           <button type="button" className={btn} onClick={() => a.prev()} disabled={a.index === 0} aria-label="Previous stratum">
-            <ChevronLeft className="size-3" /> Down
+            <ChevronLeft className="size-4" /> Down
           </button>
           <button type="button" className={btn} onClick={() => a.next()} disabled={last} aria-label="Next stratum">
-            Up <ChevronRight className="size-3" />
+            Up <ChevronRight className="size-4" />
           </button>
           <button
             type="button"
             onClick={() => a.stop()}
-            className="flex h-8 items-center justify-center gap-2 border border-border px-3 text-[10px] text-foreground/80 hover:bg-accent hover:text-alert"
+            className="flex min-h-11 items-center justify-center gap-2 border border-border px-3 text-[13px] text-foreground/80 hover:bg-accent hover:text-alert"
             aria-label="Stop the ascent"
             title="Stop the ascent"
           >
-            <Square className="size-3" />
+            <Square className="size-4" />
           </button>
         </div>
       </div>

@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FEATURED, PRESETS } from "@/lib/explore/presets";
 import { useLens } from "@/lib/personas/store";
 import { useGlobe } from "@/lib/store/globe";
+import { useTeleport } from "@/lib/live/teleportStore";
 import ExploreDialog from "./ExploreDialog";
+import MobileTopBar from "./MobileTopBar";
+import TeleportCaption from "./TeleportCaption";
+import TourCaption from "./TourCaption";
 
 vi.mock("@/components/ui/dialog", () => {
   const Pass = ({ children }: { children?: ReactNode }) => children;
@@ -55,5 +59,24 @@ describe("Explore", () => {
     show(useLens, { personaId: "water" });
     const own = words(drawn().split('aria-labelledby="explore-own"')[1].split("</section>")[0]);
     expect(own).toMatch(/^[^"]*For your field: .*Calaveras & Braunig.*Lake Mead & Hoover Dam$/);
+  });
+});
+
+describe("the card of a guided flight", () => {
+  afterEach(() => { for (const back of undo.splice(0).reverse()) back(); });
+  const examples = () => /<div class="([^"]*)" aria-label="Example searches"/.exec(renderToStaticMarkup(<MobileTopBar />))![1];
+
+  it.each([
+    ["the tour", () => show(useGlobe, { tour: { ...useGlobe.getInitialState().tour, active: true } }), TourCaption],
+    ["Live now", () => show(useTeleport, { active: true }), TeleportCaption],
+  ])("of %s takes the place of the examples on a phone, with full buttons and a way out", (_, start, Card) => {
+    expect(examples()).not.toContain("invisible");
+    start();
+    expect(examples()).toContain("invisible");
+    const card = renderToStaticMarkup(<Card />);
+    expect(card).toMatch(/aria-label="Stop /);
+    expect(buttons(card).length).toBe(3);
+    for (const b of buttons(card)) expect(b).toContain("min-h-11");
+    expect(card).not.toMatch(/text-\[(8|9|10)/);
   });
 });
