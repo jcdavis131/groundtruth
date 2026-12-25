@@ -3,7 +3,7 @@
 // sources it already uses (lib/whatshere/here.ts). Opened by a right-click on
 // the globe, or from ⌘K for the camera target.
 
-import { Crosshair, Droplets, Landmark, MapPin, MessageCircleQuestionMark, X } from "lucide-react";
+import { Crosshair, Droplets, Landmark, Layers3, MapPin, MessageCircleQuestionMark, X } from "lucide-react";
 import DropInButton from "@/components/dropin/DropInButton";
 import DropLinkButton from "@/components/dropin/LinkButton";
 import { useHere, closeHere, hereNearest, type HereState, type SurveyAnswer } from "@/lib/whatshere/here";
@@ -17,6 +17,8 @@ import { askJevAboutPoint } from "@/lib/jev/store";
 import { panelInSight } from "@/lib/mobile/store";
 import { useJevOn } from "./AskJevOverlay";
 import { startFieldTrip } from "@/lib/fieldtrip/actions";
+import { useStrata, type LonLat } from "@/lib/fabric/strataStore";
+import { setPanel } from "@/lib/personas/actions";
 
 function Part<T>({ title, who, state, children }: { title: string; who: string; state: HereState<T> | undefined; children: (data: T) => React.ReactNode }) {
   if (!state) return null;
@@ -33,6 +35,14 @@ function Part<T>({ title, who, state, children }: { title: string; who: string; 
       <div className="text-[8.5px] text-muted-foreground/70">{who}</div>
     </section>
   );
+}
+
+/** The county, the district, the watershed and the others around this very point, whatever the camera does next. */
+export function showBoundaries({ lon, lat }: LonLat) {
+  useStrata.getState().setPin({ lon, lat });
+  setPanel("strata", true);
+  // The list opens above this panel; the focus takes the visitor to it.
+  setTimeout(() => document.getElementById("boundaries")?.focus());
 }
 
 export default function WhatsHerePanel() {
@@ -80,6 +90,9 @@ export default function WhatsHerePanel() {
       <div className="px-3 pb-2">
         <button type="button" onClick={() => startFieldTrip({ lon: pick.lon, lat: pick.lat })} className="flex min-h-11 w-full items-center justify-center gap-2 border border-primary/50 px-3 text-[12px] text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
           <MapPin className="size-3.5" /> Start field trip here
+        </button>
+        <button type="button" onClick={() => showBoundaries(pick)} className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 border border-primary/50 px-3 text-[12px] text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          <Layers3 className="size-3.5" /> Show these boundaries
         </button>
         <DropInButton
           spot={{ lat: pick.lat, lon: pick.lon }}

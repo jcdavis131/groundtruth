@@ -142,11 +142,11 @@ export default function StrataRail() {
   const anchor = pin ?? (fabric ? { lon: fabric.point.lon, lat: fabric.point.lat } : null);
 
   return (
-    <section className="pointer-events-auto w-full" aria-label="Constructs stack">
+    <section id="boundaries" tabIndex={-1} className="pointer-events-auto w-full outline-none" aria-label="Boundaries">
       <div className={`hud-panel ${focus ? "hud-panel-lit" : ""}`}>
         {/* Row 1: the title, the count and the controls. */}
         <div className="flex h-10 items-center gap-1 border-b border-border pl-3 pr-1">
-          <span className="hud-label">Strata</span>
+          <span className="hud-label">Boundaries</span>
           <span className="ml-1.5 text-[10px] tabular-nums text-muted-foreground">{nodes.length ? nodes.length : st?.loading ? "…" : "—"}</span>
           <span className="flex-1" />
           <button type="button" className={iconBtn} onClick={() => useAscend.getState().start()} disabled={!nodes.length || ascending} title="Ascend: fly up through the stack, smallest to largest" aria-label="Ascend through the stack">
@@ -176,7 +176,7 @@ export default function StrataRail() {
               <Unlock className="size-3.5" />
             </button>
           )}
-          <button type="button" className={`${iconBtn} hidden md:flex`} onClick={() => setRailOpen(false)} aria-label="Close the strata rail">
+          <button type="button" className={`${iconBtn} hidden md:flex`} onClick={() => setRailOpen(false)} aria-label="Close boundaries">
             <X className="size-3.5" />
           </button>
         </div>
