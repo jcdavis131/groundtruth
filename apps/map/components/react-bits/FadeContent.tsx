@@ -10,6 +10,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 interface FadeContentProps {
   children: ReactNode;
   className?: string;
+  /** Marks a report for `panelInSight` (lib/mobile/store.ts). */
+  "data-panel"?: string;
   /** Entrance duration in milliseconds. */
   duration?: number;
   /** Delay in milliseconds, within the 250 ms total motion budget. */
@@ -22,7 +24,7 @@ function boundedTime(value: number, max: number) {
   return Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : 0;
 }
 
-export default function FadeContent({ children, className, duration = 180, delay = 0 }: FadeContentProps) {
+export default function FadeContent({ children, className, duration = 180, delay = 0, "data-panel": panel }: FadeContentProps) {
   const ref = useRef<HTMLDivElement>(null);
   const played = useRef(false);
 
@@ -76,5 +78,5 @@ export default function FadeContent({ children, className, duration = 180, delay
     };
   }, [duration, delay]);
 
-  return <div ref={ref} className={className}>{children}</div>;
+  return <div ref={ref} className={className} data-panel={panel}>{children}</div>;
 }

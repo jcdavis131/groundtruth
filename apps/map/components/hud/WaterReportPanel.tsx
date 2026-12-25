@@ -102,7 +102,7 @@ export default function WaterReportPanel() {
   if (!open) return null;
 
   return (
-    <FadeContent className="hud-panel report-panel pointer-events-auto flex max-h-[min(68vh,760px)] flex-col">
+    <FadeContent data-panel="water" className="hud-panel report-panel pointer-events-auto flex max-h-[min(68vh,760px)] flex-col">
       <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-4">
         <div className="min-w-0">
           <h2 className="hud-label">
