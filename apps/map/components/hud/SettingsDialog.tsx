@@ -1,6 +1,6 @@
 "use client";
-// Settings: optional API keys (stored in localStorage only), display prefs,
-// data source choices. Everything works with the form left empty.
+// Settings: display prefs with the theme and voice control, data source
+// choices, optional API keys (stored in localStorage only). Everything works with the form left empty.
 
 import { ExternalLink, Eye, EyeOff, LocateFixed, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { useGlobe } from "@/lib/store/globe";
 import { API_KEYS, useSettings, type ApiKeyId, type Prefs } from "@/lib/store/settings";
 import { SATELLITE_GROUPS } from "@/lib/layers/satellites";
+import { closeVoice, startVoice, useVoice } from "@/lib/voice/session";
+import { applyTheme, useTheme } from "./ThemeToggle";
 
 const GROUPS = ["Globe", "Aircraft", "Ships", "Cameras", "Voice"] as const;
 
@@ -22,18 +24,19 @@ export default function SettingsDialog() {
       <DialogContent className="hud-panel max-h-[88vh] w-[min(720px,calc(100vw-24px))] overflow-y-auto rounded-none p-0 sm:max-w-[720px]">
         <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle className="hud-display text-lg text-primary">Settings</DialogTitle>
-          <DialogDescription className="text-[11px] text-muted-foreground">
-            Everything works with no keys. Keys are stored in this browser&apos;s localStorage only and
-            sent solely to this app&apos;s own /api routes or the vendor SDK they belong to.
-          </DialogDescription>
+          <DialogDescription className="text-xs text-muted-foreground">What you set here stays in this browser.</DialogDescription>
         </DialogHeader>
-        <Tabs defaultValue="keys" className="px-5 pb-5 pt-3">
-          <TabsList className="mb-3">
-            <TabsTrigger value="keys">API keys</TabsTrigger>
-            <TabsTrigger value="display">Display</TabsTrigger>
-            <TabsTrigger value="data">Data</TabsTrigger>
+        <Tabs defaultValue="display" className="px-5 pb-5 pt-3">
+          <TabsList className="mb-3 pointer-coarse:h-[52px]!">
+            <TabsTrigger value="display" className="px-3">Display</TabsTrigger>
+            <TabsTrigger value="data" className="px-3">Data</TabsTrigger>
+            <TabsTrigger value="keys" className="px-3">API keys</TabsTrigger>
           </TabsList>
           <TabsContent value="keys" className="space-y-5">
+            <p className="text-xs text-muted-foreground">
+              Everything works with no keys. Keys are stored in this browser&apos;s localStorage only and
+              sent solely to this app&apos;s own /api routes or the vendor SDK they belong to.
+            </p>
             {GROUPS.map((g) => (
               <section key={g}>
                 <div className="hud-label mb-2">{g}</div>
@@ -46,6 +49,8 @@ export default function SettingsDialog() {
             ))}
           </TabsContent>
           <TabsContent value="display" className="space-y-3">
+            <ThemeSwitch />
+            <VoiceSwitch />
             <PrefSwitch id="scanlines" label="Scanlines & sweep overlay" />
             <PrefSwitch id="cinematic" label="Cinematic idle drift (orbits after 12 s without input)" />
             <PrefSwitch id="labels" label="Labels on small layers" />
@@ -125,15 +130,38 @@ function KeyField({ id }: { id: ApiKeyId }) {
   );
 }
 
+function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border border-border/60 px-3 py-2 text-[13px]">
+      <span>
+        {label}
+        {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      </span>
+      <Switch size="sm" checked={checked} onCheckedChange={onChange} />
+    </label>
+  );
+}
+
 function PrefSwitch({ id, label }: { id: keyof Prefs; label: string }) {
   const value = useSettings((s) => s.prefs[id]) as boolean;
   const setPref = useSettings((s) => s.setPref);
-  return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 border border-border/60 px-3 py-2 text-[11px]">
-      <span>{label}</span>
-      <Switch size="sm" checked={value} onCheckedChange={(v) => setPref(id, v as never)} />
-    </label>
-  );
+  return <SwitchRow label={label} checked={value} onChange={(on) => setPref(id, on as never)} />;
+}
+
+function ThemeSwitch() {
+  return <SwitchRow label="Dark theme" checked={useTheme() === "dark"} onChange={(on) => applyTheme(on ? "dark" : "light")} />;
+}
+
+/** On: Settings closes, the voice bar is on the map and listens. */
+export function switchVoice(on: boolean): void {
+  if (!on) return closeVoice();
+  useGlobe.getState().setSettingsOpen(false);
+  void startVoice();
+}
+
+function VoiceSwitch() {
+  const on = useVoice((s) => s.open);
+  return <SwitchRow label="Voice control" hint="Say, for example: show me flights over Austin" checked={on} onChange={switchVoice} />;
 }
 
 /** Scene.verticalExaggeration, 1× to 3×: what the terrain shows, stretched upward; heights read anywhere stay true. */
@@ -142,10 +170,10 @@ function TerrainExaggeration() {
   const terrain = useSettings((s) => s.prefs.terrain);
   const setPref = useSettings((s) => s.setPref);
   return (
-    <label className="flex items-center justify-between gap-3 border border-border/60 px-3 py-2 text-[11px]">
+    <label className="flex items-center justify-between gap-3 border border-border/60 px-3 py-2 text-[13px]">
       <span className={terrain ? "" : "text-muted-foreground"}>
         Terrain exaggeration <span className="tabular-nums text-foreground">{value.toFixed(1)}×</span>
-        <span className="block text-[9px] text-muted-foreground">Stretches the relief you see upward; elevations the app reports are never exaggerated.</span>
+        <span className="block text-xs text-muted-foreground">Stretches the relief you see upward; elevations the app reports are never exaggerated.</span>
       </span>
       <input
         type="range"

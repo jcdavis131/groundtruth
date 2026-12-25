@@ -1,9 +1,8 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, CircleStop, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Zap, type LucideIcon } from "lucide-react";
+import { ChevronDown, CircleStop, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Layers3, Link2, Ruler, Settings2, Sparkles, Zap, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
-import DropInButton from "@/components/dropin/DropInButton";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
 import { setMeasureMode } from "@/lib/globe/measure";
@@ -19,12 +18,10 @@ import { useDesk } from "@/lib/desk/store";
 import { useAscend } from "@/lib/fabric/strataClient";
 import AboutButton from "./AboutDialog";
 import DeskToggle from "./DeskToggle";
-import { applyTheme, currentTheme } from "./ThemeToggle";
 import { openClock } from "./Timeline";
-import VoiceControl from "./VoiceControl";
 
 const focusStyle = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
-/** Two columns. An entry left over at the end stands in the middle of a whole row, and the voice messages take one of their own, so no place stays empty. */
+/** Two columns. An entry left over at the end stands in the middle of a whole row, so no place stays empty. */
 export const sectionStyle = "mt-1 grid grid-flow-dense grid-cols-2 gap-x-1 [&>:last-child:nth-child(odd)]:col-span-2 [&>:last-child:nth-child(odd)]:justify-center";
 export const menuItemStyle = `inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2.5 py-1 text-left text-[13px] leading-tight text-foreground hover:bg-accent aria-pressed:bg-accent ${focusStyle}`;
 
@@ -179,7 +176,7 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
         <Ellipsis aria-hidden="true" className={mobile ? "size-[17px] shrink-0" : "size-4 shrink-0"} />
         Tools
       </Popover.Trigger>
-      {/* Keep voice sessions and keyboard shortcuts mounted when the menu closes. */}
+      {/* Keep the workspace's keyboard shortcut mounted when the menu closes. */}
       <Popover.Portal keepMounted>
         <Popover.Positioner align="end" side={mobile ? "top" : "bottom"} sideOffset={mobile ? menuOffset : 8} collisionPadding={12} className="z-50">
           <Popover.Popup
@@ -189,19 +186,36 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
           >
             <Popover.Title className="hud-display px-2.5 py-1 text-base font-semibold text-foreground">Map tools</Popover.Title>
             <FadeContent>
-              <section aria-label="Analysis" className={sectionStyle}>
+              <section aria-label="Tools" className={sectionStyle}>
+                <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
+                <ToolItem icon={Clock} onClick={() => {
+                  // The clock takes the focus.
+                  transfersFocus.current = true;
+                  run(openClock);
+                }}>Time</ToolItem>
+                <ToolItem icon={Home} onClick={() => run(homeView)}>Home view</ToolItem>
+                {mobile
+                  ? <ToolItem icon={Link2} onClick={() => run(() => setPanel("share", true))}>Share map</ToolItem>
+                  : <DeskToggle menuItemClassName={menuItemStyle} onSelect={() => setOpen(false)} />}
+                <ToolItem icon={Settings2} aria-haspopup="dialog" onClick={() => {
+                  dismissForDialog();
+                  useGlobe.getState().setSettingsOpen(true);
+                }}>Settings</ToolItem>
+                <AboutButton compact onOpen={dismissForDialog} finalFocus={() => trigger.current ?? true} />
+                {selected && <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>}
+              </section>
+              <section aria-label="More" className={`${sectionStyle} border-t border-border pt-1`}>
                 <ToolItem icon={Layers3} aria-pressed={openPanels.includes("strata")} onClick={() => run(() => togglePanel("strata", mobile))}>Boundary stack</ToolItem>
                 <ToolItem icon={Sparkles} aria-pressed={insights} onClick={() => run(() => {
                   if (!insights) expandSheet(mobile);
                   useGlobe.getState().setInsightsOpen(!insights);
                 })}>Insights</ToolItem>
-              </section>
-              <section aria-label="Play and map controls" className={`${sectionStyle} border-t border-border pt-1`}>
-                <DropInButton className={menuItemStyle} onSelect={() => {
-                  // The drop-in bar takes the focus.
-                  transfersFocus.current = true;
-                  setOpen(false);
-                }} />
+                <ToolItem icon={Zap} onClick={() => run(() => {
+                  const state = useTeleport.getState();
+                  if (state.active) state.next();
+                  else void state.start();
+                })}>{teleporting ? "Next teleport stop" : "Start teleporting"}</ToolItem>
+                {teleporting && <ToolItem icon={CircleStop} onClick={() => run(() => useTeleport.getState().stop())}>Stop teleporting</ToolItem>}
                 <ToolItem id="map-live-world-trigger" icon={Gamepad2} aria-pressed={worldOpen} onClick={() => {
                   transfersFocus.current = true;
                   run(() => {
@@ -216,32 +230,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                   });
                 }}>{worldOpen ? "Exit live world" : "Enter live world"}</ToolItem>
                 <a href="/practice/index.html#play" className={menuItemStyle}><Gamepad2 aria-hidden="true" className="size-4 shrink-0" />Practice course</a>
-                <ToolItem icon={Home} onClick={() => run(homeView)}>Home view</ToolItem>
-                <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
-                <ToolItem icon={Clock} onClick={() => {
-                  // The clock takes the focus.
-                  transfersFocus.current = true;
-                  run(openClock);
-                }}>Time</ToolItem>
-                <ToolItem icon={Zap} onClick={() => run(() => {
-                  const state = useTeleport.getState();
-                  if (state.active) state.next();
-                  else void state.start();
-                })}>{teleporting ? "Next teleport stop" : "Start teleporting"}</ToolItem>
-                {teleporting && <ToolItem icon={CircleStop} onClick={() => run(() => useTeleport.getState().stop())}>Stop teleporting</ToolItem>}
-                {selected && <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>}
-              </section>
-              <section aria-label="Workspace and resources" className={`${sectionStyle} border-t border-border pt-1`}>
-                <VoiceControl menuItemClassName={menuItemStyle} />
-                {mobile
-                  ? <ToolItem icon={Link2} onClick={() => run(() => setPanel("share", true))}>Share map</ToolItem>
-                  : <DeskToggle menuItemClassName={menuItemStyle} onSelect={() => setOpen(false)} />}
-                <ToolItem icon={Moon} onClick={() => applyTheme(currentTheme() === "dark" ? "light" : "dark")}>Toggle theme</ToolItem>
-                <ToolItem icon={Settings2} aria-haspopup="dialog" onClick={() => {
-                  dismissForDialog();
-                  useGlobe.getState().setSettingsOpen(true);
-                }}>Settings and keys</ToolItem>
-                <AboutButton compact onOpen={dismissForDialog} finalFocus={() => trigger.current ?? true} />
               </section>
             </FadeContent>
           </Popover.Popup>
