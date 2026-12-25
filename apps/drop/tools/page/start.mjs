@@ -82,6 +82,7 @@ export default ({ test, browser, until, shot, isTiles, isStreets, replies }) => 
   async function told(v) {
     assert.equal(await v.page.getByText(LOST, { exact: true }).count(), 1);
     assert.ok(await v.page.getByText(LOST, { exact: true }).isVisible());
+    assert.equal(await v.page.getByRole("alert").filter({ hasText: LOST }).count(), 1, "a screen reader says it by itself");
     assert.ok(!(await v.page.locator("#retry").isVisible()), "one button to try again, not two");
     const box = await v.button.boundingBox();
     assert.ok(box.width >= 44 && box.height >= 44, `the button is ${box.width} x ${box.height}`);
@@ -229,6 +230,17 @@ export default ({ test, browser, until, shot, isTiles, isStreets, replies }) => 
     const v = await open({ size: LITTLE });
     await v.landed();
     assert.deepEqual([await v.everShown(), v.trouble], [false, []]);
+    await v.close();
+  });
+  test("a stylesheet that takes its time does not hold up main.js", async () => {
+    const v = await open({ lose: { "style.css": silent } });
+    await until(() => ["style.css", "main.js"].every((file) => v.asked.includes(file)), "main.js to be asked for while style.css is under way");
+    await v.close();
+  });
+  test("the browser gets its own reply to compile, which it can keep for the next visit, and not one put together here", async () => {
+    const v = await open({ before: () => { const real = WebAssembly.instantiateStreaming; WebAssembly.instantiateStreaming = (reply, imports) => { window.compiled = reply.url; return real.call(WebAssembly, reply, imports); }; } });
+    await v.went();
+    assert.match(await v.page.evaluate(() => window.compiled), /\/drop\/drop\.wasm$/);
     await v.close();
   });
   test("a page put to sleep or hidden for a minute, twice while it loads, shows none of this", async () => {

@@ -145,8 +145,13 @@
 
 <p id="credit" class="glass">&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener" target="_blank">OpenStreetMap contributors</a><span id="credit-ground"></span></p>
 <noscript><p class="glass" style="position:fixed;inset:auto 16px 60px;z-index:9;padding:12px">This page draws a city in your browser and needs JavaScript to do it.</p></noscript>
+<script type="module">
+import { start } from "./main.js";
+start();
+</script>
 <script>
 // Files of the page can get lost on the way, main.js among them: then nothing but this is left to say so.
+// It stands below the module, because a plain script waits for style.css and would keep main.js waiting too.
 {
   const $ = (id) => document.getElementById(id);
   const tell = (lost) => { $("lost").hidden = $("reload").hidden = !lost; };
@@ -168,10 +173,6 @@
   addEventListener("drop-bytes", heard);
   new PerformanceObserver(heard).observe({ type: "resource" });
 }
-</script>
-<script type="module">
-import { start } from "./main.js";
-start();
 </script>
 </body>
 </html>
