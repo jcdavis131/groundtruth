@@ -95,6 +95,7 @@ function Files() {
   return (
     <section aria-labelledby="explore-files">
       <h3 id="explore-files" className={`${headingStyle} mb-2`}>Files of what is loaded</h3>
+      <p role="status" className="text-[13px] text-foreground not-empty:mb-2">{none}</p>
       <div className="flex flex-wrap gap-2">
         {files.map(([label, save, count]) => (
           <button key={label} type="button" onClick={() => setNone(save())} className={buttonStyle}>
@@ -102,7 +103,6 @@ function Files() {
           </button>
         ))}
       </div>
-      <p role="status" className="text-[13px] text-foreground not-empty:mt-2">{none}</p>
     </section>
   );
 }

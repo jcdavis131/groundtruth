@@ -422,8 +422,9 @@ export function currentShare(): ShareState {
     lens: useLens.getState().personaId ?? undefined,
     embed: st.embed || undefined,
     zoning: zoning ? { lat: zoning.lat, lon: zoning.lon } : undefined,
-    pin: strata.pin ?? undefined,
-    cmp: strata.compare ?? undefined,
+    // A link with a pin switches the layer on, so it carries one only while the layer is on.
+    pin: (st.layers.constructs && strata.pin) || undefined,
+    cmp: (st.layers.constructs && strata.compare) || undefined,
     space: st.spaceWeatherOpen || undefined,
     shape: completeShape(st.measure.shape),
     parcel,
@@ -567,7 +568,12 @@ export function applyShare(s: ShareState, opts: { fly?: boolean } = {}): void {
     setTimeout(() => void identifyZoning(z.lon, z.lat), opts.fly !== false && s.lat != null ? 4200 : 300);
   }
   if (s.report) st.setWaterReportOpen(true);
-  if (s.market) st.setMarketReportOpen(true);
+  if (s.market) {
+    // The report knows its county from these layers. A link from before they came with it would open it empty.
+    const { realestate, commerce } = useGlobe.getState().layers;
+    if (!realestate && !commerce) st.setLayer("realestate", true);
+    st.setMarketReportOpen(true);
+  }
   if (s.space) st.setSpaceWeatherOpen(true);
   // Terrain and the sea level scenario are display settings: a link that carries them sets them.
   if (s.terrain != null || s.slr != null || s.wb != null || s.ty != null || s.ny != null || s.sv != null || s.hs != null || s.bb != null || s.wr != null || s.wrs != null || s.hv != null || s.hp != null) {

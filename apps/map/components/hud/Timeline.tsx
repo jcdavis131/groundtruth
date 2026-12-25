@@ -26,13 +26,13 @@ export function openClock(): void {
 /** Live time again. Where nobody asked for the clock it goes, and the focus with it goes back to where a clock is opened. */
 export function returnToLive(): void {
   goLive();
+  // A release's day set this clock, and a link that carries it would set it again.
+  useReleases.getState().setVintage(null);
   if (useGlobe.getState().clockBar === "hidden") document.getElementById("map-tools-trigger")?.focus({ preventScroll: true });
 }
 
 export function closeClock(): void {
   useGlobe.getState().setClockBar("hidden");
-  // A release's day set this clock, and a link that carries it would set it again.
-  useReleases.getState().setVintage(null);
   returnToLive();
 }
 
@@ -58,7 +58,7 @@ function Clock({ compact }: { compact: boolean }) {
   const farOff = Math.abs(clock.offsetMs) > RANGE_MS + 60_000;
 
   return (
-    <div data-hud-occluder className={compact ? "map-timeline pointer-events-auto w-full" : "map-timeline pointer-events-auto col-start-2 w-[440px] max-w-[calc(100vw-24px)]"}>
+    <div data-hud-occluder className={compact ? "map-timeline pointer-events-auto w-full" : "map-timeline pointer-events-auto col-start-2 w-[440px] max-w-full"}>
       <div className="hud-panel px-2 py-1">
         <div className="flex min-h-10 items-center gap-1">
           <button type="button" onClick={returnToLive} aria-pressed={live} className="hud-btn !px-2" title="Return to live time">

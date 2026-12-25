@@ -54,6 +54,12 @@ function detailLine(s: InsideStats | null): string {
   return parts.length ? parts.join(" · ") : "Nothing loaded on the globe falls inside it yet; switch on gauges, wells, companies or banks to join them.";
 }
 
+/** The X of the list. The focus goes to Reports, which opens What's here again. */
+export function leaveBoundaries(): void {
+  closeBoundaries();
+  document.getElementById("map-role-trigger")?.focus({ preventScroll: true });
+}
+
 export default function StrataRail() {
   const on = useGlobe((s) => s.layers.constructs);
   const st = useGlobe((s) => s.status.constructs);
@@ -144,9 +150,9 @@ export default function StrataRail() {
     <section id="boundaries" tabIndex={-1} className="pointer-events-auto w-full outline-none" aria-label="Boundaries">
       <div className={`hud-panel ${focus ? "hud-panel-lit" : ""}`}>
         {/* Row 1: the title, the count and the controls. */}
-        <div className="flex h-10 items-center gap-1 border-b border-border pl-3 pr-1">
+        <div className="flex h-10 items-center gap-1 border-b border-border pl-3 pr-1 max-[339px]:gap-0">
           <span className="hud-label">Boundaries</span>
-          <span className="ml-1.5 text-[10px] tabular-nums text-muted-foreground">{nodes.length ? nodes.length : st?.loading ? "…" : "—"}</span>
+          <span className="ml-1.5 text-[10px] tabular-nums text-muted-foreground max-[339px]:hidden">{nodes.length ? nodes.length : st?.loading ? "…" : "—"}</span>
           <span className="flex-1" />
           <button type="button" className={iconBtn} onClick={() => useAscend.getState().start()} disabled={!nodes.length || ascending} title="Ascend: fly up through the stack, smallest to largest" aria-label="Ascend through the stack">
             <ArrowUpToLine className="size-3.5" />
@@ -175,7 +181,7 @@ export default function StrataRail() {
               <Unlock className="size-3.5" />
             </button>
           )}
-          <button type="button" className={iconBtn} onClick={() => { closeBoundaries(); document.getElementById("map-role-trigger")?.focus({ preventScroll: true }); }} aria-label="Close boundaries">
+          <button type="button" className={iconBtn} onClick={leaveBoundaries} aria-label="Close boundaries">
             <X className="size-3.5" />
           </button>
         </div>

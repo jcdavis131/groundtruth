@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useGlobe } from "@/lib/store/globe";
+import { setPanel } from "@/lib/personas/actions";
 import { LAYER_BY_ID } from "@/lib/layers";
 import type { LayerFeature, LayerId } from "@/lib/layers/types";
 import { allRenderers, getRenderer } from "@/lib/globe/registry";
@@ -120,10 +121,10 @@ function Stack({ fabric }: { fabric: Fabric }) {
         </div>
       )}
       <div className="mt-1 flex flex-wrap gap-x-3 text-[9px]">
-        <button type="button" className="text-primary hover:underline" onClick={() => useGlobe.getState().setWaterReportOpen(true)}>
+        <button type="button" className="text-primary hover:underline" onClick={() => setPanel("water", true)}>
           Water report here
         </button>
-        <button type="button" className="text-primary hover:underline" onClick={() => useGlobe.getState().setMarketReportOpen(true)}>
+        <button type="button" className="text-primary hover:underline" onClick={() => setPanel("market", true)}>
           Market report here
         </button>
         <a className="text-primary hover:underline" href={api} target="_blank" rel="noreferrer">

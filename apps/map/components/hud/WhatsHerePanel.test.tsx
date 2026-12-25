@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useStrata } from "@/lib/fabric/strataStore";
 import { closeAllPanels, closeBoundaries, openPanels } from "@/lib/mobile/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
-import WhatsHerePanel, { showBoundaries } from "./WhatsHerePanel";
+import { leaveBoundaries } from "./StrataRail";
+import WhatsHerePanel, { goTo, showBoundaries } from "./WhatsHerePanel";
 
 describe("the boundaries of a place", () => {
   const first = useHere.getInitialState();
@@ -35,6 +37,16 @@ describe("the boundaries of a place", () => {
     expect(focus).toHaveBeenCalledOnce();
   });
 
+  it("go with their X, which gives the focus to Reports", () => {
+    const focus = vi.fn();
+    vi.stubGlobal("document", { getElementById: (id: string) => (id === "map-role-trigger" ? { focus } : null) });
+    useStrata.setState({ pin: { lon: -97.743, lat: 30.267 }, railOpen: true });
+    leaveBoundaries();
+    expect(useStrata.getState()).toMatchObject({ pin: null, railOpen: false });
+    expect(focus).toHaveBeenCalledOnce();
+    expect(readFileSync(new URL("./StrataRail.tsx", import.meta.url), "utf8")).toContain('onClick={leaveBoundaries} aria-label="Close boundaries"');
+  });
+
   it.each([["its X", closeBoundaries], ["closing every panel", closeAllPanels]])("%s lets go of the place, but not while two places are compared", (_, close) => {
     const place = { lon: -97.743, lat: 30.267 };
     useStrata.setState({ pin: place, railOpen: true });
@@ -44,5 +56,24 @@ describe("the boundaries of a place", () => {
     close();
     expect(useStrata.getState()).toMatchObject({ pin: place, railOpen: false });
     useStrata.setState({ compare: null });
+  });
+});
+
+describe("a report of a place", () => {
+  it.each([["market", ["realestate", "commerce", "trade"]], ["water", ["water", "groundwater"]]] as const)("opens %s with the layers it is made of", (report, layers) => {
+    for (const id of layers) useGlobe.getState().setLayer(id, false);
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    goTo({ lon: -97.7431, lat: 30.2672 }, report);
+    expect(openPanels()).toContain(report);
+    expect(layers.map((id) => useGlobe.getState().layers[id])).toEqual(layers.map(() => true));
+    vi.unstubAllGlobals();
+    closeAllPanels();
+    for (const id of layers) useGlobe.getState().setLayer(id, false);
+  });
+
+  it("does so from every button in the panels", () => {
+    for (const file of ["./WhatsHerePanel.tsx", "./ConstructAside.tsx"]) {
+      expect(readFileSync(new URL(file, import.meta.url), "utf8")).not.toMatch(/set(Market|Water)ReportOpen\(true\)/);
+    }
   });
 });

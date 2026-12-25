@@ -36,6 +36,13 @@ describe("the insights in the market report", () => {
     expect(insightsText(brief([]))).toContain("No findings.");
   });
 
+  it("go with the report when it is copied, saved and computed again", () => {
+    const report = readFileSync(new URL("./MarketReportPanel.tsx", import.meta.url), "utf8");
+    expect(report).toContain("${marketReportText(report)}\\n\\n${insightsText(brief)}");
+    expect(report).toContain("JSON.stringify({ ...report, insights: brief }");
+    expect(report).toMatch(/<Insights area=\{report\.area\} asked=\{asked\}/);
+  });
+
   it("are the first lines of the report", () => {
     // The report itself is drawn from what the globe has loaded, which a test has not.
     const report = readFileSync(new URL("./MarketReportPanel.tsx", import.meta.url), "utf8");

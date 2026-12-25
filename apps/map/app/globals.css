@@ -1446,6 +1446,9 @@ body {
   .map-voice {
     margin-bottom: 24px;
   }
+  main:has(.map-voice) .map-screener {
+    bottom: 96px;
+  }
 }
 /* No room beside an open clock: the voice bar has a row of its own over it, as on a phone. */
 @media (min-width: 768px) and (max-width: 1100px) and (min-height: 481px) {
@@ -1453,6 +1456,9 @@ body {
     grid-column: 1 / -1;
     justify-self: center;
     margin-bottom: 0;
+  }
+  main:has(.map-voice + .map-timeline) .map-screener {
+    bottom: 136px;
   }
 }
 .report-panel {
@@ -1535,7 +1541,8 @@ body {
     display: none;
   }
   /* There is no height for the clock's controls beside an open panel or the voice bar: its first line stays. */
-  .mobile-stack:has(.mobile-sheet, .map-voice) .map-time-controls {
+  .mobile-stack:has(.mobile-sheet, .map-voice) .map-time-controls,
+  .mobile-stack:has(.mobile-sheet, .map-voice) #map-time-toggle {
     display: none;
   }
   /* A phone held sideways is wide enough for a computer's place low in the middle, but not high enough for it. */

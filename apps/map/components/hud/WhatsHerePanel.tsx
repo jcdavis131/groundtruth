@@ -45,6 +45,14 @@ export function showBoundaries({ lon, lat }: LonLat) {
   setTimeout(() => document.getElementById("boundaries")?.focus());
 }
 
+/** To the place, near enough for its streets, or from where its report reads the county. A report opens with the layers it is made of. */
+export function goTo({ lon, lat }: LonLat, report?: "water" | "market") {
+  flyTo(lon, lat, { height: report ? 120_000 : 20_000 });
+  if (!report) return;
+  setPanel(report, true);
+  panelInSight(report);
+}
+
 export default function WhatsHerePanel() {
   const pick = useHere((s) => s.pick);
   const jev = useJevOn();
@@ -52,13 +60,7 @@ export default function WhatsHerePanel() {
   useNow(4000);
   if (!pick) return null;
   const near = hereNearest(pick);
-  const go = (open?: "water" | "market") => {
-    flyTo(pick.lon, pick.lat, { height: open ? 120_000 : 20_000 });
-    const g = useGlobe.getState();
-    if (open === "water") g.setWaterReportOpen(true);
-    if (open === "market") g.setMarketReportOpen(true);
-    if (open) panelInSight(open);
-  };
+  const go = (report?: "water" | "market") => goTo(pick, report);
   return (
     <div data-panel="here" className="hud-panel pointer-events-auto">
       <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">

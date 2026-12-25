@@ -22,11 +22,13 @@ export default function LinkNotice() {
   useEffect(() => {
     if (!blocked) return;
     const before = document.activeElement as HTMLElement | null;
+    const fromExplore = !!before?.closest("[data-slot=dialog-content]");
     // One frame on: from Explore the link comes while that window is still closing.
     const id = requestAnimationFrame(() => link.current?.focus({ preventScroll: true }));
     // First on the page to hear Escape, which leaves one thing at a time (./Cockpit.tsx).
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      // A window that was opened since is what Escape closes.
+      if (event.key !== "Escape" || document.querySelector("[data-slot=dialog-content][data-open]")) return;
       event.stopImmediatePropagation();
       closeNotice();
     };
@@ -34,7 +36,11 @@ export default function LinkNotice() {
     return () => {
       cancelAnimationFrame(id);
       window.removeEventListener("keydown", onKey, true);
-      (before?.isConnected && before !== document.body ? before : document.getElementById("map-tools-trigger"))?.focus({ preventScroll: true });
+      // The focus is where the visitor took it since.
+      if (document.activeElement && document.activeElement !== document.body) return;
+      // A row of a menu stays in the page unseen, and Explore is closed: then the button that opens them has it.
+      const seen = before && before !== document.body && before.getClientRects().length > 0;
+      (seen ? before : document.getElementById(fromExplore ? "map-explore-trigger" : "map-tools-trigger"))?.focus({ preventScroll: true });
     };
   }, [blocked]);
 

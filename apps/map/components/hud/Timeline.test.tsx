@@ -92,7 +92,9 @@ describe("the clock comes when it is asked for, or when the map is not at live t
     expect(focused).toBe("map-time-toggle");
     expect(html()).toContain('aria-label="Close the clock"');
     state.clockBar = "hidden";
+    useReleases.getState().setVintage("2026-08-15");
     returnToLive();
+    expect(useReleases.getState().vintage).toBeNull();
     expect(focused).toBe("map-tools-trigger");
     expect(html()).toBe("");
   });

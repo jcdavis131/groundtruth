@@ -247,6 +247,8 @@ describe("the voice bar", () => {
 
 describe("the message after Share", () => {
   const notice = () => useLinkNotice.getState().notice;
+  /** The page while this selector finds something in it, and with these elements in it. */
+  const page = (part: object) => { const was = { ...document }; Object.assign(document, part); return () => Object.assign(document, was); };
   beforeEach(() => { vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f(); return 0; }); vi.stubGlobal("cancelAnimationFrame", noop); });
 
   it("goes by itself after four seconds", async () => {
@@ -282,5 +284,33 @@ describe("the message after Share", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("leaves Escape to a window that was opened since", async () => {
+    vi.stubGlobal("navigator", {});
+    await act(async () => { await copyLink("https://www.arxiviq.com/?at=1,2"); });
+    const back = page({ querySelector: (what: string) => (what === "[data-slot=dialog-content][data-open]" ? {} : null) });
+    await press("Escape");
+    expect(notice()).not.toBeNull();
+    back();
+    await press("Escape");
+    expect(notice()).toBeNull();
+  });
+
+  it.each([
+    ["what had it, while that is to be seen", { seen: 1, inWindow: false }, "before"],
+    ["Tools, when it was a row of its menu", { seen: 0, inWindow: false }, "map-tools-trigger"],
+    ["Explore, when it was in that window", { seen: 0, inWindow: true }, "map-explore-trigger"],
+  ])("gives the focus back to %s", async (_, { seen, inWindow }, to) => {
+    vi.stubGlobal("navigator", {});
+    const got: string[] = [];
+    const before = { focus: () => { got.push("before"); }, getClientRects: () => ({ length: seen }), closest: () => (inWindow ? {} : null) };
+    const back = page({ activeElement: before, getElementById: (id: string) => ({ focus: () => { got.push(id); } }) });
+    await act(async () => { await copyLink("https://www.arxiviq.com/?at=1,2"); });
+    // The link has the focus and goes away with it.
+    Object.assign(document, { activeElement: null });
+    await press("Escape");
+    expect(got).toEqual([to]);
+    back();
   });
 });
