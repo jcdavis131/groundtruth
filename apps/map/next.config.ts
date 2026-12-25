@@ -20,7 +20,9 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: "/practice", destination: "/practice/index.html", permanent: false },
-      { source: "/santa", destination: "/santa/index.html", permanent: false },
+      // One Santa: the tracker on the globe. Phones that saved the earlier page hold its full address.
+      { source: "/santa", destination: "/?santa=1", permanent: false },
+      { source: "/santa/index.html", destination: "/?santa=1", permanent: false },
       { source: "/drop", destination: PAGE_PATH, permanent: false },
     ];
   },
