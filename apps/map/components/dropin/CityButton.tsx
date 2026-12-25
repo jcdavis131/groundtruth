@@ -1,8 +1,8 @@
 "use client";
 // The visible way in, always in the same place: low in the middle of the screen, over the bar on a
 // phone. Low over a place it drops in at the middle of the view; higher up, where the middle means
-// no one place, it opens the bar that lets the visitor pick (./DropIn.tsx). Tools and What's here
-// have the other ways (./DropInButton.tsx).
+// no one place, it opens the bar that lets the visitor pick (./DropIn.tsx). What's here and the
+// search have the other ways (./DropInButton.tsx, ./SearchItems.tsx).
 
 import { Footprints } from "lucide-react";
 import { useEffect } from "react";

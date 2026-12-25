@@ -33,9 +33,13 @@ function subscribeTheme(onChange: () => void): () => void {
 }
 const serverTheme = (): "light" | "dark" => "light";
 
+export function useTheme(): "light" | "dark" {
+  return useSyncExternalStore(subscribeTheme, currentTheme, serverTheme);
+}
+
 /** Sun/moon toggle between the paper shell (default) and the night-board cockpit. */
 export default function ThemeToggle({ className = "hidden md:inline-flex" }: { className?: string }) {
-  const theme = useSyncExternalStore(subscribeTheme, currentTheme, serverTheme);
+  const theme = useTheme();
   const toggle = useCallback(() => {
     applyTheme(currentTheme() === "dark" ? "light" : "dark");
   }, []);

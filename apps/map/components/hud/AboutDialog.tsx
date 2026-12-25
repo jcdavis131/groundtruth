@@ -29,7 +29,7 @@ export default function AboutButton({ compact = false, onOpen, finalFocus }: { c
         aria-label={compact ? undefined : "About, data sources and rules"}
       >
         <Info aria-hidden="true" className={compact ? "size-4 shrink-0" : "size-3.5"} />
-        {compact && "About & data sources"}
+        {compact && "About & sources"}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent finalFocus={finalFocus} className="hud-panel max-h-[88vh] w-[min(640px,calc(100vw-24px))] overflow-y-auto rounded-none p-0 motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none sm:max-w-[640px]">

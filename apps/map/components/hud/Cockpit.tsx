@@ -45,6 +45,7 @@ import AscendCaption from "./AscendCaption";
 import { useStrata } from "@/lib/fabric/strataStore";
 import { applyShare, parseShare, startUrlSync } from "@/lib/globe/share";
 import Timeline from "./Timeline";
+import VoiceControl from "./VoiceControl";
 import TimeMachineTicker from "@/components/globe/TimeMachineTicker";
 import SettingsDialog from "./SettingsDialog";
 import SearchCommand from "./SearchCommand";
@@ -239,7 +240,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       ) : mobile ? (
         <>
           <MobileTopBar />
-          {/* Bottom stack: Drop in, sheet with every open panel, the clock when it is open, nav strip. Nothing overlaps. */}
+          {/* Bottom stack: Drop in, sheet with every open panel, the clock and the voice bar when they are open, nav strip. Nothing overlaps. */}
           <div
             data-hud-occluder
             className="mobile-stack pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 px-2"
@@ -267,6 +268,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
               <InfoPanel />
             </MobileSheet>
             <Timeline compact />
+            <VoiceControl compact />
             <MobileNav />
           </div>
           <TourCaption />
@@ -310,8 +312,9 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
           <div data-hud-occluder className="pointer-events-none absolute bottom-16 right-3 z-30 max-w-[calc(100vw-24px)]">
             <ScreenerPanel />
           </div>
-          {/* One row at the bottom, under the captions, the legend and the screener: Drop in in the middle, or beside the clock when that is open. */}
+          {/* One row at the bottom, under the captions, the legend and the screener: the voice bar, the clock and Drop in, which has the middle when it is alone. */}
           <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end justify-center gap-2">
+            <VoiceControl />
             <Timeline />
             <CityButton mobile={false} />
           </div>

@@ -2,7 +2,7 @@
 // server markup leaves out, so the popover is a stand-in that draws in place.
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useMobile } from "@/lib/mobile/store";
 import { useGlobe } from "@/lib/store/globe";
@@ -34,52 +34,45 @@ const sections = (mobile: boolean) => sectionsAfter("map-tools-trigger", mobile)
 const menu = (mobile: boolean, of = sections(mobile)) =>
   of.map((s) => [...s.matchAll(/<(button|a|p)[ >].*?<\/\1>/g)].map(([entry]) => entry.replace(/<[^>]*>/g, "")));
 
-const ANALYSIS = ["Boundary stack", "Insights"];
-const PLACES = ["Drop in", "Enter live world", "Practice course", "Home view", "Measure", "Time", "Start teleporting"];
-const REST = ["Toggle theme", "Settings and keys", "About &amp; data sources"];
+const tools = (mobile: boolean) => ["Measure", "Time", "Home view", mobile ? "Share map" : "Desk workspace", "Settings", "About &amp; sources"];
+/** Here until they have a new place. */
+const MORE = ["Boundary stack", "Insights", "Start teleporting", "Enter live world", "Practice course"];
 const selected = () => show(useGlobe, { selected: { layer: "water", id: "a" } });
 const teleporting = () => show(useTeleport, { active: true });
 
 describe("the Tools menu", () => {
-  beforeEach(() => { vi.stubEnv("BREAKWATER_DROP_IN", "page"); });
   afterEach(() => {
-    vi.unstubAllEnvs();
     for (const back of undo.splice(0).reverse()) back();
   });
 
-  it("starts with Drop in after the analysis, and has no other modes than these", () => {
-    expect(menu(false)).toEqual([ANALYSIS, PLACES, ["Voice control", "Desk workspace", ...REST]]);
-  });
-
-  it("is the same on a phone, with Share for the desk, which a phone does not have", () => {
-    expect(menu(true)).toEqual([ANALYSIS, PLACES, ["Voice control", "Share map", ...REST]]);
+  it("starts with six tools, and has Share on a phone where a computer has the workspace", () => {
+    for (const mobile of [true, false]) expect(menu(mobile)).toEqual([tools(mobile), MORE]);
   });
 
   it("offers Clear selection while something is selected, also when its record is not loaded, and not otherwise", () => {
     expect(menu(true).flat()).not.toContain("Clear selection");
     selected();
     expect(useGlobe.getInitialState().selectedFeature).toBeNull();
-    for (const mobile of [true, false]) expect(menu(mobile)[1]).toEqual(["Drop in here", ...PLACES.slice(1), "Clear selection"]);
+    for (const mobile of [true, false]) expect(menu(mobile)[0]).toEqual([...tools(mobile), "Clear selection"]);
   });
 
   it("puts the ways on and out of a teleport where its start was", () => {
     teleporting();
-    expect(menu(true)[1]).toEqual([...PLACES.slice(0, -1), "Next teleport stop", "Stop teleporting"]);
+    expect(menu(true)[1]).toEqual(["Boundary stack", "Insights", "Next teleport stop", "Stop teleporting", "Enter live world", "Practice course"]);
   });
 
   // Entries fill two columns. One left over at the end takes the whole row, so no cell stays empty.
   it.each<[string, number[], () => void]>([
-    ["nothing selected", [0, 1, 1], () => {}],
-    ["a selection", [0, 0, 1], selected],
-    ["a teleport", [0, 0, 1], teleporting],
-    ["a teleport and its selection", [0, 1, 1], () => { selected(); teleporting(); }],
-    ["a build without Drop in", [0, 0, 1], () => vi.stubEnv("BREAKWATER_DROP_IN", "")],
+    ["nothing selected", [0, 1], () => {}],
+    ["a selection", [1, 1], selected],
+    ["a teleport", [0, 0], teleporting],
+    ["a teleport and its selection", [1, 0], () => { selected(); teleporting(); }],
   ])("fills its two columns with %s", (_, left, set) => {
     set();
     for (const mobile of [true, false]) {
       expect(menu(mobile).map((entries) => entries.length % 2)).toEqual(left);
       for (const s of sections(mobile)) expect(s).toMatch(/^[^>]*grid-cols-2[^>]*:last-child:nth-child\(odd\)\]:col-span-2/);
-      expect(sections(mobile).join("").match(/col-span-2/g)).toHaveLength(3);
+      expect(sections(mobile).join("").match(/col-span-2/g)).toHaveLength(2);
     }
   });
 });
