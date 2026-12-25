@@ -58,6 +58,27 @@ export function createTurn(west: boolean) {
   };
 }
 
+/**
+ * How the team stands about its anchor: the four numbers that turn and tilt it, which a canvas and a style
+ * sheet read alike, and how high it flies over the place, as a part of its width.
+ */
+export interface Pose { a: number; b: number; c: number; d: number; lift: number }
+
+/** `side` is the width of the turn (createTurn), `pitch` is nose up in radians. Writes into `out`. */
+export function pose(side: number, pitch: number, lift: number, out: Pose): Pose {
+  out.a = side * Math.cos(pitch);
+  out.b = Math.sin(pitch);
+  out.c = -side * out.b;
+  out.d = Math.cos(pitch);
+  out.lift = lift;
+  return out;
+}
+
+/** The same pose for an element over the team frame, `high` times as high as wide, with its transform-origin on the anchor. */
+export function cssPose(p: Pose, high: number): string {
+  return `translateY(${((-100 * p.lift) / high).toFixed(2)}%) matrix(${p.a.toFixed(4)}, ${p.b.toFixed(4)}, ${p.c.toFixed(4)}, ${p.d.toFixed(4)}, 0, 0)`;
+}
+
 /** The frame of the gallop. Its speed changes over about a second, its phase never jumps. */
 export function createGallop(frames: number, fps: number) {
   let phase = 0;
