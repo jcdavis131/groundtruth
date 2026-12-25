@@ -31,6 +31,7 @@ import DeskLayout from "./DeskLayout";
 import MobileTopBar from "./MobileTopBar";
 import MobileNav from "./MobileNav";
 import MobileSheet from "./MobileSheet";
+import LinkNotice from "./LinkNotice";
 import PersonaPicker from "./PersonaPicker";
 import StartHere from "./StartHere";
 import BusinessDialog from "@/components/professionals/BusinessDialog";
@@ -238,6 +239,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
         className={driveActive || santaOpen ? "pointer-events-none absolute inset-0 z-30 opacity-0" : "contents"}>
       <HudFrame />
       {!embed && <TitleCard />}
+      {!embed && <LinkNotice />}
       {embed ? (
         <EmbedBadge />
       ) : mobile ? (

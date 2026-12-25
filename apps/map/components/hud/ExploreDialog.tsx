@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { LAYER_BY_ID } from "@/lib/layers";
 import { FEATURED, PRESETS, PRESET_GROUPS, presetShare, presetTarget, type Preset } from "@/lib/explore/presets";
 import { exportAreas, exportChips, exportGauges, exportTrade } from "@/lib/explore/export";
-import { applyShare, shareUrl } from "@/lib/globe/share";
+import { applyShare, copyLink, shareUrl } from "@/lib/globe/share";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useGlobe } from "@/lib/store/globe";
 import { useLens } from "@/lib/personas/store";
@@ -27,13 +27,12 @@ function goTo(p: Preset) {
 function Place({ preset: p }: { preset: Preset }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    const url = shareUrl(presetShare(p));
-    try {
-      await navigator.clipboard.writeText(url);
+    if (await copyLink(shareUrl(presetShare(p)))) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
-      useGlobe.getState().pushLog({ level: "warn", text: `Clipboard blocked; the link is ${url}` });
+    } else {
+      // The link is on the map's own screen then, which this window covers.
+      useGlobe.getState().setExploreOpen(false);
     }
   };
   return (
