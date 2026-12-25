@@ -65,6 +65,7 @@ import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useAscend } from "@/lib/fabric/strataClient";
 import { useDesk } from "@/lib/desk/store";
+import { closeVoice } from "@/lib/voice/session";
 
 const CesiumGlobe = dynamic(() => import("@/components/globe/CesiumGlobe"), {
   ssr: false,
@@ -82,6 +83,9 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
   const setSettingsOpen = useGlobe((s) => s.setSettingsOpen);
   const ready = useGlobe((s) => s.ready);
   const embed = useGlobe((s) => s.embed);
+
+  // The microphone never outlives the map. Turning a tablet changes the voice bar, not the talk.
+  useEffect(() => closeVoice, []);
 
   // Default layers on at first boot, unless the link names its own set.
   useEffect(() => {

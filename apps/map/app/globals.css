@@ -1395,6 +1395,20 @@ body {
 .map-timeline .hud-panel::before {
   display: none;
 }
+/* The voice bar stands in the corner of the map credits, which must stay in sight. */
+@media (min-width: 768px) and (min-height: 481px) {
+  .map-voice {
+    margin-bottom: 24px;
+  }
+}
+/* No room beside an open clock: the voice bar has a row of its own over it, as on a phone. */
+@media (min-width: 768px) and (max-width: 1100px) and (min-height: 481px) {
+  .map-voice:has(+ .map-timeline) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    margin-bottom: 0;
+  }
+}
 .report-panel {
   overflow: hidden;
 }

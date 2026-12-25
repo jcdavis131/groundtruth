@@ -17,7 +17,9 @@ export async function startElevenLabs(
   apiKey: string | undefined,
   h: VoiceSessionHandlers,
 ): Promise<VoiceSession> {
-  await navigator.mediaDevices.getUserMedia({ audio: true });
+  // Asks for the permission only. The talk opens a microphone of its own; this one would stay open after it.
+  const asked = await navigator.mediaDevices.getUserMedia({ audio: true });
+  for (const track of asked.getTracks()) track.stop();
 
   const clientTools = Object.fromEntries(
     COMMANDS.map((c) => [

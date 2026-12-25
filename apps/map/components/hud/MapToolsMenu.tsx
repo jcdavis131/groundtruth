@@ -21,7 +21,7 @@ import DeskToggle from "./DeskToggle";
 import { openClock } from "./Timeline";
 
 const focusStyle = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
-/** Two columns. An entry left over at the end stands in the middle of a whole row, and the voice messages take one of their own, so no place stays empty. */
+/** Two columns. An entry left over at the end stands in the middle of a whole row, so no place stays empty. */
 export const sectionStyle = "mt-1 grid grid-flow-dense grid-cols-2 gap-x-1 [&>:last-child:nth-child(odd)]:col-span-2 [&>:last-child:nth-child(odd)]:justify-center";
 export const menuItemStyle = `inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2.5 py-1 text-left text-[13px] leading-tight text-foreground hover:bg-accent aria-pressed:bg-accent ${focusStyle}`;
 

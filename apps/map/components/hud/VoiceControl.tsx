@@ -2,7 +2,6 @@
 // The voice bar on the map: one button to speak or to stop, what was heard and the answer.
 // Settings > Display > Voice control brings it (./SettingsDialog.tsx); the session is in lib/voice/session.ts.
 
-import { useEffect } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
 import { closeVoice, startVoice, stopVoice, useVoice, voiceActive } from "@/lib/voice/session";
 import type { VoiceStatus } from "@/lib/voice/types";
@@ -18,8 +17,6 @@ const WORDS: Record<VoiceStatus, string> = {
 
 export default function VoiceControl({ compact = false }: { compact?: boolean }) {
   const { open, status, transcript, reply } = useVoice();
-  // The microphone never outlives the map.
-  useEffect(() => closeVoice, []);
   if (!open) return null;
   const active = voiceActive(status);
   const Icon = status === "connecting" || status === "thinking" ? Loader2 : active ? Square : Mic;
@@ -37,7 +34,7 @@ export default function VoiceControl({ compact = false }: { compact?: boolean })
         {reply && <p>{reply}</p>}
         {(active || !(transcript || reply)) && <p className="text-muted-foreground">{WORDS[status]}</p>}
       </div>
-      <button type="button" onClick={closeVoice} aria-label="Close voice control" title="Close voice control" className="hud-btn size-11 shrink-0 justify-center p-0!">
+      <button type="button" onClick={() => { closeVoice(); document.getElementById("map-tools-trigger")?.focus({ preventScroll: true }); }} aria-label="Close voice control" title="Close voice control" className="hud-btn size-11 shrink-0 justify-center p-0!">
         <X aria-hidden="true" className="size-4" />
       </button>
     </section>
