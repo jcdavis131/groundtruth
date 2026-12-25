@@ -268,6 +268,8 @@ export async function start({ search = location.search, wasm = null, createLook 
   const count = (state) => { let n = 0; for (const c of cells.values()) if (c.state === state) n++; return n; };
 
   const progress = (p) => {
+    // An answer that is a refusal: the connection is not the only trouble of this cell.
+    if (p.status && cells.has(p.key)) cells.get(p.key).met = true;
     if (arrival.over) return;
     // The photo has no key; until the centre is in, only its photo is asked for.
     if (p.key && centre && p.key !== centre.key) return;
@@ -285,10 +287,11 @@ export async function start({ search = location.search, wasm = null, createLook 
   function putOff(cell, waitMs = 0, cut = navigator.onLine === false) {
     const now = performance.now();
     cell.state = "failed";
-    cell.again = now + Math.max(waitMs, later(cell.tries++));
+    // A hurried try comes on top: the cell's own next one stays where it was.
+    cell.again = Math.max(now + waitMs, cell.own > now ? cell.own : now + later(cell.tries++));
     cell.held = cut ? now + waitMs : cell.again;
-    if (cell.brought && !cut) cell.spent = true;
-    cell.brought = false;
+    if (cell.own && (cell.met || !cut)) cell.spent = true;
+    [cell.own, cell.met] = [0, false];
   }
   /** The connection is back, or somebody says so. stream() asks, two at a time as ever. */
   function askAgain(pressed) {
@@ -297,7 +300,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     for (const cell of cells.values()) {
       if (cell.state !== "failed") continue;
       // One round for each cell: a line that comes and goes must not set the pace for a service in trouble.
-      if (cell.held < cell.again && (pressed || !cell.spent)) [cell.again, cell.brought] = [cell.held, true];
+      if (cell.held < cell.again && (pressed || !cell.spent)) [cell.own, cell.again] = [cell.again, cell.held];
       if (cell.tries && cell.again > now) left = true;
     }
     const note = $("notice");
@@ -456,7 +459,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, brought: false, spent: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
         cells.set(key, cell);
         centre ??= cell;
       }

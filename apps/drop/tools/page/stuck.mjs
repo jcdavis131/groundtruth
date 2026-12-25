@@ -207,9 +207,9 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
   }
   /** Stops the clock and lets one second of it pass. */
   const standing = async (page) => { await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100)); await page.clock.runFor(1000); await page.waitForTimeout(300); };
-  /** Every cell has failed three times, so its own next try is a minute away. The clock then stands, and in one second of it nothing is sent. */
-  async function givenUp({ page, line }) {
-    await passes(page, () => line.failed === 15, "five cells to fail three times", 3000);
+  /** Every cell has failed three times, so its own next try is a minute away; after four times it is two minutes, after five four. The clock then stands, and in one second of it nothing is sent. */
+  async function givenUp({ page, line }, times = 3) {
+    await passes(page, () => line.failed === 5 * times, "five cells to fail so often", 3000);
     await until(async () => (await notes(page))[0] === NO_LINE, "the sentence about the connection");
     const { sent } = line;
     await standing(page);
@@ -246,11 +246,11 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
   test("a connection that was back for a moment: the cells are asked for again the next time too", async () => {
     const v = await cutOff();
     const { page, line } = v;
-    await givenUp(v);
+    await givenUp(v, 4);
     await v.turn(true);
     await v.turn(false);
     await page.clock.resume();
-    await passes(page, () => line.failed === 20, "each cell to fail once more, long before its own next try");
+    await passes(page, () => line.failed === 25, "each cell to fail once more, long before its own next try");
     assert.equal(line.asked, 0);
     await until(async () => (await notes(page))[0] === NO_LINE, "the sentence about the connection");
     await standing(page);
@@ -262,22 +262,25 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
   test("a connection that comes and goes brings a service in trouble one round for each cell, and no second one", async () => {
     const v = await cutOff();
     const { page, line } = v;
-    await givenUp(v);
+    await givenUp(v, 4);
     line.sick = true;
     await v.turn(true);
     await page.clock.resume();
-    await passes(page, () => line.failed === 20, "one round for each cell");
+    await passes(page, () => line.failed === 25, "one round for each cell");
     assert.equal(line.asked, 5 * 3, "three tries for each");
     await until(async () => (await notes(page))[0] === AHEAD, "the sentence about the service");
     assert.ok(!(await tryNow(page).isVisible()));
     await v.turn(false);
-    await passes(page, () => line.failed === 25, "the next tries of the cells, at their own time and without a connection", 3000);
+    const clock = () => page.evaluate(() => Date.now());
+    const then = await clock();
+    await passes(page, () => line.failed === 30, "the next tries of the cells, without a connection", 3000);
+    assert.ok(await clock() - then < 200_000, "two minutes after the fourth, as if there had been no round between: the fifth would have put them off for four");
     await until(async () => (await notes(page))[0] === NO_LINE, "the sentence about the connection");
     // A person may still ask, and the button does something.
     const { sent } = line;
     await tryNow(page).click();
     await until(() => line.sent > sent, "the button to ask");
-    await passes(page, () => line.failed === 30, "the cells to fail again");
+    await passes(page, () => line.failed === 35, "the cells to fail again");
     await until(async () => (await notes(page))[0] === NO_LINE, "the sentence about the connection");
     await standing(page);
     await v.turn(true);
@@ -285,6 +288,28 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     await page.waitForTimeout(300);
     assert.equal(line.asked, 5 * 3, "the service would be asked at every tunnel");
     assert.equal((await notes(page))[0], AHEAD, "the connection is back, the city is not");
+    await v.close();
+  });
+  test("a cell that a service had refused before the connection went again has had its round", async () => {
+    const v = await cutOff();
+    const { page, line } = v;
+    await givenUp(v, 5);
+    line.sick = true;
+    const got = [];
+    page.on("request", (r) => { if (line.up && isStreets(r.url())) got.push(r.url()); });
+    await v.turn(true);
+    await page.clock.resume();
+    // Two cells at a time: a second try of both means that both have had an answer.
+    await passes(page, () => line.asked >= 4, "two tries of two cells", 500);
+    await v.turn(false);
+    const first = new Set(got.splice(0));
+    assert.equal(first.size, 2);
+    await passes(page, () => line.failed === 30, "all five to fail once more");
+    await standing(page);
+    await v.turn(true);
+    await page.clock.resume();
+    await passes(page, () => line.failed === 33, "a round for the three that never got through");
+    assert.deepEqual([new Set(got).size, got.filter((url) => first.has(url)).length], [3, 0]);
     await v.close();
   });
   test("requests that are refused while the connection is there are not called no connection, and no news of a connection hurries them", async () => {
