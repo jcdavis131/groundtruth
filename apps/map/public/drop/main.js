@@ -12,6 +12,7 @@ const EXAMPLE = "?lat=30.2672&lon=-97.7431";
 /** The smallest program with a 128-bit vector in it: the engine file is full of them. */
 const VECTORS = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
 const NO_LINE = "There is no connection. The city goes on when it is back.";
+const AHEAD = "Part of the city ahead did not load. Trying again.";
 const NO_PICTURE = "The picture stopped and did not come back. Reload the page.";
 const $ = (id) => document.getElementById(id);
 
@@ -199,7 +200,10 @@ export async function start({ search = location.search, wasm = null, createLook 
       say($("retry"), left ? `${label} in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : label);
       return left;
     };
-    if (wait()) countdown = setInterval(() => { if (!wait()) { clearInterval(countdown); tell("You can try again now."); } }, 1000);
+    if (!wait()) return;
+    // "You can try again now." may still stand there from the wait before.
+    tell("");
+    countdown = setInterval(() => { if (!wait()) { clearInterval(countdown); tell("You can try again now."); } }, 1000);
   };
   const over = (error, retry = reload) => {
     for (const li of document.querySelectorAll("#steps li")) if (li.dataset.state !== "done") { li.dataset.state = "failed"; say(li.lastElementChild, "Not loaded"); }
@@ -243,7 +247,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     engine.open(place.lat, place.lon, place.heading, Date.now() / 1000);
   } catch (error) {
     console.error(error);
-    if (!(error instanceof NetError) && !globalThis.WebAssembly?.validate(VECTORS)) return over("This browser is too old to draw the city. Update it, or open this page in another browser.", null);
+    if (!(error instanceof NetError) && !globalThis.WebAssembly?.validate(VECTORS)) return over("This browser cannot run the city. Update it, or open this page in another browser.", null);
     // Our own errors are plain sentences; the browser's are not.
     return over(error instanceof NetError || error.name === "Error" ? error.message : "The city engine did not load. Check the connection and try again.");
   }
@@ -277,18 +281,31 @@ export async function start({ search = location.search, wasm = null, createLook 
   };
   net ??= createNet({ api: "", onProgress: progress });
 
-  /** The next try, later each time. `held` is the time the service named: nothing brings the try before that. */
-  function putOff(cell, waitMs = 0) {
+  /** The next try, later each time. `held`: the earliest that a new connection may bring it. Only a try that was `cut` off is hurried: a service in trouble is not. */
+  function putOff(cell, waitMs = 0, cut = navigator.onLine === false) {
+    const now = performance.now();
     cell.state = "failed";
-    cell.held = performance.now() + waitMs;
-    cell.again = Math.max(cell.held, performance.now() + later(cell.tries++));
+    cell.again = now + Math.max(waitMs, later(cell.tries++));
+    cell.held = cut ? now + waitMs : cell.again;
+    if (cell.brought && !cut) cell.spent = true;
+    cell.brought = false;
   }
   /** The connection is back, or somebody says so. stream() asks, two at a time as ever. */
-  function askAgain() {
-    for (const cell of cells.values()) if (cell.state === "failed") cell.again = Math.min(cell.again, cell.held);
-    if ($("notice").firstElementChild.textContent === NO_LINE) $("notice").hidden = true;
+  function askAgain(pressed) {
+    const now = performance.now();
+    let left = false;
+    for (const cell of cells.values()) {
+      if (cell.state !== "failed") continue;
+      // One round for each cell: a line that comes and goes must not set the pace for a service in trouble.
+      if (cell.held < cell.again && (pressed || !cell.spent)) [cell.again, cell.brought] = [cell.held, true];
+      if (cell.tries && cell.again > now) left = true;
+    }
+    const note = $("notice");
+    if (note.hidden || note.firstElementChild.textContent !== NO_LINE) return;
+    note.hidden = true;
+    if (left) notice(AHEAD, true);
   }
-  addEventListener("online", askAgain);
+  addEventListener("online", () => askAgain(false));
 
   const asked = ({ cx, cy, lat, lon, radius }) => ({ cx, cy, lat, lon, radius });
   async function load(cell) {
@@ -320,7 +337,7 @@ export async function start({ search = location.search, wasm = null, createLook 
         cell.tries = 0;
         return notice("There is no map of part of the area ahead.");
       }
-      notice(error.kind === "offline" || navigator.onLine === false ? NO_LINE : "Part of the city ahead did not load. Trying again.", true);
+      notice(navigator.onLine === false ? NO_LINE : AHEAD, true);
     }
   }
   async function renew(cell) {
@@ -390,9 +407,7 @@ export async function start({ search = location.search, wasm = null, createLook 
         if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
         if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
         else {
-          putOff(cell);
-          // A new connection does not help this one.
-          cell.held = cell.again;
+          putOff(cell, 0, false);
           notice("Part of the city ahead could not be built. Trying again.", true);
         }
       }
@@ -441,7 +456,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, brought: false, spent: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
         cells.set(key, cell);
         centre ??= cell;
       }
@@ -492,7 +507,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     $("notice").hidden = false;
   };
   // Not every browser notices that the connection is back.
-  const tryNow = Object.assign(document.createElement("button"), { className: "key", textContent: "Try now", hidden: true, onclick: () => { askAgain(); view.focus({ preventScroll: true }); } });
+  const tryNow = Object.assign(document.createElement("button"), { className: "key", textContent: "Try now", hidden: true, onclick: () => { askAgain(true); view.focus({ preventScroll: true }); } });
   $("notice-close").before(tryNow, " ");
   $("notice-close").onclick = () => {
     closed.add($("notice").firstElementChild.textContent);
@@ -541,6 +556,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (name === "info") fillInfo();
     ($(name).querySelector("input") ?? $(name).querySelector("button")).focus({ preventScroll: true });
   };
+  const shut = () => { if (panels.some((p) => !$(p).hidden)) { show(null); view.focus({ preventScroll: true }); } };
   const toggle = (name) => { const open = !$(name).hidden; show(open ? null : name); if (open) view.focus({ preventScroll: true }); };
   for (const p of panels) {
     $(`${p}-button`).onclick = () => toggle(p);
@@ -553,7 +569,7 @@ export async function start({ search = location.search, wasm = null, createLook 
   const pads = Object.fromEntries([...document.querySelectorAll("#pads button")].map((b) => [b.dataset.do, b]));
   const input = createInput({
     view, stick: $("stick"), knob: $("knob"), buttons: Object.values(pads), onTouch: touch,
-    onKey: (name) => { if (name !== "escape") { if (arrival.over) toggle(name); } else if (panels.some((p) => !$(p).hidden)) { show(null); view.focus({ preventScroll: true }); } },
+    onKey: (name) => { if (name !== "escape") { if (arrival.over) toggle(name); } else shut(); },
     onLock: (locked) => { if (locked) hint("Move the mouse to look. Esc lets go of it.", 4); },
   });
 
@@ -741,9 +757,10 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (!arrival.over) return over(words);
     reloadOnly(words);
   }
-  /** The one way on, while playing. A mouse the page holds could not press it. */
+  /** The one way on, while playing. A mouse the page holds could not press it, and on a small screen a panel would lie over it. */
   function reloadOnly(words) {
     input.free();
+    shut();
     tell(words);
     hint(words, Infinity, "Reload", reload);
   }
