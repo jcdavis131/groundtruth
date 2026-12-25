@@ -389,6 +389,12 @@
 .map-credits .cesium-credit-logoContainer img {
   vertical-align: top;
 }
+/* An upright tablet's clock reaches the words: beside it the logo stands over them. */
+@media (min-width: 768px) and (max-width: 860px) {
+  main:has(.map-timeline) .map-credits {
+    max-width: 90px;
+  }
+}
 /* On a phone it stands over the bar, left of the Drop in button, and over the voice bar and the closed clock too. */
 main:has(.mobile-nav) .map-credits {
   left: 12px;
