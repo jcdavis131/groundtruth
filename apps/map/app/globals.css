@@ -1445,8 +1445,14 @@ body {
 .mobile-stack:has(.mobile-sheet):has(.map-time-controls:not([hidden])) .map-drop-in {
   display: none;
 }
+@media (max-height: 711px) {
+  /* A half-open panel would lift the button into the rows at the top. */
+  .mobile-stack:has(.mobile-sheet) .map-drop-in {
+    display: none;
+  }
+}
 @media (max-height: 480px) {
-  .mobile-stack:has(.mobile-sheet, .map-time-controls:not([hidden])) .map-drop-in {
+  .mobile-stack:has(.map-time-controls:not([hidden])) .map-drop-in {
     display: none;
   }
 }
