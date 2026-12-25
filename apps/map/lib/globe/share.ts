@@ -73,6 +73,7 @@ import { MAX_POINTS } from "./measure";
 import { flyTo, flyToSelection } from "./camera";
 import { getRenderer } from "./registry";
 import { useDropIn } from "@/lib/dropin/store";
+import { useSanta } from "@/lib/santa/store";
 import { setMissionTime } from "./clock";
 import { getVintage, isValidVintage, useReleases, vintageClockMs } from "@/lib/releases/store";
 import { isPersonaId, type PersonaId } from "@/lib/personas/registry";
@@ -459,6 +460,7 @@ export function startUrlSync(): () => void {
   const write = () => {
     timer = null;
     if (new URLSearchParams(window.location.search).get("play") === "hudson") return;
+    if (useSanta.getState().open) return;
     // During a drop-in dive the address keeps the view the visitor left, for the Back button.
     if (["diving", "leaving"].includes(useDropIn.getState().phase)) return;
     const next = shareQuery(currentShare());

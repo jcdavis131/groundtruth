@@ -21,6 +21,7 @@ import { clickAnswer } from "@/lib/globe/clickPrecedence";
 import { parseShare } from "@/lib/globe/share";
 import { flyTo } from "@/lib/globe/camera";
 import { useGlobe } from "@/lib/store/globe";
+import { useSanta } from "@/lib/santa/store";
 import { useSettings } from "@/lib/store/settings";
 import type { ViewState } from "@/lib/layers/types";
 import { GLOBE_ERROR_EVENT } from "@/components/hud/TitleCard";
@@ -348,6 +349,7 @@ export default function CesiumGlobe() {
         C.KeyboardEventModifier.SHIFT,
       );
       handler.setInputAction((e: CesiumNS.ScreenSpaceEventHandler.PositionedEvent) => {
+        if (useSanta.getState().open) return; // The panels a click opens are hidden behind the Santa tracker.
         // The long-press that dropped pin B also ends in a tap; it is not a selection.
         if (pressFired) {
           pressFired = false;
@@ -430,6 +432,7 @@ export default function CesiumGlobe() {
       }, C.ScreenSpaceEventType.LEFT_CLICK);
       // Right-click (a click, not the right-drag that zooms): "what's here" at the ground under the cursor.
       handler.setInputAction((e: CesiumNS.ScreenSpaceEventHandler.PositionedEvent) => {
+        if (useSanta.getState().open) return; // The panels a click opens are hidden behind the Santa tracker.
         const ray = viewer!.camera.getPickRay(e.position);
         const hit = (ray && scene.globe.pick(ray, scene)) || viewer!.camera.pickEllipsoid(e.position, ellipsoid);
         if (!hit) return;
