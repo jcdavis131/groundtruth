@@ -1,13 +1,14 @@
-// Rows of Overture Maps as the elements that ./scene.ts builds from. Overture gives OpenStreetMap out again as files. A
-// street there is one row for many streets of the map, and what holds for a part of it comes with that part's place.
+// Rows of Overture Maps as the elements that ./scene.ts builds from. Overture gives OpenStreetMap out again as files, among
+// the data of other makers, which stay out here. A street there is one row for many streets of the map, and what holds for a
+// part of it comes with that part's place.
 // Nothing calls this file yet: reading the rows out of Overture's files is a step of its own.
 
 import { createHash } from "node:crypto";
 import type { ScenePoint } from "@/lib/liveWorld/scene";
 import { HIGHWAYS, type Fields } from "@/lib/liveWorld/sceneSource";
-import { round7, type CellId } from "./grid";
+import { round7, windowOf, type Box, type CellId } from "./grid";
 import { readMapReply, type MapReply } from "./osm";
-import { area2, type Line } from "./rings";
+import { area2, cutLine, type Line } from "./rings";
 import { buildScene, type CellScene } from "./scene";
 
 // ------------------------------------------------------------------------------------------- a row
@@ -24,7 +25,7 @@ export interface OvertureRow {
   id: string;
   type: "segment" | "building" | "water" | "land_use" | "land" | "infrastructure";
   geometry: { type: "Point"; coordinates: number[] } | { type: "LineString"; coordinates: number[][] } | { type: "Polygon"; coordinates: number[][][] } | { type: "MultiPolygon"; coordinates: number[][][][] };
-  /** Who says it. With a `property`, such as "/properties/height", only that; else the whole row. `record_id`: "w123@4". */
+  /** Who says it. With a `property`, such as "/properties/height" or "/geometry", only that; else the whole row. `record_id`: "w123@4". */
   sources: List<Part & { property?: string | null; dataset: string; record_id?: string | null }>;
   subtype?: string | null;
   class?: string | null;
@@ -66,10 +67,11 @@ function places(v: unknown, depth: number): unknown[] | null {
 export function readRow(raw: unknown) {
   const r = record(raw);
   const shape = record(r?.geometry);
-  if (!r || !text(r.id)?.trim() || !SHAPES.get(r.type)?.includes(String(shape?.type))) return null;
-  const coordinates = places(shape!.coordinates, DEPTH.indexOf(String(shape!.type)));
+  const form = text(shape?.type);
+  if (!r || !text(r.id)?.trim() || !form || !SHAPES.get(r.type)?.includes(form)) return null;
+  const coordinates = places(shape!.coordinates, DEPTH.indexOf(form));
   return coordinates && {
-    id: r.id as string, type: r.type as OvertureRow["type"], geometry: { type: shape!.type, coordinates } as OvertureRow["geometry"],
+    id: r.id as string, type: r.type as OvertureRow["type"], geometry: { type: form, coordinates } as OvertureRow["geometry"],
     sources: list(r.sources, (s) => ({ property: text(s.property), dataset: text(s.dataset), record_id: text(s.record_id), between: part(s) })),
     subtype: text(r.subtype), class: text(r.class), subclass: text(r.subclass),
     road_flags: list(r.road_flags, (f) => ({ values: words(f.values), between: part(f) })),
@@ -102,10 +104,15 @@ const wrap = (degrees: number) => { const v = Math.round(degrees * 1e7) % 2 ** 2
 // -------------------------------------------------------------------------------- whose word a row is
 
 type Source = Row["sources"][number];
-const ofMap = (sources: Source[]) => sources.length > 0 && sources.every((s) => s.dataset === "OpenStreetMap");
-const whole = (row: Row) => row.sources.filter((s) => !s.property);
+const whole = (s: Source) => !s.property;
+/** Which one fact a source is for: "height" of "/properties/height". */
+const fact = (s: Source) => s.property?.split("/").pop();
+/** Who made the thing: the sources of the whole row, and those of its shape. */
+const makers = (row: Row) => row.sources.filter((s) => whole(s) || fact(s) === "geometry");
+const ofMap = (sources: Source[]) => sources.some(whole) && sources.every((s) => s.dataset === "OpenStreetMap");
+const mapId = (row: Row) => row.sources.find(whole)?.record_id;
 /** A height or a count of floors that another maker measured is not the map's. */
-const said = (row: Row, what: "height" | "num_floors") => row[what] !== null && row.sources.every((s) => !s.property?.includes(what) || s.dataset === "OpenStreetMap");
+const said = (row: Row, what: "height" | "num_floors") => row[what] !== null && row.sources.every((s) => fact(s) !== what || s.dataset === "OpenStreetMap");
 
 // ------------------------------------------------------------------------------------------- streets
 
@@ -120,7 +127,10 @@ function metresAlong(line: Line): number[] {
 }
 
 const CAR = new Set(["vehicle", "motor_vehicle", "car"]);
-/** What the rules say to cars, as the map's own tags. What only some may do, or only at times, is not open: ./scene.ts leaves it out. */
+/**
+ * What the rules say to cars, as the map's own tags. What only some may do, or only at times, is not open: ./scene.ts leaves it
+ * out. It also takes a motorway or its link road that says nothing for one-way, as the map does.
+ */
 function access(rules: Row["access_restrictions"]): Record<string, string> {
   const tags: Record<string, string> = {};
   const closed = new Set<string>();
@@ -141,7 +151,7 @@ function piecesOf(row: Row): { pieces: Piece[]; others: number } {
   const line = [...(row.geometry.coordinates as Line)];
   const along = metresAlong(line);
   const all = along[along.length - 1];
-  const rules = [whole(row), row.road_flags, row.level_rules, row.width_rules, row.subclass_rules, row.access_restrictions].flat();
+  const rules = [makers(row), row.road_flags, row.level_rules, row.width_rules, row.subclass_rules, row.access_restrictions].flat();
   const cuts = [0];
   // Two changes within a metre are one, or a piece would be shorter than the street is wide.
   for (const cut of rules.flatMap((r) => r.between).sort((a, b) => a - b)) if ((cut - cuts[cuts.length - 1]) * all > 1 && (1 - cut) * all > 1) cuts.push(cut);
@@ -160,7 +170,7 @@ function piecesOf(row: Row): { pieces: Piece[]; others: number } {
   cuts.forEach((cut, i) => {
     const middle = (cut + (cuts[i + 1] ?? 1)) / 2;
     const here = <T extends { between: number[] }>(list: T[]) => list.filter(({ between: [a, b] }) => a <= middle && middle <= b);
-    if (!ofMap(here(whole(row)))) return void others++;
+    if (!ofMap(here(makers(row)))) return void others++;
     const flags = here(row.road_flags).flatMap((f) => f.values);
     const link = flags.includes("is_link") || (here(row.subclass_rules)[0]?.value ?? row.subclass) === "link";
     const highway = link && HIGHWAYS.includes(`${row.class}_link`) ? `${row.class}_link` : String(row.class);
@@ -179,18 +189,32 @@ function piecesOf(row: Row): { pieces: Piece[]; others: number } {
 
 /** Area against that of a circle as long. In one cell each of Austin, Paris, Shibuya and Nairobi the five roundabouts had 0.987 and more, all else 0.942 and less. */
 const ROUND = 0.96;
-const WIDEST = 700;
+/** Metres once around. */
+const LONGEST = 700;
+/**
+ * Where the street rows of a cell must be read from: every street that touches this box. It reaches 350 m past the window, for
+ * no ring is wider than half its length. With the streets of the window alone a roundabout on the border of two cells is a ring
+ * in one and an open arc in the other: cars go round it here and both ways there.
+ */
+export function streetBox(cell: CellId): Box {
+  const [w, s, e, n] = windowOf(cell);
+  const up = LONGEST / 2 / 110_500;
+  const wide = up / Math.cos(((Math.max(-s, n) + up) * Math.PI) / 180);
+  return [w - wide, s - up, e + wide, n + up];
+}
 /**
  * Overture does not say what is a roundabout, and often not that cars go one way there. The map draws one in the direction of
  * travel, often in many pieces. So: follow the pieces from end to start, always taking the tightest turn. What closes into a
- * circle that three or more streets meet is a roundabout. Returns how many were found that did not say their direction.
+ * circle is a roundabout when other streets meet it at three places or more: a loop at the end of a street is none. `beyond`:
+ * pieces that only help to find one. Returns how many of the others' were found that did not say their direction.
  */
-function roundabouts(pieces: Piece[]): number {
-  const open = pieces.filter((p) => p.tags.oneway !== "-1");
+function roundabouts(pieces: Piece[], beyond: Piece[]): number {
+  const all = [...pieces, ...beyond];
+  const open = all.filter((p) => p.tags.oneway !== "-1");
   const from = new Map<number, Piece[]>();
   const users = new Map<number, Set<Piece>>();
   for (const p of open) from.set(nodeOf(p.line[0]), [...(from.get(nodeOf(p.line[0])) ?? []), p]);
-  for (const p of pieces) for (const n of p.line.map(nodeOf)) users.set(n, (users.get(n) ?? new Set()).add(p));
+  for (const p of all) for (const n of p.line.map(nodeOf)) users.set(n, (users.get(n) ?? new Set()).add(p));
   const angle = ([a, b]: ScenePoint[]) => Math.atan2(b[1] - a[1], (b[0] - a[0]) * Math.cos((a[1] * Math.PI) / 180));
   let found = 0;
   for (const first of open) for (const side of [1, -1]) {
@@ -199,7 +223,7 @@ function roundabouts(pieces: Piece[]): number {
     const line = [...first.line];
     let round = first.metres;
     const home = nodeOf(first.line[0]);
-    while (nodeOf(line[line.length - 1]) !== home && round < WIDEST) {
+    while (nodeOf(line[line.length - 1]) !== home && round < LONGEST) {
       const ahead = angle(line.slice(-2));
       const turn = (p: Piece) => side * Math.atan2(Math.sin(angle(p.line) - ahead), Math.cos(angle(p.line) - ahead));
       const next = (from.get(nodeOf(line[line.length - 1])) ?? []).filter((p) => !ring.includes(p)).sort((a, b) => turn(b) - turn(a))[0];
@@ -211,9 +235,9 @@ function roundabouts(pieces: Piece[]): number {
     if (nodeOf(line[line.length - 1]) !== home) continue;
     const flat = line.map(([lon, lat]): ScenePoint => [(lon - line[0][0]) * 111_320 * Math.cos((line[0][1] * Math.PI) / 180), (lat - line[0][1]) * 111_132]);
     const met = new Set(line.map(nodeOf).filter((n) => [...users.get(n)!].some((p) => !ring.includes(p))));
-    if (round > WIDEST || (side * 2 * Math.PI * area2(flat)) / round ** 2 < ROUND || met.size < 3) continue;
+    if (round > LONGEST || (side * 2 * Math.PI * area2(flat)) / round ** 2 < ROUND || met.size < 3) continue;
     for (const p of ring) p.tags.oneway = "yes";
-    found++;
+    if (ring.some((p) => pieces.includes(p))) found++;
   }
   return found;
 }
@@ -224,10 +248,10 @@ const shapeOf = (line: Line) => ({ nodes: line.map(nodeOf), geometry: line.map((
 
 /** What is no street, in the form of the map service's answer, so that ./osm.ts reads it by the same rules. */
 function thing(row: Row, tags: Fields): Fields {
-  const [, kind, digits] = /^([nwr])(\d+)/.exec(whole(row)[0].record_id ?? "") ?? [];
+  const [, kind, digits] = /^([nwr])(\d+)/.exec(mapId(row) ?? "") ?? [];
   const id = Number(digits) || numberOf(row.id);
   const { type, coordinates } = row.geometry;
-  // The engine finds the street that a signal stands on by the number of its place.
+  // The engine finds the street that a signal stands on by the number of its place. Two things on one place share it, and both stay.
   if (type === "Point") return { type: "node", id: nodeOf(coordinates as ScenePoint), lon: coordinates[0], lat: coordinates[1], tags };
   if (type === "LineString") return { type: "way", id, tags, ...shapeOf(coordinates as Line) };
   const outlines = (type === "Polygon" ? [coordinates] : coordinates) as Line[][];
@@ -242,20 +266,23 @@ export interface OvertureReply extends MapReply { notes: string[] }
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
-export function readOverture(raw: readonly unknown[], { release, mapDate }: Release): OvertureReply {
+/** `box`: a street that does not touch it stays out, as at the map service. It only helps to find the roundabouts. */
+export function readOverture(raw: readonly unknown[], { release, mapDate }: Release, box?: Box): OvertureReply {
   const rows = new Map<string, Row>();
   let broken = 0;
   for (const row of raw.map(readRow)) if (row) rows.set(`${row.type} ${row.id}`, row); else broken++;
   const pieces: Piece[] = [];
+  const beyond: Piece[] = [];
   const things = new Map<string, Fields>();
   const others = { houses: 0, streets: 0 };
   for (const row of rows.values()) {
     if (row.type === "segment") {
       if (row.subtype !== "road") continue;
       const street = piecesOf(row);
-      pieces.push(...street.pieces);
-      others.streets += street.others;
-    } else if (!ofMap(whole(row))) {
+      const near = !box || cutLine(row.geometry.coordinates as Line, box).length > 0;
+      (near ? pieces : beyond).push(...street.pieces);
+      if (near) others.streets += street.others;
+    } else if (!ofMap(makers(row))) {
       if (row.type === "building") others.houses++;
     } else if (row.type === "building") {
       const tags: Fields = { building: "yes" };
@@ -268,24 +295,24 @@ export function readOverture(raw: readonly unknown[], { release, mapDate }: Rele
       // The sea comes as an area. A coast beside it would be closed to a second sea, with the wrong shore where only an island has one.
       if (tags.natural === "coastline") delete tags.natural;
       // A house has a row of its own, and so has the street on a bridge. One thing of the map can come as two kinds of ground.
-      if ((tags.building ?? "no") === "no" && !HIGHWAYS.includes(String(tags.highway))) things.set(`${whole(row)[0].record_id ?? row.id} ${row.geometry.type}`, thing(row, tags));
+      if ((tags.building ?? "no") === "no" && !HIGHWAYS.includes(tags.highway as string)) things.set(`${mapId(row) ?? row.id} ${row.geometry.type}`, thing(row, tags));
     }
   }
-  const turned = roundabouts(pieces);
+  const turned = roundabouts(pieces, beyond);
   const elements = [...pieces.map(({ id, tags, line }) => ({ type: "way", id, tags, ...shapeOf(line) })), ...things.values()];
   const reply = readMapReply({ osm3s: { timestamp_osm_base: `${mapDate}T00:00:00Z` }, elements });
   const notes = [
     `This is the map as it was on ${mapDate}, by way of Overture Maps (release ${release}). What was built or changed since is not in it.`,
-    "That way loses some of the map: streets closed to cars, or closed at certain hours, can show as open, one-way streets and roundabouts as two-way, and paved squares can be missing.",
+    "That way loses some of the map: streets closed to cars, or closed at certain hours, can show as open, one-way streets and roundabouts as two-way, a two-way motorway or its link road as one-way, and paved squares can be missing.",
   ];
   if (others.houses || others.streets) notes.push(`Left out, because they are not from OpenStreetMap: ${count(others.houses, "house")}, such as outlines drawn by machines, and ${count(others.streets, "street piece")}.`);
   if (turned) notes.push(`The direction of ${count(turned, "roundabout")} is worked out from the shape: Overture does not give it.`);
   return { ...reply, broken: broken + reply.broken, notes };
 }
 
-/** The scene of a cell from Overture's rows. The notes join the scene's own, as ./service.ts does for an old copy of the map. */
+/** The scene of a cell from Overture's rows: the streets of its streetBox, all else of its window. The notes join the scene's own, as ./service.ts does for an old copy of the map. */
 export function overtureScene(cell: CellId, rows: readonly unknown[], from: Release, at: number): CellScene {
-  const { elements, observedAt, broken, notes } = readOverture(rows, from);
+  const { elements, observedAt, broken, notes } = readOverture(rows, from, windowOf(cell));
   const scene = buildScene(cell, elements, { observedAt, at, broken });
   scene.notes.push(...notes);
   return scene;
