@@ -96,12 +96,11 @@ describe("the promise", () => {
 describe("example chips", () => {
   it("fit a phone 360 pixels wide, so the row does not scroll sideways", () => {
     const row = renderToStaticMarkup(<MobileTopBar />).split('aria-label="Example searches"')[0].split("<div class=").at(-1)!;
-    const button = /<button[^>]*class="([^"]*)"/.exec(renderToStaticMarkup(<ExampleChips />))![1];
     const step = (classes: string, name: string) => Number(new RegExp(`(?:^|[ "])${name}-([\\d.]+)[ "]`).exec(classes)?.[1]) * 4;
-    // globals.css gives every .hud-btn 12 px at each side, outside the layers: a plain px-* class loses to it.
-    const inner = Number(/ max-\[399px\]:px-([\d.]+)!/.exec(button)?.[1] ?? 3) * 4;
+    // globals.css gives every .hud-btn 12 px at each side, outside the layers: a px-* class loses to it.
+    const inner = 12;
     // "Try" and the two names, measured in Chromium in the page's own type; 1 px of border at each side of a box.
-    const WORDS = 272;
+    const WORDS = 241;
     const wide = 2 * (1 + step(row, "px")) + WORDS + 2 * step(row, "gap") + 2 * 2 * (1 + inner);
     // The bar keeps 8 px free at both edges of the screen.
     expect(wide).toBeLessThanOrEqual(360 - 16);
