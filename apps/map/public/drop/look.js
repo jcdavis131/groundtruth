@@ -1,6 +1,7 @@
 // The renderer: createLook(gl, options), as frozen in INTERFACES.md. WebGL2 only, no libraries.
 // options: quality "low" | "medium" | "high"; vertexStride (36: uni-city ends each Vertex with a spare word);
 //          reducedMotion: still trees and slow water unless draw() says otherwise;
+//          keep: false gives a cell's vertices back once the graphics card has them; after a lost context the caller then adds its cells again;
 //          onRestored(keys) after a lost context came back: geometry returns by itself, aerial photos at full size must be set again.
 import { createSky, SKY_W, SKY_H } from "./look/sky.js";
 import { GRID, streets, roofs, tile } from "./look/mesh.js";
@@ -30,7 +31,7 @@ export function createLook(gl, options = {}) {
   const quality = QUALITY[options.quality] ?? QUALITY.medium, stride = options.vertexStride ?? 36, step = stride / 4;
   const canvas = gl.canvas, cells = new Map(), sky = createSky(), cityMap = createCityMap(), lampMap = createLampMap(), noise = noisePixels(), waves = wavePixels(), leaves = leafPixels(), post = lampModel();
   const F = new Float32Array(160), VP = F.subarray(0, 16), SM = F.subarray(32, 48), W = 0.2126, LUMA = [W, 0.7152, 0.0722], tmp3 = new Float32Array(3), amb = new Float32Array(18), sum = new Float32Array(3);
-  const counts = { drawCalls: 0, triangles: 0, textureBytes: 0, bufferBytes: 0, lamps: 0, trees: 0, wholeTrees: 0, signals: 0, floatTarget: false };
+  const counts = { drawCalls: 0, triangles: 0, textureBytes: 0, bufferBytes: 0, keptBytes: 0, lamps: 0, trees: 0, wholeTrees: 0, signals: 0, floatTarget: false };
   const order = new Array(256), near = new Float32Array(256), sorted = new Uint8Array(MAX_MOVERS * 32), sorted32 = new Uint32Array(sorted.buffer);
   const mCount = new Int32Array(256), mOff = new Int32Array(256), DOWN = new Float32Array(4), models = new Map();
   let plants = new Map(), nearAt = null, nearRing = 0, nearDetail = 0, arm, modelList = [], from = null, fromF = null, from32 = null, slot = 0;
@@ -152,6 +153,7 @@ export function createLook(gl, options = {}) {
     if (c.cover) { c.wild = texture(gl, 8, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, c.cover.side, c.cover.side, 0, gl.RGBA, gl.UNSIGNED_BYTE, c.cover.pixels); gl.generateMipmap(gl.TEXTURE_2D); }
     if (c.props) { c.propBuffer = gl.createBuffer(); c.propVao = gl.createVertexArray(); gl.bindVertexArray(c.propVao); gl.bindBuffer(gl.ARRAY_BUFFER, c.propBuffer); gl.bufferData(gl.ARRAY_BUFFER, c.props.bytes, gl.STATIC_DRAW); instances(c.propBuffer); gl.bindVertexArray(null); }
     if (c.shade) { c.crowns = texture(gl, 9, gl.LINEAR, gl.CLAMP_TO_EDGE); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, CROWN, CROWN, 0, gl.RED, gl.UNSIGNED_BYTE, c.shade); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); }
+    if (options.keep === false) c.bytes = c.indices = null;
   }
   function dropCell(c) { if (!g || lost || gl.isContextLost()) return; gl.deleteVertexArray(c.vao); gl.deleteVertexArray(c.depthVao); c.buffers.forEach((b) => gl.deleteBuffer(b)); for (const t of [c.photo, c.wild, c.crowns]) if (t) gl.deleteTexture(t); if (c.propVao) { gl.deleteVertexArray(c.propVao); gl.deleteBuffer(c.propBuffer); } }
   function sendAerial(c, image) {
@@ -168,12 +170,12 @@ export function createLook(gl, options = {}) {
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12); gl.bindVertexArray(null);
   }
   function measure() {
-    let t = NOISE * NOISE * 5.34 + SKY_W * SKY_H * 8 + quality.shadow ** 2 * 4 + CITY * CITY * 4 + LAMPS * LAMPS * 4 + WAVES * WAVES * 5.34 + LEAVES * LEAVES * 10.7 + (g?.card ? quality.card ** 2 * 9 * 10.7 : 0), b = sorted.byteLength + F.byteLength;
+    let t = NOISE * NOISE * 5.34 + SKY_W * SKY_H * 8 + quality.shadow ** 2 * 4 + CITY * CITY * 4 + LAMPS * LAMPS * 4 + WAVES * WAVES * 5.34 + LEAVES * LEAVES * 10.7 + (g?.card ? quality.card ** 2 * 9 * 10.7 : 0), b = sorted.byteLength + F.byteLength, kept = 0;
     if (g?.w) t += g.w * g.h * (g.hdr ? 8 : 4) * (1.35 + (g.samples ? g.samples * 1.5 : 0.5));
-    for (const c of cells.values()) { t += (c.photo ? c.photoBytes : 0) + (c.wild ? c.cover.side ** 2 * 5.34 : 0) + (c.crowns ? CROWN * CROWN : 0); b += c.bytes.byteLength + c.indices.byteLength + (c.props?.bytes.byteLength ?? 0); }
+    for (const c of cells.values()) { t += (c.photo ? c.photoBytes : 0) + (c.wild ? c.cover.side ** 2 * 5.34 : 0) + (c.crowns ? CROWN * CROWN : 0); b += c.size + (c.props?.bytes.byteLength ?? 0); if (c.bytes) kept += c.size; }
     for (const m of [...models.values(), ...plants.values()]) b += m.bytes;
     if (stars0) b += stars0.byteLength;
-    counts.textureBytes = Math.round(t); counts.bufferBytes = b + lampCount * 32; counts.lamps = lampCount;
+    counts.textureBytes = Math.round(t); counts.bufferBytes = b + lampCount * 32; counts.keptBytes = kept; counts.lamps = lampCount;
   }
 
   function targets(w, h) {
@@ -415,7 +417,7 @@ export function createLook(gl, options = {}) {
   }
 
   const onLost = (e) => { e.preventDefault(); lost = true; };
-  const onBack = () => { if (disposed) return; lost = false; g = null; mapAt = lampAt = null; for (const c of cells.values()) c.photo = c.wild = c.crowns = null; build(); options.onRestored?.([...cells.keys()]); };
+  const onBack = () => { if (disposed) return; lost = false; g = null; mapAt = lampAt = null; const keys = [...cells.keys()]; for (const c of cells.values()) { c.photo = c.wild = c.crowns = null; if (!c.bytes) cells.delete(c.key); } cellList = [...cells.values()]; build(); options.onRestored?.(keys); };
   canvas?.addEventListener?.("webglcontextlost", onLost); canvas?.addEventListener?.("webglcontextrestored", onBack);
   if (!lost) build();
 
@@ -430,7 +432,7 @@ export function createLook(gl, options = {}) {
       const roof = roofs(f, u16, i8, step, indices), under = (x, y) => { const i = Math.floor(x / GRID) - roof.x, j = Math.floor(y / GRID) - roof.y; return i >= 0 && j >= 0 && i < roof.w && j < roof.h && roof.z[j * roof.w + i] > 0; };
       const lamps = streets(f, u16, i8, step, indices, under), cut = tile(f, i8, step, indices), bounds = [Infinity, Infinity, -Infinity, -Infinity];
       for (const { box: b } of cut.tiles) { bounds[0] = Math.min(bounds[0], b[0]); bounds[1] = Math.min(bounds[1], b[1]); bounds[2] = Math.max(bounds[2], b[3]); bounds[3] = Math.max(bounds[3], b[4]); }
-      const c = { key, bytes, indices: cut.indices, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), roof, lamps, mapped: false, bounds, far: 0, props: null, cover: null, shade: null, wild: null, crowns: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
+      const c = { key, bytes, indices: cut.indices, size: bytes.byteLength + cut.indices.byteLength, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), roof, lamps, mapped: false, bounds, far: 0, props: null, cover: null, shade: null, wild: null, crowns: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
       // An empty cover picture means nothing is mapped: then it is not kept at all.
       if (cover?.side > 0 && cover.pixels.length === cover.side ** 2 * 4 && cover.pixels.some((v) => v)) c.cover = { side: cover.side, pixels: cover.pixels.slice() };
       c.props = sortProps(props, c.box);
