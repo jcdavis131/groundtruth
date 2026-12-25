@@ -1,6 +1,6 @@
 "use client";
 // Runtime UI state for the cockpit: which layers are on, what is selected,
-// where the camera is, the mission clock and the signal log.
+// where the camera is, the mission clock and the messages.
 
 import { create } from "zustand";
 import type { LayerId, LayerFeature, ViewState } from "@/lib/layers/types";

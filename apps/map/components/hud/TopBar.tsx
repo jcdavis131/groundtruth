@@ -4,7 +4,6 @@ import { Link2 } from "lucide-react";
 import SantaButton from "@/components/santa/SantaButton";
 import { setPanel } from "@/lib/personas/actions";
 import { CatalogLink, ExampleChips, SiteSearch } from "./FrontDoor";
-import { PROOF_LINE } from "@/lib/seo/base";
 import MapToolsMenu, { MapAction, MapBrand, MapExploreButton, MapLayersButton } from "./MapToolsMenu";
 import ReportsMenu from "./ReportsMenu";
 
@@ -27,10 +26,7 @@ export default function TopBar() {
           <MapToolsMenu mobile={false} />
         </nav>
       </div>
-      <div className="pointer-events-auto mt-1.5 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1">
-        <ExampleChips className="hud-panel px-2 py-1" />
-        <p className="hud-panel px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">{PROOF_LINE}</p>
-      </div>
+      <ExampleChips className="hud-panel pointer-events-auto mt-1.5 w-fit px-2 py-1" />
       <noscript><CatalogLink className="hud-panel pointer-events-auto mt-1 w-fit" /></noscript>
       <SantaButton />
     </header>

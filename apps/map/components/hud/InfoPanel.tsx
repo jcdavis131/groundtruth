@@ -1,5 +1,5 @@
 "use client";
-// Right-hand panel: selected object dossier, or the signal log when idle.
+// Right-hand panel: the dossier of the selected object, and nothing without one.
 
 import { useEffect, useState } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
@@ -102,56 +102,10 @@ export default function InfoPanel() {
       : snapshot;
   const following = useGlobe((s) => s.following);
   const clock = useGlobe((s) => s.clock);
-  const log = useGlobe((s) => s.log);
-  const layers = useGlobe((s) => s.layers);
-  const status = useGlobe((s) => s.status);
   const groundPick = useGroundPick((s) => s.pick);
-  // Moving contacts only: aircraft, ships, satellites. Quakes and launch pads
-  // are events/places, not contacts.
-  const contacts = (["aircraft", "ships", "satellites"] as const).reduce(
-    (n, id) => n + (layers[id] && !LAYER_BY_ID[id]?.simulated ? (status[id]?.count ?? 0) : 0),
-    0,
-  );
   useRefresh(1000);
 
-  if (!selected || !feature) {
-    return (
-      <aside className="pointer-events-auto hidden w-full md:block">
-        <details className="hud-panel group">
-          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 [&::-webkit-details-marker]:hidden">
-            <span className="hud-label">Signal log</span>
-            <span className="text-[9px] tabular-nums text-muted-foreground" title="Live contacts: aircraft, ships and satellites on the globe now">
-              {contacts > 0 ? `${contacts.toLocaleString()} contacts` : "Activity"}
-              <span className="ml-2 group-open:hidden">+</span>
-              <span className="ml-2 hidden group-open:inline">−</span>
-            </span>
-          </summary>
-          <ul className="max-h-[38vh] space-y-1 overflow-y-auto px-3 py-2.5 text-[10px] leading-relaxed" aria-live="polite">
-            {log.length === 0 && (
-              <li className="flex items-center gap-2 text-muted-foreground">
-                <span className="hud-lamp hud-lamp-off blink" aria-hidden /> Waiting for the first signal
-              </li>
-            )}
-            {log.slice(0, 14).map((e, i) => (
-              <li key={`${e.t}-${i}`} className="flex gap-2">
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                  {new Date(e.t).toISOString().slice(11, 19)}
-                </span>
-                <span
-                  className={
-                    e.level === "alert" ? "text-alert" : e.level === "warn" ? "text-warn" : "text-foreground/85"
-                  }
-                >
-                  {e.text}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <div className="border-t border-border px-3 py-2 text-[9px] text-muted-foreground">Select any object on the globe for its dossier</div>
-        </details>
-      </aside>
-    );
-  }
+  if (!selected || !feature) return null;
 
   const p = feature.properties;
   const def = LAYER_BY_ID[p.layer];

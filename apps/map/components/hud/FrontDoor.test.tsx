@@ -61,6 +61,8 @@ describe("the front door in the server HTML", () => {
     expect(html).not.toContain("aria-current");
     // Explore is one of the bar's plain buttons, in the phone's order.
     expect(bar(html)).toEqual(["Layers", "Reports", "Explore", "Share", "Tools"]);
+    // The dated example record is on the loading card.
+    expect(html).not.toContain(PROOF_LINE);
   });
 });
 

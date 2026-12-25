@@ -1,6 +1,6 @@
 "use client";
-// Settings: display prefs with the theme and voice control, data source
-// choices, optional API keys (stored in localStorage only). Everything works with the form left empty.
+// Settings: display prefs with the theme and voice control, data source choices, optional API keys (stored in
+// localStorage only) and the map's messages. Everything works with the form left empty.
 
 import { ExternalLink, Eye, EyeOff, LocateFixed, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -31,6 +31,7 @@ export default function SettingsDialog() {
             <TabsTrigger value="display" className="px-3">Display</TabsTrigger>
             <TabsTrigger value="data" className="px-3">Data</TabsTrigger>
             <TabsTrigger value="keys" className="px-3">API keys</TabsTrigger>
+            <TabsTrigger value="messages" className="px-3">Messages</TabsTrigger>
           </TabsList>
           <TabsContent value="keys" className="space-y-5">
             <p className="text-xs text-muted-foreground">
@@ -65,9 +66,28 @@ export default function SettingsDialog() {
             <SatelliteGroups />
             <ObserverLocation />
           </TabsContent>
+          <TabsContent value="messages">
+            <Messages />
+          </TabsContent>
         </Tabs>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** What the map has reported since the page was opened, newest first. */
+function Messages() {
+  const log = useGlobe((s) => s.log);
+  if (log.length === 0) return <p className="text-[13px] text-muted-foreground">Nothing yet. What the map loads, and what a source refuses, is listed here.</p>;
+  return (
+    <ul className="space-y-1.5 text-[13px] leading-snug">
+      {log.map((e, i) => (
+        <li key={`${e.t}-${log.length - i}`} className="flex gap-3">
+          <time className="shrink-0 tabular-nums text-muted-foreground" title="UTC">{new Date(e.t).toISOString().slice(11, 19)}</time>
+          <span className={`min-w-0 break-words ${e.level === "alert" ? "text-alert" : e.level === "warn" ? "text-warn" : "text-foreground"}`}>{e.text}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

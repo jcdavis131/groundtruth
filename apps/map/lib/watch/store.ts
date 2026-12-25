@@ -143,7 +143,7 @@ export const useWatchlists = create<WatchlistsState>()(
   ),
 );
 
-/** Log a line in the cockpit's signal log. */
+/** Log a line in the map's messages (Settings). */
 export function watchLog(level: "info" | "warn" | "alert", text: string) {
   useGlobe.getState().pushLog({ level, text });
 }
