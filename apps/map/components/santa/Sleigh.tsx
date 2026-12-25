@@ -1,4 +1,7 @@
-// Santa's sleigh, drawn for this page. It faces west (left); the caller turns it round for east.
+// Santa's sleigh as a plain drawing, for when the rendered one does not load (./SantaCanvas.tsx).
+// It faces west (left); the caller turns it round for east.
+
+import type { CSSProperties } from "react";
 
 function Reindeer({ x, y, red = false }: { x: number; y: number; red?: boolean }) {
   return (
@@ -18,9 +21,9 @@ function Reindeer({ x, y, red = false }: { x: number; y: number; red?: boolean }
   );
 }
 
-export default function Sleigh({ className }: { className?: string }) {
+export default function Sleigh({ className, style }: { className?: string; style?: CSSProperties }) {
   return (
-    <svg viewBox="0 0 300 110" className={className} role="img" aria-label="Santa in his sleigh with three reindeer">
+    <svg viewBox="0 0 300 110" className={className} style={style} role="img" aria-label="Santa in his sleigh with three reindeer">
       <path d="M36 58C100 66 160 64 214 62" fill="none" stroke="#f2c14e" strokeWidth="2" />
       <Reindeer x={44} y={56} red />
       <Reindeer x={104} y={62} />
