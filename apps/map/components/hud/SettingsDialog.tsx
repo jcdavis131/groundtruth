@@ -82,7 +82,8 @@ function Messages() {
   return (
     <div className="text-[13px] leading-snug">
       <p className="mb-2 text-muted-foreground">Newest first. Times in UTC.</p>
-      <ul className="space-y-1.5">
+      {/* The list runs in its own window, so that the X of Settings stays in sight. */}
+      <ul tabIndex={0} aria-label="Messages" className="max-h-[50dvh] space-y-1.5 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring">
         {log.map((e) => (
           <li key={e.n} className="flex gap-3">
             <time className="shrink-0 tabular-nums text-muted-foreground">{new Date(e.t).toISOString().slice(11, 19)}</time>

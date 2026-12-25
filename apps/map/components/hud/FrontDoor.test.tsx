@@ -7,6 +7,7 @@ import manifest from "@/app/manifest";
 import { BASE_DESCRIPTION, BASE_METADATA, PROMISE, PROOF_LINE } from "@/lib/seo/base";
 import { CatalogLink, EXAMPLE_QUERIES, ExampleChips, SiteSearch } from "./FrontDoor";
 import MobileTopBar from "./MobileTopBar";
+import TitleCard from "./TitleCard";
 import TopBar from "./TopBar";
 
 const H1 = /<h1[\s>]/i;
@@ -86,6 +87,7 @@ describe("the promise", () => {
   });
 
   it("the proof line is a real dated example, never a live claim", () => {
+    expect(renderToStaticMarkup(<TitleCard />)).toContain(PROOF_LINE);
     expect(PROOF_LINE).toMatch(/Open-Meteo Marine/);
     expect(PROOF_LINE).toMatch(/as of \d{1,2} \w{3} \d{4}/);
     expect(PROOF_LINE).toMatch(/missing means missing/i);
