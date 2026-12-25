@@ -357,33 +357,83 @@
   height: 100%;
   touch-action: none;
 }
-/* Attribution stays visible (Esri / NASA / OSM require it); it is just kept tiny. */
+/* Attribution stays visible (Esri / NASA / OSM require it), lower left. Cesium takes its strip out of
+   the flow, which leaves the box around it without a height: here the strip stands in the flow. It stands
+   over the vignette (z 20), which darkens the corners, and inside the frame's corner bracket. */
 .cesium-viewer-bottom {
   display: none !important;
 }
-.cesium-widget-credits {
-  display: flex !important;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-geist-mono), monospace;
-  font-size: 9px;
-  line-height: 1;
-  color: rgba(201, 209, 217, 0.45);
+.map-credits {
+  bottom: 18px;
+  left: 20px;
+  max-width: 38vw;
 }
-.cesium-widget-credits a {
-  color: rgba(201, 209, 217, 0.55);
-  text-decoration: none;
+.map-credits .cesium-widget-credits {
+  position: static;
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 14px;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 0 2px #000, 0 0 4px #000;
+}
+.map-credits .cesium-credit-expand-link {
+  padding: 0;
+  color: inherit;
+}
+/* On the line of its words, not under it: Cesium writes an offset on the logo itself. */
+.map-credits .cesium-credit-logoContainer img {
+  vertical-align: top !important;
+}
+/* An upright tablet's clock reaches the words: beside it the logo stands over them. */
+@media (min-width: 768px) and (max-width: 860px) {
+  main:has(.map-timeline) .map-credits {
+    max-width: 90px;
+  }
+}
+/* On a phone it stands over the bar, left of the Drop in button, and over the voice bar and the closed clock too. */
+main:has(.mobile-nav) .map-credits {
+  left: 12px;
+  bottom: calc(68px + var(--over-voice, 0px) + var(--over-clock, 0px) + env(safe-area-inset-bottom, 0px));
+  max-width: calc(50vw - 92px);
+}
+main:has(.mobile-nav):has(.map-voice) .map-credits {
+  --over-voice: 60px;
+}
+main:has(.mobile-nav):has(.map-timeline) .map-credits {
+  --over-clock: 66px;
+}
+/* A finger gets 44 px of its own: the logo is half see-through, so it would lie over a part they share. */
+@media (pointer: coarse) {
+  .map-credits .cesium-credit-expand-link {
+    margin-bottom: -8px;
+    padding: 15px 8px 15px 0;
+  }
 }
 .cesium-credit-logoContainer,
 .cesium-credit-logoContainer img,
 .cesium-credit-logoContainer svg {
   height: 14px !important;
   width: auto;
-  opacity: 0.5;
+  opacity: 0.8;
 }
-.cesium-credit-expand-link {
-  color: rgba(180, 220, 242, 0.7);
-  cursor: pointer;
+/* The list of sources opens over the whole page. */
+.cesium-viewer .cesium-credit-lightbox-overlay {
+  z-index: 60;
+}
+.cesium-viewer .cesium-credit-lightbox-close {
+  display: grid;
+  place-items: center;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  line-height: 1;
+  color: var(--foreground);
 }
 .cesium-credit-lightbox-overlay {
   background: rgba(5, 7, 10, 0.85) !important;
@@ -1270,11 +1320,7 @@ body {
 .mobile-nav div {
   scrollbar-width: none;
 }
-/* Cesium's credit strip sits under the nav on phones; give it room. */
 @media (max-width: 767px), (max-height: 480px) {
-  .cesium-viewer-bottom {
-    bottom: 128px !important;
-  }
   /* Taller touch targets on the layer switches and the timeline scrubber. */
   .timeline-range {
     height: 28px;

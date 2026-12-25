@@ -548,7 +548,7 @@ export default function CesiumGlobe() {
       <div ref={containerRef} className="absolute inset-0 h-full w-full" />
       <div
         ref={creditRef}
-        className="absolute bottom-2 left-3 z-10 max-w-[38vw] overflow-hidden whitespace-nowrap"
+        className="map-credits absolute z-[21]"
       />
     </div>
   );
