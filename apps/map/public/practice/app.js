@@ -368,7 +368,7 @@ function choose(error){
   action('Midtown Manhattan','Saved New York streets · Car','stack',()=>selectScene('midtown'));
   action('Harbor slalom','Fictional course · Boat','boat',()=>selectScene('harbor'));
   action('Import world snapshot','Open an arXivIQ JSON file on this device','download',()=>$('import').click());
-  const p=document.createElement('p');p.innerHTML='For another place, open the <a target="_blank" rel="noopener noreferrer">full atlas</a>. Use Tools → Enter live world and export a world snapshot.';p.querySelector('a').href=$('atlas').href;body.append(p);
+  const p=document.createElement('p');p.innerHTML='For another place, open the <a target="_blank" rel="noopener noreferrer">full atlas</a>. On a computer, use Tools → Live world there and export a world snapshot.';p.querySelector('a').href=$('atlas').href;body.append(p);
   if(activeRun?.ticks){const s=document.createElement('small');s.textContent='Changing scenes clears this run. You can export it from Pause first.';body.append(s)}
 }
 $('openScene').onclick=$('choose').onclick=()=>choose();

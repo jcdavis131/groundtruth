@@ -37,12 +37,13 @@ export function keyAction(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" |
 
 /**
  * What Enter does while someone aims. Held down, it is still the press that chose Drop in from the search list:
- * it is used up here, or its repeats would press "Drop in here" before anyone had aimed.
+ * it is used up here, or its repeats would press "Drop in here" before anyone had aimed. A button and the link
+ * to Hudson do their own work with it.
  */
-export function enterAction(e: Pick<KeyboardEvent, "key" | "repeat">, onButton: boolean, aim: Aim): "drop" | "ignore" | null {
+export function enterAction(e: Pick<KeyboardEvent, "key" | "repeat">, at: Pick<Element, "closest">, aim: Aim): "drop" | "ignore" | null {
   if (e.key !== "Enter") return null;
   if (e.repeat) return "ignore";
-  return onButton || aim === "mouse" ? null : "drop";
+  return at.closest("a, button") || aim === "mouse" ? null : "drop";
 }
 
 /** To the first of these that takes it, and only if the focus went away with the bar: someone who moved on keeps their place. */
@@ -143,7 +144,7 @@ function DropInLayer({ mobile }: { mobile: boolean }) {
       const at = e.target as HTMLElement;
       if (at !== document.body && !at.closest?.("canvas, [data-drop-in]")) return;
       const action = keyAction(e);
-      const enter = enterAction(e, at.tagName === "BUTTON", useDropIn.getState().aim);
+      const enter = enterAction(e, at, useDropIn.getState().aim);
       if (action) nudge(action);
       else if (enter === "drop") confirmCentre();
       else if (!enter) return;
