@@ -177,7 +177,7 @@ export function giftAt(t: number, x0: number, y0: number, x1: number, y1: number
  * above the card, and far enough from the side he flies to that Rudolph's nose is still in the picture.
  */
 export function placeAt(screen: { w: number; h: number }, cardTop: number, santa: number, ahead: number, west: boolean): { x: number; y: number } {
-  const front = ahead * santa + 10;
+  const front = ahead * santa + 22; // his nose reaches further when the team tips down
   const off = Math.max(0, Math.min(front, screen.w - (1 - ahead) * santa) - screen.w / 2);
   return { x: screen.w / 2 + (west ? off : -off), y: Math.max(0.62 * santa, Math.min(screen.h / 2, cardTop - 28)) };
 }

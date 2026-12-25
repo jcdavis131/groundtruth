@@ -1,5 +1,6 @@
-// Draws Santa's team on a canvas: a dark halo, star dust, the rendered gallop (public/santa-team, described
-// by lib/santa/art.ts), Rudolph's nose and the presents. The point (0, 0) is the place on the globe;
+// Draws Santa's team on a canvas: a dark halo, star dust, the clay team (public/santa-team, described by
+// lib/santa/art.ts), Rudolph's nose, the lantern and the presents. The clay moves in twelve poses a second,
+// as in stop motion; its flight is smooth. The point (0, 0) is the place on the globe;
 // he flies a little above it. One call a frame; nothing is allocated while it runs.
 
 import { GIFTS, TEAM, WAVE, type Sheet } from "@/lib/santa/art";
@@ -41,6 +42,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
   const figure = sheet(TEAM.w, TEAM.h);
   const halo = glow(128, [[0, "rgba(3,9,28,.78)"], [0.45, "rgba(5,14,40,.5)"], [1, "rgba(6,18,52,0)"]]);
   const ruby = glow(64, [[0, "rgba(255,190,170,1)"], [0.14, "rgba(255,70,48,.95)"], [0.4, "rgba(255,30,20,.35)"], [1, "rgba(255,0,0,0)"]]);
+  const amber = glow(96, [[0, "rgba(255,220,140,.95)"], [0.16, "rgba(255,176,76,.5)"], [0.5, "rgba(255,140,40,.14)"], [1, "rgba(255,120,20,0)"]]);
   const sparks = [
     glow(32, [[0, "rgba(255,246,214,1)"], [0.22, "rgba(255,206,104,.9)"], [1, "rgba(255,160,40,0)"]]),
     glow(32, [[0, "rgba(255,255,255,1)"], [0.2, "rgba(214,232,255,.85)"], [1, "rgba(150,190,255,0)"]]),
@@ -141,7 +143,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     spring(lift, (flying ? 0.17 : 0.1) + swing * (flying ? 0.011 : 0.007) * (Math.sin(time * 2.1) + 0.5 * Math.sin(time * 3.3 + 1)), dt, 0.55, 0.62);
     spring(pitch, nose + swing * (flying ? 0.026 : 0.012) * Math.sin(time * 1.7 + 0.6), dt, 0.6, 0.5);
     if (still) { lift.x = flying ? 0.17 : 0.1; pitch.x = nose; }
-    const frame = still ? 0 : gallop.step(flying ? 1 : 0.5, dt);
+    const frame = still ? 0 : gallop.step(flying ? 1 : 0.75, dt);
 
     if (!still) {
       nextWave -= dt;
@@ -215,6 +217,11 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     ctx.globalCompositeOperation = "lighter";
     ctx.globalAlpha = still ? 0.8 : 0.72 + 0.2 * Math.sin(time * 4.2);
     ctx.drawImage(ruby, px(nx, ny) - r / 2, py(nx, ny) - r / 2, r, r);
+    // The near lantern: a small warm light that is never quite still.
+    const [lx, ly] = TEAM.lamps[frame % TEAM.lamps.length];
+    const l = 0.2 * w;
+    ctx.globalAlpha = still ? 0.6 : 0.58 + 0.07 * Math.sin(time * 5.3) + 0.05 * Math.sin(time * 8.9 + 1);
+    ctx.drawImage(amber, px(lx, ly) - l / 2, py(lx, ly) - l / 2, l, l);
     ctx.globalCompositeOperation = "source-over";
 
     // Presents in front of him, on their way down to the place.

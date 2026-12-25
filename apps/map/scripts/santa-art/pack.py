@@ -6,7 +6,8 @@ from PIL import Image
 
 team, wave, w, h, n, gifts, size, gn, places, root = sys.argv[1:]
 w, h, n, size, gn = int(w), int(h), int(n), int(size), int(gn)
-COLS = 6
+COLS = 4  # sheets stay under 4,096 pixels wide
+LOOP = 12  # poses in a second, as in stop motion
 
 def read(path, w, h):
     return np.frombuffer(open(path, "rb").read(), np.uint8).reshape(-1, h, w, 4).copy()
@@ -32,25 +33,27 @@ def sheet(frames, cols, out, quality):
 
 a, b = read(team, w, h), read(wave, w, h)
 diff = (np.abs(a.astype(int) - b).max(3) > 6).sum(0)
-xs = np.where(diff.sum(0) > 100)[0]  # Santa himself; the reins further ahead differ by a hair
-ys = np.where(diff[:, xs[0]:xs[-1] + 1].any(1))[0]
-x, y = max(0, xs[0] - 2) & ~1, max(0, ys[0] - 2) & ~1
-ww, wh = min(w, xs[-1] + 4) - x + 1 & ~1, min(h, ys[-1] + 4) - y + 1 & ~1
-sheet(a, COLS, "team.webp", 86)
-sheet(b[:, y:y + wh, x:x + ww].copy(), COLS, "wave.webp", 86)
+left = np.where(diff.sum(0) > 100)[0][0]  # Santa himself; the reins further ahead differ by a hair
+right = np.where(diff.any(0))[0][-1]  # up to the last bit of his hat
+ys = np.where(diff[:, left:right + 1].any(1))[0]
+x, y = max(0, left - 2) & ~1, max(0, ys[0] - 2) & ~1
+ww, wh = min(w, right + 4) - x + 1 & ~1, min(h, ys[-1] + 4) - y + 1 & ~1
+sheet(a, COLS, "clay-team.webp", 90)
+sheet(b[:, y:y + wh, x:x + ww].copy(), COLS, "clay-wave.webp", 90)
 g = read(gifts, size, size)
-sheet(g, gn, "gifts.webp", 88)
+sheet(g, gn, "clay-gifts.webp", 88)
 p = json.load(open(places))
 open(f"{root}/lib/santa/art.ts", "w").write(f"""// Written by scripts/santa-art/pack.py; do not edit by hand. All numbers are pixels of a frame.
 export interface Sheet {{ src: string; w: number; h: number; cols: number; frames: number }}
-/** One gallop, travelling left. `anchor` is under the sleigh, `noses` is Rudolph's nose, `trail` is behind the runners. */
-export const TEAM: Sheet & {{ fps: number; anchor: [number, number]; trail: [number, number]; noses: [number, number][] }} = {{
-  src: "/santa-team/team.webp", w: {w}, h: {h}, cols: {COLS}, frames: {n}, fps: 30,
+/** One gallop, travelling left. `anchor` is under the sleigh, `trail` is behind the runners; `noses` (Rudolph's) and `lamps` (the near lantern) go by frame. */
+export const TEAM: Sheet & {{ fps: number; anchor: [number, number]; trail: [number, number]; noses: [number, number][]; lamps: [number, number][] }} = {{
+  src: "/santa-team/clay-team.webp", w: {w}, h: {h}, cols: {COLS}, frames: {n}, fps: {LOOP},
   anchor: [{p["anchor"][0]:.0f}, {p["anchor"][1]:.0f}], trail: [{p["trail"][0]:.0f}, {p["trail"][1]:.0f}],
   noses: {json.dumps(p["noses"])},
+  lamps: {json.dumps(p["lamps"])},
 }};
 /** Takes the place of this part of the team frame while Santa waves. */
-export const WAVE: Sheet & {{ x: number; y: number }} = {{ src: "/santa-team/wave.webp", w: {ww}, h: {wh}, cols: {COLS}, frames: {n}, x: {x}, y: {y} }};
+export const WAVE: Sheet & {{ x: number; y: number }} = {{ src: "/santa-team/clay-wave.webp", w: {ww}, h: {wh}, cols: {COLS}, frames: {n}, x: {x}, y: {y} }};
 /** Tumbling presents, one kind per row. */
-export const GIFTS: Sheet & {{ kinds: number }} = {{ src: "/santa-team/gifts.webp", w: {size}, h: {size}, cols: {gn}, frames: {gn}, kinds: {len(g) // gn} }};
+export const GIFTS: Sheet & {{ kinds: number }} = {{ src: "/santa-team/clay-gifts.webp", w: {size}, h: {size}, cols: {gn}, frames: {gn}, kinds: {len(g) // gn} }};
 """)
