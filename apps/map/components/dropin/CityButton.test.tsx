@@ -25,7 +25,7 @@ describe("the drop-in button", () => {
     // The spoken name starts with the visible words, so voice control can press it.
     expect(html).toMatch(/aria-label="Drop in: [^"]+"/);
     expect(html).toMatch(/Drop in<\/button>$/);
-    expect(html).toMatch(/<button [^>]*class="[^"]*min-h-11 min-w-11/);
+    expect(html).toMatch(/<button [^>]*class="[^"]*min-h-11 min-w-\[148px\]/);
     expect(html).toContain("focus-visible:outline-2");
     // hud-enter is switched off under prefers-reduced-motion in globals.css; nothing else moves.
     expect(html).not.toMatch(/animate-|transition/);
