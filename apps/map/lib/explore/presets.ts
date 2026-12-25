@@ -749,6 +749,11 @@ export async function presetTarget(p: Preset): Promise<ShareState> {
 }
 
 /** Presets in gallery order, grouped. */
+/** The places Explore shows first: one of each kind, with something to see at any hour. */
+export const FEATURED: Preset[] = ["lake-mead", "largest-fire", "la-long-beach", "austin-housing", "bay-area-faults", "galveston-slr", "kansas-city-rail", "alamo-parcel"]
+  .map((id) => PRESETS.find((p) => p.id === id))
+  .filter((p): p is Preset => p != null);
+
 export const PRESET_GROUPS: Array<{ title: string; presets: Preset[] }> = [
   { title: "Water", presets: PRESETS.filter((p) => !p.group) },
   { title: "Trade & markets", presets: PRESETS.filter((p) => p.group === "markets") },

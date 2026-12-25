@@ -1,12 +1,11 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, CircleStop, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Layers3, Link2, Ruler, Settings2, Sparkles, Zap, type LucideIcon } from "lucide-react";
+import { ChevronDown, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Layers3, Link2, Ruler, Settings2, Sparkles, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
 import { setMeasureMode } from "@/lib/globe/measure";
-import { useTeleport } from "@/lib/live/teleportStore";
 import { closeAllPanels, useMobile, useOpenPanels } from "@/lib/mobile/store";
 import { isPanelOpen, setPanel } from "@/lib/personas/actions";
 import { PERSONA_BY_ID, type PanelId } from "@/lib/personas/registry";
@@ -152,7 +151,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
   const selected = useGlobe((state) => state.selected != null);
   const measuring = useGlobe((state) => state.measure.mode !== "off");
   const insights = useGlobe((state) => state.insightsOpen);
-  const teleporting = useTeleport((state) => state.active);
   const worldOpen = useLiveWorldSession((state) => state.open);
 
   function run(action: () => void) {
@@ -210,12 +208,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                   if (!insights) expandSheet(mobile);
                   useGlobe.getState().setInsightsOpen(!insights);
                 })}>Insights</ToolItem>
-                <ToolItem icon={Zap} onClick={() => run(() => {
-                  const state = useTeleport.getState();
-                  if (state.active) state.next();
-                  else void state.start();
-                })}>{teleporting ? "Next teleport stop" : "Start teleporting"}</ToolItem>
-                {teleporting && <ToolItem icon={CircleStop} onClick={() => run(() => useTeleport.getState().stop())}>Stop teleporting</ToolItem>}
                 <ToolItem id="map-live-world-trigger" icon={Gamepad2} aria-pressed={worldOpen} onClick={() => {
                   transfersFocus.current = true;
                   run(() => {
