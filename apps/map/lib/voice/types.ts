@@ -8,5 +8,8 @@ export interface VoiceSessionHandlers {
 }
 
 export interface VoiceSession {
+  /** Listens no longer. What was said by then may still be answered. */
   stop: () => void;
+  /** Ends without an answer. A provider without it is stopped. */
+  cancel?: () => void;
 }

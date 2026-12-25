@@ -12,7 +12,10 @@ import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { closeAllPanels, openPanels } from "@/lib/mobile/store";
 import { closeClock } from "./Timeline";
 import { copyLink, copyShareLink, useLinkNotice } from "@/lib/globe/share";
+import { useSanta } from "@/lib/santa/store";
+import { useDrive } from "@/lib/store/drive";
 import { useGlobe } from "@/lib/store/globe";
+import { useVoice } from "@/lib/voice/session";
 
 const noop = () => {};
 // The stores read what the browser has saved while they load, so the window is there before them.
@@ -86,7 +89,7 @@ beforeAll(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubEnv("BREAKWATER_DROP_IN", "page");
   const source = readFileSync(new URL("./Cockpit.tsx", import.meta.url), "utf8");
-  const children = [...source.matchAll(/^import .* from "((?:\.|@\/components)\/[^"]+)";$/gm)].map(([, path]) => path).filter((path) => path !== "./TopBar" && path !== "./LinkNotice" && path !== "./Timeline");
+  const children = [...source.matchAll(/^import .* from "((?:\.|@\/components)\/[^"]+)";$/gm)].map(([, path]) => path).filter((path) => path !== "./TopBar" && path !== "./LinkNotice" && path !== "./Timeline" && path !== "./VoiceControl");
   for (const path of [...children, "./AboutDialog", "@/components/dropin/CityButton"]) {
     const Nothing = () => { drawn.add(path); return null; };
     vi.doMock(path, () => ({ default: Nothing, FieldLegendHud: Nothing }));
@@ -101,7 +104,9 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
+  useVoice.setState({ open: true, status: "listening" });
   await act(async () => root.unmount());
+  expect(useVoice.getState(), "the microphone after the map has gone").toMatchObject({ open: false, status: "idle" });
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -215,6 +220,28 @@ describe("the clock", () => {
     texts.push(...before);
     await act(async () => closeClock());
     expect(useGlobe.getState().clockBar).toBe("hidden");
+  });
+});
+
+describe("the voice bar", () => {
+  const listening = () => useVoice.setState({ open: true, status: "listening", transcript: "", reply: "" });
+  const written = async (f: () => void) => { const from = texts.length; await act(async () => f()); return texts.slice(from).map((text) => text.nodeValue); };
+
+  it("is on the page while it listens, on a phone and on a computer", async () => {
+    expect(await written(listening)).toEqual(["Listening"]);
+    const source = readFileSync(new URL("./Cockpit.tsx", import.meta.url), "utf8");
+    expect(source).toMatch(/<VoiceControl compact \/>/);
+    expect(source).toMatch(/<VoiceControl \/>/);
+  });
+
+  it.each([
+    ["Santa", () => useSanta.setState({ open: true }), () => useSanta.setState({ open: false })],
+    ["the Hudson drive", () => useDrive.setState({ active: true }), () => useDrive.setState({ active: false })],
+  ])("ends when %s hides it", async (_, begin, leave) => {
+    await act(async () => listening());
+    await act(async () => begin());
+    expect(useVoice.getState()).toMatchObject({ open: false, status: "idle" });
+    await act(async () => leave());
   });
 });
 

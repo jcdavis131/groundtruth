@@ -24,8 +24,17 @@ export const useVoice = create<Voice>()(() => ({ open: false, ...QUIET }));
 export const voiceActive = (status: VoiceStatus) => status !== "idle" && status !== "unsupported";
 
 let session: VoiceSession | null = null;
-/** Counts starts and stops, so that a session that was stopped while it connected cannot begin afterwards. */
+/** Counts starts and ends, so that a session that was ended while it connected cannot begin afterwards. */
 let run = 0;
+/** Stop was pressed: the session may still answer, but it does not listen again. */
+let stopped = false;
+
+function end(): void {
+  run++;
+  if (session?.cancel) session.cancel();
+  else session?.stop();
+  session = null;
+}
 
 async function connect(handlers: Parameters<typeof import("./webSpeech").startWebSpeech>[0]): Promise<VoiceSession | null> {
   const { prefs: { voiceProvider }, keys } = useSettings.getState();
@@ -46,9 +55,9 @@ async function connect(handlers: Parameters<typeof import("./webSpeech").startWe
 
 /** Shows the bar and starts to listen. */
 export async function startVoice(): Promise<void> {
-  session?.stop();
-  session = null;
-  const mine = ++run;
+  end();
+  stopped = false;
+  const mine = run;
   const say = (part: Partial<Voice>) => { if (run === mine) useVoice.setState(part); };
   const onError = (message: string) => {
     if (run === mine) useGlobe.getState().pushLog({ level: "warn", text: `Voice: ${message}` });
@@ -57,7 +66,7 @@ export async function startVoice(): Promise<void> {
   useVoice.setState({ open: true, ...QUIET, status: "connecting" });
   try {
     const started = await connect({
-      onStatus: (status) => say({ status }),
+      onStatus: (status) => { if (!stopped || status === "idle" || status === "thinking") say({ status }); },
       onTranscript: (transcript) => say({ transcript }),
       onReply: (reply) => say({ reply }),
       onError,
@@ -70,16 +79,16 @@ export async function startVoice(): Promise<void> {
   }
 }
 
-/** Stops listening. The bar stays, with what was said. */
+/** Stops listening. The bar stays, with what was said and the answer to it. */
 export function stopVoice(): void {
-  run++;
-  session?.stop();
-  session = null;
+  stopped = true;
+  if (session) session.stop();
+  else end();
   useVoice.setState({ status: "idle" });
 }
 
-/** Stops listening and takes the bar away. */
+/** Ends the talk, answers nothing more, and takes the bar away. */
 export function closeVoice(): void {
-  stopVoice();
+  end();
   useVoice.setState({ open: false, ...QUIET });
 }

@@ -1534,6 +1534,10 @@ body {
   .mobile-stack:has(.map-time-controls:not([hidden])) .map-drop-in {
     display: none;
   }
+  /* There is no height for the clock's controls beside an open panel or the voice bar: its first line stays. */
+  .mobile-stack:has(.mobile-sheet, .map-voice) .map-time-controls {
+    display: none;
+  }
   /* A phone held sideways is wide enough for a computer's place low in the middle, but not high enough for it. */
   main [data-tour-controls],
   main [data-teleport-controls],

@@ -61,9 +61,11 @@ export function startWebSpeech(h: VoiceSessionHandlers): VoiceSession {
   rec.interimResults = true;
   rec.maxAlternatives = 1;
   let stopped = false;
+  let cancelled = false;
 
   rec.onstart = () => h.onStatus("listening");
   rec.onresult = (e) => {
+    if (cancelled) return;
     let interim = "";
     let final = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -84,6 +86,7 @@ export function startWebSpeech(h: VoiceSessionHandlers): VoiceSession {
         return;
       }
       runCommand(intent.command, intent.args).then((reply) => {
+        if (cancelled) return;
         h.onReply(reply);
         speak(reply);
         h.onStatus("idle");
@@ -116,6 +119,15 @@ export function startWebSpeech(h: VoiceSessionHandlers): VoiceSession {
         /* ignore */
       }
       h.onStatus("idle");
+    },
+    cancel: () => {
+      stopped = cancelled = true;
+      try {
+        rec.abort();
+        window.speechSynthesis?.cancel();
+      } catch {
+        /* ignore */
+      }
     },
   };
 }

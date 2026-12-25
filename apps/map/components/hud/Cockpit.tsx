@@ -175,6 +175,9 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       useTeleport.subscribe((s) => { if (s.active) leaveWorld(); }),
       useAscend.subscribe((s) => { if (s.active) leaveWorld(); }),
       useDesk.subscribe((s) => { if (s.mode === "desk") leaveWorld(); }),
+      // Behind Santa and the Hudson drive nobody sees that the microphone is open.
+      useSanta.subscribe((s) => { if (s.open) closeVoice(); }),
+      useDrive.subscribe((s) => { if (s.active) closeVoice(); }),
       useGlobe.subscribe((s) => {
         if (s.tour.active || s.measure.mode !== "off" || s.embed || s.clock.timeMachine) leaveWorld();
       }),

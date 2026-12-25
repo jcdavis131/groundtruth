@@ -48,6 +48,10 @@ describe("the voice session", () => {
     stopVoice();
     expect(browser.sessions[0].stopped).toBe(1);
     expect(voice()).toMatchObject({ open: true, status: "idle", transcript: "go live" });
+    // The answer to what was said by then still comes; the microphone does not.
+    heard(0).onStatus("listening");
+    heard(0).onReply("Live.");
+    expect(voice()).toEqual({ open: true, status: "idle", transcript: "go live", reply: "Live." });
     closeVoice();
     expect(voice()).toEqual({ open: false, status: "idle", transcript: "", reply: "" });
     heard(0).onReply("too late");
