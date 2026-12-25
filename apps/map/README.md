@@ -243,7 +243,7 @@ Relations are only those the unit systems define (GEOID and HUC nesting, OMB met
 
 ## Lenses: who is looking
 
-Choose your field on the first visit to set the starting layers, map view and first panel. The map toolbar keeps the field’s primary report or analysis panel within reach. Open **Layers** to search the catalogue, including feeds outside your field. Change fields from the **arxiviq** button at the top of the map, a permalink (`?lens=water`), or by voice ("I'm a hydrologist", "switch lens to trader"). A lens is defined in `lib/personas/registry.ts`.
+Choose your field on the first visit to set the starting layers, map view and first panel. **Reports** in the map's bar holds every report, in the same place for every field. Open **Layers** to search the catalogue, including feeds outside your field. Change fields from the **arxiviq** button at the top of the map, a permalink (`?lens=water`), or by voice ("I'm a hydrologist", "switch lens to trader"). A lens is defined in `lib/personas/registry.ts`.
 
 | Lens | Who | Turns on | Lands on | Opens |
 | --- | --- | --- | --- | --- |
