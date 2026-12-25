@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MobileTopBar from "@/components/hud/MobileTopBar";
@@ -15,6 +16,8 @@ const ready = dropOffer({ centre: [-97.7431, 30.2672], under: [-97.7431, 30.2], 
 const high = dropOffer({ centre: [-97.7431, 30.2672], under: [-97.7431, 30.2], height: 14_000_000 });
 const nowhere: DropOffer[] = [{ state: "outside" }, { state: "no-view" }];
 const button = (offer: DropOffer, onDrop = vi.fn(), onPick = vi.fn()) => OfferButton({ offer, onDrop, onPick });
+
+const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 describe("the drop-in button", () => {
   it.each([["low over a city", ready], ["high over the globe", high]])("is a named 44 px button %s", (_, offer) => {
@@ -40,6 +43,19 @@ describe("the drop-in button", () => {
     for (const detail of [1, 0]) button(high, onDrop, onPick)!.props.onClick({ detail });
     expect(onPick.mock.calls).toEqual([[1], [0]]);
     expect(onDrop).not.toHaveBeenCalled();
+  });
+
+  it("has the name under which the bar gives the focus back", () => {
+    expect(renderToStaticMarkup(button(high))).toContain('id="drop-in-button"');
+    expect(source("./DropIn.tsx")).toContain('document.getElementById("drop-in-button")');
+  });
+
+  it("gives way on a low screen to the card of a guided flight, whose marks the style rule knows", () => {
+    const rule = /@media \(max-height: 620px\) \{[^{]*main:has\(([^)]*)\) \.mobile-stack \.map-drop-in \{\s*display: none;/.exec(source("../../app/globals.css"))![1];
+    for (const [card, mark] of [["TourCaption", "data-tour-controls"], ["TeleportCaption", "data-teleport-controls"], ["AscendCaption", "data-ascend-controls"]]) {
+      expect(rule).toContain(`[${mark}]`);
+      expect(source(`../hud/${card}.tsx`)).toMatch(new RegExp(`<div\\s+${mark}\\s`));
+    }
   });
 
   it("is absent where there is nothing to open", () => {
