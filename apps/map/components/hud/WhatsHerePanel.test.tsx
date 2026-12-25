@@ -75,5 +75,6 @@ describe("a report of a place", () => {
     for (const file of ["./WhatsHerePanel.tsx", "./ConstructAside.tsx"]) {
       expect(readFileSync(new URL(file, import.meta.url), "utf8")).not.toMatch(/set(Market|Water)ReportOpen\(true\)/);
     }
+    expect(readFileSync(new URL("./ConstructAside.tsx", import.meta.url), "utf8")).toMatch(/onClick=\{\(\) => setPanel\("market", true\)\}/);
   });
 });

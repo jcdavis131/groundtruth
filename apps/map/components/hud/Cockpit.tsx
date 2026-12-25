@@ -363,7 +363,7 @@ function BottomRow({ children }: { children: ReactNode }) {
   const pane = useDesk((s) => (s.mode === "desk" ? s.paneWidth : null));
   return (
     <div
-      className="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-end justify-center gap-2"
+      className={`pointer-events-none absolute inset-x-3 bottom-3 z-30 grid items-end justify-center gap-2 ${pane == null ? "grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(min-content,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)]"}`}
       style={pane == null ? undefined : { right: `calc(min(${pane}px, ${PANE_MAX_FRACTION * 100}vw) + 12px)` }}
     >
       {children}

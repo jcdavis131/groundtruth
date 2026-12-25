@@ -1447,7 +1447,7 @@ body {
     margin-bottom: 24px;
   }
   main:has(.map-voice) .map-screener {
-    bottom: 96px;
+    bottom: 120px;
   }
 }
 /* A finger's place on the credits is higher than their words: the voice bar stands over all of it. */
@@ -1456,7 +1456,7 @@ body {
     margin-bottom: 44px;
   }
   main:has(.map-voice) .map-screener {
-    bottom: 116px;
+    bottom: 140px;
   }
 }
 /* No room beside an open clock: the voice bar has a row of its own over it, as on a phone. */
@@ -1467,8 +1467,25 @@ body {
     margin-bottom: 0;
   }
   main:has(.map-voice + .map-timeline) .map-screener {
-    bottom: 136px;
+    bottom: 160px;
   }
+}
+/* Beside the workspace the row is short, so the clock reaches the corner of the map credits: it stands over them.
+   There is no room beside it either: the voice bar has the row to itself, or one of its own over the clock. */
+main:has(.desk-pane) .map-timeline {
+  margin-bottom: 40px;
+}
+@media (pointer: coarse) {
+  main:has(.desk-pane) .map-timeline {
+    margin-bottom: 62px;
+  }
+}
+main:has(.desk-pane) .map-voice {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+main:has(.desk-pane) .map-voice:has(+ .map-timeline) {
+  margin-bottom: 0;
 }
 .report-panel {
   overflow: hidden;

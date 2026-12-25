@@ -120,6 +120,16 @@ describe("the Drop in button", () => {
   });
 });
 
+describe("the row of the voice bar, the clock and Drop in", () => {
+  it("ends where the workspace begins, and gives the clock all of what is left", () => {
+    const source = readFileSync(new URL("./Cockpit.tsx", import.meta.url), "utf8");
+    const row = source.slice(source.indexOf("function BottomRow")).split("\n}")[0];
+    expect(row).toContain('s.mode === "desk" ? s.paneWidth : null');
+    expect(row).toMatch(/pane == null \? undefined : \{ right: `calc\(min\(\$\{pane\}px,/);
+    expect(row).toMatch(/pane == null \? "[^"]*minmax\(min-content,1fr\)\]" : "[^"]*minmax\(0,1fr\)\]"/);
+  });
+});
+
 describe("the keys of the globe page", () => {
   beforeEach(() => act(async () => {
     closeAllPanels();

@@ -570,8 +570,9 @@ export function applyShare(s: ShareState, opts: { fly?: boolean } = {}): void {
   if (s.report) st.setWaterReportOpen(true);
   if (s.market) {
     // The report knows its county from these layers. A link from before they came with it would open it empty.
+    // An embedded map shows no report, so its layers stay as the link says.
     const { realestate, commerce } = useGlobe.getState().layers;
-    if (!realestate && !commerce) st.setLayer("realestate", true);
+    if (!s.embed && !realestate && !commerce) st.setLayer("realestate", true);
     st.setMarketReportOpen(true);
   }
   if (s.space) st.setSpaceWeatherOpen(true);

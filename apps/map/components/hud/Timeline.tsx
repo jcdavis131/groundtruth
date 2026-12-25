@@ -9,25 +9,26 @@ import { goLive, isLive, setAnimate, setMissionTime, setMultiplier } from "@/lib
 import FadeContent from "@/components/react-bits/FadeContent";
 import { fmtUtc } from "./TopBar";
 import { useNow } from "@/lib/hooks/useNow";
-import { useReleases } from "@/lib/releases/store";
 import TimeScrubber from "./TimeScrubber";
 
 const RANGE_MS = 24 * 3600 * 1000;
 const RATES = [1, 10, 60, 600, 3600];
 
 const TOGGLE = "map-time-toggle";
+const CLOSE = "map-time-close";
 
-/** Tools > Time: the clock with its controls, and the focus on it. */
+/** Tools > Time: the clock with its controls, and the focus on it. Beside an open sheet a phone has no room for the controls or their button. */
 export function openClock(): void {
   useGlobe.getState().setClockBar("controls");
-  requestAnimationFrame(() => document.getElementById(TOGGLE)?.focus({ preventScroll: true }));
+  requestAnimationFrame(() => {
+    const toggle = document.getElementById(TOGGLE);
+    (toggle?.getClientRects().length ? toggle : document.getElementById(CLOSE))?.focus({ preventScroll: true });
+  });
 }
 
 /** Live time again. Where nobody asked for the clock it goes, and the focus with it goes back to where a clock is opened. */
 export function returnToLive(): void {
   goLive();
-  // A release's day set this clock, and a link that carries it would set it again.
-  useReleases.getState().setVintage(null);
   if (useGlobe.getState().clockBar === "hidden") document.getElementById("map-tools-trigger")?.focus({ preventScroll: true });
 }
 
@@ -73,7 +74,7 @@ function Clock({ compact }: { compact: boolean }) {
             {!compact && <span>Time</span>}
             {expanded ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
           </button>
-          <button type="button" onClick={closeClock} className="hud-btn" aria-label={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"} title={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"}>
+          <button id={CLOSE} type="button" onClick={closeClock} className="hud-btn" aria-label={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"} title={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"}>
             <X className="size-3.5" />
           </button>
         </div>

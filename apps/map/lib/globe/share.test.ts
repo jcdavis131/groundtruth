@@ -69,6 +69,11 @@ describe("a link to the market report", () => {
     expect(useGlobe.getState().layers.realestate).toBe(homes);
     useGlobe.getState().setMarketReportOpen(false);
   });
+  it("leaves the layers of an embedded map alone, which shows no report", () => {
+    applyShare({ market: true, embed: true, layers: ["water"] }, { fly: false });
+    expect(useGlobe.getState().layers.realestate).toBe(false);
+    useGlobe.setState({ embed: false, marketReportOpen: false });
+  });
 });
 
 describe("pin and compare in the share link", () => {
@@ -88,13 +93,14 @@ describe("pin and compare in the share link", () => {
     expect(parseLatLon("27.8,-190")).toBeUndefined();
   });
   it("are in it only while the layer is on, because the link switches it on for who opens it", () => {
-    const pin = { lat: 30.267, lon: -97.743 };
-    useStrata.setState({ pin });
+    const pin = { lat: 30.267, lon: -97.743 }, compare = { lat: 29.76, lon: -95.37 };
+    useStrata.setState({ pin, compare });
     useGlobe.getState().setLayer("constructs", true);
-    expect(currentShare().pin).toEqual(pin);
+    expect(currentShare()).toMatchObject({ pin, cmp: compare });
     useGlobe.getState().setLayer("constructs", false);
     expect(currentShare().pin).toBeUndefined();
-    useStrata.setState({ pin: null });
+    expect(currentShare().cmp).toBeUndefined();
+    useStrata.setState({ pin: null, compare: null });
   });
   it("writes nothing for a stack that follows the view", () => {
     expect(shareQuery({ lat: 1, lon: 2 })).not.toMatch(/pin=|cmp=/);

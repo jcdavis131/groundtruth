@@ -40,4 +40,13 @@ describe("the credits of the map's sources", () => {
     expect(rule("main:has(.mobile-nav):has(.map-voice) .map-credits")).toContain("--over-voice: 60px");
     expect(rule("main:has(.mobile-nav):has(.map-timeline) .map-credits")).toContain("--over-clock: 66px");
   });
+
+  it("stay free under the clock of the workspace, whose short row reaches their corner", () => {
+    // Two lines of 14 px from 18 px above the edge; the row itself stands 12 px above it.
+    const lift = (text = "") => Number(/margin-bottom: (\d+)px;/.exec(text)?.[1] ?? 0);
+    expect(lift(rule("main:has(.desk-pane) .map-timeline")) + 12).toBeGreaterThanOrEqual(18 + 2 + 14 + 14);
+    const touch = css.split("@media (pointer: coarse) {\n  main:has(.desk-pane) .map-timeline {")[1]?.split("}")[0];
+    expect(lift(touch) + 12).toBeGreaterThanOrEqual(18 - 8 + 44 + 2 + 14);
+    expect(rule("main:has(.desk-pane) .map-voice")).toContain("grid-column: 1 / -1;");
+  });
 });

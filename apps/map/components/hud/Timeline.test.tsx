@@ -14,7 +14,6 @@ vi.mock("@/lib/globe/clock", async (load) => ({
 }));
 vi.mock("@/lib/hooks/useNow", () => ({ useNow: () => Date.UTC(2026, 11, 25, 18) }));
 vi.mock("./TimeScrubber", () => ({ default: () => <div>Historical controls</div> }));
-import { useReleases } from "@/lib/releases/store";
 import Timeline, { atLiveTime, closeClock, openClock, returnToLive } from "./Timeline";
 
 const LIVE = { offsetMs: 0, animate: true, multiplier: 1, timeMachine: false };
@@ -27,9 +26,10 @@ beforeEach(() => {
 
 describe("the clock comes when it is asked for, or when the map is not at live time", () => {
   let focused: string | null;
+  let unseen: string | null;
   beforeEach(() => {
-    focused = null;
-    vi.stubGlobal("document", { getElementById: (id: string) => ({ focus: () => { focused = id; } }) });
+    focused = unseen = null;
+    vi.stubGlobal("document", { getElementById: (id: string) => ({ focus: () => { focused = id; }, getClientRects: () => ({ length: id === unseen ? 0 : 1 }) }) });
     vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
   });
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -44,6 +44,18 @@ describe("the clock comes when it is asked for, or when the map is not at live t
     expect(html()).not.toMatch(/id="map-time-controls" hidden/);
     expect(focused).toBe("map-time-toggle");
     for (const compact of [true, false]) expect(html(compact)).toContain('id="map-time-toggle"');
+  });
+
+  it("gives the focus to its X where there is no room for the controls", () => {
+    unseen = "map-time-toggle";
+    openClock();
+    expect(focused).toBe("map-time-close");
+    for (const compact of [true, false]) expect(html(compact)).toMatch(/id="map-time-close"[^>]*aria-label="Close the clock"/);
+  });
+
+  it("is never wider than its place", () => {
+    openClock();
+    expect(/<div[^>]*class="(map-timeline[^"]*)"/.exec(html())![1].split(" ")).toContain("max-w-full");
   });
 
   it.each<[string, Partial<ClockState>]>([
@@ -71,12 +83,6 @@ describe("the clock comes when it is asked for, or when the map is not at live t
     expect(focused).toBe("map-tools-trigger");
   });
 
-  it("closing it lets go of the release's day that set it, so a shared link does not set it again", () => {
-    useReleases.getState().setVintage("2026-08-15");
-    closeClock();
-    expect(useReleases.getState().vintage).toBeNull();
-  });
-
   it("says the hours up to a day from now, and beyond that the date", () => {
     const words = () => /data-state="off"[^>]*>(.*?)<button/.exec(html(true))![1].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
     state.clock = { ...LIVE, offsetMs: -6 * 3_600_000 };
@@ -92,9 +98,7 @@ describe("the clock comes when it is asked for, or when the map is not at live t
     expect(focused).toBe("map-time-toggle");
     expect(html()).toContain('aria-label="Close the clock"');
     state.clockBar = "hidden";
-    useReleases.getState().setVintage("2026-08-15");
     returnToLive();
-    expect(useReleases.getState().vintage).toBeNull();
     expect(focused).toBe("map-tools-trigger");
     expect(html()).toBe("");
   });

@@ -4,6 +4,7 @@
 
 import { getCesium, getViewer } from "./cesium";
 import { useGlobe } from "@/lib/store/globe";
+import { useReleases } from "@/lib/releases/store";
 import { allRenderers } from "./registry";
 
 export function missionTimeMs(): number {
@@ -45,6 +46,8 @@ export function goLive() {
   viewer.clock.shouldAnimate = true;
   useGlobe.getState().setClock({ offsetMs: 0, multiplier: 1, animate: true, timeMachine: false });
   useGlobe.getState().setPlaybackYear(null);
+  // A release's day may have set this clock, and a link that carries it would set it again.
+  useReleases.getState().setVintage(null);
   for (const r of allRenderers()) r.refreshSelectedLines();
 }
 
