@@ -282,6 +282,8 @@ export async function start({ search = location.search, wasm = null, createLook 
   };
   net ??= createNet({ api: "", onProgress: progress });
 
+  /** A hurried try that a lost connection cut off is counted: a silent service has no refusal to count. After a moment only it may come once more, a longer one may not. */
+  const spend = (cell) => { cell.spent += performance.now() - cell.began > 5000 ? 2 : 1; };
   /** The next try, later each time. `held`: the earliest that a new connection may bring it. Only a try that was `cut` off is hurried: a service in trouble is not. */
   function putOff(cell, waitMs = 0, cut = navigator.onLine === false) {
     const now = performance.now();
@@ -290,6 +292,8 @@ export async function start({ search = location.search, wasm = null, createLook 
     cell.again = Math.max(now + waitMs, cell.own > now ? cell.own : now + later(cell.tries++));
     cell.held = cut ? now + waitMs : cell.again;
     if (cell.own && (cell.met || !cut)) cell.spent = 2;
+    // The requests can break a moment before the page hears "offline".
+    else if (cell.own && cell.line) spend(cell);
     [cell.own, cell.met] = [0, false];
   }
   /** The connection is back, or somebody says so. stream() asks, two at a time as ever. */
@@ -305,17 +309,23 @@ export async function start({ search = location.search, wasm = null, createLook 
   addEventListener("online", () => {
     // The next loss is news again.
     closed.delete(NO_LINE);
+    for (const cell of cells.values()) if (cell.state === "asking") cell.line = true;
     askAgain(false);
   });
-  // A silent service has no refusal to count: a hurried try that this cuts off after a moment may come once more, a longer one may not.
   addEventListener("offline", () => {
-    for (const cell of cells.values()) if (cell.state === "asking" && cell.own) cell.spent += performance.now() - cell.began > 5000 ? 2 : 1;
+    for (const cell of cells.values()) if (cell.state === "asking") {
+      if (cell.own) spend(cell);
+      // Counted: putOff() does not count it again.
+      cell.line = false;
+    }
   });
 
   const asked = ({ cx, cy, lat, lon, radius }) => ({ cx, cy, lat, lon, radius });
   async function load(cell) {
     cell.state = "asking";
     cell.began = performance.now();
+    // There is a connection during this try, and its loss is not counted yet.
+    cell.line = navigator.onLine !== false;
     cell.stop = new AbortController();
     try {
       const reply = await net.cell({ ...asked(cell), flat, fresh: cell.fresh }, cell.stop.signal);
@@ -464,7 +474,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, line: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
         cells.set(key, cell);
         centre ??= cell;
       }

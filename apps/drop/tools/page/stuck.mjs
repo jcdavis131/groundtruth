@@ -239,8 +239,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     await v.close();
   });
 
-  /** Lands, takes the connection away and walks on to five new cells, which fail. `line.up` is the connection, `line.sick` a street service that only answers with errors, `line.silent` services that never answer. `line.sent` counts the requests for streets, `line.asked` those that got through, `line.failed` the times that a cell gave up, `line.most` the street requests at once. `underWay`: the first requests have had the connection for so many seconds, without an answer, when it goes. */
-  async function cutOff(only = () => true, underWay = 0) {
+  /** Lands, takes the connection away and walks on to five new cells, which fail. `line.up` is the connection, `line.sick` a street service that only answers with errors, `line.silent` services that never answer. `line.sent` counts the requests for streets, `line.asked` those that got through, `line.failed` the times that a cell gave up, `line.most` the street requests at once. `underWay`: the first requests have had the connection for so many seconds, without an answer, when it goes. `late`: the browser's flag changes and the requests break a moment before the page hears "offline". */
+  async function cutOff(only = () => true, underWay = 0, late = false) {
     const v = await clocked();
     const { page, ctx } = v;
     const line = { up: false, sick: false, silent: false, sent: 0, failed: 0, asked: 0, open: 0, most: 0 };
@@ -262,9 +262,15 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     });
     const turn = async (up) => {
       line.up = up;
+      const breaks = () => Promise.all([...unanswered].map((route) => { unanswered.delete(route); return route.abort("internetdisconnected").catch(() => {}); }));
+      if (late) {
+        await page.evaluate((on) => Object.defineProperty(navigator, "onLine", { value: on, configurable: true }), up);
+        if (!up) { await breaks(); await page.waitForTimeout(60); }
+        return page.evaluate((on) => { dispatchEvent(new Event(on ? "online" : "offline")); }, up);
+      }
       await ctx.setOffline(!up);
       await page.waitForFunction((on) => navigator.onLine === on, up);
-      if (!up) for (const route of unanswered) { unanswered.delete(route); route.abort("internetdisconnected").catch(() => {}); }
+      if (!up) breaks();
     };
     if (!underWay) await turn(false);
     await page.evaluate(() => { window.fakeJump = 5000; });
@@ -352,10 +358,10 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     assert.ok(took < 45, `${took} seconds, and at the cells' own pace it would be a minute and a half`);
     await v.close();
   });
-  test("a connection that comes and goes does not hurry a service that stays silent again and again, and the page says what is missing", async () => {
+  const silent = (late) => async () => {
     // One try for each of the five cells, and a second one when the first had the connection for a moment only. A few may ask once more after the tunnel that cut them.
     for (const [on, off, most] of [[3, 9, 10 + 4], [7, 9, 5 + 4]]) {
-      const v = await cutOff();
+      const v = await cutOff(undefined, 0, late);
       const { page, line } = v;
       // From here the clock is moved by hand alone: the cells' own next tries, four minutes after the fifth, stay out of the count.
       await givenUp(v, 5);
@@ -372,7 +378,9 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
       assert.equal(line.asked, asked, `${on} s with a connection and ${off} s without: hurried without an end`);
       await v.close();
     }
-  });
+  };
+  test("a connection that comes and goes does not hurry a service that stays silent again and again, and the page says what is missing", silent(false));
+  test("nor when its requests break a moment before the page hears that the connection is gone", silent(true));
   test("the sentence about the connection, once closed, comes back with its button at the next loss", async () => {
     const v = await cutOff();
     const { page, line } = v;
