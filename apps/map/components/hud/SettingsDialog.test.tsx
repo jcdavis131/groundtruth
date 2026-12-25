@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useGlobe } from "@/lib/store/globe";
 import { closeVoice, useVoice } from "@/lib/voice/session";
+import InfoPanel from "./InfoPanel";
 import SettingsDialog, { switchVoice } from "./SettingsDialog";
 import VoiceControl from "./VoiceControl";
 
@@ -31,10 +32,23 @@ describe("Settings", () => {
   it("opens on Display, with the theme and voice control first", () => {
     const html = renderToStaticMarkup(<SettingsDialog />);
     expect(html).toContain('data-opens="display"');
-    expect([...html.matchAll(/<b>([^<]*)<\/b>/g)].map((m) => m[1])).toEqual(["Display", "Data", "API keys"]);
+    expect([...html.matchAll(/<b>([^<]*)<\/b>/g)].map((m) => m[1])).toEqual(["Display", "Data", "API keys", "Messages"]);
     const rows = [...html.split('<section id="display">')[1].split("</section>")[0].matchAll(/<label.*?<\/label>/g)].map((m) => m[0]);
     expect(rows.slice(0, 3).map(words)).toEqual(["Dark theme", "Voice control Say, for example: show me flights over Austin", "Scanlines &amp; sweep overlay"]);
     for (const row of rows.slice(0, -1)) expect(row).toMatch(/^<label class="[^"]*min-h-11.*role="switch"/);
+  });
+
+  it("has the map's messages, newest first, which are not on the map any more", () => {
+    const messages = () => words(renderToStaticMarkup(<SettingsDialog />).split('<section id="messages">')[1].split("</section>")[0]);
+    expect(messages()).toMatch(/^Nothing yet\./);
+    const first = useGlobe.getInitialState();
+    try {
+      first.log = [{ t: Date.UTC(2026, 11, 25, 18, 4, 5), level: "warn", text: "Ports: no answer" }, { t: Date.UTC(2026, 11, 25, 18, 4), level: "info", text: "Globe ready" }];
+      expect(messages()).toBe("18:04:05 Ports: no answer 18:04:00 Globe ready");
+      expect(renderToStaticMarkup(<InfoPanel />)).toBe("");
+    } finally {
+      first.log = [];
+    }
   });
 });
 
