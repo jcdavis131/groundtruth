@@ -72,6 +72,9 @@ export interface ClockState {
   timeMachine: boolean;
 }
 
+/** What the visitor asked of the clock at the bottom: nothing, its bar, or the bar with the controls. */
+export type ClockBar = "hidden" | "bar" | "controls";
+
 interface GlobeState {
   ready: boolean;
   setReady: (ready: boolean) => void;
@@ -96,6 +99,8 @@ interface GlobeState {
   setView: (view: ViewState) => void;
 
   clock: ClockState;
+  clockBar: ClockBar;
+  setClockBar: (clockBar: ClockBar) => void;
   setClock: (patch: Partial<ClockState>) => void;
 
   /** Playback year the time-aware layers are drawn for; null when live. */
@@ -182,6 +187,8 @@ export const useGlobe = create<GlobeState>()((set) => ({
 
   clock: { offsetMs: 0, multiplier: 1, animate: true, timeMachine: false },
   setClock: (patch) => set((s) => ({ clock: { ...s.clock, ...patch } })),
+  clockBar: "hidden",
+  setClockBar: (clockBar) => set({ clockBar }),
 
   playbackYear: null,
   setPlaybackYear: (playbackYear) => set({ playbackYear }),

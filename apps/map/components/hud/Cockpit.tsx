@@ -239,7 +239,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       ) : mobile ? (
         <>
           <MobileTopBar />
-          {/* Bottom stack: Drop in, sheet with every open panel, compact timeline, nav strip. Nothing overlaps. */}
+          {/* Bottom stack: Drop in, sheet with every open panel, the clock when it is open, nav strip. Nothing overlaps. */}
           <div
             data-hud-occluder
             className="mobile-stack pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 px-2"
@@ -310,7 +310,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
           <div data-hud-occluder className="pointer-events-none absolute bottom-16 right-3 z-30 max-w-[calc(100vw-24px)]">
             <ScreenerPanel />
           </div>
-          {/* One row at the bottom, under the captions, the legend and the screener: the clock in the middle, Drop in beside it. */}
+          {/* One row at the bottom, under the captions, the legend and the screener: Drop in in the middle, or beside the clock when that is open. */}
           <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end justify-center gap-2">
             <Timeline />
             <CityButton mobile={false} />

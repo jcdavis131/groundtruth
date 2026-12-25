@@ -31,7 +31,7 @@ const menu = (mobile: boolean) =>
   sections(mobile).map((s) => [...s.matchAll(/<(button|a|p)[ >].*?<\/\1>/g)].map(([entry]) => entry.replace(/<[^>]*>/g, "")));
 
 const REPORTS = ["Boundary stack", "Market report", "Signals", "Screener", "Releases", "Watchlists", "Space weather", "Insights"];
-const PLACES = ["Drop in", "Enter live world", "Practice course", "Home view", "Measure", "Start teleporting"];
+const PLACES = ["Drop in", "Enter live world", "Practice course", "Home view", "Measure", "Time", "Start teleporting"];
 const REST = ["Toggle theme", "Settings and keys", "Catalogue", "About &amp; data sources"];
 const selected = () => show(useGlobe, { selected: { layer: "water", id: "a" } });
 const teleporting = () => show(useTeleport, { active: true });
@@ -76,11 +76,11 @@ describe("the Tools menu", () => {
 
   // Entries fill two columns. One left over at the end takes the whole row, so no cell stays empty.
   it.each<[string, number[], () => void]>([
-    ["nothing selected", [0, 0, 0], () => {}],
-    ["a selection", [0, 1, 0], selected],
-    ["a teleport", [0, 1, 0], teleporting],
-    ["a teleport and its selection", [0, 0, 0], () => { selected(); teleporting(); }],
-    ["a build without Drop in", [0, 1, 0], () => vi.stubEnv("BREAKWATER_DROP_IN", "")],
+    ["nothing selected", [0, 1, 0], () => {}],
+    ["a selection", [0, 0, 0], selected],
+    ["a teleport", [0, 0, 0], teleporting],
+    ["a teleport and its selection", [0, 1, 0], () => { selected(); teleporting(); }],
+    ["a build without Drop in", [0, 0, 0], () => vi.stubEnv("BREAKWATER_DROP_IN", "")],
   ])("fills its two columns with %s", (_, left, set) => {
     set();
     for (const mobile of [true, false]) {

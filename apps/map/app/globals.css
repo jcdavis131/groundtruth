@@ -1445,8 +1445,13 @@ body {
 .mobile-stack:has(.mobile-sheet):has(.map-time-controls:not([hidden])) .map-drop-in {
   display: none;
 }
+/* On a low screen a half-open panel, alone or with the clock, would lift the button into the rows at the top. */
 @media (max-height: 711px) {
-  /* A half-open panel would lift the button into the rows at the top. */
+  .mobile-stack:has(.mobile-sheet):has(.map-timeline) .map-drop-in {
+    display: none;
+  }
+}
+@media (max-height: 584px) {
   .mobile-stack:has(.mobile-sheet) .map-drop-in {
     display: none;
   }
