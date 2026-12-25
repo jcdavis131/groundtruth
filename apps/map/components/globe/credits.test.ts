@@ -20,6 +20,14 @@ describe("the credits of the map's sources", () => {
     expect(rule(".map-credits .cesium-widget-credits")).toMatch(/font-size: 11px;[\s\S]*rgba\(255, 255, 255, 0\.85\);\s*text-shadow:/);
   });
 
+  it("give a finger 44 px that nothing shares", () => {
+    const touch = css.split("@media (pointer: coarse) {\n  .map-credits .cesium-credit-expand-link {")[1].split("}")[0];
+    const [top, , bottom] = /padding: (\d+)px (\d+)px (\d+)px 0;/.exec(touch)!.slice(1).map(Number);
+    expect(top + 14 + bottom).toBeGreaterThanOrEqual(44);
+    // Pulled up it would lie under the logo, which its opacity draws on top.
+    expect(touch).not.toMatch(/margin(-top)?: -/);
+  });
+
   it("stand over the bar of a phone, and higher while the voice bar or the clock is there", () => {
     expect(rule("main:has(.mobile-nav) .map-credits")).toMatch(/bottom: calc\(68px \+ var\(--over-voice, 0px\) \+ var\(--over-clock, 0px\)/);
     expect(rule("main:has(.mobile-nav):has(.map-voice) .map-credits")).toContain("--over-voice: 60px");
