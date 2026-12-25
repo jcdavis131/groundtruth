@@ -13,5 +13,5 @@ export function findChrome(named = process.env.DROP_CHROME, there = existsSync) 
   return found;
 }
 // playwright-core adds --no-sandbox by itself, on every system; Chrome needs that where root starts it on Linux.
-export const launch = async () => chromium.launch({ executablePath: findChrome(), headless: true,
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing", "--mute-audio", "--no-first-run"] });
+export const launch = async (more = []) => chromium.launch({ executablePath: findChrome(), headless: true,
+  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing", "--mute-audio", "--no-first-run", ...more] });

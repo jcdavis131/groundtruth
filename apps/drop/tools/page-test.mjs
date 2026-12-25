@@ -774,6 +774,8 @@ function fakes() {
 
 let browser;
 let site;
+/** The browser reaches this machine alone; all else goes to a port where nothing listens. A request that a test forgot to answer must not reach a real service. */
+const NOWHERE = "--proxy-server=http://127.0.0.1:9";
 /** An error in the console, other than the browser's own line about a request that was refused: these tests refuse many. */
 const isTrouble = (m) => m.type() === "error" && !/Failed to load resource/.test(m.text());
 /** A page with its own store, the site's replies faked at the network edge, and every policy break or script error recorded. */
@@ -1398,20 +1400,21 @@ test("page", "arrival tells the truth while it waits (picture)", async () => {
   await v.close();
 });
 
-/** Takes in the tests of tools/page/*.mjs. A file that cannot be loaded, or that brings none, is a failed test. */
+/** Takes in the tests of tools/page/*.mjs. A file that cannot be loaded, or not in 20 seconds, or that brings none, is a failed test; so is anything else in that folder. */
 async function pageFiles() {
   const helpers = { browser, origin: `http://127.0.0.1:${site.port}`, visit, until, drawn, goBy, steps, shot, tidy, isStreets, isTiles, isOld, replies: { scene, oldScene, terrain, tiles, photo } };
-  for (const file of (await readdir(join(root, "tools/page"))).filter((name) => name.endsWith(".mjs")).sort()) {
+  for (const file of (await readdir(join(root, "tools/page"))).filter((name) => name !== "README.md" && !name.startsWith(".")).sort()) {
     let brought = 0;
     try {
-      const { default: add } = await import(pathToFileURL(join(root, "tools/page", file)));
+      assert.ok(file.endsWith(".mjs"), "only .mjs files are run here, and none from a folder inside this one");
+      const { default: add } = await within(20_000, import(pathToFileURL(join(root, "tools/page", file))));
       assert.equal(typeof add, "function", "it has no `export default` function that takes the helpers");
-      await add({ ...helpers, test: (name, run) => { brought++; test("page", `${file.slice(0, -4)}: ${name}`, run); } });
+      await within(20_000, add({ ...helpers, test: (name, run) => { brought++; test("page", `${file.slice(0, -4)}: ${name}`, run); } }));
       assert.ok(brought, "it brings no test");
     } catch (error) { tests.push([`page: tools/page/${file} cannot be used`, () => { throw error; }]); }
   }
 }
-/** A page that hangs never answers again. Its test ends all the same, with its name in the log. */
+/** A page that hangs never answers again, and a test file that imports this one waits for itself. Both end all the same, with a name in the log. */
 const within = (ms, work) => { let timer; return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new Error(`not done after ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(timer)); };
 /** What stood on each open page when a test failed, and the page's own errors: on GitHub the log is all there is to see. */
 async function tellPages() {
@@ -1425,7 +1428,7 @@ async function tellPages() {
 await mkdir(join(root, "out/page"), { recursive: true });
 let failed = 0;
 try {
-  if (only !== "net") { browser = await launch(); console.log(`in Chrome ${browser.version()}`); site = await serve(); await pageFiles(); }
+  if (only !== "net") { browser = await launch([NOWHERE]); console.log(`in Chrome ${browser.version()}`); site = await serve(); await pageFiles(); }
   for (const [name, run] of tests) {
     const began = Date.now();
     try { await within(120_000, run()); console.log(`ok   ${name} (${Date.now() - began} ms)`); }

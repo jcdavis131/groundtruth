@@ -56,9 +56,9 @@ jobs:
           npm ci --prefix tools --ignore-scripts
           node tools/page-test.mjs net
 
-      # Green it took two to three minutes on two busy cores. When nobody can
-      # land any more, nearly every test waits until its own time is up: about
-      # ten minutes (estimated).
+      # A green run takes about two minutes here. If the page stops working, most
+      # tests wait until their time is up: about eleven minutes on another
+      # machine. Whoever adds many tests looks at this limit again.
       # A failed test prints what the page showed and the page's own errors.
       # DROP_SITE: a request that a test forgot to answer must not reach the
       # live site; nothing listens on this port.

@@ -18,7 +18,7 @@ export default ({ test, visit }) => {
 
 In the log this test is called `page: example: the mini-map has its place on a desktop`; `node tools/page-test.mjs page example:` runs this file alone.
 
-The function gets these helpers. They are made in `page-test.mjs`, which must not be imported: it would start itself again.
+The function gets these helpers. They are made in `page-test.mjs`, which must not be imported: the file would wait for itself and count as a failed test.
 
 - `test(name, run)`: adds one test. It fails when `run` throws, or after two minutes.
 - `visit(options)`: opens the page with every request answered from saved replies, and by default waits for the landing. The options are in the first line of
@@ -29,7 +29,9 @@ The function gets these helpers. They are made in `page-test.mjs`, which must no
 - `steps(page)`: takes out what the controls have sent to the engine so far. `tidy(page, width, height)`: every control is big enough and none overlap.
   `shot(page, name)`: a picture in `out/page/`.
 - `browser` and `origin`: the browser itself and the address of the page (`origin + "/drop/index.html"`), for a test that needs its own requests. Such a test
-  answers every `/api/` address itself, or the live site is asked.
+  answers every `/api/` address itself, or the live site is asked (not on GitHub: `DROP_SITE` leads nowhere there). It also answers the two services that the
+  page asks directly, `planetarycomputer.microsoft.com` (photos) and `elevation.nationalmap.gov` (heights): the browser reaches this machine alone, so a
+  request that nobody answers fails.
 
 Two rules:
 
@@ -37,5 +39,8 @@ Two rules:
   where nothing should happen.
 - A test that sometimes fails holds up everybody. Repair it; do not skip it and do not run it again until it passes.
 
-A file that cannot be loaded, has no `export default` function or adds no test counts as a failed test; `node --check tools/page/example.mjs` names the line of
-a slip in the writing. When a test fails, the log shows the words that stood on the page and the page's own errors.
+A file that cannot be loaded, is not ready after 20 seconds, has no `export default` function or adds no test counts as a failed test;
+`node --check tools/page/example.mjs` names the line of a slip in the writing. Anything else in this folder is a failed test too, for example a folder or a
+`.js` file, so that no test is passed over in silence. Only this README and names that begin with a dot are left alone.
+
+When a test fails, the log shows the words that stood on the page and the page's own errors.
