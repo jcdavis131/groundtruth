@@ -6,7 +6,8 @@ import { FEATURED, PRESETS } from "@/lib/explore/presets";
 import { useLens } from "@/lib/personas/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useTeleport } from "@/lib/live/teleportStore";
-import ExploreDialog from "./ExploreDialog";
+import { exportGauges } from "@/lib/explore/export";
+import ExploreDialog, { liveNow, startTour } from "./ExploreDialog";
 import MobileTopBar from "./MobileTopBar";
 import TeleportCaption from "./TeleportCaption";
 import TourCaption from "./TourCaption";
@@ -52,6 +53,35 @@ describe("Explore", () => {
     show(useGlobe, { ready: true, status: { water: { count: 1234 } } as never });
     expect(flights()).toEqual([false, false]);
     expect(words(drawn())).toContain("Gauges CSV (1,234)");
+  });
+
+  it("takes a visitor who only explores for one without a field", () => {
+    show(useLens, { personaId: "explorer" });
+    expect(words(drawn())).toContain("For your work Choose a field");
+  });
+
+  it("says why a file cannot be saved", () => {
+    expect(exportGauges()).toMatch(/^No gauges loaded/);
+    expect(useGlobe.getState().log[0]).toMatchObject({ level: "warn", text: expect.stringMatching(/^No gauges loaded/) });
+  });
+
+  it("Live now ends a tour, asks again after a list that never came, and goes on to the next from a list", () => {
+    const start = vi.fn(async () => {});
+    const next = vi.fn();
+    const was = useTeleport.getState();
+    try {
+      startTour();
+      expect(useGlobe.getState().tour).toMatchObject({ active: true, index: 0, paused: false });
+      useTeleport.setState({ start, next, active: true, status: "error", items: [] });
+      liveNow();
+      expect(useGlobe.getState().tour.active).toBe(false);
+      expect([start.mock.calls.length, next.mock.calls.length]).toEqual([1, 0]);
+      useTeleport.setState({ items: [{ id: "a" }] as never });
+      liveNow();
+      expect([start.mock.calls.length, next.mock.calls.length]).toEqual([1, 1]);
+    } finally {
+      useTeleport.setState(was);
+    }
   });
 
   it("has the places of a chosen field above the others, and the way to another field", () => {

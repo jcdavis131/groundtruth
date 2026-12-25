@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useStrata } from "@/lib/fabric/strataStore";
-import { openPanels } from "@/lib/mobile/store";
+import { closeAllPanels, closeBoundaries, openPanels } from "@/lib/mobile/store";
 import { useGlobe } from "@/lib/store/globe";
 import { useHere } from "@/lib/whatshere/here";
 import WhatsHerePanel, { showBoundaries } from "./WhatsHerePanel";
@@ -33,5 +33,16 @@ describe("the boundaries of a place", () => {
     expect(useStrata.getState().pin).toEqual({ lon: -97.743, lat: 30.267 });
     vi.runAllTimers();
     expect(focus).toHaveBeenCalledOnce();
+  });
+
+  it.each([["its X", closeBoundaries], ["closing every panel", closeAllPanels]])("%s lets go of the place, but not while two places are compared", (_, close) => {
+    const place = { lon: -97.743, lat: 30.267 };
+    useStrata.setState({ pin: place, railOpen: true });
+    close();
+    expect(useStrata.getState()).toMatchObject({ pin: null, railOpen: false });
+    useStrata.setState({ pin: place, railOpen: true, compare: { lon: -95, lat: 29 } });
+    close();
+    expect(useStrata.getState()).toMatchObject({ pin: place, railOpen: false });
+    useStrata.setState({ compare: null });
   });
 });

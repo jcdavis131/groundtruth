@@ -12,7 +12,9 @@ vi.mock("@/lib/globe/clock", async (load) => ({
   ...(await load<typeof import("@/lib/globe/clock")>()),
   goLive: () => { state.clock = { offsetMs: 0, animate: true, multiplier: 1, timeMachine: false }; },
 }));
+vi.mock("@/lib/hooks/useNow", () => ({ useNow: () => Date.UTC(2026, 11, 25, 18) }));
 vi.mock("./TimeScrubber", () => ({ default: () => <div>Historical controls</div> }));
+import { useReleases } from "@/lib/releases/store";
 import Timeline, { atLiveTime, closeClock, openClock, returnToLive } from "./Timeline";
 
 const LIVE = { offsetMs: 0, animate: true, multiplier: 1, timeMachine: false };
@@ -67,6 +69,20 @@ describe("the clock comes when it is asked for, or when the map is not at live t
     closeClock();
     expect(html()).toBe("");
     expect(focused).toBe("map-tools-trigger");
+  });
+
+  it("closing it lets go of the release's day that set it, so a shared link does not set it again", () => {
+    useReleases.getState().setVintage("2026-08-15");
+    closeClock();
+    expect(useReleases.getState().vintage).toBeNull();
+  });
+
+  it("says the hours up to a day from now, and beyond that the date", () => {
+    const words = () => /data-state="off"[^>]*>(.*?)<button/.exec(html(true))![1].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    state.clock = { ...LIVE, offsetMs: -6 * 3_600_000 };
+    expect(words()).toBe("12:00:00Z −6h00m");
+    state.clock = { ...LIVE, offsetMs: -132 * 86_400_000 };
+    expect(words()).toBe("2026-08-15 18:00:00Z");
   });
 
   it("Live leaves a clock that was asked for, and takes away one that showed itself", () => {

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Braces, Copy, FileDown, Landmark, Link2, Quote, RefreshCw, X } from "lucide-react";
 import { useGlobe } from "@/lib/store/globe";
 import { marketCitations, marketReportText, type MarketItem, type MarketReport, type MarketSection } from "@/lib/economy/report";
-import Insights from "./InsightsPanel";
+import Insights, { insightsText, type BriefData } from "./InsightsPanel";
 import ProvenanceList from "./ProvenanceList";
 import ReportActions, { ReportCopyButton } from "./ReportActions";
 import FadeContent from "@/components/react-bits/FadeContent";
@@ -23,7 +23,7 @@ import { flyToSelection } from "@/lib/globe/camera";
 import { formatLatLon } from "@/lib/globe/geo";
 import { useAreaContext, usePulse } from "./EconomyAsides";
 
-function useReport(open: boolean): { report: MarketReport | null; refresh: () => void; fips: string | null } {
+function useReport(open: boolean): { report: MarketReport | null; refresh: () => void; asked: number; fips: string | null } {
   const view = useGlobe((s) => s.view);
   const status = useGlobe((s) => s.status);
   const [nonce, setNonce] = useState(0);
@@ -43,7 +43,7 @@ function useReport(open: boolean): { report: MarketReport | null; refresh: () =>
     }, 600);
     return () => clearTimeout(id);
   }, [open, stamps, target, nonce, pulseData, ctxData]);
-  return { report, refresh: () => setNonce((n) => n + 1), fips };
+  return { report, refresh: () => setNonce((n) => n + 1), asked: nonce, fips };
 }
 
 const FLAG: Record<NonNullable<MarketItem["flag"]>, string> = {
@@ -93,7 +93,8 @@ function Section({ s, children }: { s: MarketSection; children?: React.ReactNode
 export default function MarketReportPanel() {
   const open = useGlobe((s) => s.marketReportOpen);
   const setOpen = useGlobe((s) => s.setMarketReportOpen);
-  const { report, refresh, fips } = useReport(open);
+  const { report, refresh, asked, fips } = useReport(open);
+  const [brief, setBrief] = useState<BriefData | null>(null);
   const momentumColor = useMemo(() => {
     const sc = report?.momentum.score;
     if (sc == null) return "var(--muted-foreground)";
@@ -124,7 +125,7 @@ export default function MarketReportPanel() {
           <ReportActions>
             <ReportCopyButton
               type="button"
-              request={() => report ? { text: marketReportText(report), success: "Market report copied as text." } : null}
+              request={() => report ? { text: brief ? `${marketReportText(report)}\n\n${insightsText(brief)}` : marketReportText(report), success: "Market report copied as text." } : null}
               className="hud-btn"
               aria-label="Copy report as text"
               disabled={!report}
@@ -134,7 +135,7 @@ export default function MarketReportPanel() {
             </ReportCopyButton>
             <button
               type="button"
-              onClick={() => report && downloadText(`market-report-${report.lat.toFixed(3)}_${report.lon.toFixed(3)}.json`, JSON.stringify(report, null, 2), "application/json")}
+              onClick={() => report && downloadText(`market-report-${report.lat.toFixed(3)}_${report.lon.toFixed(3)}.json`, JSON.stringify({ ...report, insights: brief }, null, 2), "application/json")}
               className="hud-btn"
               aria-label="Download report as JSON"
               disabled={!report}
@@ -184,7 +185,7 @@ export default function MarketReportPanel() {
 
       {report && (
         <div className="min-h-0 overflow-y-auto">
-          <Insights />
+          <Insights area={report.area} asked={asked} onBrief={setBrief} />
           <div className="grid grid-cols-[auto_1fr] items-center gap-3 px-3 py-2">
             <div className="hud-display text-[30px] font-semibold leading-none tabular-nums" style={{ color: momentumColor }}>
               {report.momentum.score == null ? "—" : `${report.momentum.score > 0 ? "+" : ""}${report.momentum.score.toFixed(2)}`}

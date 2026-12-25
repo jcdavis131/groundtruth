@@ -1524,9 +1524,28 @@ body {
     display: none;
   }
 }
+/* A long card and the opened clock together need a little more. */
+@media (max-height: 660px) {
+  main:has([data-tour-controls], [data-teleport-controls], [data-ascend-controls]) .mobile-stack:has(.map-time-controls:not([hidden])) .map-drop-in {
+    display: none;
+  }
+}
 @media (max-height: 480px) {
   .mobile-stack:has(.map-time-controls:not([hidden])) .map-drop-in {
     display: none;
+  }
+  /* A phone held sideways is wide enough for a computer's place low in the middle, but not high enough for it. */
+  main [data-tour-controls],
+  main [data-teleport-controls],
+  main [data-ascend-controls] {
+    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+    bottom: auto;
+  }
+  [data-tour-controls] p {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 }
 .mobile-sheet-dragging {

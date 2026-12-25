@@ -28,10 +28,10 @@ export default function SettingsDialog() {
         </DialogHeader>
         <Tabs defaultValue="display" className="px-5 pb-5 pt-3">
           <TabsList className="mb-3 pointer-coarse:h-[52px]!">
-            <TabsTrigger value="display" className="px-2">Display</TabsTrigger>
-            <TabsTrigger value="data" className="px-2">Data</TabsTrigger>
-            <TabsTrigger value="keys" className="px-2">API keys</TabsTrigger>
-            <TabsTrigger value="messages" className="px-2">Messages</TabsTrigger>
+            <TabsTrigger value="display" className="px-2 text-muted-foreground">Display</TabsTrigger>
+            <TabsTrigger value="data" className="px-2 text-muted-foreground">Data</TabsTrigger>
+            <TabsTrigger value="keys" className="px-2 text-muted-foreground">API keys</TabsTrigger>
+            <TabsTrigger value="messages" className="px-2 text-muted-foreground">Messages</TabsTrigger>
           </TabsList>
           <TabsContent value="keys" className="space-y-5">
             <p className="text-xs text-muted-foreground">
@@ -80,14 +80,17 @@ function Messages() {
   const log = useGlobe((s) => s.log);
   if (log.length === 0) return <p className="text-[13px] text-muted-foreground">Nothing yet. What the map loads, and what a source refuses, is listed here.</p>;
   return (
-    <ul className="space-y-1.5 text-[13px] leading-snug">
-      {log.map((e, i) => (
-        <li key={`${e.t}-${log.length - i}`} className="flex gap-3">
-          <time className="shrink-0 tabular-nums text-muted-foreground" title="UTC">{new Date(e.t).toISOString().slice(11, 19)}</time>
-          <span className={`min-w-0 break-words ${e.level === "alert" ? "text-alert" : e.level === "warn" ? "text-warn" : "text-foreground"}`}>{e.text}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="text-[13px] leading-snug">
+      <p className="mb-2 text-muted-foreground">Newest first. Times in UTC.</p>
+      <ul className="space-y-1.5">
+        {log.map((e) => (
+          <li key={e.n} className="flex gap-3">
+            <time className="shrink-0 tabular-nums text-muted-foreground">{new Date(e.t).toISOString().slice(11, 19)}</time>
+            <span className={`min-w-0 break-words ${e.level === "alert" ? "text-alert" : e.level === "warn" ? "text-warn" : "text-foreground"}`}>{e.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

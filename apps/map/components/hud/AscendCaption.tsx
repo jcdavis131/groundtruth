@@ -122,7 +122,7 @@ export default function AscendCaption() {
           <button
             type="button"
             onClick={() => a.stop()}
-            className="flex min-h-11 items-center justify-center gap-2 border border-border px-3 text-[13px] text-foreground/80 hover:bg-accent hover:text-alert"
+            className="flex min-h-11 min-w-11 items-center justify-center gap-2 border border-border px-3 text-[13px] text-foreground/80 hover:bg-accent hover:text-alert"
             aria-label="Stop the ascent"
             title="Stop the ascent"
           >

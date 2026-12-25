@@ -43,8 +43,8 @@ describe("Settings", () => {
     expect(messages()).toMatch(/^Nothing yet\./);
     const first = useGlobe.getInitialState();
     try {
-      first.log = [{ t: Date.UTC(2026, 11, 25, 18, 4, 5), level: "warn", text: "Ports: no answer" }, { t: Date.UTC(2026, 11, 25, 18, 4), level: "info", text: "Globe ready" }];
-      expect(messages()).toBe("18:04:05 Ports: no answer 18:04:00 Globe ready");
+      first.log = [{ n: 2, t: Date.UTC(2026, 11, 25, 18, 4, 5), level: "warn", text: "Ports: no answer" }, { n: 1, t: Date.UTC(2026, 11, 25, 18, 4), level: "info", text: "Globe ready" }];
+      expect(messages()).toBe("Newest first. Times in UTC. 18:04:05 Ports: no answer 18:04:00 Globe ready");
       expect(renderToStaticMarkup(<InfoPanel />)).toBe("");
     } finally {
       first.log = [];

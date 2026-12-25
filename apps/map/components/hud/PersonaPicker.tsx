@@ -49,6 +49,8 @@ export default function PersonaPicker() {
         finalFocus={() => {
           const bar = dropInFocus();
           if (bar) return bar;
+          // The window for businesses opened from here takes the focus itself.
+          if (useLens.getState().connectOpen) return false;
           const guide = launched.current;
           launched.current = false;
           if (!guide) return true;

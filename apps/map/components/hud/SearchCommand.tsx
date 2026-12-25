@@ -344,11 +344,11 @@ export default function SearchCommand() {
                     if (flyToSelection({ layer: p.layer, id: p.id })) trackRecordOpen(p.layer, "search");
                     close();
                   }}
-                  className="font-mono text-[11px]"
+                  className={commandStyle}
                 >
                   <Radar className="size-3.5" style={{ color: def?.color }} />
                   <span className="text-foreground">{p.name}</span>
-                  <span className="ml-auto text-[9px] text-muted-foreground">
+                  <span className="ml-auto text-[11px] text-muted-foreground">
                     {def?.label} {p.kind ? `· ${p.kind}` : ""}
                   </span>
                 </CommandItem>
@@ -359,7 +359,7 @@ export default function SearchCommand() {
         {/* Above every row that arrives late, so Enter after typing asks for the place unless a loaded object matched.
             The places it finds stand right under it, before anything from the catalogue. */}
         {term.length >= MIN_PLACE && (
-          <CommandItem value="place-search" onSelect={() => setAsking(term)} className="mx-1 font-mono text-[11px]">
+          <CommandItem value="place-search" onSelect={() => setAsking(term)} className={`mx-1 ${commandStyle}`}>
             <MapPin className="size-3.5 text-muted-foreground" />
             <span className="truncate">
               {asking
@@ -385,7 +385,7 @@ export default function SearchCommand() {
               >
                 <MapPin className="size-3.5 text-primary" />
                 <span className="truncate">{h.name}</span>
-                <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
+                <span className="ml-auto text-[11px] text-muted-foreground">{h.type}</span>
               </CommandItem>,
               <DropPlaceItem
                 key={`drop:${h.lat},${h.lon},${i}`}
@@ -429,11 +429,11 @@ export default function SearchCommand() {
                     if (flyToSelection({ layer: p.layer, id: p.id })) trackRecordOpen(p.layer, "search");
                     close();
                   }}
-                  className="font-mono text-[11px]"
+                  className={commandStyle}
                 >
                   <Sparkles className="size-3.5" style={{ color: def?.color }} />
                   <span className="text-foreground">{p.name}</span>
-                  <span className="ml-auto text-[9px] text-muted-foreground">
+                  <span className="ml-auto text-[11px] text-muted-foreground">
                     {def?.label} · {score.toFixed(2)}
                   </span>
                 </CommandItem>
@@ -458,11 +458,11 @@ export default function SearchCommand() {
                     window.open(`/catalog#${encodeURIComponent(c.id)}`, "_blank", "noopener,noreferrer");
                     close();
                   }}
-                  className="font-mono text-[11px]"
+                  className={commandStyle}
                 >
                   <Library className="size-3.5 text-muted-foreground" />
                   <span className="truncate">{c.title}</span>
-                  <span className="ml-auto text-[9px] text-muted-foreground">
+                  <span className="ml-auto text-[11px] text-muted-foreground">
                     catalogue · {c.score.toFixed(2)}
                   </span>
                 </CommandItem>,
@@ -496,11 +496,11 @@ export default function SearchCommand() {
                   flyTo(c.lon, c.lat, { height: heightForPlss(c) });
                   close();
                 }}
-                className="font-mono text-[11px]"
+                className={commandStyle}
               >
                 <Grid3x3 className="size-3.5 text-muted-foreground" />
                 <span className="truncate">{c.label}</span>
-                <span className="ml-auto text-[9px] text-muted-foreground">{c.section != null ? "section" : "township"}</span>
+                <span className="ml-auto text-[11px] text-muted-foreground">{c.section != null ? "section" : "township"}</span>
               </CommandItem>
             ))}
           </CommandGroup>

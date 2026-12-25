@@ -18,7 +18,7 @@ const focusStyle = "focus-visible:outline-2 focus-visible:-outline-offset-2 focu
 const buttonStyle = `inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent disabled:opacity-50 ${focusStyle}`;
 const headingStyle = "hud-display text-[15px] font-semibold text-foreground";
 
-function goTo(p: Preset) {
+export function goTo(p: Preset) {
   void presetTarget(p).then((s) => applyShare(s));
   useGlobe.getState().pushLog({ level: "info", text: `Explore → ${p.title}, ${p.region}` });
   useGlobe.getState().setExploreOpen(false);
@@ -69,31 +69,52 @@ function Start({ icon: Icon, onClick, children }: { icon: LucideIcon; onClick: (
   );
 }
 
-function startTour() {
+export function startTour() {
   useGlobe.getState().setTour({ active: true, index: 0, startedAt: Date.now(), paused: false });
 }
 
 /** To where the world is doing something unusual right now. */
-function liveNow() {
+export function liveNow() {
+  // One thing drives the camera at a time.
+  if (useGlobe.getState().tour.active) useGlobe.getState().setTour({ active: false, paused: false });
   const teleport = useTeleport.getState();
-  if (teleport.active) teleport.next();
+  // A card that never got its list asks again.
+  if (teleport.active && teleport.items.length) teleport.next();
   else void teleport.start();
 }
 
-export default function ExploreDialog() {
-  const open = useGlobe((s) => s.exploreOpen);
-  const setOpen = useGlobe((s) => s.setExploreOpen);
+function Files() {
   const status = useGlobe((s) => s.status);
-  const [more, setMore] = useState(false);
-  const personaId = useLens((s) => s.personaId);
-  const persona = personaId ? PERSONA_BY_ID[personaId] : null;
-  const own = persona ? persona.presets.map((id) => PRESETS.find((p) => p.id === id)).filter((p): p is Preset => !!p) : [];
-  const files: Array<[string, () => void, number | undefined]> = [
+  const [none, setNone] = useState<string | null>(null);
+  const files: Array<[string, () => string | null, number | undefined]> = [
     ["Gauges CSV", exportGauges, status.water?.count],
     ["Turbidity chips GeoJSON", exportChips, status.turbidity?.count],
     ["Counties CSV", exportAreas, Math.max(status.realestate?.count ?? 0, status.commerce?.count ?? 0)],
     ["Ports & crossings CSV", exportTrade, status.trade?.count],
   ];
+  return (
+    <section aria-labelledby="explore-files">
+      <h3 id="explore-files" className={`${headingStyle} mb-2`}>Files of what is loaded</h3>
+      <div className="flex flex-wrap gap-2">
+        {files.map(([label, save, count]) => (
+          <button key={label} type="button" onClick={() => setNone(save())} className={buttonStyle}>
+            <Download aria-hidden="true" className="size-4 shrink-0" />{label}{count ? ` (${count.toLocaleString()})` : ""}
+          </button>
+        ))}
+      </div>
+      <p role="status" className="text-[13px] text-foreground not-empty:mt-2">{none}</p>
+    </section>
+  );
+}
+
+export default function ExploreDialog() {
+  const open = useGlobe((s) => s.exploreOpen);
+  const setOpen = useGlobe((s) => s.setExploreOpen);
+  const [more, setMore] = useState(false);
+  const personaId = useLens((s) => s.personaId);
+  // "explorer" is what a visitor has who chose no field.
+  const persona = personaId && personaId !== "explorer" ? PERSONA_BY_ID[personaId] : null;
+  const own = persona ? persona.presets.map((id) => PRESETS.find((p) => p.id === id)).filter((p): p is Preset => !!p) : [];
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -144,16 +165,7 @@ export default function ExploreDialog() {
             <ArrowRight aria-hidden="true" className="size-4" />
           </button>
 
-          <section aria-labelledby="explore-files">
-            <h3 id="explore-files" className={`${headingStyle} mb-2`}>Files of what is loaded</h3>
-            <div className="flex flex-wrap gap-2">
-              {files.map(([label, save, count]) => (
-                <button key={label} type="button" onClick={save} className={buttonStyle}>
-                  <Download aria-hidden="true" className="size-4 shrink-0" />{label}{count ? ` (${count.toLocaleString()})` : ""}
-                </button>
-              ))}
-            </div>
-          </section>
+          <Files />
         </div>
       </DialogContent>
     </Dialog>

@@ -202,38 +202,37 @@ export function tradeCsv(): { count: number; text: string } {
   return { count: n, text: rows.join("\n") };
 }
 
-export function exportAreas() {
+/** Said where the file was asked for, and kept with the messages. */
+function nothing(text: string): string {
+  useGlobe.getState().pushLog({ level: "warn", text });
+  return text;
+}
+
+/** Each of the four saves a file, or answers why there is none. */
+export function exportAreas(): string | null {
   const { count, text } = areasCsv();
-  if (!count) {
-    useGlobe.getState().pushLog({ level: "warn", text: "No counties or states loaded to export (turn on Home values or Jobs & wages)." });
-    return;
-  }
+  if (!count) return nothing("No counties or states loaded to export (turn on Home values or Jobs & wages).");
   downloadText(`gev-areas-${stamp()}.csv`, text, "text/csv");
+  return null;
 }
 
-export function exportTrade() {
+export function exportTrade(): string | null {
   const { count, text } = tradeCsv();
-  if (!count) {
-    useGlobe.getState().pushLog({ level: "warn", text: "No harbours or crossings loaded to export (turn on Ports & trade)." });
-    return;
-  }
+  if (!count) return nothing("No harbours or crossings loaded to export (turn on Ports & trade).");
   downloadText(`gev-ports-crossings-${stamp()}.csv`, text, "text/csv");
+  return null;
 }
 
-export function exportChips() {
+export function exportChips(): string | null {
   const { count, text } = chipsGeoJson();
-  if (!count) {
-    useGlobe.getState().pushLog({ level: "warn", text: "No turbidity chips loaded to export." });
-    return;
-  }
+  if (!count) return nothing("No turbidity chips loaded to export.");
   downloadText(`turbidity-chips-${stamp()}.geojson`, text, "application/geo+json");
+  return null;
 }
 
-export function exportGauges() {
+export function exportGauges(): string | null {
   const { count, text } = gaugesCsv();
-  if (!count) {
-    useGlobe.getState().pushLog({ level: "warn", text: "No gauges loaded to export; descend below 1,500 km first." });
-    return;
-  }
+  if (!count) return nothing("No gauges loaded to export; descend below 1,500 km first.");
   downloadText(`water-gauges-${stamp()}.csv`, text, "text/csv");
+  return null;
 }

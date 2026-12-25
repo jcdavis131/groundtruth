@@ -2,7 +2,7 @@
 // Full-screen cockpit: the globe underneath, HUD chrome on top.
 
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
 import CityButton from "@/components/dropin/CityButton";
@@ -64,7 +64,7 @@ import LiveWorldScene from "@/components/live-world/LiveWorldScene";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useAscend } from "@/lib/fabric/strataClient";
-import { useDesk } from "@/lib/desk/store";
+import { PANE_MAX_FRACTION, useDesk } from "@/lib/desk/store";
 import { closeVoice } from "@/lib/voice/session";
 
 const CesiumGlobe = dynamic(() => import("@/components/globe/CesiumGlobe"), {
@@ -316,11 +316,11 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             <ScreenerPanel />
           </div>
           {/* One row at the bottom, under the captions, the legend and the screener: the voice bar, the clock and Drop in, which has the middle when it is alone. */}
-          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end justify-center gap-2">
+          <BottomRow>
             <VoiceControl />
             <Timeline />
             <CityButton mobile={false} />
-          </div>
+          </BottomRow>
           <FieldLegendHud />
           <TourCaption />
           <TeleportCaption />
@@ -352,5 +352,18 @@ function EmbedBadge() {
       Embedding Atlas
       <span className="text-muted-foreground">· open full view</span>
     </a>
+  );
+}
+
+/** The desk workspace covers the right of the screen, so the row ends where its pane begins. */
+function BottomRow({ children }: { children: ReactNode }) {
+  const pane = useDesk((s) => (s.mode === "desk" ? s.paneWidth : null));
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end justify-center gap-2"
+      style={pane == null ? undefined : { right: `calc(min(${pane}px, ${PANE_MAX_FRACTION * 100}vw) + 12px)` }}
+    >
+      {children}
+    </div>
   );
 }

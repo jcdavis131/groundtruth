@@ -35,7 +35,7 @@ export interface Persona {
   screener?: { kind: EntityKind; query: string };
   /** Nav chip order on phones; chips not listed follow in default order. */
   nav: PanelId[];
-  /** Explore preset ids shown first under "For your lens". */
+  /** Explore preset ids shown under "For your field". */
   presets: string[];
   /** Words the voice intent parser maps to this lens. */
   aliases: string[];

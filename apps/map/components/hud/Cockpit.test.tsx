@@ -10,19 +10,22 @@ import { begin, IDLE, useDropIn } from "@/lib/dropin/store";
 import { useFieldTrip } from "@/lib/fieldtrip/store";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { closeAllPanels, openPanels } from "@/lib/mobile/store";
+import { closeClock } from "./Timeline";
+import { copyLink, copyShareLink, useLinkNotice } from "@/lib/globe/share";
 import { useGlobe } from "@/lib/store/globe";
 
 const noop = () => {};
 // The stores read what the browser has saved while they load, so the window is there before them.
 const keyListeners = vi.hoisted(() => {
-  const listeners = new Set<(e: unknown) => void>();
+  const listeners: Array<(e: unknown) => void> = [];
   const saved = new Map([["gev:play", JSON.stringify({ state: { mode: "command", conquered: [] }, version: 0 })]]);
   const mute = () => {};
   vi.stubGlobal("window", {
     location: { search: "", pathname: "/" }, matchMedia: () => ({ matches: false, addEventListener: mute, removeEventListener: mute }),
     localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v), removeItem: (k: string) => saved.delete(k) },
-    addEventListener: (type: string, f: (e: unknown) => void) => { if (type === "keydown") listeners.add(f); },
-    removeEventListener: (_: string, f: (e: unknown) => void) => { listeners.delete(f); },
+    // Who asks to hear a key on its way down hears it first.
+    addEventListener: (type: string, f: (e: unknown) => void, capture?: boolean) => { if (type === "keydown") listeners[capture ? "unshift" : "push"](f); },
+    removeEventListener: (_: string, f: (e: unknown) => void) => { if (listeners.includes(f)) listeners.splice(listeners.indexOf(f), 1); },
   });
   return listeners;
 });
@@ -37,12 +40,14 @@ function fakeElement(tag: string, doc: object) {
   return {
     nodeType: 1, nodeName: tag, tagName: tag, namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: doc, style: {}, dataset: {},
     setAttribute: noop, removeAttribute: noop, addEventListener: noop, removeEventListener: noop,
-    appendChild(child: { parentNode?: unknown }) { child.parentNode = this; }, insertBefore: noop, removeChild: noop, focus: noop,
+    appendChild(child: { parentNode?: unknown }) { child.parentNode = this; }, insertBefore: noop, removeChild: noop, focus: () => { focused.push(tag); },
     // An element that holds nothing but words gets them without a text node of its own.
     nodeValue: "", set textContent(words: string) { this.nodeValue = words; texts.push(this); },
   };
 }
 
+/** What was given the focus, by its tag. */
+const focused: string[] = [];
 let root: Root;
 /** The parts of the page that are stand-ins here and were drawn. */
 const drawn = new Set<string>();
@@ -55,8 +60,9 @@ let first: string[];
 
 /** Press a key on the page; true when something took it. */
 async function press(key: string): Promise<boolean> {
-  const e = { key, target: null, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-  await act(async () => { for (const listen of [...keyListeners]) listen(e); });
+  let stopped = false;
+  const e = { key, target: null, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { stopped = true; } };
+  await act(async () => { for (const listen of [...keyListeners]) if (!stopped) listen(e); });
   return e.defaultPrevented;
 }
 
@@ -80,7 +86,7 @@ beforeAll(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubEnv("BREAKWATER_DROP_IN", "page");
   const source = readFileSync(new URL("./Cockpit.tsx", import.meta.url), "utf8");
-  const children = [...source.matchAll(/^import .* from "((?:\.|@\/components)\/[^"]+)";$/gm)].map(([, path]) => path).filter((path) => path !== "./TopBar");
+  const children = [...source.matchAll(/^import .* from "((?:\.|@\/components)\/[^"]+)";$/gm)].map(([, path]) => path).filter((path) => path !== "./TopBar" && path !== "./LinkNotice" && path !== "./Timeline");
   for (const path of [...children, "./AboutDialog", "@/components/dropin/CityButton"]) {
     const Nothing = () => { drawn.add(path); return null; };
     vi.doMock(path, () => ({ default: Nothing, FieldLegendHud: Nothing }));
@@ -193,5 +199,61 @@ describe("the globe page", () => {
     await act(async () => useGlobe.getState().select({ layer: "water", id: "a" }));
     await click("Clear selection");
     expect(useGlobe.getState().selected).toBeNull();
+  });
+});
+
+describe("the clock", () => {
+  it("comes with Tools > Time, with its speeds, and X takes it away", async () => {
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f(); return 0; });
+    const written = () => texts.splice(0).map((text) => text.nodeValue);
+    const before = texts.slice();
+    await click("Time");
+    texts.length = 0;
+    await act(async () => { useGlobe.getState().setClockBar("hidden"); });
+    await act(async () => { useGlobe.getState().setClockBar("controls"); });
+    expect(written()).toContain("600");
+    texts.push(...before);
+    await act(async () => closeClock());
+    expect(useGlobe.getState().clockBar).toBe("hidden");
+  });
+});
+
+describe("the message after Share", () => {
+  const notice = () => useLinkNotice.getState().notice;
+  beforeEach(() => { vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f(); return 0; }); vi.stubGlobal("cancelAnimationFrame", noop); });
+
+  it("goes by itself after four seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("navigator", { clipboard: { writeText: async () => {} } });
+      await act(async () => { await copyShareLink(); });
+      expect(texts.at(-1)?.nodeValue).toMatch(/^Link copied\./);
+      await act(async () => vi.advanceTimersByTime(3900));
+      expect(notice()).toEqual({});
+      await act(async () => vi.advanceTimersByTime(200));
+      expect(notice()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays with the link the browser would not copy, which takes the focus, until Escape, which closes nothing else", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("navigator", {});
+      await act(async () => useGlobe.getState().select({ layer: "water", id: "a" }));
+      focused.length = 0;
+      await act(async () => { await copyLink("https://www.arxiviq.com/?at=1,2"); });
+      expect(focused).toEqual(["input"]);
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(notice()).toEqual({ blocked: "https://www.arxiviq.com/?at=1,2" });
+      await press("Escape");
+      expect(notice()).toBeNull();
+      expect(useGlobe.getState().selected).not.toBeNull();
+      await press("Escape");
+      expect(useGlobe.getState().selected).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
