@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useTeleport } from "@/lib/live/teleportStore";
 import { useMobile } from "@/lib/mobile/store";
 import { useGlobe } from "@/lib/store/globe";
 import { closeHere, useHere } from "@/lib/whatshere/here";
@@ -36,9 +35,8 @@ const menu = (mobile: boolean, of = sections(mobile)) =>
 
 const tools = (mobile: boolean) => ["Measure", "Time", "Home view", mobile ? "Share map" : "Desk workspace", "Settings", "About &amp; sources"];
 /** Here until they have a new place. */
-const MORE = ["Boundary stack", "Insights", "Start teleporting", "Enter live world", "Practice course"];
+const MORE = ["Boundary stack", "Insights", "Enter live world", "Practice course"];
 const selected = () => show(useGlobe, { selected: { layer: "water", id: "a" } });
-const teleporting = () => show(useTeleport, { active: true });
 
 describe("the Tools menu", () => {
   afterEach(() => {
@@ -56,17 +54,10 @@ describe("the Tools menu", () => {
     for (const mobile of [true, false]) expect(menu(mobile)[0]).toEqual([...tools(mobile), "Clear selection"]);
   });
 
-  it("puts the ways on and out of a teleport where its start was", () => {
-    teleporting();
-    expect(menu(true)[1]).toEqual(["Boundary stack", "Insights", "Next teleport stop", "Stop teleporting", "Enter live world", "Practice course"]);
-  });
-
   // Entries fill two columns. One left over at the end takes the whole row, so no cell stays empty.
   it.each<[string, number[], () => void]>([
-    ["nothing selected", [0, 1], () => {}],
-    ["a selection", [1, 1], selected],
-    ["a teleport", [0, 0], teleporting],
-    ["a teleport and its selection", [1, 0], () => { selected(); teleporting(); }],
+    ["nothing selected", [0, 0], () => {}],
+    ["a selection", [1, 0], selected],
   ])("fills its two columns with %s", (_, left, set) => {
     set();
     for (const mobile of [true, false]) {

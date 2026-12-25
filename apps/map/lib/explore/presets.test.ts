@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LAYER_IDS } from "@/lib/layers/types";
 import { AIRNOW_ENABLED } from "@/lib/air/airnow";
-import { INFRA_GROUP_TITLE, PRESETS, PRESET_GROUPS, presetShare, presetTarget, type Preset } from "./presets";
+import { FEATURED, INFRA_GROUP_TITLE, PRESETS, PRESET_GROUPS, presetShare, presetTarget, type Preset } from "./presets";
 
 describe("Explore presets", () => {
   // The whole layer registry is a cold dynamic import (every layer module and its
@@ -13,6 +13,12 @@ describe("Explore presets", () => {
   beforeAll(async () => {
     [layers, infra] = await Promise.all([import("@/lib/layers"), import("@/lib/layers/infra")]);
   }, 60_000);
+
+  it("shows eight first, each a different kind of thing", () => {
+    expect(new Set(FEATURED).size).toBe(8);
+    for (const p of FEATURED) expect(PRESETS).toContain(p);
+    expect(new Set(FEATURED.map((p) => p.layers.join())).size).toBe(8);
+  });
 
   it("have unique ids and real layers, and every one sits in a gallery group", () => {
     expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length);

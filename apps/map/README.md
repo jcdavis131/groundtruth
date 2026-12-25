@@ -4,7 +4,7 @@
 
 **The map workspace.** Layers opens a searchable catalogue with your field and enabled layers first. The toolbar keeps the relevant report or analysis panel close; Tools holds the remaining reports, watchlists and utilities, Drop in, the live world and the practice course. On phones, four fixed destinations replace the scrolling tool strip. Report actions collects copying, downloads, citations, provenance and refresh controls. Time expands the clock, replay and historical playback controls. The activity log is folded until opened. Panels use the same brief React Bits entrance as onboarding, with reduced-motion and keyboard-focus support; data refreshes do not replay it. Sources, dates, estimate labels and calculations remain available in their reports.
 
-**Field trips on the real map.** Open Explore or right-click a place for What's here, then choose **Start field trip here**. The trip selects up to three eligible records already loaded within 50 km: surface water, monitoring wells, earthquakes, public-use airports, national heritage, dams and power plants. Numbered markers connect the stops on the existing globe. Inspect each source dossier, mark it explored, and finish the trip. On a phone, **Show stop on map** folds the sheet and **Inspect record** brings the dossier into view. Escape or Close ends the trip. Empty areas stay empty; the app adds no fictional geography. The dashed trail is straight-line map exploration, not a road route. Records retain their available observation dates; **Map retrieved** dates the layer fetch, not the underlying source's age. Trips are temporary and are not included in share links.
+**Field trips on the real map.** Right-click a place, or choose **Reports → What's here**, then **Start field trip here**. The trip selects up to three eligible records already loaded within 50 km: surface water, monitoring wells, earthquakes, public-use airports, national heritage, dams and power plants. Numbered markers connect the stops on the existing globe. Inspect each source dossier, mark it explored, and finish the trip. On a phone, **Show stop on map** folds the sheet and **Inspect record** brings the dossier into view. Escape or Close ends the trip. Empty areas stay empty; the app adds no fictional geography. The dashed trail is straight-line map exploration, not a road route. Records retain their available observation dates; **Map retrieved** dates the layer fetch, not the underlying source's age. Trips are temporary and are not included in share links.
 
 **Ask eye about a US place and get a cited, dated public record: where it comes from, when it was read, and what it leaves out.**
 
@@ -280,7 +280,7 @@ The globe is the front door; the rest of this section is for analysts, economist
 
 ## Explore it
 
-Every view is a link. **Share** in the top bar copies one that carries the camera target, the layers, the mission clock and the selected object; **Explore** opens curated places, a guided tour, and exports.
+Every view is a link. **Share** in the top bar copies one that carries the camera target, the layers, the mission clock and the selected object; **Explore** opens prepared places, the guided tour and the loaded data as files.
 
 | Start here | What loads |
 | --- | --- |
@@ -299,7 +299,7 @@ Every view is a link. **Share** in the top bar copies one that carries the camer
 | [Laredo crossings](https://eye.jcamd.com/?lat=27.55&lon=-99.5&h=160000&layers=trade,commerce) | The busiest truck crossing in North America, 25 months of counts |
 | [Austin housing](https://eye.jcamd.com/?lat=30.3&lon=-97.75&h=160000&layers=realestate,commerce&market=1) | Counties by one-year home value change, rents, wages, the mortgage-against-wages estimate |
 | [Fifty states](https://eye.jcamd.com/?lat=39&lon=-97&h=6500000&layers=realestate,commerce) | Every state by home value change with statewide jobs and wages |
-| The largest fire burning now (Explore → Hazards & land; resolves at click time) | The current WFIGS perimeter with the most acres, selected, with the hotspots around it. Fires move, so this one has no fixed link |
+| The largest fire burning now (Explore; resolves at click time) | The current WFIGS perimeter with the most acres, selected, with the hotspots around it. Fires move, so this one has no fixed link |
 | [Hazards worldwide](https://eye.jcamd.com/?lat=15&lon=10&h=16000000&layers=hazards,fires,earthquakes) | Every current GDACS event with its alert level (Orange and Red labelled), EONET volcanoes, 24 h of FIRMS hotspots binned from orbit |
 | [San Antonio River floodplain](https://eye.jcamd.com/?lat=29.4232&lon=-98.4883&h=3000&layers=flood,water) | FEMA flood zones at street scale inside the dashed loaded box; the AE zone at the target carries a base flood elevation of 634.5 ft (NAVD88) |
 | [Mitchell Lake wetlands](https://eye.jcamd.com/?lat=29.28&lon=-98.43&h=7000&layers=wetlands,water) | About 400 NWI polygons: ponds, riverine channels, emergent marsh, mapped from March 1983 colour-infrared imagery, so the ground may have changed since |
@@ -338,7 +338,7 @@ Embed it:
         width="960" height="600" style="border:0" allow="clipboard-write" loading="lazy"></iframe>
 ```
 
-Take the data with you: the **Area** panel saves everything loaded inside a drawn area as GeoJSON or CSV and its watch log as CSV; **Explore → Take the data with you** saves every loaded gauge reading as CSV, the turbidity chips as GeoJSON polygons with scene provenance, every loaded county or state with its home value, rent, jobs and wages as CSV, and the loaded harbours and crossings with their volumes as CSV; both reports have copy-as-text and JSON buttons in their headers.
+Take the data with you: the **Area** panel saves everything loaded inside a drawn area as GeoJSON or CSV and its watch log as CSV; **Explore → Files of what is loaded** saves every loaded gauge reading as CSV, the turbidity chips as GeoJSON polygons with scene provenance, every loaded county or state with its home value, rent, jobs and wages as CSV, and the loaded harbours and crossings with their volumes as CSV; both reports have copy-as-text and JSON buttons in their headers.
 
 ## Use the data without the globe
 
@@ -683,7 +683,7 @@ Open **Tools**, then **Settings**, or press `,`; the tab **API keys** has them. 
 - Click any object for its dossier; **Follow** locks the camera to it (your orbit offset is kept while it moves). With **Zoning** on and the camera below 15 km, a click on the ground (or a district) opens the zoning at that point instead; with **Parcels** on too, below 5 km that click opens the parcel (the Parcels bullet below).
 - `⌘K` / `Ctrl+K` search flights, ships, satellites and cameras by callsign, name, MMSI, ICAO hex or NORAD id, or look a place up (press Enter on *Search places for …*; OpenStreetMap's Nominatim is never asked while you type). It matches names and published identifiers (a parcel id among them) and place names only (a permit, licence or action number, a zoning code), never an owner, taxpayer, operator, manager, easement-holder, licensee, applicant or contractor field, nor an address.
 - With **Parcels** on and the camera below 5 km, a click on the ground opens the record of the parcel under it; lot lines draw below 2 km. With **Zoning** on too, parcels win every click on the ground below 5 km, including a click inside a drawn zoning district or on its outline (districts draw below 4 km); zoning answers from 5 to 15 km. Switch Parcels off to read zoning up close. Any other object picked (an aircraft, a ship, a camera, a power line) still opens its own dossier. A parcel or zoning click comes before a terrain, soil or land cover picture's: turn Parcels and Zoning off (whichever are on) to ask the ground what is under it.
-- **Explore** opens curated places, the guided tour and exports; **Share** copies a permalink to exactly this view.
+- **Explore** opens the guided tour, **Live now** (teleport), eight prepared places with the others behind **More places**, and the loaded data as files; **Share** copies a permalink to exactly this view.
 - With a terrain, soil or land cover picture on, a click on the ground opens what is under it (soil, hazard class, land cover, slope, elevation). Settings → Display turns on 3D terrain and sets its exaggeration.
 - Right-click the globe for **what's here** at that point. With a drawn area, Measure's *What's inside* opens the **Area** panel (inside, watch, land report).
 - `⌘K` also finds a PLSS township or section by its description: `T12N R3W S33`, optionally with a state (`… OK`).
