@@ -24,18 +24,19 @@ export default function SettingsDialog() {
       <DialogContent className="hud-panel max-h-[88vh] w-[min(720px,calc(100vw-24px))] overflow-y-auto rounded-none p-0 sm:max-w-[720px]">
         <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle className="hud-display text-lg text-primary">Settings</DialogTitle>
-          <DialogDescription className="text-[11px] text-muted-foreground">
-            Everything works with no keys. Keys are stored in this browser&apos;s localStorage only and
-            sent solely to this app&apos;s own /api routes or the vendor SDK they belong to.
-          </DialogDescription>
+          <DialogDescription className="text-xs text-muted-foreground">What you set here stays in this browser.</DialogDescription>
         </DialogHeader>
         <Tabs defaultValue="display" className="px-5 pb-5 pt-3">
-          <TabsList className="mb-3 pointer-coarse:h-12!">
+          <TabsList className="mb-3 pointer-coarse:h-[52px]!">
             <TabsTrigger value="display" className="px-3">Display</TabsTrigger>
             <TabsTrigger value="data" className="px-3">Data</TabsTrigger>
             <TabsTrigger value="keys" className="px-3">API keys</TabsTrigger>
           </TabsList>
           <TabsContent value="keys" className="space-y-5">
+            <p className="text-xs text-muted-foreground">
+              Everything works with no keys. Keys are stored in this browser&apos;s localStorage only and
+              sent solely to this app&apos;s own /api routes or the vendor SDK they belong to.
+            </p>
             {GROUPS.map((g) => (
               <section key={g}>
                 <div className="hud-label mb-2">{g}</div>
@@ -169,10 +170,10 @@ function TerrainExaggeration() {
   const terrain = useSettings((s) => s.prefs.terrain);
   const setPref = useSettings((s) => s.setPref);
   return (
-    <label className="flex items-center justify-between gap-3 border border-border/60 px-3 py-2 text-[11px]">
+    <label className="flex items-center justify-between gap-3 border border-border/60 px-3 py-2 text-[13px]">
       <span className={terrain ? "" : "text-muted-foreground"}>
         Terrain exaggeration <span className="tabular-nums text-foreground">{value.toFixed(1)}×</span>
-        <span className="block text-[9px] text-muted-foreground">Stretches the relief you see upward; elevations the app reports are never exaggerated.</span>
+        <span className="block text-xs text-muted-foreground">Stretches the relief you see upward; elevations the app reports are never exaggerated.</span>
       </span>
       <input
         type="range"
