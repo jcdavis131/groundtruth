@@ -21,7 +21,14 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     return visit({ ...options, share: ctx });
   }
   const five = (page) => page.waitForFunction(() => window.page.stats().cells === 5);
-  const lose = (page) => page.evaluate(() => { window.ext ??= document.querySelector("#view").getContext("webgl2").getExtension("WEBGL_lose_context"); window.log.cells.clear(); window.ext.loseContext(); });
+  /** Takes the picture away, and is back when the page has heard of it. The browser tells it a moment later: whoever moves the clock on in between moves it before the page's 8 seconds begin. */
+  const lose = (page) => page.evaluate(() => new Promise((told) => {
+    const view = document.querySelector("#view");
+    window.ext ??= view.getContext("webgl2").getExtension("WEBGL_lose_context");
+    window.log.cells.clear();
+    view.addEventListener("webglcontextlost", () => told(), { once: true });
+    window.ext.loseContext();
+  }));
   const giveBack = (page) => page.evaluate(() => window.ext.restoreContext());
   const message = (page) => page.locator("#arrival-message").textContent();
   /** The words on the notice and the hint, "" for the one that is not up. */
