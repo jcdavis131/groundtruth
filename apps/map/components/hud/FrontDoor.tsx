@@ -27,7 +27,7 @@ export function SiteSearch({ className = "" }: { className?: string }) {
       <label htmlFor={id} className="sr-only">
         Search places, records and layers
       </label>
-      <Search className="pointer-events-none absolute left-3 size-4 text-muted-foreground" aria-hidden />
+      <Search className="pointer-events-none absolute left-3 size-4 text-muted-foreground max-[399px]:left-2.5" aria-hidden />
       <input
         id={id}
         type="search"
@@ -38,13 +38,14 @@ export function SiteSearch({ className = "" }: { className?: string }) {
         // A tap or click opens the palette straight away (no focus, so a phone
         // does not zoom into this field first); the keyboard types here and
         // Enter hands the text over. The browser's own clear button could never be
-        // clicked here, and it takes room from the placeholder on a phone.
+        // clicked here, and it takes room from the placeholder on a phone. On the smallest
+        // phones the text and its edges are a little tighter, or its end would be cut off.
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
           setSearchOpen(true, e.currentTarget.value.trim());
         }}
-        className="h-11 w-full min-w-0 rounded-md border border-border bg-background/80 pl-9 pr-3 text-[15px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+        className="h-11 w-full min-w-0 rounded-md border border-border bg-background/80 pl-9 pr-3 text-[15px] text-foreground placeholder:text-muted-foreground max-[399px]:pr-2 max-[399px]:pl-8 max-[399px]:placeholder:text-sm focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
     </form>
   );

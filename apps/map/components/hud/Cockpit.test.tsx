@@ -1,6 +1,6 @@
-// The keys of the globe page. They are listened for in effects, so the cockpit runs under the real
-// React client, with its top bar and Tools menu; the panels, the globe and the dialogs are stand-ins,
-// and the few DOM calls React makes go to `fakeElement`.
+// The keys of the globe page, and two things that only the whole page shows. Keys are listened for in
+// effects, so the cockpit runs under the real React client, with its top bar and Tools menu; the panels, the
+// globe and the dialogs are stand-ins, and the few DOM calls React makes go to `fakeElement`.
 import { readFileSync } from "node:fs";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -37,11 +37,17 @@ function fakeElement(tag: string, doc: object) {
   return {
     nodeType: 1, nodeName: tag, tagName: tag, namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: doc, style: {}, dataset: {},
     setAttribute: noop, removeAttribute: noop, addEventListener: noop, removeEventListener: noop,
-    appendChild: noop, insertBefore: noop, removeChild: noop, focus: noop,
+    appendChild(child: { parentNode?: unknown }) { child.parentNode = this; }, insertBefore: noop, removeChild: noop, focus: noop,
   };
 }
 
 let root: Root;
+/** The parts of the page that are stand-ins here and were drawn. */
+const drawn = new Set<string>();
+/** Every text React wrote, each inside its element. */
+const texts: Array<{ nodeValue: string }> = [];
+/** React hears every click at its root. */
+const clickListeners: Array<(e: unknown) => void> = [];
 /** What is open right after the page came up. */
 let first: string[];
 
@@ -52,11 +58,18 @@ async function press(key: string): Promise<boolean> {
   return e.defaultPrevented;
 }
 
+/** Click the entry with these words. */
+async function click(words: string) {
+  const target = texts.findLast((text) => text.nodeValue === words);
+  expect(target, words).toBeDefined();
+  await act(async () => { for (const listen of clickListeners) listen({ type: "click", target, button: 0 }); });
+}
+
 beforeAll(async () => {
   const doc: Record<string, unknown> = {
     nodeType: 9, activeElement: null, documentElement: { dataset: {}, classList: { toggle: noop, contains: () => false } },
     addEventListener: noop, removeEventListener: noop, querySelector: () => null, getElementById: () => null,
-    createTextNode: (text: string) => ({ nodeType: 3, nodeValue: text }),
+    createTextNode: (text: string) => { const node = { nodeType: 3, nodeValue: text }; texts.push(node); return node; },
   };
   doc.createElement = (tag: string) => fakeElement(tag, doc);
   doc.createElementNS = (_: string, tag: string) => fakeElement(tag, doc);
@@ -66,10 +79,13 @@ beforeAll(async () => {
   vi.stubEnv("BREAKWATER_DROP_IN", "page");
   const source = readFileSync(new URL("./Cockpit.tsx", import.meta.url), "utf8");
   const children = [...source.matchAll(/^import .* from "((?:\.|@\/components)\/[^"]+)";$/gm)].map(([, path]) => path).filter((path) => path !== "./TopBar");
-  const Nothing = () => null;
-  for (const path of [...children, "./AboutDialog", "@/components/dropin/CityButton"]) vi.doMock(path, () => ({ default: Nothing, FieldLegendHud: Nothing }));
+  for (const path of [...children, "./AboutDialog", "@/components/dropin/CityButton"]) {
+    const Nothing = () => { drawn.add(path); return null; };
+    vi.doMock(path, () => ({ default: Nothing, FieldLegendHud: Nothing }));
+  }
   const { default: Cockpit } = await import("./Cockpit");
-  root = createRoot(fakeElement("div", doc) as unknown as HTMLElement);
+  const addEventListener = (type: string, f: (e: unknown) => void) => { if (type === "click") clickListeners.push(f); };
+  root = createRoot({ ...fakeElement("div", doc), addEventListener } as unknown as HTMLElement);
   await act(async () => root.render(<Cockpit />));
   first = openPanels();
   // Its console API loads on its own; the page must not go away under it.
@@ -128,5 +144,17 @@ describe("the keys of the globe page", () => {
     await press("Escape");
     expect(useLiveWorldSession.getState().open).toBe(true);
     expect(useGlobe.getState().selected).not.toBeNull();
+  });
+});
+
+describe("the globe page", () => {
+  it("has the drive on it, which the link /?play=hudson starts (DriveMode.test.tsx)", () => {
+    expect(drawn).toContain("@/components/globe/DriveMode");
+  });
+
+  it("Clear selection in the Tools menu lets go of what is selected", async () => {
+    await act(async () => useGlobe.getState().select({ layer: "water", id: "a" }));
+    await click("Clear selection");
+    expect(useGlobe.getState().selected).toBeNull();
   });
 });
