@@ -385,9 +385,9 @@
   padding: 0;
   color: inherit;
 }
-/* On the line of its words, not under it. */
+/* On the line of its words, not under it: Cesium writes an offset on the logo itself. */
 .map-credits .cesium-credit-logoContainer img {
-  vertical-align: top;
+  vertical-align: top !important;
 }
 /* An upright tablet's clock reaches the words: beside it the logo stands over them. */
 @media (min-width: 768px) and (max-width: 860px) {
