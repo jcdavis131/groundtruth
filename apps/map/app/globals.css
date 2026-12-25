@@ -358,12 +358,14 @@
   touch-action: none;
 }
 /* Attribution stays visible (Esri / NASA / OSM require it), lower left. Cesium takes its strip out of
-   the flow, which leaves the box around it without a height: here the strip stands in the flow. */
+   the flow, which leaves the box around it without a height: here the strip stands in the flow. It stands
+   over the vignette (z 20), which darkens the corners, and inside the frame's corner bracket. */
 .cesium-viewer-bottom {
   display: none !important;
 }
 .map-credits {
-  bottom: 8px;
+  bottom: 18px;
+  left: 20px;
   max-width: 38vw;
 }
 .map-credits .cesium-widget-credits {
@@ -383,8 +385,13 @@
   padding: 0;
   color: inherit;
 }
+/* On the line of its words, not under it. */
+.map-credits .cesium-credit-logoContainer img {
+  vertical-align: top;
+}
 /* On a phone it stands over the bar, left of the Drop in button, and over the voice bar and the closed clock too. */
 main:has(.mobile-nav) .map-credits {
+  left: 12px;
   bottom: calc(68px + var(--over-voice, 0px) + var(--over-clock, 0px) + env(safe-area-inset-bottom, 0px));
   max-width: calc(50vw - 92px);
 }

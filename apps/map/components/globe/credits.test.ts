@@ -16,6 +16,13 @@ describe("the credits of the map's sources", () => {
     expect(rule(".map-credits .cesium-widget-credits")).toMatch(/position: static;/);
   });
 
+  it("stand over the vignette, which would darken them, and under every panel", () => {
+    const layer = (path: string, of: RegExp) => Number(of.exec(source(path))![1]);
+    const credits = layer("./CesiumGlobe.tsx", /map-credits absolute z-\[(\d+)\]/);
+    expect(credits).toBeGreaterThan(layer("../hud/HudFrame.tsx", /absolute inset-0 z-(\d+)/));
+    expect(credits).toBeLessThan(layer("../hud/TopBar.tsx", /top-0 z-(\d+)/));
+  });
+
   it("can be read: 11 px, bright on a dark edge", () => {
     expect(rule(".map-credits .cesium-widget-credits")).toMatch(/font-size: 11px;[\s\S]*rgba\(255, 255, 255, 0\.85\);\s*text-shadow:/);
   });
