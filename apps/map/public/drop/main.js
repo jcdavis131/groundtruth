@@ -185,15 +185,14 @@ export async function start({ search = location.search, wasm = null, createLook 
   };
   const reload = () => location.reload();
   let countdown = 0;
-  /** `waitMs`: the source asked for that long, so the button would send nothing before it is over. */
-  const stopped = (words, { retry = null, flat = null, label = "Try again", waitMs = 0 } = {}) => {
+  /** `until`: the moment up to which the source asked us to wait, so the button would send nothing before it. */
+  const stopped = (words, { retry = null, flat = null, label = "Try again", until = 0 } = {}) => {
     clearInterval(countdown);
     say($("arrival-message"), words);
     for (const [id, act] of [["retry", retry], ["flat", flat]]) {
       $(id).hidden = !act;
       $(id).onclick = act && (() => { stopped(""); act(); });
     }
-    const until = Date.now() + waitMs;
     const wait = () => {
       const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
       $("retry").disabled = left > 0;
@@ -290,29 +289,33 @@ export async function start({ search = location.search, wasm = null, createLook 
     // A hurried try comes on top: the cell's own next one stays where it was.
     cell.again = Math.max(now + waitMs, cell.own > now ? cell.own : now + later(cell.tries++));
     cell.held = cut ? now + waitMs : cell.again;
-    if (cell.own && (cell.met || !cut)) cell.spent = true;
+    if (cell.own && (cell.met || !cut)) cell.spent = 2;
     [cell.own, cell.met] = [0, false];
   }
   /** The connection is back, or somebody says so. stream() asks, two at a time as ever. */
   function askAgain(pressed) {
-    const now = performance.now();
-    let left = false;
-    for (const cell of cells.values()) {
-      if (cell.state !== "failed") continue;
-      // One round for each cell: a line that comes and goes must not set the pace for a service in trouble.
-      if (cell.held < cell.again && (pressed || !cell.spent)) [cell.own, cell.again] = [cell.again, cell.held];
-      if (cell.tries && cell.again > now) left = true;
-    }
+    // A line that comes and goes must not set the pace for a service in trouble.
+    for (const cell of cells.values()) if (cell.state === "failed" && cell.held < cell.again && (pressed || cell.spent < 2)) [cell.own, cell.again] = [cell.again, cell.held];
     const note = $("notice");
     if (note.hidden || note.firstElementChild.textContent !== NO_LINE) return;
     note.hidden = true;
-    if (left) notice(AHEAD, true);
+    // Goes by itself once the cells are there.
+    notice(AHEAD, true);
   }
-  addEventListener("online", () => askAgain(false));
+  addEventListener("online", () => {
+    // The next loss is news again.
+    closed.delete(NO_LINE);
+    askAgain(false);
+  });
+  // A silent service has no refusal to count: a hurried try that this cuts off after a moment may come once more, a longer one may not.
+  addEventListener("offline", () => {
+    for (const cell of cells.values()) if (cell.state === "asking" && cell.own) cell.spent += performance.now() - cell.began > 5000 ? 2 : 1;
+  });
 
   const asked = ({ cx, cy, lat, lon, radius }) => ({ cx, cy, lat, lon, radius });
   async function load(cell) {
     cell.state = "asking";
+    cell.began = performance.now();
     cell.stop = new AbortController();
     try {
       const reply = await net.cell({ ...asked(cell), flat, fresh: cell.fresh }, cell.stop.signal);
@@ -357,13 +360,15 @@ export async function start({ search = location.search, wasm = null, createLook 
     } finally { cell.renewing = false; }
     if (cell.state === "in") cell.again = Math.max(cell.again, performance.now() + later(cell.tries++));
   }
+  /** What the start card says about a centre that has stopped. */
+  let card = [];
   function stopCentre(cell, words, canBeFlat, waitMs = 0) {
     cell.state = "stopped";
-    // The lost picture comes first: this one is asked for again once it is back.
-    if (gone) return;
     if (!canBeFlat && $("step-heights").dataset.state === "busy") step("heights", "wait", "Waiting for the streets");
     const go = () => { cell.state = "new"; };
-    stopped(words, { retry: go, waitMs, flat: canBeFlat ? () => { flat = true; step("heights", "done", "Left out: the ground is flat"); notice("Ground heights did not load, so the ground is flat here."); go(); } : null });
+    card = [words, { retry: go, until: Date.now() + waitMs, flat: canBeFlat ? () => { flat = true; step("heights", "done", "Left out: the ground is flat"); notice("Ground heights did not load, so the ground is flat here."); go(); } : null }];
+    // The lost picture comes first: this is said once it is back.
+    if (!gone) stopped(...card);
   }
 
   async function loadPhoto(cell, size) {
@@ -459,7 +464,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
         cells.set(key, cell);
         centre ??= cell;
       }
@@ -823,8 +828,9 @@ export async function start({ search = location.search, wasm = null, createLook 
       gone = false;
       hintLeft = 0;
       $("hint").classList.add("gone");
+      // A source in trouble is asked again when the visitor says so, not because the picture went.
+      if (!arrival.over) stopped(...(centre?.state === "stopped" ? card : [""]));
       tell("The picture is back.");
-      if (!arrival.over) { stopped(""); if (centre?.state === "stopped") centre.state = "new"; }
     }
     // The engine still has every cell; only the graphics copies are gone. They return one a frame, the one underfoot first.
     redo = [...cells.values()].filter((c) => c.state === "in").sort((a, b) => inside(a.box) - inside(b.box));

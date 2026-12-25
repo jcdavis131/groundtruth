@@ -147,7 +147,7 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     assert.deepEqual(v.trouble, []);
     await v.close();
   });
-  test("a picture that comes back after 10 seconds on the start card: the card is as before and the visitor lands", async () => {
+  test("a picture that comes back after 10 seconds on the start card: the card says what became of it meanwhile, and its Try again lands", async () => {
     let [up, asked] = [false, 0];
     const v = await clocked({ wait: false, answer: (url) => (!isStreets(url.href) || up ? null : asked++ ? { status: 400, contentType: "application/json", body: "{}" } : waiting(5)) });
     const { page } = v;
@@ -158,12 +158,50 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     await until(() => asked === 2, "the streets to fail");
     await until(async () => (await message(page)) === NO_PICTURE, "the sentence");
     assert.ok(await page.locator("#arrival").getByRole("button", { name: "Reload" }).isVisible());
-    up = true;
     await giveBack(page);
+    await until(async () => /^The streets here did not load\./.test(await message(page)), "the card to say what failed");
+    assert.equal(await page.locator("#live").textContent(), "The picture is back.");
+    await ticks(page, 12);
+    assert.equal(asked, 2, "a source in trouble is asked again when the visitor says so, not because the picture went");
+    up = true;
+    await page.getByRole("button", { name: "Try again" }).click();
     await page.waitForFunction(() => window.page.stats().arrived, null, { timeout: 15_000 });
     assert.equal(await message(page), "");
     assert.equal(await page.locator("#step-streets").getAttribute("data-state"), "done");
     await v.close();
+  });
+  test("a start card that had failed before the picture went is put back as it was, and nothing is asked for by itself", async () => {
+    const card = (page) => page.evaluate(() => [document.querySelector("#arrival-message"), ...document.querySelectorAll("#arrival-buttons > :not([hidden])")].map((e) => e.textContent));
+    for (const [name, answer, flat] of [
+      ["streets that refuse", (url) => (isStreets(url.href) || isOld(url.href) ? { status: 500, body: "{}" } : null), false],
+      ["heights that refuse", (url) => (url.pathname === "/api/world/terrain" ? { status: 500, body: "{}" } : null), true],
+      ["streets that rest", (url) => (isStreets(url.href) ? waiting(300) : null), false],
+    ]) {
+      const v = await clocked({ wait: false, answer });
+      const { page, seen } = v;
+      await passes(page, () => page.locator("#retry").isVisible(), "the card to fail");
+      const asked = () => seen.filter((u) => answer(new URL(u, page.url()))).length;
+      const [before, sent] = [await card(page), asked()];
+      assert.equal(before.length, flat ? 4 : 3);
+      for (let i = 0; i < 3; i++) {
+        await lose(page);
+        await until(async () => /Bringing it back/.test((await notes(page))[0]), "the loss to be noticed");
+        await page.clock.fastForward(10_000);
+        await until(async () => (await message(page)) === NO_PICTURE, "the sentence");
+        await giveBack(page);
+        await until(async () => (await message(page)) === before[0], `${name}: the card as it was`);
+        await ticks(page, 12);
+      }
+      assert.equal(asked(), sent, `${name}: asked again by itself`);
+      const after = await card(page);
+      if (name === "streets that rest") {
+        // Three times ten seconds without a picture: the wait went on meanwhile.
+        const left = /^Try again in (\d):(\d\d)$/.exec(after[1]);
+        assert.ok(left && left[1] * 60 + Number(left[2]) <= 270, `the time that is really left, not "${after[1]}"`);
+        assert.ok(await page.locator("#retry").isDisabled());
+      } else assert.deepEqual(after, before);
+      await v.close();
+    }
   });
   test("a hidden page is not judged: its 8 seconds begin when it is shown again", async () => {
     const v = await clocked();
@@ -178,31 +216,57 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     assert.notEqual((await notes(page))[1], NO_PICTURE, "phones give the picture back only now");
     await page.clock.fastForward(4000);
     await until(async () => (await notes(page))[1] === NO_PICTURE, "the sentence");
+    await giveBack(page);
+    await until(async () => (await notes(page))[1] === "", "the picture to be back");
+    // Seen when it was lost, hidden and shown again within the 8 seconds: those from before count no more.
+    await lose(page);
+    await until(async () => /Bringing it back/.test((await notes(page))[0]), "the message about the lost picture");
+    await page.clock.fastForward(4000);
+    await hide(true);
+    await hide(false);
+    await page.clock.fastForward(5000);
+    await page.waitForTimeout(100);
+    assert.notEqual((await notes(page))[1], NO_PICTURE, "nine seconds after the loss, five after the page was shown");
+    await page.clock.fastForward(4000);
+    await until(async () => (await notes(page))[1] === NO_PICTURE, "the sentence");
     await v.close();
   });
 
-  /** Lands, takes the connection away and walks on to five new cells, which fail. `line.up` is the connection, `line.sick` a street service that only answers with errors. `line.sent` counts the requests for streets, `line.asked` those that got through, `line.failed` the times that a cell gave up, `line.most` the street requests at once. */
-  async function cutOff(only = () => true) {
+  /** Lands, takes the connection away and walks on to five new cells, which fail. `line.up` is the connection, `line.sick` a street service that only answers with errors, `line.silent` services that never answer. `line.sent` counts the requests for streets, `line.asked` those that got through, `line.failed` the times that a cell gave up, `line.most` the street requests at once. `underWay`: the first requests have had the connection for so many seconds, without an answer, when it goes. */
+  async function cutOff(only = () => true, underWay = 0) {
     const v = await clocked();
     const { page, ctx } = v;
-    const line = { up: false, sick: false, sent: 0, failed: 0, asked: 0, open: 0, most: 0 };
+    const line = { up: false, sick: false, silent: false, sent: 0, failed: 0, asked: 0, open: 0, most: 0 };
+    const unanswered = new Set();
     await five(page);
     await page.route((url) => (url.pathname.startsWith("/api/world/") || url.hostname === "elevation.nationalmap.gov") && only(url.href), async (route) => {
       if (isStreets(route.request().url())) line.sent++;
       // The older route is the last thing a cell tries, and it never has an answer here.
       if (isOld(route.request().url())) line.failed++;
       if (!line.up) return route.abort("internetdisconnected");
+      if (isStreets(route.request().url())) line.asked++;
+      if (line.silent) return unanswered.add(route);
       if (!isStreets(route.request().url())) return route.fallback();
-      line.asked++;
       if (line.sick) return route.fulfill({ status: 500, body: "{}" });
       line.most = Math.max(line.most, ++line.open);
       await new Promise((r) => setTimeout(r, 150));
       line.open--;
       return route.fallback();
     });
-    const turn = async (up) => { line.up = up; await ctx.setOffline(!up); await page.waitForFunction((on) => navigator.onLine === on, up); };
-    await turn(false);
+    const turn = async (up) => {
+      line.up = up;
+      await ctx.setOffline(!up);
+      await page.waitForFunction((on) => navigator.onLine === on, up);
+      if (!up) for (const route of unanswered) { unanswered.delete(route); route.abort("internetdisconnected").catch(() => {}); }
+    };
+    if (!underWay) await turn(false);
     await page.evaluate(() => { window.fakeJump = 5000; });
+    if (underWay) {
+      Object.assign(line, { up: true, silent: true });
+      await ticks(page, underWay);
+      await turn(false);
+      Object.assign(line, { silent: false, asked: 0 });
+    }
     return { ...v, line, turn };
   }
   /** Stops the clock and lets one second of it pass. */
@@ -225,11 +289,12 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     await v.turn(true);
     await page.clock.runFor(1000);
     await until(() => line.asked > 0, "the cells to be asked for again, with the clock standing at one second", 4000);
-    assert.equal((await notes(page))[0], "", "the connection is back, so nobody says otherwise");
+    assert.equal((await notes(page))[0], AHEAD, "the connection is back, the city is not yet");
+    assert.ok(!(await tryNow(page).isVisible()));
     await page.clock.resume();
     await five(page);
     assert.equal(line.most, 2, "as many street requests at once as ever, and no more");
-    assert.equal((await notes(page))[0], "");
+    await until(async () => (await notes(page))[0] === "", "the words to go once every cell is there");
     await v.close();
   });
   test("no connection: the button asks at once, also where the browser does not notice that the line is back", async () => {
@@ -240,7 +305,7 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     await tryNow(page).click();
     await page.clock.runFor(1000);
     await until(() => line.asked > 0, "the cells to be asked for again", 4000);
-    assert.equal((await notes(page))[0], "");
+    assert.equal((await notes(page))[0], AHEAD, "somebody pressed, and the page says that it tries");
     await v.close();
   });
   test("a connection that was back for a moment: the cells are asked for again the next time too", async () => {
@@ -257,6 +322,66 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     await v.turn(true);
     await page.clock.runFor(1000);
     await until(() => line.asked > 0, "the cells to be asked for again", 4000);
+    await v.close();
+  });
+  /** The connection is there for some seconds of the page's clock, then not. */
+  const visitOfLine = async ({ page, turn }, on, off) => { await turn(true); await ticks(page, on); await turn(false); await ticks(page, off); };
+  const ticks = async (page, seconds) => { for (let s = 0; s < seconds; s++) { await page.clock.fastForward(1000); await page.waitForTimeout(25); } };
+  test("a connection that was back for three seconds, with a request under way: at the next return all cells are there soon", async () => {
+    // What was under way at the first loss is no hurried try, however long it had the connection.
+    const v = await cutOff(undefined, 8);
+    const { page, line } = v;
+    await givenUp(v, 4);
+    await page.clock.resume();
+    // Slower than three seconds, as an ordinary answer can be.
+    line.silent = true;
+    await visitOfLine(v, 3, 20);
+    assert.ok(line.asked > 0, "a request got through");
+    line.silent = false;
+    await v.turn(true);
+    const then = await page.evaluate(() => Date.now());
+    await passes(page, () => page.evaluate(() => window.page.stats().cells === 5), "all cells");
+    const took = (await page.evaluate(() => Date.now()) - then) / 1000;
+    assert.ok(took < 45, `${took} seconds, and at the cells' own pace it would be a minute and a half`);
+    await v.close();
+  });
+  test("a connection that comes and goes does not hurry a service that stays silent again and again, and the page says what is missing", async () => {
+    // One try for each of the five cells, and a second one when the first had the connection for a moment only. A few may ask once more after the tunnel that cut them.
+    for (const [on, off, most] of [[3, 9, 10 + 4], [7, 9, 5 + 4]]) {
+      const v = await cutOff();
+      const { page, line } = v;
+      // From here the clock is moved by hand alone: the cells' own next tries, four minutes after the fifth, stay out of the count.
+      await givenUp(v, 5);
+      line.silent = true;
+      await v.turn(true);
+      await ticks(page, on);
+      assert.equal((await notes(page))[0], AHEAD, "nothing has come yet, and the page says so");
+      await v.turn(false);
+      await ticks(page, off);
+      for (let i = 0; i < 5; i++) await visitOfLine(v, on, off);
+      const { asked } = line;
+      assert.ok(asked > 0 && asked <= most, `${on} s with a connection and ${off} s without: ${asked} requests for the streets of five cells`);
+      for (let i = 0; i < 4; i++) await visitOfLine(v, on, off);
+      assert.equal(line.asked, asked, `${on} s with a connection and ${off} s without: hurried without an end`);
+      await v.close();
+    }
+  });
+  test("the sentence about the connection, once closed, comes back with its button at the next loss", async () => {
+    const v = await cutOff();
+    const { page, line } = v;
+    await givenUp(v);
+    await page.locator("#notice-close").click();
+    assert.equal((await notes(page))[0], "");
+    await page.clock.resume();
+    await passes(page, () => line.failed === 20, "the cells to fail once more", 3000);
+    await page.waitForTimeout(200);
+    assert.equal((await notes(page))[0], "", "closed is closed while this loss lasts");
+    line.silent = true;
+    await v.turn(true);
+    await ticks(page, 2);
+    await v.turn(false);
+    await passes(page, async () => (await notes(page))[0] === NO_LINE, "the sentence at the second loss");
+    assert.ok(await tryNow(page).isVisible());
     await v.close();
   });
   test("a connection that comes and goes brings a service in trouble one round for each cell, and no second one", async () => {
@@ -377,29 +502,40 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     assert.equal((await notes(v.page))[0], NO_LINE);
     await v.close();
   });
-  test("a cell whose service asked for a wait still waits when the connection comes back, and when somebody presses", async () => {
+  /** Five new cells fail with a wait that a service named; the page's own next tries would come sooner. `asked(urls)` counts the requests that a cell would send too early. */
+  async function keepsWaiting(answer, asked, tries) {
     let trouble = false;
-    const v = await clocked({ answer: (url) => (!trouble ? null : isStreets(url.href) ? { status: 502, body: "{}" } : isOld(url.href) ? waiting(100) : null) });
-    const { page, seen } = v;
+    const v = await clocked({ answer: (url) => (trouble ? answer(url) : null) });
+    const { page } = v;
+    const sent = [];
+    page.on("request", (r) => sent.push(r.url()));
     await five(page);
     trouble = true;
+    sent.length = 0;
     // The answers arrive, and the connection is gone when the cells give up.
     await page.evaluate(() => { Object.defineProperty(navigator, "onLine", { value: false, configurable: true }); window.fakeJump = 5000; });
-    const asked = () => seen.filter((u) => isStreets(u)).length;
-    await passes(page, () => asked() === 5 + 5 * 3, "three tries for each of the five new cells");
+    await passes(page, () => asked(sent) === tries, "every try of the five new cells");
     await until(async () => (await notes(page))[0] === NO_LINE, "the sentence");
-    const before = asked();
+    await page.waitForTimeout(300);
+    const before = asked(sent);
     await tryNow(page).click();
     await page.clock.runFor(1000);
     await page.evaluate(() => { delete navigator.onLine; window.dispatchEvent(new Event("online")); });
     await page.clock.runFor(4000);
     await page.waitForTimeout(300);
-    assert.equal(asked(), before, "asked before the time the service named");
-    assert.ok(["", AHEAD].includes((await notes(page))[0]), "the connection is back");
+    assert.equal(asked(sent), before, "asked before the time the service named");
+    assert.equal((await notes(page))[0], AHEAD, "the connection is back, the city is not");
     trouble = false;
     await page.clock.fastForward(100_000);
     await five(page);
     await v.close();
+  }
+  test("a cell whose service asked for a wait still waits when the connection comes back, and when somebody presses", async () => {
+    await keepsWaiting((url) => (isStreets(url.href) ? { status: 502, body: "{}" } : isOld(url.href) ? waiting(100) : null), (sent) => sent.filter(isStreets).length, 5 * 3);
+  });
+  test("so does a cell whose heights asked for a wait", async () => {
+    // The site's route names the wait; USGS itself, which has no part in it, would be asked too.
+    await keepsWaiting((url) => (url.pathname === "/api/world/terrain" ? waiting(100) : null), (sent) => sent.filter((u) => u.includes("nationalmap.gov")).length, 5 * 2);
   });
 
   test("Try again is off while the source asked for a wait, counts it down, and then works", async () => {
