@@ -4,18 +4,25 @@
 // here is a layer, a record or a source, and the card says so. Everything it adds goes on closing.
 
 import { LocateFixed, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { flyTo } from "@/lib/globe/camera";
 import { getCesium, getViewer } from "@/lib/globe/cesium";
 import { projectVisible } from "@/lib/globe/project";
 import { closeSanta } from "@/lib/santa/close";
+import { TEAM } from "@/lib/santa/art";
+import { aim, placeAt, stand } from "@/lib/santa/fx";
 import { createRide } from "@/lib/santa/ride";
-import { STOPS, countdown, eve, landsAt, santaAt, yourMidnight, type Santa, type Stop } from "@/lib/santa/route";
+import { NORTH_POLE, STOPS, along, countdown, eve, landsAt, santaAt, yourMidnight, type Santa, type Stop } from "@/lib/santa/route";
 import { useGlobe } from "@/lib/store/globe";
-import Sleigh from "./Sleigh";
+import SantaCanvas from "./SantaCanvas";
+import type { Feed } from "./paint";
 
 /** High enough to see countries, low enough to see him move. */
 const HEIGHT = 3_200_000;
+/** How wide the team is at most, and as a part of the screen. */
+const WIDE = { most: 460, part: 0.897 };
+/** His highest point above the place on the globe, as a part of that width: the bubble goes over it. */
+const TOP = TEAM.anchor[1] / TEAM.w + 0.17;
 const SAYS = ["Ho ho ho!", "Merry Christmas!", "On, Dasher! On, Dancer!", "Is everyone asleep yet?", "Mmm, cookies!"];
 
 const place = (s: Stop) => (s.name === s.country ? s.name : `${s.name}, ${s.country}`);
@@ -42,16 +49,45 @@ export function midnightLine(now: number, midnight: number): string {
   return now < midnight + 86_400_000 ? "It is Christmas Day where you are!" : "Merry Christmas!";
 }
 
+/** The room on the screen, and where the ride's camera stands so that he fits into it. */
+function createRoom() {
+  let [w, h, cardTop, santa] = [1280, 800, 800, WIDE.most];
+  return {
+    santa: () => santa,
+    width: () => w,
+    measure(all: HTMLElement, card: HTMLElement) {
+      [w, h, cardTop] = [all.clientWidth, all.clientHeight, card.offsetTop];
+      // On a low screen he is smaller, so that he fits above the card.
+      santa = Math.max(150, Math.min(WIDE.most, w * WIDE.part, 0.84 * h - 153));
+      all.style.setProperty("--santa", `${santa}px`);
+    },
+    /** How far right of the middle, and above it, he is to be. */
+    aside(west: boolean): [right: number, up: number] {
+      const p = placeAt({ w, h }, cardTop, santa, TEAM.anchor[0] / TEAM.w, west);
+      return [p.x - w / 2, h / 2 - p.y];
+    },
+    camera(at: { lon: number; lat: number }, [right, up]: [number, number], height: number) {
+      const fovy = (getViewer()?.camera.frustum as { fovy?: number } | undefined)?.fovy ?? 1;
+      return stand(at.lon, at.lat, right, up, h, height, fovy);
+    },
+  };
+}
+
 export default function SantaTracker() {
   const ready = useGlobe((s) => s.ready);
   const [now, setNow] = useState(() => Date.now());
   const [said, setSaid] = useState<string | null>(null);
   const hellos = useRef(0);
   const [listOpen, setListOpen] = useState(false);
+  const [room] = useState(createRoom);
   const [ride] = useState(() => createRide((landed) => {
     const s = santaAt(Date.now());
-    flyTo(s.lon, s.lat, { height: HEIGHT, durationS: 2.5, onComplete: landed });
+    const [lon, lat] = room.camera(s, room.aside(s.facesWest), HEIGHT);
+    flyTo(lon, lat, { height: HEIGHT, durationS: 2.5, onComplete: landed });
   }));
+  const feed = useRef<Feed>({ west: true, pitch: 0, mode: "rest", shown: false, taps: 0 });
+  const whole = useRef<HTMLElement>(null);
+  const bubble = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const sleigh = useRef<HTMLDivElement>(null);
   const flag = useRef<HTMLDivElement>(null);
@@ -71,6 +107,17 @@ export default function SantaTracker() {
   useEffect(() => { card.current?.focus({ preventScroll: true }); }, []);
 
   useEffect(() => {
+    const [all, low] = [whole.current, card.current];
+    if (!all || !low) return;
+    const measure = () => room.measure(all, low);
+    measure();
+    const size = new ResizeObserver(measure);
+    size.observe(all);
+    size.observe(low);
+    return () => size.disconnect();
+  }, [room]);
+
+  useEffect(() => {
     const viewer = getViewer();
     if (!ready || !viewer) return;
     const C = getCesium();
@@ -84,6 +131,7 @@ export default function SantaTracker() {
       return s.last && s.phase === "fly" ? [at(s.last), at(s)] : [];
     }, false) } });
     let drawn = -1;
+    let aside: [number, number] | null = null;
     const put = (el: HTMLDivElement | null, p: { x: number; y: number } | null) => {
       if (!el) return;
       el.style.visibility = p ? "visible" : "hidden";
@@ -99,13 +147,38 @@ export default function SantaTracker() {
           trail.polyline!.positions = new C.ConstantProperty(drawn > 1 ? STOPS.slice(0, drawn).map(at) : []);
         }
         if (ride.riding()) {
+          const height = viewer.camera.positionCartographic.height;
+          const [right, up] = room.aside(s.facesWest);
+          aside = aside ? [aside[0] + (right - aside[0]) * 0.06, aside[1] + (up - aside[1]) * 0.06] : [right, up];
+          const [lon, lat] = room.camera(s, aside, height);
           viewer.camera.setView({
-            destination: C.Cartesian3.fromDegrees(s.lon, s.lat, viewer.camera.positionCartographic.height),
+            destination: C.Cartesian3.fromDegrees(lon, lat, height),
             orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 },
           });
+        } else aside = null;
+        const here = projectVisible(viewer, s.lon, s.lat);
+        const way = along(s, s.next ?? NORTH_POLE, 0.05);
+        const ahead = projectVisible(viewer, way[0], way[1]);
+        const f = feed.current;
+        f.shown = here != null;
+        f.mode = s.phase === "fly" || s.phase === "stop" ? s.phase : "rest";
+        const to = aim(here && ahead ? ahead.x - here.x : 0, here && ahead ? ahead.y - here.y : 0, f.west);
+        f.west = ride.riding() || f.mode === "rest" ? s.facesWest : to.west;
+        f.pitch = to.pitch;
+        put(sleigh.current, here);
+        if (here) {
+          // Over his hat, or in the free corner under the reindeer when there is no room above.
+          const over = here.y - TOP * room.santa();
+          const x = over > 50 ? here.x : here.x + (f.west ? -0.42 : 0.42) * room.santa();
+          put(bubble.current, { x: Math.max(132, Math.min(room.width() - 132, x)), y: over > 50 ? over : here.y });
+        } else put(bubble.current, null);
+        const goal = s.next && s.phase !== "before" ? projectVisible(viewer, s.next.lon, s.next.lat) : null;
+        put(flag.current, goal);
+        if (flag.current && here && goal) {
+          // Its name does not show through the reindeer.
+          const [x, y] = [((goal.x - here.x) * (f.west ? -1 : 1)) / room.santa(), (goal.y - here.y) / room.santa()];
+          flag.current.style.opacity = x > -0.35 && x < 0.85 && y > -0.62 && y < -0.05 ? "0" : "1";
         }
-        put(sleigh.current, projectVisible(viewer, s.lon, s.lat));
-        put(flag.current, s.next && s.phase !== "before" ? projectVisible(viewer, s.next.lon, s.next.lat) : null);
       } catch { /* the next frame tries again */ }
     };
     const off = viewer.scene.postRender.addEventListener(draw);
@@ -121,7 +194,7 @@ export default function SantaTracker() {
       viewer.entities.remove(trail);
       viewer.entities.remove(last);
     };
-  }, [ready, ride]);
+  }, [ready, ride, room]);
 
   const s = santaAt(now);
   const midnight = yourMidnight(now);
@@ -129,26 +202,33 @@ export default function SantaTracker() {
   const start = eve(now);
   const times = useMemo(() => STOPS.map((stop) => clock(landsAt(stop, start))), [start]);
   return (
-    <section aria-label="Santa tracker" className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
+    <section
+      ref={whole}
+      aria-label="Santa tracker"
+      className="pointer-events-none absolute inset-0 z-40 overflow-hidden"
+      style={{ "--santa": `min(${WIDE.most}px, ${WIDE.part * 100}vw)` } as CSSProperties}
+    >
       <style>{CSS}</style>
       <div aria-hidden className="santa-snow absolute inset-0">
         {FLAKES.map((f, i) => <i key={i} style={{ left: `${f.x}%`, width: f.size, height: f.size, animationDuration: `${f.s}s`, animationDelay: `-${f.late}s` }} />)}
       </div>
-      <div ref={flag} style={{ visibility: "hidden" }} aria-hidden className="absolute left-0 top-0">
+      <div ref={flag} style={{ visibility: "hidden" }} aria-hidden className="absolute left-0 top-0 transition-opacity duration-300">
         <span className="absolute left-0 top-0 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#b3131b]" />
         <span className="absolute left-3 top-1 whitespace-nowrap rounded bg-black/60 px-1.5 py-0.5 text-xs font-semibold text-white">{s.next?.name}</span>
       </div>
       <div ref={sleigh} style={{ visibility: "hidden" }} className="absolute left-0 top-0">
+        <SantaCanvas feed={feed} west={s.facesWest} />
         <button
           type="button"
           aria-label="Say hello to Santa"
-          onClick={() => setSaid(SAYS[hellos.current++ % SAYS.length])}
-          className="santa-bob pointer-events-auto absolute -left-24 -top-16 w-48 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-white"
-        >
-          <Sleigh className={`w-full drop-shadow-[0_0_10px_rgba(255,220,140,.7)] ${s.facesWest ? "" : "-scale-x-100"}`} />
-        </button>
+          onClick={() => { setSaid(SAYS[hellos.current++ % SAYS.length]); feed.current.taps++; }}
+          className="pointer-events-auto absolute cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-white"
+          style={{ width: "calc(var(--santa) * .4)", height: "calc(var(--santa) * .42)", left: "calc(var(--santa) * -.2)", top: "calc(var(--santa) * -.5)" }}
+        />
+      </div>
+      <div ref={bubble} style={{ visibility: "hidden" }} className="absolute left-0 top-0">
         {said && (
-          <p role="status" className="absolute -top-28 left-0 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-white px-4 py-2 text-lg font-bold text-[#b3131b] shadow-lg">{said}</p>
+          <p role="status" className="absolute bottom-0 left-0 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-white px-4 py-2 text-lg font-bold text-[#b3131b] shadow-lg">{said}</p>
         )}
       </div>
 
@@ -183,7 +263,7 @@ export default function SantaTracker() {
           <button
             type="button"
             onClick={ride.start}
-            className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-white px-4 text-base font-bold text-[#7d0f16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-base font-bold text-[#7d0f16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             <LocateFixed aria-hidden className="size-5" />
             Find Santa
@@ -207,8 +287,6 @@ const FLAKES = Array.from({ length: 26 }, (_, i) => ({ x: (i * 37) % 100, size: 
 
 const CSS = `
 .santa-snow i { position: absolute; top: -8px; border-radius: 50%; background: #fff; opacity: .7; animation: santa-fall linear infinite; }
-.santa-bob { animation: santa-bob 2.4s ease-in-out infinite; }
 @keyframes santa-fall { to { transform: translate(24px, 102vh); } }
-@keyframes santa-bob { 50% { transform: translateY(-6px) rotate(1.5deg); } }
-@media (prefers-reduced-motion: reduce) { .santa-snow { display: none; } .santa-bob { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .santa-snow { display: none; } }
 `;

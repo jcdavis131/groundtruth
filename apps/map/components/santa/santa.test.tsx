@@ -30,6 +30,7 @@ describe("what the card says", () => {
     expect(html).toContain("A Christmas story from our elves, not one of this map&#x27;s data sources.");
     expect(html).toMatch(/min-h-12[^>]*>.*?Find Santa/);
     expect(html).toMatch(/min-h-12[^>]*>.*?Back to the map/);
+    expect(html).toMatch(/<canvas role="img" aria-label="Santa in his sleigh[^>]*>.*?aria-label="Say hello to Santa"/);
   });
 });
 
