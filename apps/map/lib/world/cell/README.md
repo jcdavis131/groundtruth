@@ -32,6 +32,10 @@ The fields are in `public/openapi.json`.
 Known gaps: the map services find what has a point or an edge in the window, so a cell wholly inside a lake, a forest or
 the open sea says nothing about it. An area of more than 2,000 ways is not fetched, and is counted in a note.
 
+`overture.ts` makes the same elements out of rows of Overture Maps, which gives out OpenStreetMap as files mixed with data of
+other makers; only the map's passes. Nothing calls it yet: `__tests__/overture.test.ts` first tries it on recorded rows, with
+the page's own engine. A cell needs the street rows of `streetBox`, 350 m past its window, or a roundabout on a border breaks.
+
 ## The ground
 
 `ground.ts`. AWS terrain tiles, zoom 14: broken heights mended, read with a cubic B-spline on a lattice counted from the
