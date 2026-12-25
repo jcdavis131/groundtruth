@@ -6,6 +6,9 @@ import { useEffect } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
 import DropIn from "@/components/dropin/DropIn";
+import Santa from "@/components/santa/Santa";
+import { closeSanta } from "@/lib/santa/close";
+import { useSanta } from "@/lib/santa/store";
 import { cancelDropIn, dropInBusy } from "@/lib/dropin/actions";
 import { useDrive } from "@/lib/store/drive";
 import HudFrame from "./HudFrame";
@@ -71,6 +74,7 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
   const mobile = useIsMobile(initialMobile);
   const layersOpen = useMobile((s) => s.layersOpen);
   const driveActive = useDrive((s) => s.active);
+  const santaOpen = useSanta((s) => s.open);
   const setLayer = useGlobe((s) => s.setLayer);
   const setSearchOpen = useGlobe((s) => s.setSearchOpen);
   const setSettingsOpen = useGlobe((s) => s.setSettingsOpen);
@@ -189,7 +193,8 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
         const st = useGlobe.getState();
         // First Escape leaves drop-in or a field trip; then a measure tool (the shape
         // stays); the next one deselects.
-        if (dropInBusy()) cancelDropIn();
+        if (useSanta.getState().open) closeSanta();
+        else if (dropInBusy()) cancelDropIn();
         else if (useFieldTrip.getState().open) closeFieldTrip();
         else if (st.measure.mode !== "off") st.setMeasure({ mode: "off" });
         else st.select(null);
@@ -223,8 +228,9 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       <TimeMachineTicker />
       <PerfOverlay />
       <DriveMode />
-      <div aria-hidden={driveActive || undefined}
-        className={driveActive ? "pointer-events-none absolute inset-0 z-30 opacity-0" : "contents"}>
+      {!embed && <Santa />}
+      <div aria-hidden={driveActive || undefined} inert={santaOpen}
+        className={driveActive || santaOpen ? "pointer-events-none absolute inset-0 z-30 opacity-0" : "contents"}>
       <HudFrame />
       {!embed && <TitleCard />}
       {embed ? (
