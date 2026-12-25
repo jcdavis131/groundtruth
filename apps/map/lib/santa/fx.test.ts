@@ -155,8 +155,8 @@ describe("room for the card and for Rudolph", () => {
   it("moves aside on a phone so that the whole team is seen, to either side", () => {
     const x = (w: number, santa: number, west: boolean) => placeAt({ w, h: 664 }, 364, santa, 0.78, west).x;
     expect([x(1366, 430, true), x(1366, 430, false)]).toEqual([683, 683]);
-    expect(x(390, 330, true)).toBeCloseTo(0.78 * 330 + 10);
-    expect(x(390, 330, false)).toBeCloseTo(390 - 0.78 * 330 - 10);
+    expect(x(390, 330, true)).toBeCloseTo(0.78 * 330 + 22);
+    expect(x(390, 330, false)).toBeCloseTo(390 - 0.78 * 330 - 22);
   });
   it.each([[-6, 53, 72, 54], [-6, 53, -72, 0], [179.5, -17, 72, 54], [30, 62, -90, 120], [-97, 30, 0, 0]])(
     "the camera for (%d, %d) puts the place %d px right and %d px up", (lon, lat, right, up) => {

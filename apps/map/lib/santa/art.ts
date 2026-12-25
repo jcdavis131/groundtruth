@@ -1,12 +1,13 @@
 // Written by scripts/santa-art/pack.py; do not edit by hand. All numbers are pixels of a frame.
 export interface Sheet { src: string; w: number; h: number; cols: number; frames: number }
-/** One gallop, travelling left. `anchor` is under the sleigh, `noses` is Rudolph's nose, `trail` is behind the runners. */
-export const TEAM: Sheet & { fps: number; anchor: [number, number]; trail: [number, number]; noses: [number, number][] } = {
-  src: "/santa-team/team.webp", w: 800, h: 432, cols: 6, frames: 24, fps: 30,
-  anchor: [576, 354], trail: [758, 374],
-  noses: [[27.5, 74.5], [27.6, 73.5], [28.0, 72.3], [28.4, 70.8], [29.0, 69.2], [29.7, 67.6], [30.5, 66.2], [31.2, 65.0], [31.9, 64.1], [32.6, 63.5], [33.0, 63.3], [33.2, 63.5], [33.2, 64.1], [32.9, 65.0], [32.5, 66.2], [31.8, 67.6], [31.1, 69.1], [30.3, 70.6], [29.6, 72.1], [28.9, 73.4], [28.3, 74.4], [27.9, 75.1], [27.6, 75.3], [27.4, 75.1]],
+/** One gallop, travelling left. `anchor` is under the sleigh, `trail` is behind the runners; `noses` (Rudolph's) and `lamps` (the near lantern) go by frame. */
+export const TEAM: Sheet & { fps: number; anchor: [number, number]; trail: [number, number]; noses: [number, number][]; lamps: [number, number][] } = {
+  src: "/santa-team/clay-team.webp", w: 1000, h: 580, cols: 4, frames: 12, fps: 12,
+  anchor: [720, 482], trail: [948, 508],
+  noses: [[25.5, 128.9], [26.7, 126.1], [29.0, 121.7], [32.0, 117.0], [35.1, 113.2], [37.1, 111.2], [37.4, 111.4], [35.7, 113.7], [32.7, 117.7], [29.5, 122.5], [26.9, 126.7], [25.6, 129.1]],
+  lamps: [[560.1, 179.9], [560.8, 175.7], [562.9, 170.9], [565.7, 166.9], [568.5, 164.7], [570.6, 165.0], [571.4, 167.7], [570.5, 171.8], [568.3, 176.5], [565.4, 180.4], [562.6, 182.5], [560.7, 182.4]],
 };
 /** Takes the place of this part of the team frame while Santa waves. */
-export const WAVE: Sheet & { x: number; y: number } = { src: "/santa-team/wave.webp", w: 304, h: 304, cols: 6, frames: 24, x: 358, y: 50 };
+export const WAVE: Sheet & { x: number; y: number } = { src: "/santa-team/clay-wave.webp", w: 394, h: 448, cols: 4, frames: 12, x: 468, y: 50 };
 /** Tumbling presents, one kind per row. */
-export const GIFTS: Sheet & { kinds: number } = { src: "/santa-team/gifts.webp", w: 96, h: 96, cols: 16, frames: 16, kinds: 4 };
+export const GIFTS: Sheet & { kinds: number } = { src: "/santa-team/clay-gifts.webp", w: 96, h: 96, cols: 16, frames: 16, kinds: 4 };
