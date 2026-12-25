@@ -18,7 +18,8 @@ export interface Feed {
   taps: number;
 }
 
-export interface Sheets { team: CanvasImageSource; wave: CanvasImageSource; gifts: CanvasImageSource }
+/** The arm and the presents may come after the team. */
+export interface Sheets { team: CanvasImageSource; wave: CanvasImageSource | null; gifts: CanvasImageSource | null }
 
 /** The canvas is this many times as wide and high as the team, so that dust and glow end inside it. */
 export const ROOM = { w: 2, h: 1.95, /** Where the place is, from the top. */ foot: 1.5 } as const;
@@ -62,10 +63,12 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
   let nextWave = 2.5;
   let nextGift = 0;
   let owed = 0;
+  let first = true;
   let drawn = -1;
   let drawnWave = -1;
 
   function give(x: number, y: number) {
+    if (!sheets.gifts) return;
     for (const g of bag) {
       if (g.t >= 0) continue;
       g.t = 0;
@@ -97,7 +100,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     f.globalCompositeOperation = "copy";
     f.drawImage(sheets.team, col(TEAM, frame), row(TEAM, frame), TEAM.w, TEAM.h, 0, 0, TEAM.w, TEAM.h);
     f.globalCompositeOperation = "source-over";
-    if (waving <= 0) return;
+    if (waving <= 0 || !sheets.wave) return;
     f.clearRect(WAVE.x, WAVE.y, WAVE.w, WAVE.h);
     if (waving < 1) {
       f.globalCompositeOperation = "lighter";
@@ -144,7 +147,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
       if (nextWave <= 0) { waveLeft = Math.max(waveLeft, 2.4); nextWave = between(9, 16); }
       if (feed.taps !== taps) { waveLeft = 3; nextWave = between(9, 16); }
       waveLeft -= dt;
-      waving = Math.min(1, Math.max(0, waving + (waveLeft > 0 ? dt : -dt) / FADE));
+      waving = Math.min(1, Math.max(0, waving + (waveLeft > 0 && sheets.wave ? dt : -dt) / FADE));
     }
 
     // From the art to the canvas: about the anchor, nose up, then turned.
@@ -162,6 +165,8 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
       const ty = py(TEAM.trail[0], TEAM.trail[1]);
       const bx = px(TEAM.anchor[0] + TEAM.w * 0.05, TEAM.anchor[1] - TEAM.h * 0.3);
       const by = py(TEAM.anchor[0] + TEAM.w * 0.05, TEAM.anchor[1] - TEAM.h * 0.3);
+      if (first) burst(bx, by, 40, 0.8, w); // out of the plain drawing he comes in a shower of stars
+      first = false;
       if (feed.taps !== taps) {
         taps = feed.taps;
         burst(bx, by, 26, 0.5, w);
@@ -213,7 +218,7 @@ export function createPainter(canvas: HTMLCanvasElement, sheets: Sheets, feed: F
     ctx.globalCompositeOperation = "source-over";
 
     // Presents in front of him, on their way down to the place.
-    if (!still) for (const g of bag) {
+    if (!still && sheets.gifts) for (const g of bag) {
       if (g.t < 0) continue;
       g.t += dt / FALL;
       if (g.t >= 1) {

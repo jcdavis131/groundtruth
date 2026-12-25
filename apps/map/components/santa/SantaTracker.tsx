@@ -23,6 +23,15 @@ const HEIGHT = 3_200_000;
 const WIDE = { most: 460, part: 0.897 };
 /** His highest point above the place on the globe, as a part of that width: the bubble goes over it. */
 const TOP = TEAM.anchor[1] / TEAM.w + 0.17;
+/** The whole team can be tapped, Rudolph too, and the free corners round it still turn the globe. */
+const TAP: CSSProperties = {
+  width: "var(--santa)",
+  height: `calc(var(--santa) * ${(TEAM.h / TEAM.w).toFixed(4)})`,
+  left: `calc(var(--santa) * ${(-TEAM.anchor[0] / TEAM.w).toFixed(4)})`,
+  top: `calc(var(--santa) * ${(-TEAM.anchor[1] / TEAM.w - 0.13).toFixed(4)})`,
+  transformOrigin: `${((100 * TEAM.anchor[0]) / TEAM.w).toFixed(2)}% 50%`,
+  clipPath: "polygon(0 0, 12% 0, 52% 16%, 68% 8%, 100% 12%, 100% 100%, 72% 100%, 44% 62%, 0 38%)",
+};
 const SAYS = ["Ho ho ho!", "Merry Christmas!", "On, Dasher! On, Dancer!", "Is everyone asleep yet?", "Mmm, cookies!"];
 
 const place = (s: Stop) => (s.name === s.country ? s.name : `${s.name}, ${s.country}`);
@@ -222,8 +231,8 @@ export default function SantaTracker() {
           type="button"
           aria-label="Say hello to Santa"
           onClick={() => { setSaid(SAYS[hellos.current++ % SAYS.length]); feed.current.taps++; }}
-          className="pointer-events-auto absolute cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-white"
-          style={{ width: "calc(var(--santa) * .4)", height: "calc(var(--santa) * .42)", left: "calc(var(--santa) * -.2)", top: "calc(var(--santa) * -.5)" }}
+          className="pointer-events-auto absolute cursor-pointer outline-none focus-visible:bg-white/25"
+          style={{ ...TAP, transform: s.facesWest ? undefined : "scaleX(-1)" }}
         />
       </div>
       <div ref={bubble} style={{ visibility: "hidden" }} className="absolute left-0 top-0">
