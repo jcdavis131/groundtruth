@@ -1,7 +1,6 @@
 "use client";
 
 import { Link2 } from "lucide-react";
-import CityButton from "@/components/dropin/CityButton";
 import SantaButton from "@/components/santa/SantaButton";
 import { setPanel } from "@/lib/personas/actions";
 import { CatalogLink, ExampleChips, SiteSearch } from "./FrontDoor";
@@ -33,7 +32,6 @@ export default function TopBar() {
       </div>
       <noscript><CatalogLink className="hud-panel pointer-events-auto mt-1 w-fit" /></noscript>
       <SantaButton />
-      <CityButton mobile={false} />
     </header>
   );
 }

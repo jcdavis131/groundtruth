@@ -1,6 +1,5 @@
 "use client";
 
-import CityButton from "@/components/dropin/CityButton";
 import SantaButton from "@/components/santa/SantaButton";
 import { CatalogLink, ExampleChips, SiteSearch } from "./FrontDoor";
 import { MapBrand } from "./MapToolsMenu";
@@ -19,7 +18,6 @@ export default function MobileTopBar() {
       <ExampleChips className="hud-panel pointer-events-auto mt-1.5 w-fit max-w-full overflow-x-auto px-2 py-1" />
       <noscript><CatalogLink className="hud-panel pointer-events-auto mt-1 w-fit" /></noscript>
       <SantaButton />
-      <CityButton mobile />
     </header>
   );
 }

@@ -1441,6 +1441,15 @@ body {
 .mobile-stack:has(.mobile-sheet) .map-time-controls {
   max-height: min(45dvh, max(0px, calc(100dvh - 276px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))));
 }
+/* Where an open panel or the opened clock needs all the room there is, the Drop in button gives way. */
+.mobile-stack:has(.mobile-sheet):has(.map-time-controls:not([hidden])) .map-drop-in {
+  display: none;
+}
+@media (max-height: 480px) {
+  .mobile-stack:has(.mobile-sheet, .map-time-controls:not([hidden])) .map-drop-in {
+    display: none;
+  }
+}
 .mobile-sheet-dragging {
   transition: none;
 }

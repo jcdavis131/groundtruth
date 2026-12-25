@@ -22,7 +22,7 @@ export default function Timeline({ compact = false }: { compact?: boolean } = {}
   const mission = now ? now + clock.offsetMs : 0;
 
   return (
-    <div data-hud-occluder className={compact ? "map-timeline pointer-events-auto w-full" : "map-timeline pointer-events-auto absolute bottom-3 left-1/2 z-30 w-[440px] max-w-[calc(100vw-24px)] -translate-x-1/2"}>
+    <div data-hud-occluder className={compact ? "map-timeline pointer-events-auto w-full" : "map-timeline pointer-events-auto col-start-2 w-[440px] max-w-[calc(100vw-24px)]"}>
       <div className="hud-panel px-2 py-1">
         <div className="flex min-h-10 items-center gap-1">
           <button type="button" onClick={() => goLive()} aria-pressed={live} className="hud-btn !px-2" title="Return to live time">
