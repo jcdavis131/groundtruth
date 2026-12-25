@@ -1,7 +1,7 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { Activity, Bell, CalendarDays, ChevronDown, CircleStop, Compass, Crosshair, Droplets, Ellipsis, Gamepad2, Home, Landmark, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Sun, Table2, Zap, type LucideIcon } from "lucide-react";
+import { Activity, Bell, CalendarDays, ChevronDown, CircleStop, Clock, Compass, Crosshair, Droplets, Ellipsis, Gamepad2, Home, Landmark, Layers, Layers3, Link2, Moon, Ruler, Settings2, Sparkles, Sun, Table2, Zap, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import DropInButton from "@/components/dropin/DropInButton";
 import FadeContent from "@/components/react-bits/FadeContent";
@@ -22,6 +22,7 @@ import AboutButton from "./AboutDialog";
 import DeskToggle from "./DeskToggle";
 import { CatalogLink } from "./FrontDoor";
 import { applyTheme, currentTheme } from "./ThemeToggle";
+import { openClock } from "./Timeline";
 import VoiceControl from "./VoiceControl";
 
 const PANELS = {
@@ -251,6 +252,11 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 <a href="/practice/index.html#play" className={menuItemStyle}><Gamepad2 aria-hidden="true" className="size-4 shrink-0" />Practice course</a>
                 <ToolItem icon={Home} onClick={() => run(homeView)}>Home view</ToolItem>
                 <ToolItem icon={Ruler} aria-pressed={measuring} onClick={() => run(() => toggleMapMeasure(mobile))}>Measure</ToolItem>
+                <ToolItem icon={Clock} onClick={() => {
+                  // The clock takes the focus.
+                  transfersFocus.current = true;
+                  run(openClock);
+                }}>Time</ToolItem>
                 <ToolItem icon={Zap} onClick={() => run(() => {
                   const state = useTeleport.getState();
                   if (state.active) state.next();

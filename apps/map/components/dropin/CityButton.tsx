@@ -64,7 +64,7 @@ export function OfferButton({ offer, onDrop, onPick }: { offer: DropOffer; onDro
       onClick={(event) => (here ? onDrop(here) : onPick(event.detail))}
       aria-label={here ? "Drop in: walk the place at the middle of the view" : "Drop in: pick a spot to play"}
       title={here ? "Walk or drive the place at the middle of the view" : "Pick a spot to play"}
-      className="hud-btn--primary hud-enter pointer-events-auto inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-semibold shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="hud-btn--primary hud-enter pointer-events-auto inline-flex min-h-11 min-w-[148px] items-center justify-center gap-2 rounded-lg border px-4 text-base font-semibold shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <Footprints aria-hidden="true" className="size-4 shrink-0" />
       Drop in
