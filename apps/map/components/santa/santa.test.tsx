@@ -32,6 +32,10 @@ describe("what the card says", () => {
     expect(html).toMatch(/min-h-12[^>]*>.*?Back to the map/);
     expect(html).toMatch(/<canvas role="img" aria-label="Santa in his sleigh[^>]*>.*?aria-label="Say hello to Santa"/);
   });
+
+  it("he is there before any picture has come: the first render holds the plain drawing", () => {
+    expect(renderToStaticMarkup(<SantaTracker />)).toMatch(/<canvas role="img"[^>]*><\/canvas><span aria-hidden="true"><svg/);
+  });
 });
 
 it("the server never draws the door, so the first paint agrees with it", () => {
