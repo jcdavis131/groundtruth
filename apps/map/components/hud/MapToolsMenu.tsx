@@ -1,15 +1,14 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Link2, Ruler, Settings2, type LucideIcon } from "lucide-react";
+import { Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Link2, Ruler, Settings2, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
 import { setMeasureMode } from "@/lib/globe/measure";
 import { closeAllPanels, useMobile } from "@/lib/mobile/store";
 import { isPanelOpen, setPanel } from "@/lib/personas/actions";
-import { PERSONA_BY_ID, type PanelId } from "@/lib/personas/registry";
-import { useLens } from "@/lib/personas/store";
+import type { PanelId } from "@/lib/personas/registry";
 import { useGlobe } from "@/lib/store/globe";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { closeLiveWorld, startLiveWorld } from "@/lib/liveWorld/actions";
@@ -65,36 +64,13 @@ export function MapAction({ mobile, icon: Icon, children, ...props }: ButtonHTML
   );
 }
 
+/** The site's name, with a lamp for the globe's state. */
 export function MapBrand() {
   const ready = useGlobe((state) => state.ready);
-  const personaId = useLens((state) => state.personaId);
-  const setPickerOpen = useLens((state) => state.setPickerOpen);
-  const persona = personaId ? PERSONA_BY_ID[personaId] : null;
-
   return (
-    <h1 className="min-w-0 shrink-0">
-      <button
-        id="professional-lens-trigger"
-        type="button"
-        aria-haspopup="dialog"
-        aria-label={persona ? `arxiviq. Current field: ${persona.title}. Change field` : "arxiviq. Choose a field"}
-        title="Choose your field or resume your walkthrough"
-        onClick={(event) => {
-          event.currentTarget.focus();
-          setPickerOpen(true);
-        }}
-        // On a phone the search text (FrontDoor.tsx) comes first and the field's name takes the rest: "Choose a field" is whole from 360 px up, the longest name from 375 px.
-        className={`flex h-11 max-w-[clamp(112px,calc(100vw-238px),146px)] items-center gap-2 rounded-md px-1.5 text-left hover:bg-accent lg:px-2 ${focusStyle}`}
-      >
-        <span className={ready ? "hud-lamp shrink-0" : "hud-lamp hud-lamp-off shrink-0"} role="img" aria-label={ready ? "Globe online" : "Globe starting"} />
-        <span className="min-w-0 leading-none">
-          <span className="hud-display block text-base font-semibold text-foreground">arxiviq</span>
-          <span className="mt-1 flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
-            <span className="truncate">{persona?.title ?? "Choose a field"}</span>
-            <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
-          </span>
-        </span>
-      </button>
+    <h1 className="flex h-11 shrink-0 items-center gap-2 px-1.5 lg:px-2">
+      <span className={ready ? "hud-lamp shrink-0" : "hud-lamp hud-lamp-off shrink-0"} role="img" aria-label={ready ? "Globe online" : "Globe starting"} />
+      <span className="hud-display text-base font-semibold text-foreground">arxiviq</span>
     </h1>
   );
 }
@@ -123,6 +99,8 @@ export function MapExploreButton({ mobile }: { mobile: boolean }) {
     <MapAction
       mobile={mobile}
       icon={Compass}
+      // The windows that open from Explore give the focus back here.
+      id="map-explore-trigger"
       aria-haspopup="dialog"
       onClick={(event) => {
         event.currentTarget.focus();

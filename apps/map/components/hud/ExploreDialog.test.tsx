@@ -30,12 +30,12 @@ const buttons = (html: string) => [...html.matchAll(/<button.*?<\/button>/g)].ma
 describe("Explore", () => {
   afterEach(() => { for (const back of undo.splice(0).reverse()) back(); });
 
-  it("has the two flights first, then eight places, the way to the others, and the files at the end", () => {
+  it("has the two flights first, the choice of a field, then eight places, the way to the others, and the files at the end", () => {
     const html = drawn();
     const names = buttons(html).filter((b) => !b.includes("Copy link to")).map(words);
-    expect(names.slice(0, 2)).toEqual(["Play the tour", "Live now"]);
-    FEATURED.forEach((p, i) => expect(names[2 + i]).toMatch(new RegExp(`^${p.title.replace(/[^\w ]/g, ".")}`)));
-    expect(names.slice(10)).toEqual([`More places (${PRESETS.length - 8})`, "Use in your business", "Gauges CSV", "Turbidity chips GeoJSON", "Counties CSV", "Ports & crossings CSV"]);
+    expect(names.slice(0, 3)).toEqual(["Play the tour", "Live now", "Choose a field"]);
+    FEATURED.forEach((p, i) => expect(names[3 + i]).toMatch(new RegExp(`^${p.title.replace(/[^\w ]/g, ".")}`)));
+    expect(names.slice(11)).toEqual([`More places (${PRESETS.length - 8})`, "Use in your business", "Gauges CSV", "Turbidity chips GeoJSON", "Counties CSV", "Ports & crossings CSV"]);
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toMatch(/iframe|field trip/i);
   });
@@ -54,11 +54,11 @@ describe("Explore", () => {
     expect(words(drawn())).toContain("Gauges CSV (1,234)");
   });
 
-  it("has the places of a chosen field above the others", () => {
+  it("has the places of a chosen field above the others, and the way to another field", () => {
     expect(drawn()).not.toContain("For your field");
     show(useLens, { personaId: "water" });
     const own = words(drawn().split('aria-labelledby="explore-own"')[1].split("</section>")[0]);
-    expect(own).toMatch(/^[^"]*For your field: .*Calaveras & Braunig.*Lake Mead & Hoover Dam$/);
+    expect(own).toMatch(/^[^"]*For your field: .*Calaveras & Braunig.*Lake Mead & Hoover Dam Change field$/);
   });
 });
 

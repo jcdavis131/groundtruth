@@ -27,7 +27,7 @@ export function SiteSearch({ className = "" }: { className?: string }) {
       <label htmlFor={id} className="sr-only">
         Search places, records and layers
       </label>
-      <Search className="pointer-events-none absolute left-3 size-4 text-muted-foreground max-[399px]:left-2.5" aria-hidden />
+      <Search className="pointer-events-none absolute left-3 size-4 text-muted-foreground max-[339px]:left-2.5" aria-hidden />
       <input
         id={id}
         type="search"
@@ -45,7 +45,7 @@ export function SiteSearch({ className = "" }: { className?: string }) {
           e.preventDefault();
           setSearchOpen(true, e.currentTarget.value.trim());
         }}
-        className="h-11 w-full min-w-0 rounded-md border border-border bg-background/80 pl-9 pr-3 text-[15px] text-foreground placeholder:text-muted-foreground max-[399px]:pr-2 max-[399px]:pl-8 max-[399px]:placeholder:text-sm focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+        className="h-11 w-full min-w-0 rounded-md border border-border bg-background/80 pl-9 pr-3 text-[15px] text-foreground placeholder:text-muted-foreground max-[339px]:pr-2 max-[339px]:pl-8 max-[339px]:placeholder:text-sm focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
     </form>
   );

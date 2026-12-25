@@ -7,14 +7,14 @@ import { toggleMapMeasure, toolbarButtonStyle } from "./MapToolsMenu";
 import MobileNav from "./MobileNav";
 
 describe("primary map controls", () => {
-  it("renders four unscrolled phone destinations and leaves the lens in the header", () => {
+  it("renders four unscrolled phone destinations", () => {
     const html = renderToStaticMarkup(<MobileNav />);
     expect(html.match(/<button[\s>]/g)).toHaveLength(4);
     expect(html).toContain('id="map-layers-trigger"');
     expect(html).toContain('id="map-role-trigger"');
     expect(html).toContain('id="map-tools-trigger"');
     expect([...html.matchAll(/<\/svg>([^<]+)<\/button>/g)].map((m) => m[1])).toEqual(["Layers", "Reports", "Explore", "Tools"]);
-    expect(html).not.toContain('id="professional-lens-trigger"');
+    expect(html).toContain('id="map-explore-trigger"');
     expect(html).not.toContain("overflow-x-auto");
   });
 
