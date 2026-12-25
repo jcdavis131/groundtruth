@@ -33,7 +33,7 @@ import { allFeatures } from "@/lib/globe/registry";
 import { flyTo, flyToSelection, homeView } from "@/lib/globe/camera";
 import { goLive } from "@/lib/globe/clock";
 import { LAYERS, LAYER_BY_ID } from "@/lib/layers";
-import type { LayerFeature } from "@/lib/layers/types";
+import type { LayerDefinition, LayerFeature } from "@/lib/layers/types";
 import { matchScore } from "@/lib/search/allowlist";
 import { parseTrs, type PlssCandidate } from "@/lib/infra/plss";
 import { openHere } from "@/lib/whatshere/here";
@@ -73,6 +73,20 @@ export function semanticRecordsOn(): boolean {
     return false;
   }
 }
+
+/** The layers whose name holds every word typed. None for an empty search: the Layers panel has the whole list. */
+export function layersNamed(q: string): LayerDefinition[] {
+  const text = q.trim().toLowerCase();
+  if (text.length < 3) return [];
+  const words = text.split(/\s+/);
+  return LAYERS.filter((l) => {
+    const name = `${l.label} ${l.id}`.toLowerCase();
+    return words.every((word) => name.includes(word));
+  });
+}
+
+/** A place or a command: on a phone each is a full touch target, as components/dropin/SearchItems.tsx has it. */
+const commandStyle = "font-mono text-[11px] max-md:min-h-11 pointer-coarse:min-h-11";
 
 /** Rows shown in the By meaning and Collections groups. */
 const RECORD_ROWS = 8;
@@ -168,6 +182,7 @@ export default function SearchCommand() {
   const [meaningHits, setMeaningHits] = useState<{ q: string; hits: RecordHit[] }>({ q: "", hits: [] });
 
   const objects = useMemo(() => searchFeatures(q), [q]);
+  const switches = useMemo(() => layersNamed(q), [q]);
   // Only show geocode results that belong to the current query.
   const term = q.trim();
   const answered = placeHits.q === term;
@@ -341,7 +356,8 @@ export default function SearchCommand() {
             })}
           </CommandGroup>
         )}
-        {/* Above every row that arrives late, so Enter after typing asks for the place unless a loaded object matched. */}
+        {/* Above every row that arrives late, so Enter after typing asks for the place unless a loaded object matched.
+            The places it finds stand right under it, before anything from the catalogue. */}
         {term.length >= MIN_PLACE && (
           <CommandItem value="place-search" onSelect={() => setAsking(term)} className="mx-1 font-mono text-[11px]">
             <MapPin className="size-3.5 text-muted-foreground" />
@@ -353,6 +369,51 @@ export default function SearchCommand() {
                   : `Search places for “${term}”`}
             </span>
           </CommandItem>
+        )}
+        {places.length > 0 && (
+          <CommandGroup heading="Places">
+            {places.map((h, i) => [
+              <CommandItem
+                key={`${h.lat},${h.lon},${i}`}
+                value={`place:${i}:${h.name}`}
+                onSelect={() => {
+                  trackResultOpen("place");
+                  flyTo(h.lon, h.lat, { height: heightForPlace(h) });
+                  close();
+                }}
+                className={commandStyle}
+              >
+                <MapPin className="size-3.5 text-primary" />
+                <span className="truncate">{h.name}</span>
+                <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
+              </CommandItem>,
+              <DropPlaceItem
+                key={`drop:${h.lat},${h.lon},${i}`}
+                value={`place-drop:${i}:${h.name}`}
+                hit={h}
+                height={heightForPlace(h)}
+                onSelect={() => {
+                  trackResultOpen("place");
+                  close();
+                }}
+              />,
+              jev && JEV_PLACE_TYPES.has(h.type) ? (
+                <CommandItem
+                  key={`jev:${h.lat},${h.lon},${i}`}
+                  value={`place-jev:${i}:${h.name}`}
+                  onSelect={() => {
+                    flyTo(h.lon, h.lat, { height: heightForPlace(h) });
+                    void askJevAboutPick(h.name.split(",")[0], h);
+                    close();
+                  }}
+                  className="pl-7 font-mono text-[11px] text-muted-foreground"
+                >
+                  <MessageCircleQuestionMark className="size-3.5" />
+                  <span className="truncate">Ask Jev about this place</span>
+                </CommandItem>
+              ) : null,
+            ])}
+          </CommandGroup>
         )}
         {meaning.length > 0 && (
           <CommandGroup heading="By meaning (record text, experimental)">
@@ -444,53 +505,8 @@ export default function SearchCommand() {
             ))}
           </CommandGroup>
         )}
-        {places.length > 0 && (
-          <CommandGroup heading="Places">
-            {places.map((h, i) => [
-              <CommandItem
-                key={`${h.lat},${h.lon},${i}`}
-                value={`place:${i}:${h.name}`}
-                onSelect={() => {
-                  trackResultOpen("place");
-                  flyTo(h.lon, h.lat, { height: heightForPlace(h) });
-                  close();
-                }}
-                className="font-mono text-[11px]"
-              >
-                <MapPin className="size-3.5 text-primary" />
-                <span className="truncate">{h.name}</span>
-                <span className="ml-auto text-[9px] text-muted-foreground">{h.type}</span>
-              </CommandItem>,
-              <DropPlaceItem
-                key={`drop:${h.lat},${h.lon},${i}`}
-                value={`place-drop:${i}:${h.name}`}
-                hit={h}
-                height={heightForPlace(h)}
-                onSelect={() => {
-                  trackResultOpen("place");
-                  close();
-                }}
-              />,
-              jev && JEV_PLACE_TYPES.has(h.type) ? (
-                <CommandItem
-                  key={`jev:${h.lat},${h.lon},${i}`}
-                  value={`place-jev:${i}:${h.name}`}
-                  onSelect={() => {
-                    flyTo(h.lon, h.lat, { height: heightForPlace(h) });
-                    void askJevAboutPick(h.name.split(",")[0], h);
-                    close();
-                  }}
-                  className="pl-7 font-mono text-[11px] text-muted-foreground"
-                >
-                  <MessageCircleQuestionMark className="size-3.5" />
-                  <span className="truncate">Ask Jev about this place</span>
-                </CommandItem>
-              ) : null,
-            ])}
-          </CommandGroup>
-        )}
         <CommandGroup heading="Commands">
-          {LAYERS.map((l) => (
+          {switches.map((l) => (
             <CommandItem
               key={`cmd:${l.id}`}
               value={`cmd:toggle:${l.id} ${l.label}`}
@@ -498,16 +514,12 @@ export default function SearchCommand() {
                 setLayer(l.id, !useGlobe.getState().layers[l.id]);
                 close();
               }}
-              className="font-mono text-[11px]"
+              className={commandStyle}
             >
               <Terminal className="size-3.5 text-muted-foreground" />
               Toggle {l.label}
             </CommandItem>
           ))}
-          <CommandItem value="cmd:live go live now" onSelect={() => (goLive(), close())} className="font-mono text-[11px]">
-            <Terminal className="size-3.5 text-muted-foreground" />
-            Mission clock: go live
-          </CommandItem>
           <CommandItem
             value="cmd:what's here at the camera target point place elevation geology survey"
             onSelect={() => {
@@ -515,15 +527,19 @@ export default function SearchCommand() {
               void openHere(v.lon, v.lat);
               close();
             }}
-            className="font-mono text-[11px]"
+            className={commandStyle}
           >
             <Terminal className="size-3.5 text-muted-foreground" />
             What&apos;s here (camera target; right-click the globe for any point)
           </CommandItem>
           <DropCommandItem onSelect={close} />
-          <CommandItem value="cmd:home view" onSelect={() => (homeView(), close())} className="font-mono text-[11px]">
+          <CommandItem value="cmd:home view" onSelect={() => (homeView(), close())} className={commandStyle}>
             <Terminal className="size-3.5 text-muted-foreground" />
             Home view
+          </CommandItem>
+          <CommandItem value="cmd:live go live now" onSelect={() => (goLive(), close())} className={commandStyle}>
+            <Terminal className="size-3.5 text-muted-foreground" />
+            Mission clock: go live
           </CommandItem>
         </CommandGroup>
       </CommandList>

@@ -64,7 +64,7 @@ export function CatalogLink({ className = "" }: { className?: string }) {
 }
 
 /** Real places to start from, so first value is one tap instead of a blank field. */
-export const EXAMPLE_QUERIES = ["Austin, Texas", "Travis County, Texas"] as const;
+export const EXAMPLE_QUERIES = ["Austin, Texas", "Chicago, Illinois"] as const;
 
 export function ExampleChips({ className = "" }: { className?: string }) {
   const setSearchOpen = useGlobe((s) => s.setSearchOpen);

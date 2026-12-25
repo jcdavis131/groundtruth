@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerRenderer, unregisterRenderer } from "@/lib/globe/registry";
 import { flyTo } from "@/lib/globe/camera";
 import { useGlobe } from "@/lib/store/globe";
-import SearchCommand, { type GeocodeHit } from "./SearchCommand";
+import { LAYERS } from "@/lib/layers";
+import SearchCommand, { layersNamed, type GeocodeHit } from "./SearchCommand";
 
 interface Row {
   value: string;
@@ -286,6 +287,43 @@ describe("place search in the palette", () => {
     } finally {
       unregisterRenderer("aircraft");
     }
+  });
+});
+
+describe("what stands first", () => {
+  beforeEach(() => { vi.stubEnv("BREAKWATER_DROP_IN", "page"); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("an empty search offers What's here, Drop in, Home view and the clock, and no layer", async () => {
+    await open();
+    expect(labels().map((l) => l.split(/[ :(]/).slice(0, 2).join(" "))).toEqual(["What&#x27;s here", "Drop in", "Home view", "Mission clock"]);
+  });
+
+  it("the places found stand right under the asking row, before the catalogue, each with its way in", async () => {
+    await open();
+    await type("chicago, illinois");
+    await enter();
+    await asked[0].answer([hit("Chicago, Illinois"), hit("Chicago, Zulia")]);
+    expect(labels().slice(0, 6)).toEqual([
+      "Search places for “chicago, illinois”", "Chicago, Illinoiscity", "Drop in at Chicago", "Chicago, Zuliacity", "Drop in at Chicago", "A catalogue cardcatalogue · 0.50",
+    ]);
+  });
+
+  it("a layer can be switched once its name is typed, and not before", async () => {
+    await open();
+    await type("earthquakes");
+    const row = rows().find((r) => r.value.startsWith("cmd:toggle:earthquakes"))!;
+    const was = useGlobe.getState().layers.earthquakes;
+    await act(async () => row.onSelect());
+    expect(useGlobe.getState().layers.earthquakes).toBe(!was);
+    await act(async () => useGlobe.getState().setLayer("earthquakes", was));
+    expect(useGlobe.getState().searchOpen).toBe(false);
+  });
+
+  it("every layer is found by its whole name, a part of it or its words in any order, and a place finds none", () => {
+    for (const l of LAYERS) expect(layersNamed(l.label), l.label).toContain(l);
+    expect(layersNamed("EARTHQ").map((l) => l.id)).toEqual(["earthquakes"]);
+    for (const q of ["", "  ", "ea", "austin, texas", "chicago, illinois", "earthquakes chicago"]) expect(layersNamed(q), q).toEqual([]);
   });
 });
 

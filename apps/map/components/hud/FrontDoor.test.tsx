@@ -114,7 +114,7 @@ describe("example chips", () => {
   });
 
   it("are places: a layer such as earthquakes is not one", () => {
-    expect(EXAMPLE_QUERIES).toEqual(["Austin, Texas", "Travis County, Texas"]);
+    expect(EXAMPLE_QUERIES).toEqual(["Austin, Texas", "Chicago, Illinois"]);
     expect(renderToStaticMarkup(<ExampleChips />)).not.toMatch(/earthquake/i);
   });
 });
