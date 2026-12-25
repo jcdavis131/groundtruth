@@ -1,16 +1,16 @@
 "use client";
-// Insights: the brief engine's findings for wherever the map is looking.
-// Watches the camera target, resolves it to a county through the fabric
-// stack, and pulls /api/brief — the same deterministic, severity-ranked
-// findings the place pages carry. Alerts first, then watches, then notes;
-// every finding shows the arithmetic behind it. Refetches only when the
-// camera settles on a new county.
+// Insights: the brief engine's findings for the county under the camera, as the
+// first lines of the market report. Resolves the camera target to a county
+// through the fabric stack and pulls /api/brief — the same deterministic,
+// severity-ranked findings the place pages carry. Alerts first, then watches,
+// then notes; three to begin with, and all of them with the arithmetic behind
+// each one tap away. Refetches only when the camera settles somewhere else.
 
-import { useEffect, useRef, useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useGlobe } from "@/lib/store/globe";
 
-interface BriefFinding {
+export interface BriefFinding {
   id: string;
   severity: "alert" | "watch" | "note";
   sentence: string;
@@ -19,19 +19,19 @@ interface BriefFinding {
   period?: string;
 }
 
-interface BriefData {
+export interface BriefData {
   scopeName: string;
   generatedAt: string;
   findings: BriefFinding[];
 }
 
-const SEVERITY_ORDER: Record<BriefFinding["severity"], number> = { alert: 0, watch: 1, note: 2 };
-const SEVERITY_COLOR: Record<BriefFinding["severity"], string> = {
-  alert: "var(--alert, #ff4d4d)",
-  watch: "var(--warn)",
-  note: "var(--muted-foreground)",
+const SEVERITY: Record<BriefFinding["severity"], { order: number; color: string; label: string }> = {
+  alert: { order: 0, color: "var(--alert)", label: "Alert" },
+  watch: { order: 1, color: "var(--warn)", label: "Watch" },
+  note: { order: 2, color: "var(--muted-foreground)", label: "Note" },
 };
-const SEVERITY_LABEL: Record<BriefFinding["severity"], string> = { alert: "Alert", watch: "Watch", note: "Note" };
+/** This many stand at the top of the report; the others are one tap away. */
+const FIRST = 3;
 
 /** Minutes since the brief was generated, in the reader's words. */
 function freshness(iso: string): string {
@@ -65,107 +65,86 @@ async function briefFor(fips: string): Promise<BriefData> {
   };
 }
 
-export default function InsightsPanel() {
-  const open = useGlobe((s) => s.insightsOpen);
-  const setOpen = useGlobe((s) => s.setInsightsOpen);
-  const view = useGlobe((s) => s.view);
-  const [county, setCounty] = useState<{ fips: string; name: string } | null>(null);
-  const [brief, setBrief] = useState<BriefData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const timer = useRef<number | null>(null);
+/** What the county's brief says: the gravest first, three to begin with. */
+export function Findings({ brief }: { brief: BriefData }) {
+  const [all, setAll] = useState(false);
+  const findings = [...brief.findings].sort((a, b) => SEVERITY[a.severity].order - SEVERITY[b.severity].order);
+  if (!findings.length) return <p className="mt-1 text-[13px] text-muted-foreground">No findings for {brief.scopeName} in the latest brief.</p>;
+  return (
+    <>
+      <ul id="insights-list" className="mt-1.5 space-y-2">
+        {(all ? findings : findings.slice(0, FIRST)).map((f) => (
+          <li key={f.id} className="text-[13px] leading-snug text-foreground">
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="size-2 shrink-0 rounded-full" style={{ background: SEVERITY[f.severity].color }} aria-hidden />
+              {SEVERITY[f.severity].label}
+              {f.period && <span className="ml-auto tabular-nums">{f.period}</span>}
+            </span>
+            {f.sentence}
+            {all && f.arithmetic && f.arithmetic.length > 0 && <span className="mt-0.5 block text-xs tabular-nums text-muted-foreground">{f.arithmetic.join(" · ")}</span>}
+            {all && f.citation && <span className="mt-0.5 block text-xs text-muted-foreground">Basis: {f.citation}</span>}
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        aria-expanded={all}
+        aria-controls="insights-list"
+        onClick={() => setAll(!all)}
+        className="mt-1.5 flex min-h-11 w-full items-center justify-between rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {all ? "Fewer insights" : `How they are worked out${findings.length > FIRST ? `, and ${findings.length - FIRST} more` : ""}`}
+        <ChevronDown aria-hidden="true" className={`size-4 ${all ? "rotate-180" : ""}`} />
+      </button>
+    </>
+  );
+}
 
-  // Follow the camera: when it settles on a rounded point for 1.2s, resolve
-  // the county and pull its brief. Rounding to 2 decimals (~1 km) keeps a
-  // slow pan from refetching every frame.
+export default function Insights() {
+  const view = useGlobe((s) => s.view);
+  const [brief, setBrief] = useState<BriefData | null>(null);
+  const [state, setState] = useState<"reading" | "ready" | "none">("reading");
+  const [error, setError] = useState<string | null>(null);
+
+  // Follow the camera: when it settles on a rounded point for 1.2 s, resolve the county and pull its
+  // brief. Two decimals (about 1 km) keep a slow pan from asking again every frame.
   useEffect(() => {
-    if (!open) return;
-    if (timer.current) window.clearTimeout(timer.current);
-    // A run superseded by a newer camera position must not write its late
-    // answers over the newer county's (county A's brief landing after B's).
+    // An answer for a place the camera has left must not be written over the newer one.
     let stale = false;
-    timer.current = window.setTimeout(() => {
-      void (async () => {
-        setLoading(true);
-        setError(null);
-        try {
-          const c = await countyFor(view.lon, view.lat);
-          if (stale) return;
-          setCounty(c);
-          if (!c) {
-            setBrief(null);
-          } else {
-            const b = await briefFor(c.fips);
-            if (stale) return;
-            setBrief(b);
-          }
-        } catch (e) {
-          if (!stale) setError(e instanceof Error ? e.message : "could not load insights");
-        } finally {
-          if (!stale) setLoading(false);
-        }
-      })();
+    const timer = window.setTimeout(async () => {
+      setError(null);
+      try {
+        const county = await countyFor(view.lon, view.lat);
+        const next = county && !stale ? await briefFor(county.fips) : null;
+        if (stale) return;
+        setBrief(next);
+        setState(next ? "ready" : "none");
+      } catch (e) {
+        if (!stale) setError(e instanceof Error ? e.message : "no answer");
+      }
     }, 1200);
     return () => {
       stale = true;
-      if (timer.current) window.clearTimeout(timer.current);
+      window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, `${view.lat.toFixed(2)},${view.lon.toFixed(2)}`]);
+  }, [`${view.lat.toFixed(2)},${view.lon.toFixed(2)}`]);
 
-  if (!open) return null;
-  const findings = [...(brief?.findings ?? [])].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
-
+  // The brief knows counties of the United States only; elsewhere the report starts with its own lines.
+  if (!error && state === "none") return null;
   return (
-    <div className="hud-panel pointer-events-auto">
-      <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
-        <div className="min-w-0">
-          <div className="hud-label" style={{ color: "var(--primary)" }}>
-            <Sparkles className="mr-1 inline size-3" />
-            Insights
-          </div>
-          <div className="hud-display truncate text-[15px] font-semibold leading-tight text-foreground">
-            {county?.name ?? (loading ? "Reading the map…" : "Where you're looking")}
-          </div>
-          <div className="text-[9px] text-muted-foreground">
-            {brief ? `Brief generated ${freshness(brief.generatedAt)} · follows the camera` : "Follows the camera target"}
-          </div>
-        </div>
-        <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Close insights">
-          <X className="size-3.5" />
-        </button>
-      </div>
-
-      <div className="max-h-[46vh] overflow-y-auto [scrollbar-width:thin]">
-        {loading && !brief ? (
-          <div className="px-3 py-3 text-[10px] text-muted-foreground">Asking the brief engine…</div>
-        ) : error ? (
-          <div className="px-3 py-3 text-[10px] text-muted-foreground">Insights did not answer: {error.slice(0, 80)}</div>
-        ) : !county ? (
-          <div className="px-3 py-3 text-[10px] text-muted-foreground">No US county under the camera target. Fly over the United States to see findings.</div>
-        ) : findings.length === 0 ? (
-          <div className="px-3 py-3 text-[10px] text-muted-foreground">No findings for {county.name} in the latest brief.</div>
-        ) : (
-          <ul>
-            {findings.map((f) => (
-              <li key={f.id} className="border-t border-border/60 px-3 py-2 first:border-t-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-block size-1.5 shrink-0 rounded-full" style={{ background: SEVERITY_COLOR[f.severity] }} aria-hidden />
-                  <span className="hud-label" style={{ color: SEVERITY_COLOR[f.severity] }}>
-                    {SEVERITY_LABEL[f.severity]}
-                  </span>
-                  {f.period && <span className="ml-auto shrink-0 text-[8.5px] text-muted-foreground/70">{f.period}</span>}
-                </div>
-                <div className="mt-0.5 text-[10.5px] leading-snug text-foreground/90">{f.sentence}</div>
-                {f.arithmetic && f.arithmetic.length > 0 && (
-                  <div className="mt-0.5 text-[9px] tabular-nums leading-snug text-muted-foreground">{f.arithmetic.join(" · ")}</div>
-                )}
-                {f.citation && <div className="mt-0.5 text-[8.5px] text-muted-foreground/70">Basis: {f.citation}</div>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    <section aria-label="Insights" className="border-b border-border/60 px-4 py-3">
+      <h3 className="hud-label">Insights{brief && !error ? ` · ${brief.scopeName}` : ""}</h3>
+      {error ? (
+        <p className="mt-1 text-[13px] text-muted-foreground">Insights did not answer: {error.slice(0, 80)}</p>
+      ) : brief ? (
+        <>
+          <Findings key={brief.scopeName} brief={brief} />
+          <p className="mt-1 text-xs text-muted-foreground">Brief generated {freshness(brief.generatedAt)}</p>
+        </>
+      ) : (
+        <p className="mt-1 text-[13px] text-muted-foreground">Asking for the county&apos;s findings…</p>
+      )}
+    </section>
   );
 }

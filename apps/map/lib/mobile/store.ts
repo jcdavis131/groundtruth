@@ -73,7 +73,6 @@ export function openPanels(): string[] {
   if (g.waterReportOpen) out.push("water");
   if (g.marketReportOpen) out.push("market");
   if (g.spaceWeatherOpen) out.push("space");
-  if (g.insightsOpen) out.push("insights");
   if (measureOpen(g.measure)) out.push("measure");
   if (useArea.getState().open && areaRing(g.measure.shape)) out.push("area");
   if (useHere.getState().pick) out.push("here");
@@ -101,7 +100,6 @@ export function closeAllPanels(): void {
   g.setWaterReportOpen(false);
   g.setMarketReportOpen(false);
   g.setSpaceWeatherOpen(false);
-  g.setInsightsOpen(false);
   g.setMeasure({ mode: "off", shape: null, elevation: null });
   useArea.getState().setOpen(false);
   useHere.getState().set(null);
@@ -126,7 +124,6 @@ export function useOpenPanels(): string[] {
   const water = useGlobe((s) => s.waterReportOpen);
   const market = useGlobe((s) => s.marketReportOpen);
   const space = useGlobe((s) => s.spaceWeatherOpen);
-  const insights = useGlobe((s) => s.insightsOpen);
   const measure = useGlobe((s) => measureOpen(s.measure));
   const areaShape = useGlobe((s) => !!areaRing(s.measure.shape));
   const areaOpen = useArea((s) => s.open);
@@ -145,7 +142,6 @@ export function useOpenPanels(): string[] {
   if (water) out.push("water");
   if (market) out.push("market");
   if (space) out.push("space");
-  if (insights) out.push("insights");
   if (measure) out.push("measure");
   if (area) out.push("area");
   if (here) out.push("here");

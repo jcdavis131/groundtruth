@@ -50,11 +50,7 @@ describe("mobile panel bookkeeping", () => {
     expect(useMobile.getState().sheet).toBe("half");
   });
 
-  it("makes insights and a field trip visible when opened alone, and closes them", () => {
-    useGlobe.getState().setInsightsOpen(true);
-    expect(openPanels()).toEqual(["insights"]);
-    closeAllPanels();
-    expect(openPanels()).toEqual([]);
+  it("makes a field trip visible when opened alone, and closes it", () => {
     useFieldTrip.getState().start({ lon: -97, lat: 30 }, []);
     expect(openPanels()).toEqual(["fieldtrip"]);
     closeAllPanels();

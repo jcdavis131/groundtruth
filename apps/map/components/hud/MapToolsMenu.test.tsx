@@ -35,7 +35,7 @@ const menu = (mobile: boolean, of = sections(mobile)) =>
 
 const tools = (mobile: boolean) => ["Measure", "Time", "Home view", mobile ? "Share map" : "Desk workspace", "Settings", "About &amp; sources"];
 /** Here until they have a new place. */
-const MORE = ["Insights", "Enter live world", "Practice course"];
+const MORE = ["Enter live world", "Practice course"];
 const selected = () => show(useGlobe, { selected: { layer: "water", id: "a" } });
 
 describe("the Tools menu", () => {
@@ -56,8 +56,8 @@ describe("the Tools menu", () => {
 
   // Entries fill two columns. One left over at the end takes the whole row, so no cell stays empty.
   it.each<[string, number[], () => void]>([
-    ["nothing selected", [0, 1], () => {}],
-    ["a selection", [1, 1], selected],
+    ["nothing selected", [0, 0], () => {}],
+    ["a selection", [1, 0], selected],
   ])("fills its two columns with %s", (_, left, set) => {
     set();
     for (const mobile of [true, false]) {

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Braces, Copy, FileDown, Landmark, Link2, Quote, RefreshCw, X } from "lucide-react";
 import { useGlobe } from "@/lib/store/globe";
 import { marketCitations, marketReportText, type MarketItem, type MarketReport, type MarketSection } from "@/lib/economy/report";
+import Insights from "./InsightsPanel";
 import ProvenanceList from "./ProvenanceList";
 import ReportActions, { ReportCopyButton } from "./ReportActions";
 import FadeContent from "@/components/react-bits/FadeContent";
@@ -183,6 +184,7 @@ export default function MarketReportPanel() {
 
       {report && (
         <div className="min-h-0 overflow-y-auto">
+          <Insights />
           <div className="grid grid-cols-[auto_1fr] items-center gap-3 px-3 py-2">
             <div className="hud-display text-[30px] font-semibold leading-none tabular-nums" style={{ color: momentumColor }}>
               {report.momentum.score == null ? "—" : `${report.momentum.score > 0 ? "+" : ""}${report.momentum.score.toFixed(2)}`}
