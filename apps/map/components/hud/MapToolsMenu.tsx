@@ -68,10 +68,10 @@ export function MapAction({ mobile, icon: Icon, children, ...props }: ButtonHTML
 export function MapBrand() {
   const ready = useGlobe((state) => state.ready);
   return (
-    <h1 className="flex h-11 shrink-0 items-center gap-2 px-1.5 lg:px-2">
+    <div className="flex h-11 shrink-0 items-center gap-2 px-1.5 lg:px-2">
       <span className={ready ? "hud-lamp shrink-0" : "hud-lamp hud-lamp-off shrink-0"} role="img" aria-label={ready ? "Globe online" : "Globe starting"} />
-      <span className="hud-display text-base font-semibold text-foreground">arxiviq</span>
-    </h1>
+      <h1 className="hud-display text-base font-semibold text-foreground">arxiviq</h1>
+    </div>
   );
 }
 

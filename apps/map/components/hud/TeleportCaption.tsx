@@ -99,8 +99,8 @@ export default function TeleportCaption() {
           </button>
           <button
             type="button"
-            onClick={() => t.stop()}
-            className="flex items-center justify-center gap-2 border border-border min-h-11 px-3 text-[13px] text-foreground/80 hover:bg-accent hover:text-alert"
+            onClick={() => { t.stop(); document.getElementById("map-explore-trigger")?.focus({ preventScroll: true }); }}
+            className="flex items-center justify-center gap-2 border border-border min-h-11 min-w-11 px-3 text-[13px] text-foreground/80 hover:bg-accent hover:text-alert"
             title="Stop teleporting"
             aria-label="Stop teleporting"
           >

@@ -28,7 +28,7 @@ import { LAYER_BY_ID } from "@/lib/layers";
 import type { LayerId } from "@/lib/layers/types";
 import type { ConstructNode } from "@/lib/fabric/types";
 import { isMobileViewport } from "@/lib/hooks/useIsMobile";
-import { openPanels, useMobile } from "@/lib/mobile/store";
+import { closeBoundaries, openPanels, useMobile } from "@/lib/mobile/store";
 
 function Vital({ s }: { s: InsideStats | null }) {
   if (!s || s.flowPct == null) return null;
@@ -54,12 +54,17 @@ function detailLine(s: InsideStats | null): string {
   return parts.length ? parts.join(" · ") : "Nothing loaded on the globe falls inside it yet; switch on gauges, wells, companies or banks to join them.";
 }
 
+/** The X of the list. The focus goes to Reports, which opens What's here again. */
+export function leaveBoundaries(): void {
+  closeBoundaries();
+  document.getElementById("map-role-trigger")?.focus({ preventScroll: true });
+}
+
 export default function StrataRail() {
   const on = useGlobe((s) => s.layers.constructs);
   const st = useGlobe((s) => s.status.constructs);
   const selected = useGlobe((s) => s.selected);
   const railOpen = useStrata((s) => s.railOpen);
-  const setRailOpen = useStrata((s) => s.setRailOpen);
   const pin = useStrata((s) => s.pin);
   const setPin = useStrata((s) => s.setPin);
   const cmpPoint = useStrata((s) => s.compare);
@@ -145,9 +150,9 @@ export default function StrataRail() {
     <section id="boundaries" tabIndex={-1} className="pointer-events-auto w-full outline-none" aria-label="Boundaries">
       <div className={`hud-panel ${focus ? "hud-panel-lit" : ""}`}>
         {/* Row 1: the title, the count and the controls. */}
-        <div className="flex h-10 items-center gap-1 border-b border-border pl-3 pr-1">
+        <div className="flex h-10 items-center gap-1 border-b border-border pl-3 pr-1 max-[339px]:gap-0">
           <span className="hud-label">Boundaries</span>
-          <span className="ml-1.5 text-[10px] tabular-nums text-muted-foreground">{nodes.length ? nodes.length : st?.loading ? "…" : "—"}</span>
+          <span className="ml-1.5 text-[10px] tabular-nums text-muted-foreground max-[339px]:hidden">{nodes.length ? nodes.length : st?.loading ? "…" : "—"}</span>
           <span className="flex-1" />
           <button type="button" className={iconBtn} onClick={() => useAscend.getState().start()} disabled={!nodes.length || ascending} title="Ascend: fly up through the stack, smallest to largest" aria-label="Ascend through the stack">
             <ArrowUpToLine className="size-3.5" />
@@ -176,7 +181,7 @@ export default function StrataRail() {
               <Unlock className="size-3.5" />
             </button>
           )}
-          <button type="button" className={`${iconBtn} hidden md:flex`} onClick={() => setRailOpen(false)} aria-label="Close boundaries">
+          <button type="button" className={iconBtn} onClick={leaveBoundaries} aria-label="Close boundaries">
             <X className="size-3.5" />
           </button>
         </div>
@@ -237,7 +242,7 @@ export default function StrataRail() {
         {/* The stack. */}
         {nodes.length > 0 && (
           <>
-            <div className="strata-head grid grid-cols-[8px_var(--strata-kind-w)_1fr_44px_30px] items-center gap-x-2 px-3 pb-1 pt-2 text-[9px] text-muted-foreground">
+            <div className="strata-head grid grid-cols-[8px_var(--strata-kind-w)_1fr_44px_30px] items-center gap-x-2 px-3 pb-1 pt-2 text-[11px] text-muted-foreground">
               <span />
               <span>Kind</span>
               <span>Name</span>
@@ -288,7 +293,7 @@ function StrataRow({ n, s, focused, cmp }: { n: ConstructNode; s: InsideStats | 
         title={`${n.name} (${DOMAINS[n.domain].label}: ${DOMAINS[n.domain].question.toLowerCase()})`}
       >
         <span className="size-2" style={{ background: color, boxShadow: shared ? "0 0 0 1px var(--background), 0 0 0 2px var(--signal)" : undefined }} aria-hidden />
-        <span className="truncate text-[9px]" style={{ color: focused ? "var(--signal)" : color }}>
+        <span className={`truncate text-[11px] ${focused ? "text-signal" : "text-muted-foreground"}`}>
           {SHORT_KIND[n.kind]}
         </span>
         <span className="min-w-0">

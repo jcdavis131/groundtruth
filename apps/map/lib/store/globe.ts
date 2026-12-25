@@ -29,6 +29,8 @@ export interface LayerStatus {
 }
 
 export interface LogEntry {
+  /** Counts up, so two messages of one moment are told apart. */
+  n: number;
   t: number;
   level: "info" | "warn" | "alert";
   text: string;
@@ -108,7 +110,7 @@ interface GlobeState {
   setPlaybackYear: (year: number | null) => void;
 
   log: LogEntry[];
-  pushLog: (entry: Omit<LogEntry, "t">) => void;
+  pushLog: (entry: Omit<LogEntry, "n" | "t">) => void;
 
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
@@ -194,7 +196,7 @@ export const useGlobe = create<GlobeState>()((set) => ({
   log: [],
   pushLog: (entry) =>
     set((s) => ({
-      log: [{ t: Date.now(), ...entry }, ...s.log].slice(0, 80),
+      log: [{ n: (s.log[0]?.n ?? 0) + 1, t: Date.now(), ...entry }, ...s.log].slice(0, 80),
     })),
 
   settingsOpen: false,

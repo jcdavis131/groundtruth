@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseLatLon, parseShape, parseShare, shapeParam, shareQuery, type ShareState } from "./share";
+import { applyShare, currentShare, parseLatLon, parseShape, parseShare, shapeParam, shareQuery, type ShareState } from "./share";
+import { useStrata } from "@/lib/fabric/strataStore";
+import { useGlobe } from "@/lib/store/globe";
 import { getVintage, isValidVintage, useReleases, vintageClockMs } from "@/lib/releases/store";
 
 describe("parseShare / shareQuery", () => {
@@ -60,6 +62,20 @@ describe("releases store", () => {
   });
 });
 
+describe("a link to the market report", () => {
+  it.each([[["water"], true], [["commerce"], false]] as const)("with the layers %j opens it with a county to speak of", (layers, homes) => {
+    applyShare({ market: true, layers: [...layers] }, { fly: false });
+    expect(useGlobe.getState().marketReportOpen).toBe(true);
+    expect(useGlobe.getState().layers.realestate).toBe(homes);
+    useGlobe.getState().setMarketReportOpen(false);
+  });
+  it("leaves the layers of an embedded map alone, which shows no report", () => {
+    applyShare({ market: true, embed: true, layers: ["water"] }, { fly: false });
+    expect(useGlobe.getState().layers.realestate).toBe(false);
+    useGlobe.setState({ embed: false, marketReportOpen: false });
+  });
+});
+
 describe("pin and compare in the share link", () => {
   it("round-trips the pinned stack and the second place", () => {
     const s: ShareState = { lat: 27.8, lon: -97.396, layers: ["constructs"], sel: { layer: "constructs", id: "county:48355" }, pin: { lat: 27.8, lon: -97.396 }, cmp: { lat: 27.877, lon: -97.323 } };
@@ -75,6 +91,16 @@ describe("pin and compare in the share link", () => {
     expect(parseShare("?pin=27.8").pin).toBeUndefined();
     expect(parseShare("?pin=abc,def").pin).toBeUndefined();
     expect(parseLatLon("27.8,-190")).toBeUndefined();
+  });
+  it("are in it only while the layer is on, because the link switches it on for who opens it", () => {
+    const pin = { lat: 30.267, lon: -97.743 }, compare = { lat: 29.76, lon: -95.37 };
+    useStrata.setState({ pin, compare });
+    useGlobe.getState().setLayer("constructs", true);
+    expect(currentShare()).toMatchObject({ pin, cmp: compare });
+    useGlobe.getState().setLayer("constructs", false);
+    expect(currentShare().pin).toBeUndefined();
+    expect(currentShare().cmp).toBeUndefined();
+    useStrata.setState({ pin: null, compare: null });
   });
   it("writes nothing for a stack that follows the view", () => {
     expect(shareQuery({ lat: 1, lon: 2 })).not.toMatch(/pin=|cmp=/);

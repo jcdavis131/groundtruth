@@ -1,14 +1,13 @@
 "use client";
-// Insights: the brief engine's findings for the county under the camera, as the
-// first lines of the market report. Resolves the camera target to a county
-// through the fabric stack and pulls /api/brief — the same deterministic,
-// severity-ranked findings the place pages carry. Alerts first, then watches,
-// then notes; three to begin with, and all of them with the arithmetic behind
-// each one tap away. Refetches only when the camera settles somewhere else.
+// Insights: the brief engine's findings for the county or the state a market
+// report is about, as its first lines. They come from /api/brief, the same
+// deterministic, severity-ranked findings the place pages carry. Alerts first,
+// then watches, then notes; three to begin with, and all of them with the
+// arithmetic behind each one tap away.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { useGlobe } from "@/lib/store/globe";
+import type { MarketReport } from "@/lib/economy/report";
 
 export interface BriefFinding {
   id: string;
@@ -44,35 +43,48 @@ function freshness(iso: string): string {
   return h < 24 ? `${h} hr ago` : `${Math.floor(h / 24)} d ago`;
 }
 
-async function countyFor(lon: number, lat: number): Promise<{ fips: string; name: string } | null> {
-  const r = await fetch(`/api/fabric?op=stack&lon=${lon.toFixed(4)}&lat=${lat.toFixed(4)}`);
-  if (!r.ok) throw new Error(`fabric ${r.status}`);
-  const j = await r.json();
-  const nodes: Array<{ kind?: string; name?: string; code?: string }> = j?.data?.nodes ?? j?.nodes ?? [];
-  const county = nodes.find((n) => n.kind === "county" && n.code);
-  return county?.code ? { fips: county.code, name: county.name ?? `County ${county.code}` } : null;
+/** The states' FIPS codes with their postal codes, which the brief asks for. */
+const POSTAL = Object.fromEntries(
+  "01AL 02AK 04AZ 05AR 06CA 08CO 09CT 10DE 11DC 12FL 13GA 15HI 16ID 17IL 18IN 19IA 20KS 21KY 22LA 23ME 24MD 25MA 26MI 27MN 28MS 29MO 30MT 31NE 32NV 33NH 34NJ 35NM 36NY 37NC 38ND 39OH 40OK 41OR 42PA 44RI 45SC 46SD 47TN 48TX 49UT 50VT 51VA 53WA 54WV 55WI 56WY 72PR"
+    .split(" ").map((code) => [code.slice(0, 2), code.slice(2)]),
+);
+
+/** What /api/brief is asked for: the place the report is about, so that its first lines speak of nowhere else. */
+export function briefScope(area: Pick<NonNullable<MarketReport["area"]>, "level" | "geoid">): string | null {
+  if (area.level === "county") return `county:${area.geoid}`;
+  return POSTAL[area.geoid] ? `state:${POSTAL[area.geoid]}` : null;
 }
 
-async function briefFor(fips: string): Promise<BriefData> {
-  const r = await fetch(`/api/brief?scope=county:${fips}`);
+async function briefFor(scope: string, name: string): Promise<BriefData> {
+  const r = await fetch(`/api/brief?scope=${scope}`);
   if (!r.ok) throw new Error(`brief ${r.status}`);
   const j = await r.json();
   const d = j?.data ?? j;
   return {
-    scopeName: d.scopeName ?? `County ${fips}`,
+    scopeName: d.scopeName ?? name,
     generatedAt: d.generatedAt ?? new Date().toISOString(),
     findings: Array.isArray(d.findings) ? d.findings : [],
   };
 }
 
-/** What the county's brief says: the gravest first, three to begin with. */
+const gravestFirst = (brief: BriefData) => [...brief.findings].sort((a, b) => SEVERITY[a.severity].order - SEVERITY[b.severity].order);
+
+/** The insights for a report that is copied as text: every one, with what it rests on. */
+export function insightsText(brief: BriefData): string {
+  const lines = gravestFirst(brief).map((f) => `  ${SEVERITY[f.severity].label}: ${f.sentence}${f.period ? ` (${f.period})` : ""}${f.citation ? ` Basis: ${f.citation}` : ""}`);
+  return [`INSIGHTS · ${brief.scopeName} · brief generated ${brief.generatedAt}`, ...(lines.length ? lines : ["  No findings."])].join("\n");
+}
+
+/** What the brief says: the gravest first, three to begin with. */
 export function Findings({ brief }: { brief: BriefData }) {
   const [all, setAll] = useState(false);
-  const findings = [...brief.findings].sort((a, b) => SEVERITY[a.severity].order - SEVERITY[b.severity].order);
+  // The desk workspace draws the report a second time.
+  const list = useId();
+  const findings = gravestFirst(brief);
   if (!findings.length) return <p className="mt-1 text-[13px] text-muted-foreground">No findings for {brief.scopeName} in the latest brief.</p>;
   return (
     <>
-      <ul id="insights-list" className="mt-1.5 space-y-2">
+      <ul id={list} className="mt-1.5 space-y-2">
         {(all ? findings : findings.slice(0, FIRST)).map((f) => (
           <li key={f.id} className="text-[13px] leading-snug text-foreground">
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -89,7 +101,7 @@ export function Findings({ brief }: { brief: BriefData }) {
       <button
         type="button"
         aria-expanded={all}
-        aria-controls="insights-list"
+        aria-controls={list}
         onClick={() => setAll(!all)}
         className="mt-1.5 flex min-h-11 w-full items-center justify-between rounded-md border border-border px-3 text-[13px] text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
@@ -100,50 +112,37 @@ export function Findings({ brief }: { brief: BriefData }) {
   );
 }
 
-export default function Insights() {
-  const view = useGlobe((s) => s.view);
+/** `asked` counts the presses on Recompute: each one asks again. `onBrief` gets what stands here, for the report's copies. */
+export default function Insights({ area, asked = 0, onBrief }: { area: MarketReport["area"]; asked?: number; onBrief: (brief: BriefData | null) => void }) {
+  const scope = area && briefScope(area);
+  // The brief knows counties and states of the United States only; elsewhere the report starts with its own lines.
+  return scope ? <Brief key={`${scope} ${asked}`} scope={scope} name={area.name} onBrief={onBrief} /> : null;
+}
+
+function Brief({ scope, name, onBrief }: { scope: string; name: string; onBrief: (brief: BriefData | null) => void }) {
   const [brief, setBrief] = useState<BriefData | null>(null);
-  const [state, setState] = useState<"reading" | "ready" | "none">("reading");
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  // Follow the camera: when it settles on a rounded point for 1.2 s, resolve the county and pull its
-  // brief. Two decimals (about 1 km) keep a slow pan from asking again every frame.
   useEffect(() => {
-    // An answer for a place the camera has left must not be written over the newer one.
+    // An answer for a place the report has left must not be written over the newer one.
     let stale = false;
-    const timer = window.setTimeout(async () => {
-      setError(null);
-      try {
-        const county = await countyFor(view.lon, view.lat);
-        const next = county && !stale ? await briefFor(county.fips) : null;
-        if (stale) return;
-        setBrief(next);
-        setState(next ? "ready" : "none");
-      } catch (e) {
-        if (!stale) setError(e instanceof Error ? e.message : "no answer");
-      }
-    }, 1200);
-    return () => {
-      stale = true;
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [`${view.lat.toFixed(2)},${view.lon.toFixed(2)}`]);
+    briefFor(scope, name).then(
+      (next) => { if (!stale) { setBrief(next); onBrief(next); } },
+      () => { if (!stale) setFailed(true); },
+    );
+    return () => { stale = true; onBrief(null); };
+  }, [scope, name, onBrief]);
 
-  // The brief knows counties of the United States only; elsewhere the report starts with its own lines.
-  if (!error && state === "none") return null;
   return (
     <section aria-label="Insights" className="border-b border-border/60 px-4 py-3">
-      <h3 className="hud-label">Insights{brief && !error ? ` · ${brief.scopeName}` : ""}</h3>
-      {error ? (
-        <p className="mt-1 text-[13px] text-muted-foreground">Insights did not answer: {error.slice(0, 80)}</p>
-      ) : brief ? (
+      <h3 className="hud-label">Insights · {brief?.scopeName ?? name}</h3>
+      {brief ? (
         <>
-          <Findings key={brief.scopeName} brief={brief} />
+          <Findings brief={brief} />
           <p className="mt-1 text-xs text-muted-foreground">Brief generated {freshness(brief.generatedAt)}</p>
         </>
       ) : (
-        <p className="mt-1 text-[13px] text-muted-foreground">Asking for the county&apos;s findings…</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">{failed ? "Insights did not answer. Recompute asks again." : "Asking for the findings…"}</p>
       )}
     </section>
   );

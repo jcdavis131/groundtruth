@@ -80,7 +80,7 @@ export function TimeScrubberView(p: TimeScrubberViewProps) {
   return (
     <div data-hud-occluder className="pointer-events-auto">
       <div className="hud-panel px-3 py-2">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={p.onTogglePlay}
@@ -102,7 +102,7 @@ export function TimeScrubberView(p: TimeScrubberViewProps) {
             step={1}
             value={p.year}
             onChange={(e) => p.onScrub(Number(e.target.value))}
-            className="min-w-0 flex-1"
+            className="min-w-32 flex-1"
             title={`Playback year (${p.minYear}–${p.maxYear})`}
             aria-label="Playback year"
           />

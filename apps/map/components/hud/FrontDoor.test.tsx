@@ -7,6 +7,7 @@ import manifest from "@/app/manifest";
 import { BASE_DESCRIPTION, BASE_METADATA, PROMISE, PROOF_LINE } from "@/lib/seo/base";
 import { CatalogLink, EXAMPLE_QUERIES, ExampleChips, SiteSearch } from "./FrontDoor";
 import MobileTopBar from "./MobileTopBar";
+import TitleCard from "./TitleCard";
 import TopBar from "./TopBar";
 
 const H1 = /<h1[\s>]/i;
@@ -46,7 +47,9 @@ describe("the front door in the server HTML", () => {
     const NAME = 80;
     const search = (screen: number) => (screen < 340 ? 80 + 156 : 88 + 167);
     for (const screen of [320, 340, 360, 375, 390, 412, 430]) expect(screen - NAME, `the search text at ${screen}`).toBeGreaterThanOrEqual(search(screen));
-    expect(html).toContain('<h1 class="flex h-11 shrink-0 items-center gap-2 px-1.5 lg:px-2">');
+    expect(html).toContain('<div class="flex h-11 shrink-0 items-center gap-2 px-1.5 lg:px-2">');
+    // The lamp speaks of the globe, not of the page, so it is not in its heading.
+    expect(html).toMatch(/<h1 [^>]*>arxiviq<\/h1>/);
     // The narrower search field this counts on, on the smallest screens only.
     expect(html).toMatch(/<input[^>]*max-\[339px\]:pr-2 max-\[339px\]:pl-8 max-\[339px\]:placeholder:text-sm/);
   });
@@ -84,6 +87,7 @@ describe("the promise", () => {
   });
 
   it("the proof line is a real dated example, never a live claim", () => {
+    expect(renderToStaticMarkup(<TitleCard />)).toContain(PROOF_LINE);
     expect(PROOF_LINE).toMatch(/Open-Meteo Marine/);
     expect(PROOF_LINE).toMatch(/as of \d{1,2} \w{3} \d{4}/);
     expect(PROOF_LINE).toMatch(/missing means missing/i);

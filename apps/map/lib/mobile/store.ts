@@ -89,13 +89,20 @@ export function panelInSight(id: string): void {
   requestAnimationFrame(() => document.querySelector(`[data-panel="${id}"]`)?.scrollIntoView({ block: "start" }));
 }
 
+/** The list of boundaries goes, and lets go of the place it was opened for, unless two places are being compared. */
+export function closeBoundaries(): void {
+  const strata = useStrata.getState();
+  strata.setRailOpen(false);
+  if (!strata.compare) strata.setPin(null);
+}
+
 /** Close every panel and drop the selection; the sheet disappears. */
 export function closeAllPanels(): void {
   useLiveWorldSession.getState().close();
   if (useFieldTrip.getState().open) cancelFieldTripFlight();
   useFieldTrip.getState().close();
   useMobile.getState().setLayersOpen(false);
-  useStrata.getState().setRailOpen(false);
+  closeBoundaries();
   const g = useGlobe.getState();
   g.setWaterReportOpen(false);
   g.setMarketReportOpen(false);

@@ -15,11 +15,15 @@ const RANGE_MS = 24 * 3600 * 1000;
 const RATES = [1, 10, 60, 600, 3600];
 
 const TOGGLE = "map-time-toggle";
+const CLOSE = "map-time-close";
 
-/** Tools > Time: the clock with its controls, and the focus on it. */
+/** Tools > Time: the clock with its controls, and the focus on it. Beside an open sheet a phone has no room for the controls or their button. */
 export function openClock(): void {
   useGlobe.getState().setClockBar("controls");
-  requestAnimationFrame(() => document.getElementById(TOGGLE)?.focus({ preventScroll: true }));
+  requestAnimationFrame(() => {
+    const toggle = document.getElementById(TOGGLE);
+    (toggle?.getClientRects().length ? toggle : document.getElementById(CLOSE))?.focus({ preventScroll: true });
+  });
 }
 
 /** Live time again. Where nobody asked for the clock it goes, and the focus with it goes back to where a clock is opened. */
@@ -51,24 +55,26 @@ function Clock({ compact }: { compact: boolean }) {
   const live = isLive(clock.offsetMs);
   const pct = ((clock.offsetMs + RANGE_MS) / (2 * RANGE_MS)) * 100;
   const mission = now ? now + clock.offsetMs : 0;
+  // Beyond the slider's day the date says more than the hours between.
+  const farOff = Math.abs(clock.offsetMs) > RANGE_MS + 60_000;
 
   return (
-    <div data-hud-occluder className={compact ? "map-timeline pointer-events-auto w-full" : "map-timeline pointer-events-auto col-start-2 w-[440px] max-w-[calc(100vw-24px)]"}>
+    <div data-hud-occluder className={compact ? "map-timeline pointer-events-auto w-full" : "map-timeline pointer-events-auto col-start-2 w-[440px] max-w-full"}>
       <div className="hud-panel px-2 py-1">
         <div className="flex min-h-10 items-center gap-1">
           <button type="button" onClick={returnToLive} aria-pressed={live} className="hud-btn !px-2" title="Return to live time">
             <span className={live ? "mpc-led" : "mpc-led"} data-tone={live ? undefined : "amber"} aria-hidden />
             <Radio className="size-3.5" /> Live
           </button>
-          <span className="mpc-lcd ml-auto" data-state={live || clock.timeMachine ? undefined : "off"} aria-label={clock.timeMachine ? "Historical playback" : `Mission time ${fmtUtc(mission).slice(11)} UTC${live ? ", live" : ""}`}>
-            {clock.timeMachine ? "HIST" : fmtUtc(mission).slice(11)}
-            {!live && !clock.timeMachine && <span className="ml-2">{clock.offsetMs > 0 ? "+" : "−"}{fmtOffset(Math.abs(clock.offsetMs))}</span>}
+          <span className="mpc-lcd ml-auto" data-state={live || clock.timeMachine ? undefined : "off"} aria-label={clock.timeMachine ? "Historical playback" : `Mission time ${fmtUtc(mission).slice(farOff ? 0 : 11)} UTC${live ? ", live" : ""}`}>
+            {clock.timeMachine ? "HIST" : fmtUtc(mission).slice(farOff ? 0 : 11)}
+            {!live && !farOff && !clock.timeMachine && <span className="ml-2">{clock.offsetMs > 0 ? "+" : "−"}{fmtOffset(Math.abs(clock.offsetMs))}</span>}
           </span>
           <button id={TOGGLE} type="button" onClick={() => setClockBar(expanded ? "bar" : "controls")} className="hud-btn ml-1" aria-expanded={expanded} aria-controls="map-time-controls" aria-label={expanded ? "Hide time controls" : "Show time controls"}>
             {!compact && <span>Time</span>}
             {expanded ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
           </button>
-          <button type="button" onClick={closeClock} className="hud-btn" aria-label={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"} title={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"}>
+          <button id={CLOSE} type="button" onClick={closeClock} className="hud-btn" aria-label={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"} title={atLiveTime(clock) ? "Close the clock" : "Close the clock and return to live time"}>
             <X className="size-3.5" />
           </button>
         </div>
@@ -84,7 +90,7 @@ function Clock({ compact }: { compact: boolean }) {
               </span>
               <div className="flex items-center gap-1" aria-label="Clock speed">
                 {RATES.map((rate) => (
-                  <button key={rate} type="button" onClick={() => setMultiplier(rate)} aria-pressed={clock.multiplier === rate} className={`min-h-8 rounded-md px-2 text-[11px] tabular-nums ${clock.multiplier === rate ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent"}`}>{rate}×</button>
+                  <button key={rate} type="button" onClick={() => setMultiplier(rate)} aria-pressed={clock.multiplier === rate} className={`min-h-8 rounded-md px-2 text-[11px] pointer-coarse:min-h-11 pointer-coarse:min-w-11 tabular-nums ${clock.multiplier === rate ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent"}`}>{rate}×</button>
                 ))}
               </div>
             </div>

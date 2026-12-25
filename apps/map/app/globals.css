@@ -1446,6 +1446,18 @@ body {
   .map-voice {
     margin-bottom: 24px;
   }
+  main:has(.map-voice) .map-screener {
+    bottom: 120px;
+  }
+}
+/* A finger's place on the credits is higher than their words: the voice bar stands over all of it. */
+@media (min-width: 768px) and (min-height: 481px) and (pointer: coarse) {
+  .map-voice {
+    margin-bottom: 44px;
+  }
+  main:has(.map-voice) .map-screener {
+    bottom: 140px;
+  }
 }
 /* No room beside an open clock: the voice bar has a row of its own over it, as on a phone. */
 @media (min-width: 768px) and (max-width: 1100px) and (min-height: 481px) {
@@ -1454,6 +1466,26 @@ body {
     justify-self: center;
     margin-bottom: 0;
   }
+  main:has(.map-voice + .map-timeline) .map-screener {
+    bottom: 160px;
+  }
+}
+/* Beside the workspace the row is short, so the clock reaches the corner of the map credits: it stands over them.
+   There is no room beside it either: the voice bar has the row to itself, or one of its own over the clock. */
+main:has(.desk-pane) .map-timeline {
+  margin-bottom: 40px;
+}
+@media (pointer: coarse) {
+  main:has(.desk-pane) .map-timeline {
+    margin-bottom: 62px;
+  }
+}
+main:has(.desk-pane) .map-voice {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+main:has(.desk-pane) .map-voice:has(+ .map-timeline) {
+  margin-bottom: 0;
 }
 .report-panel {
   overflow: hidden;
@@ -1524,9 +1556,33 @@ body {
     display: none;
   }
 }
+/* A long card and the opened clock together need a little more. */
+@media (max-height: 660px) {
+  main:has([data-tour-controls], [data-teleport-controls], [data-ascend-controls]) .mobile-stack:has(.map-time-controls:not([hidden])) .map-drop-in {
+    display: none;
+  }
+}
 @media (max-height: 480px) {
   .mobile-stack:has(.map-time-controls:not([hidden])) .map-drop-in {
     display: none;
+  }
+  /* There is no height for the clock's controls beside an open panel or the voice bar: its first line stays. */
+  .mobile-stack:has(.mobile-sheet, .map-voice) .map-time-controls,
+  .mobile-stack:has(.mobile-sheet, .map-voice) #map-time-toggle {
+    display: none;
+  }
+  /* A phone held sideways is wide enough for a computer's place low in the middle, but not high enough for it. */
+  main [data-tour-controls],
+  main [data-teleport-controls],
+  main [data-ascend-controls] {
+    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+    bottom: auto;
+  }
+  [data-tour-controls] p {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 }
 .mobile-sheet-dragging {

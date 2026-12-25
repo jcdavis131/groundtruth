@@ -48,6 +48,10 @@ describe("the voice session", () => {
     stopVoice();
     expect(browser.sessions[0].stopped).toBe(1);
     expect(voice()).toMatchObject({ open: true, status: "idle", transcript: "go live" });
+    // The answer to what was said by then still comes; the microphone does not.
+    heard(0).onStatus("listening");
+    heard(0).onReply("Live.");
+    expect(voice()).toEqual({ open: true, status: "idle", transcript: "go live", reply: "Live." });
     closeVoice();
     expect(voice()).toEqual({ open: false, status: "idle", transcript: "", reply: "" });
     heard(0).onReply("too late");
@@ -55,18 +59,18 @@ describe("the voice session", () => {
     expect(voice()).toEqual({ open: false, status: "idle", transcript: "", reply: "" });
   });
 
-  it("never listens when it was closed while it connected", async () => {
+  it.each([["closed", closeVoice, false], ["stopped", stopVoice, true]])("never listens when it was %s while it connected", async (_, leave, open) => {
     useSettings.setState({ prefs: { ...prefs, voiceProvider: "elevenlabs" }, keys: { ELEVENLABS_AGENT_ID: "agent" } });
     let connected = () => {};
     browser.answer = new Promise<void>((resolve) => { connected = resolve; });
     const starting = startVoice();
     await vi.waitFor(() => expect(browser.sessions).toHaveLength(1));
     expect(voice().status).toBe("connecting");
-    closeVoice();
+    leave();
     connected();
     await starting;
     expect(browser.sessions[0].stopped).toBe(1);
-    expect(voice()).toEqual({ open: false, status: "idle", transcript: "", reply: "" });
+    expect(voice()).toEqual({ open, status: "idle", transcript: "", reply: "" });
   });
 
   it("says so where the browser cannot listen", async () => {

@@ -2,7 +2,7 @@
 // Full-screen cockpit: the globe underneath, HUD chrome on top.
 
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import LayerHost from "@/components/globe/LayerHost";
 import DriveMode from "@/components/globe/DriveMode";
 import CityButton from "@/components/dropin/CityButton";
@@ -64,7 +64,7 @@ import LiveWorldScene from "@/components/live-world/LiveWorldScene";
 import { useLiveWorldSession } from "@/lib/liveWorld/session";
 import { useTeleport } from "@/lib/live/teleportStore";
 import { useAscend } from "@/lib/fabric/strataClient";
-import { useDesk } from "@/lib/desk/store";
+import { PANE_MAX_FRACTION, useDesk } from "@/lib/desk/store";
 import { closeVoice } from "@/lib/voice/session";
 
 const CesiumGlobe = dynamic(() => import("@/components/globe/CesiumGlobe"), {
@@ -175,6 +175,9 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
       useTeleport.subscribe((s) => { if (s.active) leaveWorld(); }),
       useAscend.subscribe((s) => { if (s.active) leaveWorld(); }),
       useDesk.subscribe((s) => { if (s.mode === "desk") leaveWorld(); }),
+      // Behind Santa and the Hudson drive nobody sees that the microphone is open.
+      useSanta.subscribe((s) => { if (s.open) closeVoice(); }),
+      useDrive.subscribe((s) => { if (s.active) closeVoice(); }),
       useGlobe.subscribe((s) => {
         if (s.tour.active || s.measure.mode !== "off" || s.embed || s.clock.timeMachine) leaveWorld();
       }),
@@ -312,15 +315,15 @@ export default function Cockpit({ initialMobile = false }: { initialMobile?: boo
             <WatchlistPanel />
             <InfoPanel />
           </div>
-          <div data-hud-occluder className="pointer-events-none absolute bottom-16 right-3 z-30 max-w-[calc(100vw-24px)]">
+          <div data-hud-occluder className="map-screener pointer-events-none absolute bottom-16 right-3 z-30 max-w-[calc(100vw-24px)]">
             <ScreenerPanel />
           </div>
           {/* One row at the bottom, under the captions, the legend and the screener: the voice bar, the clock and Drop in, which has the middle when it is alone. */}
-          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end justify-center gap-2">
+          <BottomRow>
             <VoiceControl />
             <Timeline />
             <CityButton mobile={false} />
-          </div>
+          </BottomRow>
           <FieldLegendHud />
           <TourCaption />
           <TeleportCaption />
@@ -352,5 +355,18 @@ function EmbedBadge() {
       Embedding Atlas
       <span className="text-muted-foreground">· open full view</span>
     </a>
+  );
+}
+
+/** The desk workspace covers the right of the screen, so the row ends where its pane begins. */
+function BottomRow({ children }: { children: ReactNode }) {
+  const pane = useDesk((s) => (s.mode === "desk" ? s.paneWidth : null));
+  return (
+    <div
+      className={`pointer-events-none absolute inset-x-3 bottom-3 z-30 grid items-end justify-center gap-2 ${pane == null ? "grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(min-content,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)]"}`}
+      style={pane == null ? undefined : { right: `calc(min(${pane}px, ${PANE_MAX_FRACTION * 100}vw) + 12px)` }}
+    >
+      {children}
+    </div>
   );
 }
