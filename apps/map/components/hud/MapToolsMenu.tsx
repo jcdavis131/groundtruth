@@ -1,12 +1,12 @@
 "use client";
 
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Layers3, Link2, Ruler, Settings2, Sparkles, type LucideIcon } from "lucide-react";
+import { ChevronDown, Clock, Compass, Crosshair, Ellipsis, Gamepad2, Home, Layers, Link2, Ruler, Settings2, Sparkles, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ButtonHTMLAttributes } from "react";
 import FadeContent from "@/components/react-bits/FadeContent";
 import { homeView } from "@/lib/globe/camera";
 import { setMeasureMode } from "@/lib/globe/measure";
-import { closeAllPanels, useMobile, useOpenPanels } from "@/lib/mobile/store";
+import { closeAllPanels, useMobile } from "@/lib/mobile/store";
 import { isPanelOpen, setPanel } from "@/lib/personas/actions";
 import { PERSONA_BY_ID, type PanelId } from "@/lib/personas/registry";
 import { useLens } from "@/lib/personas/store";
@@ -147,7 +147,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const transfersFocus = useRef(false);
-  const openPanels = useOpenPanels();
   const selected = useGlobe((state) => state.selected != null);
   const measuring = useGlobe((state) => state.measure.mode !== "off");
   const insights = useGlobe((state) => state.insightsOpen);
@@ -203,7 +202,6 @@ export default function MapToolsMenu({ mobile }: { mobile: boolean }) {
                 {selected && <ToolItem icon={Crosshair} onClick={() => run(() => useGlobe.getState().select(null))}>Clear selection</ToolItem>}
               </section>
               <section aria-label="More" className={`${sectionStyle} border-t border-border pt-1`}>
-                <ToolItem icon={Layers3} aria-pressed={openPanels.includes("strata")} onClick={() => run(() => togglePanel("strata", mobile))}>Boundary stack</ToolItem>
                 <ToolItem icon={Sparkles} aria-pressed={insights} onClick={() => run(() => {
                   if (!insights) expandSheet(mobile);
                   useGlobe.getState().setInsightsOpen(!insights);

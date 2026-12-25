@@ -17,7 +17,7 @@ const TITLES: Record<string, string> = {
   "live-world": "Live world",
   fieldtrip: "Field trip",
   layers: "Layers",
-  strata: "Strata",
+  strata: "Boundaries",
   water: "Water report",
   market: "Market report",
   indicators: "Signals",
