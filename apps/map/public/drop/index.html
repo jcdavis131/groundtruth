@@ -133,7 +133,9 @@
       <li id="step-photo" data-state="wait"><b>Aerial photo</b><span>Waiting</span></li>
     </ol>
     <p id="arrival-message" role="alert"></p>
+    <p id="lost" role="alert" style="margin-bottom:16px" hidden>The page did not start. Check the connection, then reload.</p>
     <div id="arrival-buttons">
+      <button class="key strong" id="reload" hidden>Reload</button>
       <button class="key strong" id="retry" hidden>Try again</button>
       <button class="key" id="flat" hidden>Go in on flat ground</button>
       <a class="key" data-back href="/">Back to map</a>
@@ -143,6 +145,30 @@
 
 <p id="credit" class="glass">&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener" target="_blank">OpenStreetMap contributors</a><span id="credit-ground"></span></p>
 <noscript><p class="glass" style="position:fixed;inset:auto 16px 60px;z-index:9;padding:12px">This page draws a city in your browser and needs JavaScript to do it.</p></noscript>
+<script>
+// Files of the page can get lost on the way, main.js among them: then nothing but this is left to say so.
+{
+  const $ = (id) => document.getElementById(id);
+  const tell = (lost) => { $("lost").hidden = $("reload").hidden = !lost; };
+  $("reload").onclick = () => location.reload();
+  const LONG = 25;
+  /** Seconds in which no file, and no piece of the engine, has come in. */
+  let quiet = 0;
+  const heard = () => { quiet = 0; };
+  // Counted in turns and not by the clock: a page that was asleep has missed nothing. A file that comes after all takes the words back.
+  const watch = setInterval(() => {
+    const started = $("steps").hidden || $("step-streets").dataset.state !== "wait";
+    if (started) clearInterval(watch);
+    if (started || (document.hidden && quiet < LONG)) quiet = 0; else quiet++;
+    tell(quiet >= LONG);
+  }, 1000);
+  // Every module has run by now, or never will. main.js names the place first.
+  document.addEventListener("DOMContentLoaded", () => { if (!$("arrival-place").textContent) { clearInterval(watch); tell(true); } });
+  // Sent by net.js for each piece of the engine, which can take minutes on a slow line.
+  addEventListener("drop-bytes", heard);
+  new PerformanceObserver(heard).observe({ type: "resource" });
+}
+</script>
 <script type="module">
 import { start } from "./main.js";
 start();

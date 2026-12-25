@@ -176,11 +176,13 @@ export function tilePlan([w, s, e, n], size, z) {
   return plan;
 }
 
-/** The wasm file, also when the server names its type wrongly. */
+/** The wasm file, also when the server names its type wrongly. Sends "drop-bytes" for each piece that comes in: index.html tells a slow line from a dead one by it. */
 export async function loadWasm(url, imports = {}, get = (u) => fetch(u)) {
   let reply;
   try { reply = await get(url); } catch (cause) { throw new NetError("offline", "The city engine did not load. Check the connection and try again.", { cause }); }
   if (!reply.ok) throw new NetError("server", `The city engine did not load (${reply.status}).`, { status: reply.status });
+  // Counted on a copy: the browser keeps the compiled engine for the next visit only from its own reply, not from one put together here.
+  (async () => { for (const pieces = reply.clone().body.getReader(); !(await pieces.read()).done;) globalThis.dispatchEvent?.(new Event("drop-bytes")); })().catch(() => {});
   // Streaming refuses the type with anything after it, such as a charset.
   if (/^\s*application\/wasm\s*$/i.test(reply.headers.get("content-type") ?? "")) return (await WebAssembly.instantiateStreaming(reply, imports)).instance;
   return (await WebAssembly.instantiate(await reply.arrayBuffer(), imports)).instance;
