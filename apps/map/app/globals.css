@@ -1450,6 +1450,15 @@ body {
     bottom: 96px;
   }
 }
+/* A finger's place on the credits is higher than their words: the voice bar stands over all of it. */
+@media (min-width: 768px) and (min-height: 481px) and (pointer: coarse) {
+  .map-voice {
+    margin-bottom: 44px;
+  }
+  main:has(.map-voice) .map-screener {
+    bottom: 116px;
+  }
+}
 /* No room beside an open clock: the voice bar has a row of its own over it, as on a phone. */
 @media (min-width: 768px) and (max-width: 1100px) and (min-height: 481px) {
   .map-voice:has(+ .map-timeline) {
