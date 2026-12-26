@@ -1,7 +1,7 @@
 // Joins the engine (drop.wasm), the renderer (look.js), the network and the controls, and runs the frame loop.
 import { createNet, loadWasm, NetError } from "./net.js";
 import { createInput } from "./input.js";
-import { drawMinimap, mapFeatures } from "./minimap.js";
+import { createMinimap, mapFeatures } from "./minimap.js";
 
 const ABI = 2;
 /** Cars and people, then broad, needle and palm trees, a signal and a street lamp. */
@@ -720,20 +720,16 @@ export async function start({ search = location.search, wasm = null, createLook 
     minimapAt = 0;
     view.focus({ preventScroll: true });
   };
+  const showMap = createMinimap($("minimap-view"));
   function drawMap(now) {
     // Not offsetParent: that is null for everything that is placed "fixed", shown or not.
-    if (now - minimapAt < 100 || touching || !minimap.clientWidth) return;
-    // Read only where the map is shown, and one cell a picture: reading takes longer than drawing.
+    if (now < minimapAt || touching || !minimap.clientWidth) return;
+    // Read only where the map is shown, and one cell a picture.
     const unread = [...cells.values()].find((c) => c.standing && c.reply && !c.map);
     if (unread) { unread.map = mapFeatures(unread.reply.scene); return; }
-    minimapAt = now;
-    const canvas = $("minimap-view");
     const wide = minimap.getAttribute("aria-expanded") === "true";
-    drawMinimap(canvas.getContext("2d"), {
-      width: canvas.width, height: canvas.height, lat: here.lat, lon: here.lon, facing,
-      radiusM: wide ? 500 : 250,
-      cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map),
-    });
+    const behind = showMap({ lat: here.lat, lon: here.lon, facing, radiusM: wide ? 500 : 250, cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map) });
+    minimapAt = behind ? 0 : now + 100;
   }
 
   // Frame loop
