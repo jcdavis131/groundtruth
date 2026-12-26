@@ -13,6 +13,9 @@ const EXAMPLE = "?lat=30.2672&lon=-97.7431";
 const VECTORS = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
 const NO_LINE = "There is no connection. The city goes on when it is back.";
 const AHEAD = "Part of the city ahead did not load. Trying again.";
+const NO_MAP = "There is no map of part of the area ahead.";
+const LOADING = "The next part of the city is still loading.";
+const NO_STREETS = "No public streets for cars are mapped here. Streets and paths for people on foot are not drawn yet.";
 const NO_PICTURE = "The picture stopped and did not come back. Reload the page.";
 const $ = (id) => document.getElementById(id);
 
@@ -311,6 +314,8 @@ export async function start({ search = location.search, wasm = null, createLook 
     closed.delete(NO_LINE);
     for (const cell of cells.values()) if (cell.state === "asking") cell.line = true;
     askAgain(false);
+    // It was the line, not the weather service: no long wait, but no more than one question a minute either.
+    if (skyCut) skyAgain = Math.min(skyAgain, skyAt + 60_000);
   });
   addEventListener("offline", () => {
     for (const cell of cells.values()) if (cell.state === "asking") {
@@ -336,7 +341,7 @@ export async function start({ search = location.search, wasm = null, createLook 
         if (!arrival.over) return stopCentre(cell, "Streets are in, but ground heights did not answer.", true, reply.about.retryAfterMs);
         // Without heights this cell would sit at the wrong level beside its neighbours: ask again later.
         putOff(cell, reply.about.retryAfterMs);
-        return notice(navigator.onLine === false ? NO_LINE : "Some ground heights are not answering, so part of the city is missing. Trying again.", true);
+        return trouble(cell, "Some ground heights are not answering, so part of the city is missing. Trying again.");
       }
       cell.reply = reply;
       cell.state = "ready";
@@ -351,9 +356,10 @@ export async function start({ search = location.search, wasm = null, createLook 
         cell.held = cell.again = Infinity;
         // Not on its way any more, so it holds up no passing message.
         cell.tries = 0;
-        return notice("There is no map of part of the area ahead.");
+        cell.why = NO_MAP;
+        return notice(NO_MAP);
       }
-      notice(navigator.onLine === false ? NO_LINE : AHEAD, true);
+      trouble(cell, AHEAD);
     }
   }
   async function renew(cell) {
@@ -426,7 +432,8 @@ export async function start({ search = location.search, wasm = null, createLook 
         if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
         else {
           putOff(cell, 0, false);
-          notice("Part of the city ahead could not be built. Trying again.", true);
+          cell.why = "Part of the city ahead could not be built. Trying again.";
+          notice(cell.why, true);
         }
       }
       return true;
@@ -474,7 +481,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, line: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, line: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, why: "", standing: false, lacking: false, renewing: false, fresh: false };
         cells.set(key, cell);
         centre ??= cell;
       }
@@ -504,7 +511,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     for (const date of [about.osmDate, about.buildingsDate]) if (date) facts.osm.add(date.slice(0, 10));
     if (about.heights === "partial") facts.heightGaps = true;
     if (about.heights === "none") facts.unmeasured = true;
-    if (about.cutShort && !facts.cutShort) { facts.cutShort = true; notice("This place has more buildings or streets than the source sends at once, so some mapped ones are missing."); setTimeout(() => { if ($("notice").firstElementChild.textContent.startsWith("This place has more")) $("notice").hidden = true; }, 12_000); }
+    if (about.cutShort && !facts.cutShort) { facts.cutShort = true; brief("This place has more buildings or streets than the source sends at once, so some mapped ones are missing."); }
     if (!facts.heights || !["flat", "none"].includes(about.heights)) facts.heights = about;
     say($("credit-ground"), facts.heights.ground === "tiles" ? " \u00b7 Ground: Terrain Tiles" : facts.heights.ground === "usgs" ? " \u00b7 Ground: USGS 3DEP" : "");
     if (about.thinned) facts.thinned = true;
@@ -524,6 +531,10 @@ export async function start({ search = location.search, wasm = null, createLook 
     tryNow.hidden = words !== NO_LINE;
     $("notice").hidden = false;
   };
+  /** News, not a trouble: goes by itself after 12 seconds. */
+  const brief = (words) => { notice(words); setTimeout(() => { if ($("notice").firstElementChild.textContent === words) $("notice").hidden = true; }, 12_000); };
+  /** `why` is told again at the edge of this block, should the notice be closed by then. */
+  const trouble = (cell, words) => { cell.why = words; notice(navigator.onLine === false ? NO_LINE : words, true); };
   // Not every browser notices that the connection is back.
   const tryNow = Object.assign(document.createElement("button"), { className: "key", textContent: "Try now", hidden: true, onclick: () => { askAgain(true); view.focus({ preventScroll: true }); } });
   $("notice-close").before(tryNow, " ");
@@ -543,6 +554,38 @@ export async function start({ search = location.search, wasm = null, createLook 
     hintLeft = seconds;
   };
   $("hint").classList.add("gone");
+
+  // The engine lets nobody off the loaded city. On foot, by car and in the air one is stopped within 3 cm of its edge; on foot one may still slide along it.
+  const EDGE_M = 0.5;
+  let [pushing, atEdge, edgeWords, toldStreets] = [false, 0, "", false];
+  /** Tells whoever tries to go on why they cannot, for as long as they try. */
+  function tellEdge() {
+    const gap = ([w, s, e, n]) => Math.hypot(Math.max(w - scene.x, 0, scene.x - e), Math.max(s - scene.y, 0, scene.y - n));
+    const cell = [...cells.values()].find((c) => !c.standing && gap(c.box) < EDGE_M);
+    const box = $("hint");
+    const other = !box.classList.contains("gone") && box.firstElementChild.textContent !== edgeWords;
+    const shown = !box.classList.contains("gone") && !other;
+    if (!cell && shown) box.classList.add("gone");
+    atEdge = cell && pushing ? atEdge + 1 : 0;
+    // Taken out of the spoken line, or the next edge would be a silent one: unchanged words are not read out again.
+    if (!atEdge && !shown && edgeWords && $("live").textContent === edgeWords) tell("");
+    // Another hint, such as the keys at the landing, is read first.
+    if (atEdge < 2 || other) return;
+    const words = navigator.onLine === false && cell.why !== NO_MAP ? NO_LINE : cell.why || LOADING;
+    // The notice may say it already.
+    if (!$("notice").hidden && $("notice").firstElementChild.textContent === words) { if (shown) box.classList.add("gone"); return; }
+    if (!shown || words !== edgeWords) tell(words);
+    edgeWords = words;
+    hint(words, 4);
+  }
+  /** Venice: houses, squares and water, and not one street that the map part asks for. Once a visit, and never in the place of another message. */
+  function tellStreets() {
+    if (toldStreets || !$("notice").hidden) return;
+    const about = [...cells.values()].find((c) => c.standing && inside(c.box))?.reply?.about;
+    if (!about?.noRoads || about.noBuildings || about.buildingsFailed) return;
+    toldStreets = true;
+    brief(NO_STREETS);
+  }
 
   function land() {
     arrival.over = true;
@@ -619,18 +662,22 @@ export async function start({ search = location.search, wasm = null, createLook 
   }
 
   // Weather
-  let skyAt = -Infinity;
+  let [skyAt, skyAgain, skyTries, skyCut] = [-Infinity, -Infinity, 0, false];
   async function loadSky() {
     skyAt = performance.now();
+    skyAgain = skyAt + 600_000;
     try {
-      const sky = await net.weather(here.lat, here.lon);
+      const sky = await net.weather(here.lat, here.lon, undefined, skyTries ? 1 : 2);
+      [skyTries, skyCut] = [0, false];
       facts.sky = sky;
       Object.assign(scene.weather, { cloud: sky.cloud, wet: sky.wet, visibilityM: sky.visibilityM, wind: sky.wind });
       say($("sky"), `${sky.words}${sky.tempC == null ? "" : `, ${Math.round(sky.tempC * 1.8 + 32)} °F (${Math.round(sky.tempC)} °C)`}`);
       say($("sky-source"), `Weather: ${sky.source}`);
     } catch (error) {
       if (!(error instanceof NetError)) console.error(error);
-      skyAt = performance.now() - 540_000;
+      // The whole site shares one free allowance: after 1, 2, 4, 8, 16 and then every 30 minutes, not every minute.
+      skyAgain = performance.now() + Math.max(error.retryAfterMs ?? 0, Math.min(1_800_000, 60_000 * 2 ** skyTries++));
+      skyCut = error.kind === "offline";
       // An older report stays up with its own time in the info panel.
       if (!facts.sky) { say($("sky"), "Weather not available"); say($("sky-source"), "Sky drawn partly cloudy"); }
     }
@@ -639,7 +686,7 @@ export async function start({ search = location.search, wasm = null, createLook 
   const told = { sky: undefined, live: true };
   function fillInfo() {
     say($("osm-date"), facts.osm.size ? `Map data ${facts.osm.size > 1 ? "dated" : "as of"} ${span(facts.osm)}.` : "The source gave no date.");
-    say($("osm-gaps"), `Not everything is mapped, least of all single trees.${facts.cutShort ? " Here some mapped buildings or streets are left out too: the older source sends at most 1,200 buildings and 800 streets for a block of about 1 km." : ""}${facts.thinned ? " This place holds more than one reply carries, so some mapped lamps, trees or green areas are left out." : ""}${[...cells.values()].some((c) => c.standing && c.reply?.about.plain) ? " Water, green areas, trees and signals are missing in part of what you see: their source did not answer." : ""}`);
+    say($("osm-gaps"), `Not everything is mapped, least of all single trees. Mapped, but not drawn yet: foot and bike paths, streets closed to cars, service roads and private roads.${facts.cutShort ? " Here some mapped buildings or streets are left out too: the older source sends at most 1,200 buildings and 800 streets for a block of about 1 km." : ""}${facts.thinned ? " This place holds more than one reply carries, so some mapped lamps, trees or green areas are left out." : ""}${[...cells.values()].some((c) => c.standing && c.reply?.about.plain) ? " Water, green areas, trees and signals are missing in part of what you see: their source did not answer." : ""}`);
     const h = facts.heights;
     const measured = h && ["ready", "partial", "stale"].includes(h.heights);
     $("heights-usgs").hidden = !(measured && h.ground === "usgs");
@@ -689,6 +736,8 @@ export async function start({ search = location.search, wasm = null, createLook 
     say(pads.action, mode === 1 ? "Get out" : "Car");
     pads.action.classList.toggle("ready", s.nearCar);
     $("near").hidden = touching || !s.nearCar;
+    tellEdge();
+    tellStreets();
     if (!$("info").hidden) fillInfo();
     if (now - savedAt > 5000) {
       savedAt = now;
@@ -793,6 +842,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     // Read while waiting too, so that keys pressed then are not acted on at landing.
     const given = input.read(dt);
     engine.advance(dt, arrival.over ? given : still, wide / Math.max(1, high), scene);
+    pushing = Boolean(given.ahead || given.side);
     // Drawn before any other engine call: those may grow the memory and empty the views in `scene`.
     look.draw(scene);
     // Loading work is not the drawing's fault: those frames do not count against the scale.
@@ -800,7 +850,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     frames++;
     if (heavyWork()) skip = 2;
     if (now - streamAt > 250) { streamAt = now; stream(now); }
-    if (now - skyAt > 600_000) loadSky();
+    if (now > skyAgain) loadSky();
     if (hintLeft > 0 && (hintLeft -= dt) <= 0) $("hint").classList.add("gone");
   }
   const run = () => { if (!handle && !lost && !dead && !document.hidden) { last = performance.now(); skip = 2; handle = requestAnimationFrame(tick); } };

@@ -13,6 +13,7 @@ which crossings have mapped traffic signals, and building heights where they are
   reply carries, lamps, then trees, then green areas are left out, and the page says so. When that route does not
   answer, /api/world/scene is read instead: it has no water, green areas, trees or signals, and holds at most 1,200
   buildings and 800 streets; the page says that too and asks again.
+  Mapped, but not drawn yet: foot and bike paths, streets closed to cars, service roads and private roads.
   Names of shops, people and companies are never read or shown.
 
 Ground heights: one of these two for a whole visit; the page names the one in use

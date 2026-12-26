@@ -974,7 +974,10 @@ function fakes() {
       if (window.fakeNorth) { y += window.fakeNorth; window.fakeNorth = 0; }
       if (!loaded.size) return;
       heading += yaw; pitch += look; speed = ahead * (buttons & 1 ? 5 : 1.5); if (window.fakeMode !== undefined) mode = window.fakeMode;
+      const [before, stood] = [[x, y], loaded.has(cell().join())];
       x += Math.sin(heading) * speed * dt; y += Math.cos(heading) * speed * dt;
+      // Like the real one: nobody walks off the loaded blocks. Only `fakeJump` does.
+      if (stood && !loaded.has(cell().join())) { [x, y] = before; speed = 0; }
     },
     frame: (aspect) => {
       if (Math.random() < 0.05) grow();
@@ -1038,7 +1041,7 @@ async function visit({ realLook = false, size = { width: 1280, height: 720 }, se
     // USGS says no here, so that these tests see the site's own route; the net tests cover the direct way.
     if (url.hostname === "elevation.nationalmap.gov") return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" }).catch(() => {});
     seen.push(url.pathname + url.search);
-    const own = answer?.(url, seen);
+    const own = await answer?.(url, seen);
     if (own) return route.fulfill(own).catch(() => {});
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body }).catch(() => {});
     if (isStreets(url.href)) return json(scene);
