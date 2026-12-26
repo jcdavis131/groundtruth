@@ -328,9 +328,9 @@ fn made_up_foot_streets_neither_crash_nor_stall() {
     let away = |n: usize, y: f64| (0..n).map(|k| [9000.0 + (k % 2) as f64, y]).collect::<Vec<_>>();
     let on_one_node = |id: usize| on_the_ground(deck(id, &[7; 2000], near(&away(2000, id as f64))));
     // Bridges over ten streets lead to a node where 25,000 more begin, each of those in a place of its own.
-    let mut hub: Vec<Value> = (0..800)
+    let mut hub: Vec<Value> = (0..2_400)
         .map(|k| {
-            let (x, y) = ((k % 10) as f64 * 90.0 - 406.0, (k / 10) as f64 * 11.0 - 440.0);
+            let (x, y) = ((k % 10) as f64 * 90.0 - 406.0, (k / 10) as f64 * 3.7 - 440.0);
             deck(50_000 + k, &[7, 300_000 + k as i64], near(&[[x, y], [x + 12.0, y]]))
         })
         .collect();
@@ -343,7 +343,7 @@ fn made_up_foot_streets_neither_crash_nor_stall() {
         ("one node 40,000 times in twenty foot streets", vec![], (0..20).map(|k| on_one_node(20 + k)).collect()),
         ("one node 40,000 times in one street", vec![road(&f, 10, &[7; 40_000], &away(40_000, 0.0), "residential")], vec![]),
         (
-            "800 bridges that lead to 25,000 more",
+            "2,400 bridges that lead to 25,000 more",
             (0..10)
                 .map(|k| {
                     road(
@@ -400,7 +400,7 @@ fn made_up_foot_streets_neither_crash_nor_stall() {
         let said = c.notes.iter().any(|n| n.contains("leading to more than a block can hold"));
         assert_eq!(
             said,
-            ["44,100", "a star of 3,000 short", "bridges across the world", "1,500 bridges", "800 bridges"].iter().any(|w| what.starts_with(w)),
+            ["44,100", "a star of 3,000 short", "bridges across the world", "1,500 bridges", "2,400 bridges"].iter().any(|w| what.starts_with(w)),
             "{what}: {:?}",
             c.notes
         );
@@ -472,6 +472,58 @@ fn what_is_too_much_is_left_out_by_number_and_said() {
         let (one, other) = (left(ways.clone()), left(ways.into_iter().rev().collect()));
         assert!(one == other, "{kind}: {} and {} are left", one.len(), other.len());
         assert!((50..250).contains(&one.len()) && one[0] == 0, "{kind}: {} are left, the first at {}", one.len(), one[0]);
+    }
+}
+
+/// Twelve streets begin at one node, and the widest two are the last ones in the reply: the crossing still reaches as far as those.
+#[test]
+fn a_crossing_reaches_to_the_edge_of_its_widest_street() {
+    let (key, f) = (CellKey::at(LAT, LON), Frame::new(LAT, LON));
+    let arm = |id: usize, turn: f64, width: f64| {
+        let (s, c) = turn.to_radians().sin_cos();
+        let mut r = road(&f, id, &[7, 1000 + id as i64], &[[0.0, 0.0], [200.0 * c, 200.0 * s]], "residential");
+        r["widthM"] = json!(width);
+        r
+    };
+    let mut streets = vec![arm(100, 0.0, 6.0)];
+    streets.extend([30.0, 55.0, 120.0, 150.0, 180.0, 210.0, 240.0, 300.0, 330.0].into_iter().enumerate().map(|(k, turn)| arm(101 + k, turn, 4.0)));
+    streets.extend([arm(200, 90.0, 24.0), arm(201, 270.0, 24.0)]);
+    let mut city = City::default();
+    city.add(parse_cell(&mut f.clone(), key, &scene(streets, vec![]), None).expect("cell"));
+    let m = mesh_cell(city.cell(key).expect("cell"), &city);
+    let east: Vec<_> = m.vertices.iter().filter(|v| v.normal[3] == 1 && v.data[1] == 300 && v.pos[0] > 40.0 && v.pos[0] < 100.0).collect();
+    assert!(!east.is_empty());
+    for v in east {
+        // The street's other end, 200 m out, counts as well.
+        assert!((v.data[3] as f32 / 10.0 - (v.pos[0] - 12.0).min(200.0 - v.pos[0])).abs() < 0.15, "{:?} is {} dm from the crossing", v.pos, v.data[3]);
+    }
+}
+
+/// The nearest wall counts, wherever it stands along a street. One that is mapped as very narrow is told as well when it runs through a house.
+#[test]
+fn a_street_is_as_wide_as_its_narrowest_gap() {
+    let key = CellKey::at(LAT, LON);
+    let f = Frame::new(LAT, LON);
+    let square = |id: usize, x: f64, y: [f64; 2]| house(&f, id, &[[x, y[0]], [x + 20.0, y[0]], [x + 20.0, y[1]], [x, y[1]]], Some(9.0));
+    let look = |width: Option<f64>, houses: Vec<Value>| {
+        let mut r = road(&f, 1, &[1, 2], &[[-100.0, 0.0], [100.0, 0.0]], "primary");
+        r["widthM"] = json!(width);
+        let cell = parse_cell(&mut f.clone(), key, &scene(vec![r], houses), None).expect("cell");
+        let told: Vec<String> = cell.notes.iter().filter(|n| n.contains("stretch")).cloned().collect();
+        (cell.roads[0].half_width, told)
+    };
+    let narrowed = "1 street stretches were narrowed to fit between buildings.".to_string();
+    let tight = "1 street stretches run closer than 2.4 m to a mapped building or through one.".to_string();
+    // First 2.9 m from the middle, further on 2.7 m; then both on the same stretch, one on each side.
+    for (second, y) in [(40.0, [2.7, 20.0]), (-60.0, [-20.0, -2.7])] {
+        let (half, told) = look(None, vec![square(10, -60.0, [2.9, 20.0]), square(11, second, y)]);
+        assert!((half - 2.6).abs() < 0.02, "{half}");
+        assert_eq!(told, [narrowed.clone()]);
+    }
+    for width in [3.0, 4.8, 9.0] {
+        let (half, told) = look(Some(width), vec![square(10, 40.0, [-10.0, 10.0])]);
+        assert!((half - (width as f32 / 2.0).min(2.4)).abs() < 1e-3, "{half}");
+        assert_eq!(told, [narrowed.clone(), tight.clone()], "{width} m wide");
     }
 }
 

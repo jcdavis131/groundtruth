@@ -252,6 +252,8 @@ pub(crate) fn narrow(ways: &mut [Way], walls: &[(F2, F2)], area: [f64; 4]) -> (u
     for w in ways.iter_mut().filter(|w| !w.raised() && !w.tunnel) {
         let least = if w.class == FOOT { NARROWEST_ON_FOOT } else { NARROWEST };
         let mut gap = w.half + 0.1;
+        // It gets no narrower than that, however close the next wall is. A millimetre less, for the rounding.
+        let enough = least.min(w.half) - 1e-3;
         'way: for pair in w.points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let steps = ((b[0] - a[0]).hypot(b[1] - a[1]) / 1.0).ceil().max(1.0) as usize;
@@ -262,10 +264,9 @@ pub(crate) fn narrow(ways: &mut [Way], walls: &[(F2, F2)], area: [f64; 4]) -> (u
                 bins.near([p[0] - gap, p[1] - gap], [p[0] + gap, p[1] + gap], |i| {
                     let (u, v) = walls[i as usize];
                     gap = gap.min(dist2(p, closest(p, u, v).0).sqrt());
-                    gap - 0.1 >= least
+                    gap - 0.1 >= enough
                 });
-                // It gets no narrower than that, however close the next wall is.
-                if gap - 0.1 < least {
+                if gap - 0.1 < enough {
                     break 'way;
                 }
             }
