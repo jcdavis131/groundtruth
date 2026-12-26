@@ -1,7 +1,7 @@
 // Joins the engine (drop.wasm), the renderer (look.js), the network and the controls, and runs the frame loop.
 import { createNet, loadWasm, NetError } from "./net.js";
 import { createInput } from "./input.js";
-import { drawMinimap, mapFeatures } from "./minimap.js";
+import { createMinimap, mapFeatures } from "./minimap.js";
 
 const ABI = 2;
 /** Cars and people, then broad, needle and palm trees, a signal and a street lamp. */
@@ -437,7 +437,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     return false;
   }
   function put(cell) {
-    cell.map = mapFeatures(cell.reply.scene);
+    cell.map = null;
     // Replacing a cell: take the old one out, but never down to none, or the engine lands the player again.
     if (cell.standing && [...cells.values()].some((c) => c !== cell && c.standing)) engine.removeCell(cell.cx, cell.cy);
     engine.addCell(cell.cx, cell.cy, cell.reply.scene, cell.reply.terrain, (mesh) => look.addCell(cell.key, { ...mesh, box: cell.box }));
@@ -720,16 +720,16 @@ export async function start({ search = location.search, wasm = null, createLook 
     minimapAt = 0;
     view.focus({ preventScroll: true });
   };
+  const showMap = createMinimap($("minimap-view"));
   function drawMap(now) {
-    if (now - minimapAt < 100 || !minimap.offsetParent) return;
-    minimapAt = now;
-    const canvas = $("minimap-view");
+    // Not offsetParent: that is null for everything that is placed "fixed", shown or not.
+    if (now < minimapAt || touching || !minimap.clientWidth) return;
+    // Read only where the map is shown, and one cell a picture.
+    const unread = [...cells.values()].find((c) => c.standing && c.reply && !c.map);
+    if (unread) { unread.map = mapFeatures(unread.reply.scene); return; }
     const wide = minimap.getAttribute("aria-expanded") === "true";
-    drawMinimap(canvas.getContext("2d"), {
-      width: canvas.width, height: canvas.height, lat: here.lat, lon: here.lon, facing,
-      radiusM: wide ? 500 : 250,
-      cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map),
-    });
+    const behind = showMap({ lat: here.lat, lon: here.lon, facing, radiusM: wide ? 500 : 250, cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map) });
+    minimapAt = behind ? 0 : now + 100;
   }
 
   // Frame loop
