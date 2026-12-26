@@ -9,6 +9,11 @@ const MODELS = [0, 1, 2, 3, 10, 30, 31, 32, 40, 41];
 const WORDS = ["Walking", "Driving", "Flying"];
 const MPH = 2.236936;
 const EXAMPLE = "?lat=30.2672&lon=-97.7431";
+/** The smallest program with a 128-bit vector in it: the engine file is full of them. */
+const VECTORS = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+const NO_LINE = "There is no connection. The city goes on when it is back.";
+const AHEAD = "Part of the city ahead did not load. Trying again.";
+const NO_PICTURE = "The picture stopped and did not come back. Reload the page.";
 const $ = (id) => document.getElementById(id);
 
 /** The place in the address, or null. Heading in degrees (`hd`, the map's own name for it, or `heading`), NaN for "along the street". `from` is only ever a path on this site. */
@@ -178,16 +183,30 @@ export async function start({ search = location.search, wasm = null, createLook 
     item.dataset.state = state;
     say(item.lastElementChild, words);
   };
-  const stopped = (words, { retry = null, flat = null } = {}) => {
+  const reload = () => location.reload();
+  let countdown = 0;
+  /** `until`: the moment up to which the source asked us to wait, so the button would send nothing before it. */
+  const stopped = (words, { retry = null, flat = null, label = "Try again", until = 0 } = {}) => {
+    clearInterval(countdown);
     say($("arrival-message"), words);
     for (const [id, act] of [["retry", retry], ["flat", flat]]) {
       $(id).hidden = !act;
-      $(id).onclick = act && (() => { say($("arrival-message"), ""); $("retry").hidden = $("flat").hidden = true; act(); });
+      $(id).onclick = act && (() => { stopped(""); act(); });
     }
+    const wait = () => {
+      const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      $("retry").disabled = left > 0;
+      say($("retry"), left ? `${label} in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : label);
+      return left;
+    };
+    if (!wait()) return;
+    // "You can try again now." may still stand there from the wait before.
+    tell("");
+    countdown = setInterval(() => { if (!wait()) { clearInterval(countdown); tell("You can try again now."); } }, 1000);
   };
-  const over = (error) => {
+  const over = (error, retry = reload) => {
     for (const li of document.querySelectorAll("#steps li")) if (li.dataset.state !== "done") { li.dataset.state = "failed"; say(li.lastElementChild, "Not loaded"); }
-    stopped(error, { retry: () => location.reload() });
+    stopped(error, { retry });
     return null;
   };
 
@@ -205,11 +224,14 @@ export async function start({ search = location.search, wasm = null, createLook 
 
   const gl = view.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance" });
   if (!gl) return over("This browser cannot draw the city: it has no WebGL 2, or graphics are switched off in its settings.");
+  // From the start: a picture lost without this is never given back.
+  view.addEventListener("webglcontextlost", (event) => event.preventDefault());
 
   let engine;
   let look;
   const newLook = () => {
-    const made = createLook(gl, { quality: small ? "low" : "medium", reducedMotion: calm.matches });
+    // The engine keeps every cell, so the renderer need not.
+    const made = createLook(gl, { quality: small ? "low" : "medium", reducedMotion: calm.matches, keep: false });
     made.setModels(engine.models());
     made.setStars(engine.stars());
     return made;
@@ -222,11 +244,18 @@ export async function start({ search = location.search, wasm = null, createLook 
     createLook = make;
     engine = createEngine(exports);
     engine.open(place.lat, place.lon, place.heading, Date.now() / 1000);
-    look = newLook();
   } catch (error) {
     console.error(error);
+    if (!(error instanceof NetError) && !globalThis.WebAssembly?.validate(VECTORS)) return over("This browser cannot run the city. Update it, or open this page in another browser.", null);
     // Our own errors are plain sentences; the browser's are not.
     return over(error instanceof NetError || error.name === "Error" ? error.message : "The city engine did not load. Check the connection and try again.");
+  }
+  try {
+    look = newLook();
+  } catch (error) {
+    // The driver's own words help nobody but us.
+    console.error(error);
+    return over("The city could not be drawn here. Try again, or open the page in another browser.");
   }
 
   // Cells: key "cx,cy" -> its record, from first asked for to dropped.
@@ -238,6 +267,8 @@ export async function start({ search = location.search, wasm = null, createLook 
   const count = (state) => { let n = 0; for (const c of cells.values()) if (c.state === state) n++; return n; };
 
   const progress = (p) => {
+    // An answer that is a refusal: the connection is not the only trouble of this cell.
+    if (p.status && cells.has(p.key)) cells.get(p.key).met = true;
     if (arrival.over) return;
     // The photo has no key; until the centre is in, only its photo is asked for.
     if (p.key && centre && p.key !== centre.key) return;
@@ -251,9 +282,50 @@ export async function start({ search = location.search, wasm = null, createLook 
   };
   net ??= createNet({ api: "", onProgress: progress });
 
+  /** A hurried try that a lost connection cut off is counted: a silent service has no refusal to count. After a moment only it may come once more, a longer one may not. */
+  const spend = (cell) => { cell.spent += performance.now() - cell.began > 5000 ? 2 : 1; };
+  /** The next try, later each time. `held`: the earliest that a new connection may bring it. Only a try that was `cut` off is hurried: a service in trouble is not. */
+  function putOff(cell, waitMs = 0, cut = navigator.onLine === false) {
+    const now = performance.now();
+    cell.state = "failed";
+    // A hurried try comes on top: the cell's own next one stays where it was.
+    cell.again = Math.max(now + waitMs, cell.own > now ? cell.own : now + later(cell.tries++));
+    cell.held = cut ? now + waitMs : cell.again;
+    if (cell.own && (cell.met || !cut)) cell.spent = 2;
+    // The requests can break a moment before the page hears "offline".
+    else if (cell.own && cell.line) spend(cell);
+    [cell.own, cell.met] = [0, false];
+  }
+  /** The connection is back, or somebody says so. stream() asks, two at a time as ever. */
+  function askAgain(pressed) {
+    // A line that comes and goes must not set the pace for a service in trouble.
+    for (const cell of cells.values()) if (cell.state === "failed" && cell.held < cell.again && (pressed || cell.spent < 2)) [cell.own, cell.again] = [cell.again, cell.held];
+    const note = $("notice");
+    if (note.hidden || note.firstElementChild.textContent !== NO_LINE) return;
+    note.hidden = true;
+    // Goes by itself once the cells are there.
+    notice(AHEAD, true);
+  }
+  addEventListener("online", () => {
+    // The next loss is news again.
+    closed.delete(NO_LINE);
+    for (const cell of cells.values()) if (cell.state === "asking") cell.line = true;
+    askAgain(false);
+  });
+  addEventListener("offline", () => {
+    for (const cell of cells.values()) if (cell.state === "asking") {
+      if (cell.own) spend(cell);
+      // Counted: putOff() does not count it again.
+      cell.line = false;
+    }
+  });
+
   const asked = ({ cx, cy, lat, lon, radius }) => ({ cx, cy, lat, lon, radius });
   async function load(cell) {
     cell.state = "asking";
+    cell.began = performance.now();
+    // There is a connection during this try, and its loss is not counted yet.
+    cell.line = navigator.onLine !== false;
     cell.stop = new AbortController();
     try {
       const reply = await net.cell({ ...asked(cell), flat, fresh: cell.fresh }, cell.stop.signal);
@@ -261,11 +333,10 @@ export async function start({ search = location.search, wasm = null, createLook 
       if (reply.about.heights === "failed") {
         cell.reply = null;
         // The first cell fixes the height of the whole visit, so it is never guessed.
-        if (!arrival.over) return stopCentre(cell, "Streets are in, but ground heights did not answer.", true);
+        if (!arrival.over) return stopCentre(cell, "Streets are in, but ground heights did not answer.", true, reply.about.retryAfterMs);
         // Without heights this cell would sit at the wrong level beside its neighbours: ask again later.
-        cell.state = "failed";
-        cell.again = performance.now() + Math.max(reply.about.retryAfterMs, later(cell.tries++));
-        return notice("Some ground heights are not answering, so part of the city is missing. Trying again.", true);
+        putOff(cell, reply.about.retryAfterMs);
+        return notice(navigator.onLine === false ? NO_LINE : "Some ground heights are not answering, so part of the city is missing. Trying again.", true);
       }
       cell.reply = reply;
       cell.state = "ready";
@@ -273,17 +344,16 @@ export async function start({ search = location.search, wasm = null, createLook 
       if (cell.stop.signal.aborted) return;
       if (!(error instanceof NetError)) console.error(error);
       const words = error instanceof NetError ? error.message : "The streets could not be read.";
-      if (cell === centre && !arrival.over) return stopCentre(cell, `The streets here did not load. ${words}`, false);
-      cell.state = "failed";
+      if (cell === centre && !arrival.over) return stopCentre(cell, `The streets here did not load. ${words}`, false, error.retryAfterMs);
+      putOff(cell, error.retryAfterMs);
       if (error.status === 400) {
         // The site will say the same every time.
-        cell.again = Infinity;
+        cell.held = cell.again = Infinity;
         // Not on its way any more, so it holds up no passing message.
         cell.tries = 0;
         return notice("There is no map of part of the area ahead.");
       }
-      cell.again = performance.now() + Math.max(error.retryAfterMs ?? 0, later(cell.tries++));
-      notice("Part of the city ahead did not load. Trying again.", true);
+      notice(navigator.onLine === false ? NO_LINE : AHEAD, true);
     }
   }
   async function renew(cell) {
@@ -300,11 +370,15 @@ export async function start({ search = location.search, wasm = null, createLook 
     } finally { cell.renewing = false; }
     if (cell.state === "in") cell.again = Math.max(cell.again, performance.now() + later(cell.tries++));
   }
-  function stopCentre(cell, words, canBeFlat) {
+  /** What the start card says about a centre that has stopped. */
+  let card = [];
+  function stopCentre(cell, words, canBeFlat, waitMs = 0) {
     cell.state = "stopped";
     if (!canBeFlat && $("step-heights").dataset.state === "busy") step("heights", "wait", "Waiting for the streets");
     const go = () => { cell.state = "new"; };
-    stopped(words, { retry: go, flat: canBeFlat ? () => { flat = true; step("heights", "done", "Left out: the ground is flat"); notice("Ground heights did not load, so the ground is flat here."); go(); } : null });
+    card = [words, { retry: go, until: Date.now() + waitMs, flat: canBeFlat ? () => { flat = true; step("heights", "done", "Left out: the ground is flat"); notice("Ground heights did not load, so the ground is flat here."); go(); } : null }];
+    // The lost picture comes first: this is said once it is back.
+    if (!gone) stopped(...card);
   }
 
   async function loadPhoto(cell, size) {
@@ -350,7 +424,10 @@ export async function start({ search = location.search, wasm = null, createLook 
         cell.fresh = true;
         if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
         if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
-        else { cell.state = "failed"; cell.again = performance.now() + later(cell.tries++); }
+        else {
+          putOff(cell, 0, false);
+          notice("Part of the city ahead could not be built. Trying again.", true);
+        }
       }
       return true;
     }
@@ -397,7 +474,7 @@ export async function start({ search = location.search, wasm = null, createLook 
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
+        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, line: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, standing: false, lacking: false, renewing: false, fresh: false };
         cells.set(key, cell);
         centre ??= cell;
       }
@@ -444,14 +521,20 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (closed.has(words)) return;
     passing = forNow;
     say($("notice").firstElementChild, words);
+    tryNow.hidden = words !== NO_LINE;
     $("notice").hidden = false;
   };
+  // Not every browser notices that the connection is back.
+  const tryNow = Object.assign(document.createElement("button"), { className: "key", textContent: "Try now", hidden: true, onclick: () => { askAgain(true); view.focus({ preventScroll: true }); } });
+  $("notice-close").before(tryNow, " ");
   $("notice-close").onclick = () => {
     closed.add($("notice").firstElementChild.textContent);
     $("notice").hidden = true; view.focus({ preventScroll: true });
   };
   let hintLeft = 0;
   const hint = (words, seconds, label = "", act = null) => {
+    // One without an end holds the only way on: no other takes its place.
+    if (hintLeft === Infinity && seconds !== Infinity) return;
     say($("hint").firstElementChild, words);
     $("hint-do").hidden = !act;
     say($("hint-do"), label);
@@ -491,6 +574,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (name === "info") fillInfo();
     ($(name).querySelector("input") ?? $(name).querySelector("button")).focus({ preventScroll: true });
   };
+  const shut = () => { if (panels.some((p) => !$(p).hidden)) { show(null); view.focus({ preventScroll: true }); } };
   const toggle = (name) => { const open = !$(name).hidden; show(open ? null : name); if (open) view.focus({ preventScroll: true }); };
   for (const p of panels) {
     $(`${p}-button`).onclick = () => toggle(p);
@@ -503,7 +587,7 @@ export async function start({ search = location.search, wasm = null, createLook 
   const pads = Object.fromEntries([...document.querySelectorAll("#pads button")].map((b) => [b.dataset.do, b]));
   const input = createInput({
     view, stick: $("stick"), knob: $("knob"), buttons: Object.values(pads), onTouch: touch,
-    onKey: (name) => { if (name !== "escape") { if (arrival.over) toggle(name); } else if (panels.some((p) => !$(p).hidden)) { show(null); view.focus({ preventScroll: true }); } },
+    onKey: (name) => { if (name !== "escape") { if (arrival.over) toggle(name); } else shut(); },
     onLock: (locked) => { if (locked) hint("Move the mouse to look. Esc lets go of it.", 4); },
   });
 
@@ -518,7 +602,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     here.unix = Math.ceil(atSunHour(here.unix, here.lon, hour));
     engine.setTime(here.unix);
     showTime();
-    $("hint").classList.add("gone");
+    if (hintLeft !== Infinity) $("hint").classList.add("gone");
   }
   $("hour").oninput = () => setHour(Number($("hour").value));
   $("live-button").onclick = () => { live = true; here.unix = Date.now() / 1000; engine.setTime(here.unix); showTime(); $("hour").focus(); };
@@ -653,6 +737,8 @@ export async function start({ search = location.search, wasm = null, createLook 
   const scene = { u: null, x: NaN, y: NaN, mode: 0, movers: null, moverCount: 0, weather: { cloud: 0.3, wet: 0, visibilityM: 30_000, wind: 0 }, width: 0, height: 0, detail: 1, calm: false };
   const scaler = createScaler({ min: small ? 0.45 : 0.4 });
   let [last, streamAt, skip, handle, frames, lost, faults, dead] = [performance.now(), 0, 0, 0, 0, false, 0, false];
+  /** `gone`: the picture stayed away and the visitor has been told so. */
+  let [gone, lostTimer] = [false, 0];
 
   let [wide, high] = [view.clientWidth, view.clientHeight];
   new ResizeObserver(() => { [wide, high] = [view.clientWidth, view.clientHeight]; }).observe(view);
@@ -687,8 +773,14 @@ export async function start({ search = location.search, wasm = null, createLook 
     for (const cell of cells.values()) forget(cell);
     const words = "The city engine stopped.";
     if (!arrival.over) return over(words);
+    reloadOnly(words);
+  }
+  /** The one way on, while playing. A mouse the page holds could not press it, and on a small screen a panel would lie over it. */
+  function reloadOnly(words) {
+    input.free();
+    shut();
     tell(words);
-    hint(words, Infinity, "Reload", () => location.reload());
+    hint(words, Infinity, "Reload", reload);
   }
   function frame(now) {
     const ms = now - last;
@@ -714,15 +806,41 @@ export async function start({ search = location.search, wasm = null, createLook 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return pause();
     if (live && !dead) engine.setTime(Date.now() / 1000);
+    if (lost && !gone) awaitPicture();
     run();
   });
-  view.addEventListener("webglcontextlost", (event) => { event.preventDefault(); lost = true; pause(); look.dispose(); notice("The graphics card dropped the picture. Bringing it back."); });
+  function dropped() {
+    lost = true;
+    pause();
+    look.dispose();
+    notice("The graphics card dropped the picture. Bringing it back.");
+    awaitPicture();
+  }
+  function awaitPicture() { clearTimeout(lostTimer); lostTimer = setTimeout(noPicture, 8000); }
+  function noPicture() {
+    // Phones give a hidden page its picture back only when it is shown again: the wait begins anew then.
+    if (dead || document.hidden) return;
+    gone = true;
+    if (!arrival.over) return stopped(NO_PICTURE, { retry: reload, label: "Reload" });
+    $("notice").hidden = true;
+    reloadOnly(NO_PICTURE);
+  }
+  view.addEventListener("webglcontextlost", dropped);
   view.addEventListener("webglcontextrestored", () => {
+    clearTimeout(lostTimer);
     try {
       look = newLook();
     } catch (error) {
       console.error(error);
-      return notice("The picture could not be brought back. Reload the page.");
+      return noPicture();
+    }
+    if (gone) {
+      gone = false;
+      hintLeft = 0;
+      $("hint").classList.add("gone");
+      // A source in trouble is asked again when the visitor says so, not because the picture went.
+      if (!arrival.over) stopped(...(centre?.state === "stopped" ? card : [""]));
+      tell("The picture is back.");
     }
     // The engine still has every cell; only the graphics copies are gone. They return one a frame, the one underfoot first.
     redo = [...cells.values()].filter((c) => c.state === "in").sort((a, b) => inside(a.box) - inside(b.box));
@@ -731,6 +849,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     $("notice").hidden = true;
     run();
   });
+  if (gl.isContextLost()) dropped();
   run();
 
   return { stats: () => ({ frames, scale: scaler.scale, width: view.width, height: view.height, cells: count("in"), arrived: arrival.over, live, facing, ...look.stats() }), status: () => engine.status(), input };

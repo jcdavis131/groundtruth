@@ -145,7 +145,7 @@ export default ({ test, browser, until, shot, isTiles, isStreets, replies }) => 
     test(`start() throws ${when}: told within 30 s`, async () => {
       const v = await open(options);
       await until(() => v.trouble.length, "start() to throw", 30_000);
-      assert.match(v.trouble[0], /planted|Cannot set properties of null/);
+      assert.match(v.trouble[0], /planted|properties of null/);
       await silence(v);
       await told(v);
       await v.close();
