@@ -1,8 +1,9 @@
 # Drop in
 
 A page that puts you on the pavement of a mapped place: streets, building outlines, water, green areas, trees and traffic signals
-from OpenStreetMap, the weather there now, and the sun, moon and stars worked out for the minute. Ground heights come from USGS in
-the United States, and from the open Terrain Tiles, good to a few metres, elsewhere or when USGS does not answer as a visit begins. Aerial photos come from
+from OpenStreetMap, the weather there now, and the sun, moon and stars worked out for the minute. Ground heights come from USGS in the
+lower 48 states, Alaska but for Hyder, Hawaii, Puerto Rico and the U.S. Virgin Islands, and from the open Terrain Tiles, good to a few metres, elsewhere or
+when USGS does not answer as a visit begins. Aerial photos come from
 USDA and cover the lower 48 states. It works anywhere between 80 degrees north and south. You can walk, take a car, and fly. Building fronts, unmapped
 heights, road widths, the shapes of trees, signal timing, traffic and people are invented, and the page says so.
 

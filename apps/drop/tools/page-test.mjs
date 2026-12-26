@@ -581,9 +581,9 @@ test("net", "arrival: a visitor's own line that was away is not taken for a USGS
 });
 test("net", "arrival: a second look at USGS only when this site was away too, and then a short one", async () => {
   const [lat, lon] = [21.3069, -157.8583];
-  /** `first`, `then`: what USGS does, "off" (no connection), "hangs" or "well". `site`: does this site drop the first question for heights? `photo`: does the photo host refuse to connect meanwhile? */
+  /** `first`, `then`: what USGS does, "off" (no connection), "hangs", "refuses", "none" (it has no heights there) or "well". `site`: does this site drop the first question for heights? `photo`: does the photo host refuse to connect meanwhile? */
   const visit = async ({ first, then, site, photo, at = [lat, lon] }) => {
-    const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(...at, reach, () => 7)] : path.startsWith("/api/terrain") ? [200, JSON.stringify({ data: { years: [{ year: 2022, items: [{ id: "x" }] }] } })] : path.includes("/terrain") ? [200, terrain, {}, 5000] : normal(path)));
+    const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(...at, reach, () => (path.includes("none=") ? -9999 : 7))] : path.startsWith("/api/terrain") ? [200, JSON.stringify({ data: { years: [{ year: 2022, items: [{ id: "x" }] }] } })] : path.includes("/terrain") ? [200, terrain, {}, 5000] : normal(path)));
     const [order, spans] = [[], []];
     let [dropped, tilesDone] = [false, false];
     const line = async (url, init) => {
@@ -591,6 +591,8 @@ test("net", "arrival: a second look at USGS only when this site was away too, an
         order.push("usgs");
         const does = tilesDone ? then : first;
         if (does === "off") throw new TypeError("no line");
+        if (does === "refuses") return new Response("", { status: 502 });
+        if (does === "none") url += "&none=1";
         if (does === "hangs") {
           const from = performance.now();
           await new Promise((_, no) => init.signal.addEventListener("abort", () => { spans.push(performance.now() - from); no(init.signal.reason); }, { once: true }));
@@ -614,7 +616,9 @@ test("net", "arrival: a second look at USGS only when this site was away too, an
         try { await assert.rejects(net.aerial([at[1] - 0.001, at[0] - 0.001, at[1] + 0.001, at[0] + 0.001])); } finally { delete globalThis.OffscreenCanvas; }
         assert.ok(order.includes("photo") && !order.includes("tiles"), "the photo was refused while USGS hung");
       }
-      const { about } = await cell;
+      const { about, terrain: ground } = await cell;
+      const made = JSON.parse(Buffer.from(ground)).data.grid.elevationsM.every((h) => h === 7) ? "usgs" : Buffer.from(ground).equals(Buffer.from(tiles)) ? "tiles" : "neither";
+      assert.equal(made, about.ground, "the ground is made of what the page names");
       return { got: [about.ground, about.heights, about.usgsDown], after: order.slice(order.lastIndexOf("tiles") + 1).filter((what) => what === "usgs").length, spans };
     } finally { s.close(); }
   };
@@ -624,7 +628,11 @@ test("net", "arrival: a second look at USGS only when this site was away too, an
   assert.deepEqual([blocked.got, blocked.after], [["tiles", "ready", true], 0], "nor is a photo host that is blocked");
   const back = await visit({ first: "hangs", then: "well", site: true });
   assert.deepEqual([back.got, back.after], [["usgs", "ready", false], 1], "it hung with the line, and is asked again at once");
-  const gone = await visit({ first: "hangs", then: "hangs", site: true });
+  const refused = await visit({ first: "refuses", then: "well", site: true });
+  assert.deepEqual([refused.got, refused.after], [["tiles", "ready", true], 0], "a USGS that refuses was heard: that is no lost line");
+  const none = await visit({ first: "hangs", then: "none", site: true });
+  assert.deepEqual([none.got, none.after], [["tiles", "ready", false], 1], "USGS answers and has nothing there: nobody is told that it was silent");
+  const gone = await visit({ first: "hangs", then: "hangs", site: true, at: [spot.lat, spot.lon] });
   assert.deepEqual([gone.got, gone.spans.length], [["tiles", "ready", true], 2]);
   assert.ok(gone.spans[1] < gone.spans[0] / 2, `the second look is short: ${gone.spans.map(Math.round)}`);
 });
@@ -640,6 +648,58 @@ test("net", "arrival: USGS has three quarters of the time at the start, and all 
     slow = 5000;
     const later = await net.cell({ ...spot, lat: 30.2805 });
     assert.deepEqual([later.about.ground, later.about.heights], ["usgs", "ready"], "0.8 s for USGS and then 0.6 s for the site's route");
+  } finally { s.close(); }
+});
+test("net", "outside the lower 48 states a visit waits for USGS for a sixth of the time at the start, and later blocks for all of it", async () => {
+  const [lat, lon] = [64.8401, -147.72];
+  let slow = 5000;
+  let at = [lat, lon];
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(...at, reach, () => 7), {}, slow] : normal(path)));
+  try {
+    const began = Date.now();
+    const first = await quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 4000 }).net.cell({ lat, lon, radius: 560 });
+    const took = Date.now() - began;
+    assert.deepEqual([first.about.ground, first.about.heights, first.about.usgsDown], ["tiles", "ready", true]);
+    assert.ok(took > 500 && took < 1150, `${took} ms, where the lower 48 states have 1600`);
+    const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 4000 });
+    slow = 0;
+    assert.equal((await net.cell({ lat, lon, radius: 560 })).about.ground, "usgs");
+    // 22 s of 50, as measured. There is no second way here, so nothing is gained by giving up sooner.
+    slow = 1760;
+    for (const north of [0.01, 0.02]) {
+      at = [lat + north, lon];
+      const later = await net.cell({ lat: at[0], lon, radius: 560 });
+      assert.deepEqual([later.about.ground, later.about.heights], ["usgs", "ready"], `block ${north}`);
+    }
+  } finally { s.close(); }
+});
+test("net", "outside the lower 48 states a hang is not held against USGS when somebody tries again", async () => {
+  const [lat, lon] = [21.3069, -157.8583];
+  let [line, hangs] = [false, true];
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(lat, lon, reach, () => 7)] : normal(path)));
+  let asked = 0;
+  const get = async (url, init) => {
+    if (url.includes("/usgs")) { asked++; if (hangs) await new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason), { once: true })); }
+    if (!line && isTiles(url)) throw new TypeError("no line");
+    return fetch(url, init);
+  };
+  const visit = () => quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 3000, fetch: get });
+  try {
+    const { net, time } = visit();
+    assert.equal((await net.cell({ lat, lon, radius: 560 })).about.heights, "failed");
+    [line, hangs] = [true, false];
+    time.ms += 1000;
+    const again = await net.cell({ lat, lon, radius: 560 });
+    assert.deepEqual([again.about.ground, again.about.usgsDown], ["usgs", false]);
+    // The line was away before this question, not during it: now the silence is that of USGS.
+    [line, hangs] = [false, true];
+    const other = visit();
+    assert.equal((await other.net.cell({ lat, lon, radius: 560 })).about.heights, "failed");
+    line = true;
+    other.time.ms += 1000;
+    asked = 0;
+    const down = await other.net.cell({ lat, lon, radius: 560 });
+    assert.deepEqual([down.about.ground, down.about.usgsDown, asked], ["tiles", true, 1]);
   } finally { s.close(); }
 });
 test("net", "outside the lower 48 states USGS gets a second turn after a refusal, and none after it hangs", async () => {
@@ -668,7 +728,7 @@ test("net", "a visit on USGS asks USGS itself for the blocks across the border",
   }
 });
 test("net", "Hawaii, Alaska and Puerto Rico get their heights from USGS, and the worldwide ones when it is down", async () => {
-  for (const [name, lat, lon] of [["Honolulu", 21.3069, -157.8583], ["Hilo", 19.7241, -155.0868], ["Anchorage", 61.2176, -149.8997], ["Juneau", 58.3019, -134.4197], ["Unalaska", 53.874, -166.534], ["Ketchikan", 55.3422, -131.6461], ["Shemya", 52.7236, 174.1007], ["San Juan", 18.4655, -66.1057], ["Charlotte Amalie", 18.3419, -64.9307]]) {
+  for (const [name, lat, lon] of [["Honolulu", 21.3069, -157.8583], ["Hilo", 19.7241, -155.0868], ["Lihue", 21.9811, -159.3711], ["Utqiagvik", 71.2906, -156.7887], ["Anchorage", 61.2176, -149.8997], ["Juneau", 58.3019, -134.4197], ["Unalaska", 53.874, -166.534], ["Ketchikan", 55.3422, -131.6461], ["Shemya", 52.7236, 174.1007], ["San Juan", 18.4655, -66.1057], ["Charlotte Amalie", 18.3419, -64.9307]]) {
     let down = false;
     const s = await fakeServer((path) => (path.startsWith("/usgs") ? (down ? [502, ""] : [200, tiff(lat, lon, reach, () => 7)]) : normal(path)));
     try {

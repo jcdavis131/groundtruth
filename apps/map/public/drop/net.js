@@ -475,7 +475,9 @@ export function createNet({
     return limited(signal, within, async (both) => {
       const site = (tries) => ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries });
       // One turn at USGS, queue, waits and tries together, leaves the site's route some of the time. One that hangs is left alone for a minute.
+      // Where there is no second way, USGS has all of the time, and is asked again at the next try.
       const direct = async () => {
+        if (!covered) return usgs(both.signal);
         const turn = new AbortController();
         const end = () => turn.abort(both.signal.reason);
         both.signal.addEventListener("abort", end, { once: true });
@@ -488,7 +490,7 @@ export function createNet({
           both.signal.removeEventListener("abort", end);
         }
       };
-      const usgs = (signal) => ask(heightsAddress(heightsUrl, place), { step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: 15_000 });
+      const usgs = (signal) => ask(heightsAddress(heightsUrl, place), { step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: covered ? 15_000 : heightsMs * 0.6 });
       const either = async () => {
         // USGS drops connections in bursts, so it gets a second turn after the site's route.
         for (const way of covered ? [direct, () => site(1), direct] : [direct]) {
@@ -531,8 +533,8 @@ export function createNet({
         }
       };
       try {
-        // At the start of a visit there is another source to turn to, and somebody waiting for the first picture.
-        let got = source === "usgs" ? await fromUsgs(fixed ? 1 : 0.4) : null;
+        // At the start of a visit there is another source to turn to, and somebody waiting for the first picture: 20 s, or 8 where USGS has no second way.
+        let got = source === "usgs" ? await fromUsgs(fixed ? 1 : inBox(LOWER_48, place.lon, place.lat) ? 0.4 : 0.16) : null;
         let usgsNone = got?.state === "none" && !fixed;
         // USGS has nothing where the visit begins, or does not answer: the whole visit uses the other source.
         if (source === "usgs" && (!got || usgsNone)) {
