@@ -110,7 +110,7 @@ export default ({ test, visit, until, replies }) => {
     await shown(v.page);
     await v.close();
   });
-  test("a street or a lake that only crosses the map is drawn, one beside it is not", async () => {
+  test("a street, a lake or a house that only crosses the map is drawn, one beside it is not, and streets stand out", async () => {
     const v = await visit({ size: desktop });
     const drew = await v.page.evaluate(async () => {
       const { drawMinimap, mapFeatures } = await import("./minimap.js");
@@ -124,10 +124,15 @@ export default ({ test, visit, until, replies }) => {
       const pixel = [...ctx.getImageData(60, 176, 1, 1).data];
       const over = draw(lake(0));
       const wet = [...ctx.getImageData(60, 60, 1, 1).data];
-      return { across, pixel, over, wet, beside: draw(road([lon - far, lat + far], [lon + far, lat + far])), dry: draw(lake(3 * far)), nothing: draw({}), rubbish: drawMinimap(ctx, { width: 352, height: 352, lat, lon, cells: [mapFeatures(new TextEncoder().encode("<html>"))] }) };
+      const house = draw({ ...road([lon - far, lat], [lon + far, lat]), buildings: [{ rings: lake(0).areas[0].rings }] });
+      const [wall, front] = [[...ctx.getImageData(60, 60, 1, 1).data], [...ctx.getImageData(60, 176, 1, 1).data]];
+      const ground = (draw({}), [...ctx.getImageData(60, 60, 1, 1).data]);
+      return { house, wall, front, ground, across, pixel, over, wet, beside: draw(road([lon - far, lat + far], [lon + far, lat + far])), dry: draw(lake(3 * far)), nothing: draw({}), rubbish: drawMinimap(ctx, { width: 352, height: 352, lat, lon, cells: [mapFeatures(new TextEncoder().encode("<html>"))] }) };
     });
-    assert.deepEqual([drew.across, drew.over, drew.beside, drew.dry, drew.nothing, drew.rubbish], [1, 1, 0, 0, 0, 0]);
+    assert.deepEqual([drew.house, drew.across, drew.over, drew.beside, drew.dry, drew.nothing, drew.rubbish], [2, 1, 1, 0, 0, 0, 0]);
     assert.ok(drew.pixel[0] > 185 && drew.pixel[2] > 165, `a light street: ${drew.pixel}`);
+    assert.deepEqual(drew.front, drew.pixel, "a street over a house is as light as any");
+    assert.ok(drew.wall[0] > drew.ground[0] + 30 && drew.wall[0] < drew.pixel[0] - 100, `a quiet house: ${drew.wall}, on ground ${drew.ground}`);
     assert.ok(drew.wet[2] > drew.wet[0] + 40, `blue water: ${drew.wet}`);
     await v.close();
   });
