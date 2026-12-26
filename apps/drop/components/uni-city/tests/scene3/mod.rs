@@ -19,6 +19,8 @@ pub struct Land {
     pub frame: Frame,
     pub key: CellKey,
     pub streets: Vec<Street>,
+    /// Streets for people on foot. A reply without any says nothing of them.
+    pub foot: Vec<Street>,
     pub houses: Vec<Vec<P>>,
     pub areas: Vec<(&'static str, Vec<Vec<P>>)>,
     pub lines: Vec<(&'static str, Vec<P>, Option<f64>)>,
@@ -63,6 +65,7 @@ impl Land {
             frame: Frame::new(lat, lon),
             key,
             streets: vec![],
+            foot: vec![],
             houses: vec![],
             areas: vec![],
             lines: vec![],
@@ -81,6 +84,12 @@ impl Land {
         self.streets.push(Street { id, nodes, points, highway, bridge, oneway: "both", width: None });
         self.streets.last_mut().expect("just pushed")
     }
+    pub fn on_foot(&mut self, highway: &'static str, bridge: bool, points: &[(i64, f64, f64)]) -> &mut Street {
+        let id = self.foot.len() as u32 + 5001;
+        let (nodes, points) = (points.iter().map(|p| p.0).collect(), points.iter().map(|p| [p.1, p.2]).collect());
+        self.foot.push(Street { id, nodes, points, highway, bridge, oneway: "both", width: None });
+        self.foot.last_mut().expect("just pushed")
+    }
     fn geo(&self, p: P) -> String {
         let [lon, lat] = self.frame.to_geo(p);
         format!("[{lon:.7},{lat:.7}]")
@@ -96,7 +105,16 @@ impl Land {
         let within = |p: P| p[0] > window[0] && p[0] < window[2] && p[1] > window[1] && p[1] < window[3];
         let join = |v: Vec<String>| v.join(",");
         let ring = |r: &[P]| self.list(&r.iter().chain(r.first()).copied().collect::<Vec<_>>());
-        let roads = self.streets.iter().filter(|r| !cut(&r.points, window).is_empty() || r.points.iter().any(|&p| within(p))).map(|r| {
+        let near = |r: &&Street| !cut(&r.points, window).is_empty() || r.points.iter().any(|&p| within(p));
+        let foot = self.foot.iter().filter(near).map(|r| {
+            format!(
+                r#"{{"id":"osm:way:{}","nodeIds":{:?},"coordinates":{},"highway":"{}","bridge":{},"tunnel":false,"level":{},"widthM":{},"widthSource":"unknown"}}"#,
+                r.id, r.nodes, self.list(&r.points), r.highway, r.bridge, if r.bridge { "1" } else { "null" }, number(r.width)
+            )
+        });
+        let foot = join(foot.collect());
+        let foot = if foot.is_empty() { foot } else { format!(r#","footways":[{foot}]"#) };
+        let roads = self.streets.iter().filter(near).map(|r| {
             format!(
                 r#"{{"id":"osm:way:{}","nodeIds":{:?},"coordinates":{},"highway":"{}","oneway":"{}","bridge":{},"tunnel":false,"level":{},"widthM":{},"widthSource":"unknown"}}"#,
                 r.id, r.nodes, self.list(&r.points), r.highway, r.oneway, r.bridge, if r.bridge { "1" } else { "null" }, number(r.width)
@@ -122,7 +140,7 @@ impl Land {
         });
         let lamps = self.lamps.iter().filter(|&&l| within(l)).map(|&l| self.geo(l));
         format!(
-            r#"{{"data":{{"schema":"arxiviq.scene/3","cell":{{"cx":{},"cy":{}}},"complete":true,"notes":[],"source":{{"observedAt":"2026-01-01"}},"roads":[{}],"buildings":[{}],"areas":[{}],"lines":[{}],"trees":[{}],"signals":[{}],"lamps":[{}]}}}}"#,
+            r#"{{"data":{{"schema":"arxiviq.scene/3","cell":{{"cx":{},"cy":{}}},"complete":true,"notes":[],"source":{{"observedAt":"2026-01-01"}},"roads":[{}],"buildings":[{}],"areas":[{}],"lines":[{}],"trees":[{}],"signals":[{}],"lamps":[{}]{foot}}}}}"#,
             key.cx, key.cy, join(roads.collect()), join(houses.collect()), join(areas.collect()), join(lines.collect()), join(trees.collect()), join(signals.collect()), join(lamps.collect())
         )
         .into_bytes()

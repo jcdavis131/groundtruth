@@ -16,6 +16,7 @@ Good reply: `public, max-age=3600, s-maxage=604800, stale-while-revalidate=25920
 { "schema": "arxiviq.scene/3", "cell": {"cx":0,"cy":0}, "bbox": [w,s,e,n] /*window*/, "fetchedAt": 0 /*ms*/,
   "source": { "name","publisher","url","license","observedAt": "2026-12-23T18:51:21Z" },
   "roads": [ /* as scene/2: id "osm:way:N", nodeIds, coordinates [lon,lat], highway, oneway, bridge, tunnel, level, widthM, widthSource */ ],
+  "footways": [ /* optional, and not sent yet: streets for people on foot. id, nodeIds, coordinates, bridge, tunnel, level, widthM as in roads; highway "pedestrian"|"footway"|"path"|"steps" */ ],
   "buildings": [ /* as scene/2; id "osm:way:N" or "osm:relation:N" ("osm:relation:N:k" for its k-th outline, k>=1); rings[0] outer, others courtyards; heightM, heightSource */ ],
   "areas": [ { "id", "kind": "water"|"grass"|"wood"|"sand"|"paved", "rings": [[[lon,lat],...]] } ],
   "lines": [ { "id", "kind": "river"|"stream"|"canal", "coordinates": [[lon,lat],...], "widthM": 12|null } ],
@@ -24,6 +25,7 @@ Good reply: `public, max-age=3600, s-maxage=604800, stale-while-revalidate=25920
   "lamps": [ [lon, lat] ],
   "complete": true, "notes": [] }
 ```
+`footways` may be missing, `null` or empty. An entry that cannot be read, or has more than 2,000 points (more than any way in OpenStreetMap), is left out and the rest is used. `footways` never repeats a street of `roads`, and leaves out what belongs to one (`footway=sidewalk`, `crossing`), areas, and ways that are indoors or closed to the public. A node shared with a street has the same id and the same place in both.
 Coordinates at most 7 decimals. Areas and lines are cut to the window. **Area rings follow the even-odd rule** and may have edges that coincide along the window's border (from cutting); readers must cope.
 The sea is an area `water` made from coastline ways (land on the left), closed along the window; if that cannot be done without guessing, leave it out and say so in `notes`.
 `lines` leaves out waterways in tunnels or culverts and river centre lines lying inside a water area. Never cut buildings or roads. If the reply would pass 3.5 MB: drop lamps, then trees, then grass/wood/sand/paved, in that order, set `complete:false` and add a note. Streets, buildings and water are never dropped silently.

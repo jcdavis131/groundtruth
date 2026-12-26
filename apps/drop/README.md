@@ -11,7 +11,7 @@ heights, road widths, the shapes of trees, signal timing, traffic and people are
   `uni-frames` (time and coordinates), `uni-bodies` (sun, moon, planets, satellites), `uni-city` (reading a cell, streets, meshes),
   `uni-play` (walking, driving, flying, camera), `uni-life` (traffic and people), `uni-drop` (what the page calls).
 - The page itself is plain JavaScript and WebGL 2: `main.js` (joins it up), `net.js` (all requests), `input.js`, `look.js` and `look/` (drawing).
-- `INTERFACES.md` and `CELL3.md`: how the parts fit. The replies come from `apps/map/lib/world/cell`. `tests-data/`: saved replies and JPL Horizons tables the tests compare against.
+- `INTERFACES.md` and `CELL3.md`: how the parts fit. The replies come from `apps/map/lib/world/cell`. `tests-data/`: saved replies and JPL Horizons tables the tests compare against. The map pieces in `tests-data/austin` and `tests-data/venice` are © OpenStreetMap contributors, under the Open Database License: https://www.openstreetmap.org/copyright.
 
 ```sh
 rustup target add wasm32-unknown-unknown

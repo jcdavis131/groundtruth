@@ -1,14 +1,17 @@
 //! Turns the two site replies into a cell.
 use crate::cover::{Painter, channel};
 use crate::ground::{Grid, Survey};
+use crate::index::{closest, dist2};
 use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
 use crate::props::{self, RawTree, Site};
 use crate::region::Region;
 use crate::streets::{self, Way};
 use crate::water::{self, Outlines, Water};
-use crate::{Building, Cell, CellKey, Frame, hash};
+use crate::{Building, Cell, CellKey, FOOT, Frame, hash};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
+use std::collections::HashSet;
 
 #[derive(Deserialize)]
 struct Wrapped<T> {
@@ -37,6 +40,9 @@ struct Scene {
     signals: Vec<(f64, f64, i64)>,
     #[serde(default)]
     lamps: Vec<[f64; 2]>,
+    /// Streets for people on foot; replies had none before they were asked for. Each is read on its own, as one that cannot be
+    /// read is no reason to go without the city.
+    footways: Option<Vec<Box<RawValue>>>,
 }
 #[derive(Deserialize)]
 struct RawArea {
@@ -63,6 +69,20 @@ struct RawRoad {
     coordinates: Vec<[f64; 2]>,
     highway: String,
     oneway: String,
+    #[serde(default)]
+    bridge: bool,
+    #[serde(default)]
+    tunnel: Option<bool>,
+    level: Option<f64>,
+    width_m: Option<f64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPath {
+    id: String,
+    node_ids: Vec<i64>,
+    coordinates: Vec<[f64; 2]>,
+    highway: String,
     #[serde(default)]
     bridge: bool,
     #[serde(default)]
@@ -115,6 +135,15 @@ pub fn road_kind(highway: &str) -> (u8, f32) {
     }
 }
 
+/// Default half width, metres, of a street for people on foot.
+fn path_kind(highway: &str) -> f32 {
+    match highway {
+        "pedestrian" => 2.5,
+        "path" => 0.75,
+        _ => 1.0,
+    }
+}
+
 /// Height for a footprint that has none, from its area and the mean of the five nearest known heights.
 /// Least squares on the logarithms of 322 known heights in central Austin. Ten-fold test there: log error 0.73,
 /// against 0.96 for the neighbours alone. Other cities have not been measured.
@@ -155,7 +184,10 @@ pub fn parse_cell(frame: &mut Frame, key: CellKey, scene: &[u8], terrain: Option
 enum Stage {
     Outlines,
     Streets,
+    Paths,
     Water,
+    Banks,
+    Shore,
     Houses,
     Cover,
     Plants,
@@ -163,6 +195,8 @@ enum Stage {
 }
 /// Corners of outlines read in one step: a few milliseconds on a computer.
 const CORNERS: usize = 2_500;
+/// Rows of squares in which the shore is looked for in one step, at that pace.
+const SHORE_ROWS: usize = 25;
 
 /// One cell being read, in steps, so that the page can draw a picture between two of them.
 pub struct Reading {
@@ -173,7 +207,11 @@ pub struct Reading {
     cell: Cell,
     outlines: Shapes,
     ways: Vec<Way>,
+    paths: Vec<Way>,
     walls: Vec<([f32; 2], [f32; 2])>,
+    /// What is mapped as water, on its way to being the cell's.
+    flooded: Option<(Region, water::Heights)>,
+    boxes: water::Boxes,
     calm: Option<water::Heights>,
     notes: Vec<String>,
     /// These come after the notes on houses.
@@ -230,7 +268,10 @@ impl Reading {
             cell,
             outlines,
             ways: Vec::new(),
+            paths: Vec::new(),
             walls: Vec::new(),
+            flooded: None,
+            boxes: water::Boxes::default(),
             calm: None,
             notes,
             street_notes: Vec::new(),
@@ -245,7 +286,7 @@ impl Reading {
 
     /// One step. The cell comes with the last one; after that there is nothing left to ask for.
     pub fn step(&mut self) -> Option<Cell> {
-        let Self { frame, scene, nature, survey, cell, outlines, ways, walls, calm, notes, street_notes, stage, corners } = self;
+        let Self { frame, scene, nature, survey, cell, outlines, ways, paths, walls, flooded, boxes, calm, notes, street_notes, stage, corners } = self;
         let ground = |p: [f64; 2]| open_ground(frame, survey.as_ref(), p);
         *stage = match *stage {
             Stage::Outlines => {
@@ -267,23 +308,47 @@ impl Reading {
                 if tight > 0 {
                     street_notes.push(format!("{tight} street stretches run closer than 2.4 m to a mapped building or through one."));
                 }
+                if scene.footways.as_ref().is_none_or(|f| f.is_empty()) { Stage::Water } else { Stage::Paths }
+            }
+            Stage::Paths => {
+                *paths = self::paths(frame, scene.footways.as_deref().unwrap_or_default(), ways, street_notes);
+                let (narrowed, _) = streets::narrow(paths, walls, cell.area.exact);
+                if narrowed > 0 {
+                    street_notes.push(format!("{narrowed} streets for people on foot were narrowed to fit between buildings."));
+                }
                 Stage::Water
             }
             Stage::Water => {
-                if let Some(mut region) = if *nature { flood(frame, cell, scene, notes) } else { None } {
+                *flooded = if *nature { flood(frame, cell, scene, notes) } else { None }.map(|region| {
                     let sea = if survey.is_some() { -frame.z0 } else { 0.0 };
                     let level = water::heights(&region, sea, ground);
                     if let Some(grid) = &mut cell.grid {
                         *grid = level.own(grid.bounds, &level.ground);
                     }
-                    let dams = water::dams(ways, &region);
+                    (region, level)
+                });
+                if flooded.is_some() { Stage::Banks } else { Stage::Houses }
+            }
+            Stage::Banks => {
+                if let Some((mut region, level)) = flooded.take() {
+                    let mut dams = water::dams(ways, &region);
+                    dams.extend(water::dams(paths, &region));
                     if region.subtract(&dams) {
-                        let own = level.own(cell.area.bounds, &level.level);
-                        cell.area.water = Some(Water::new(region, own));
+                        *flooded = Some((region, level));
+                    } else {
+                        *calm = survey.is_some().then_some(level);
                     }
+                }
+                if flooded.is_some() { Stage::Shore } else { Stage::Houses }
+            }
+            Stage::Shore => {
+                if let Some((region, level)) = flooded.take() {
+                    let own = level.own(cell.area.bounds, &level.level);
+                    cell.area.water = Some(Water::new(region, own));
                     *calm = survey.is_some().then_some(level);
                 }
-                Stage::Houses
+                let whole = cell.area.water.as_mut().is_none_or(|w| w.find_shore(boxes, corners.div_ceil(CORNERS / SHORE_ROWS)));
+                if whole { Stage::Houses } else { Stage::Shore }
             }
             Stage::Houses => {
                 let near = |x, y| near_ground(cell, calm.as_ref(), ground, x, y);
@@ -298,7 +363,7 @@ impl Reading {
                 Stage::Plants
             }
             Stage::Plants => {
-                plant(frame, cell, scene, &outlines.out, walls, ways, notes);
+                plant(frame, cell, scene, &outlines.out, walls, [ways, paths], notes);
                 Stage::Decks
             }
             Stage::Decks => {
@@ -306,10 +371,22 @@ impl Reading {
                 let far = 40.0;
                 let [w, s, e, n] = cell.area.exact;
                 let near = |p: P2| near_ground(cell, calm.as_ref(), ground, p[0] as f32, p[1] as f32);
-                streets::heights(ways, [w - far, s - far, e + far, n + far], near);
-                let mut area = cell.area.clone();
-                let roads = streets::clip(core::mem::take(ways), &mut area, near);
-                (cell.roads, cell.area) = (roads, area);
+                let window = [w - far, s - far, e + far, n + far];
+                // At a house: inside of its walls, or no more than 2 m in front of them.
+                let house = |p: P2| {
+                    let p = [p[0] as f32, p[1] as f32];
+                    let by = |i: usize, a: [f32; 2], b: [f32; 2]| a[i].min(b[i]) < p[i] + 2.0 && a[i].max(b[i]) > p[i] - 2.0;
+                    walls.iter().any(|&(a, b)| by(0, a, b) && by(1, a, b) && dist2(p, closest(p, a, b).0) < 4.0)
+                        || outlines.out.iter().any(|s| inside(&s.rings, p[0], p[1]))
+                };
+                streets::heights(ways, window, &[], near, house);
+                let low = streets::heights(paths, window, ways, near, house);
+                if low > 0 {
+                    notes.push(format!("{low} foot bridge{} left out: too short to rise over the street below.", if low == 1 { " was" } else { "s were" }));
+                }
+                let (roads, foot) = (streets::clip(core::mem::take(ways), cell.area.exact, near), streets::clip(core::mem::take(paths), cell.area.exact, near));
+                (cell.roads, cell.area.ways, cell.area.origin) = roads;
+                (cell.paths, cell.area.foot, cell.area.foot_origin) = foot;
                 let tunnels = cell.roads.iter().filter(|r| r.tunnel).count();
                 if tunnels > 0 {
                     notes.push(format!("{tunnels} tunnel stretches are not drawn."));
@@ -437,7 +514,7 @@ fn cover(frame: &Frame, cell: &Cell, scene: &Scene, notes: &mut Vec<String>) -> 
     painter.map(Painter::finish)
 }
 /// Trees, signals and lamps.
-fn plant(frame: &Frame, cell: &mut Cell, scene: &Scene, shapes: &[Shape], walls: &[([f32; 2], [f32; 2])], ways: &[Way], notes: &mut Vec<String>) {
+fn plant(frame: &Frame, cell: &mut Cell, scene: &Scene, shapes: &[Shape], walls: &[([f32; 2], [f32; 2])], ways: [&[Way]; 2], notes: &mut Vec<String>) {
     let wood = cell.cover.as_ref().is_some_and(|c| c.as_chunks::<4>().0.iter().any(|p| p[1] >= 128));
     if !wood && scene.trees.is_empty() && scene.signals.is_empty() && scene.lamps.is_empty() {
         return;
@@ -618,25 +695,12 @@ fn ways(frame: &Frame, raw: &[RawRoad], lift: bool, notes: &mut Vec<String>) -> 
     let mut bad = 0;
     let mut order = Vec::with_capacity(raw.len());
     for r in raw {
-        if r.node_ids.len() != r.coordinates.len() || !r.coordinates.iter().all(|c| c[0].abs() <= 180.0 && c[1].abs() <= 90.0) {
+        let Some((mut points, mut nodes)) = line(frame, &r.coordinates, &r.node_ids) else {
             bad += 1;
             continue;
-        }
+        };
         let (class, half) = road_kind(&r.highway);
         let width = r.width_m.filter(|w| (1.5..60.0).contains(w));
-        let (mut points, mut nodes) = (Vec::with_capacity(r.node_ids.len()), Vec::with_capacity(r.node_ids.len()));
-        for (c, &n) in r.coordinates.iter().zip(&r.node_ids) {
-            let p = frame.to_local(c[0], c[1]);
-            if points.last().is_some_and(|q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]) < 0.02) {
-                continue;
-            }
-            points.push(p);
-            nodes.push(n);
-        }
-        if points.len() < 2 {
-            bad += 1;
-            continue;
-        }
         if r.oneway == "reverse" {
             points.reverse();
             nodes.reverse();
@@ -653,6 +717,7 @@ fn ways(frame: &Frame, raw: &[RawRoad], lift: bool, notes: &mut Vec<String>) -> 
             bridge: r.bridge,
             tunnel: r.tunnel.unwrap_or(false),
             level: (r.level.unwrap_or(0.0).clamp(-9.0, 9.0) as i8).max(if lift && r.bridge { 1 } else { -9 }),
+            stairs: false,
             reach: [0.0; 2],
         };
         order.push((class, number(&r.id), way));
@@ -663,7 +728,69 @@ fn ways(frame: &Frame, raw: &[RawRoad], lift: bool, notes: &mut Vec<String>) -> 
     if bad > 0 {
         notes.push(format!("{bad} streets were left out: fewer than two usable points."));
     }
-    streets::split(order.into_iter().map(|o| o.2).collect())
+    streets::split(order.into_iter().map(|o| o.2).collect(), &HashSet::new())
+}
+/// Local points and their nodes; none when fewer than two are of use.
+fn line(frame: &Frame, coordinates: &[[f64; 2]], node_ids: &[i64]) -> Option<(Vec<P2>, Vec<i64>)> {
+    if node_ids.len() != coordinates.len() || !coordinates.iter().all(|c| c[0].abs() <= 180.0 && c[1].abs() <= 90.0) {
+        return None;
+    }
+    let (mut points, mut nodes) = (Vec::with_capacity(node_ids.len()), Vec::with_capacity(node_ids.len()));
+    for (c, &n) in coordinates.iter().zip(node_ids) {
+        let p = frame.to_local(c[0], c[1]);
+        if points.last().is_some_and(|q: &P2| (q[0] - p[0]).hypot(q[1] - p[1]) < 0.02) {
+            continue;
+        }
+        points.push(p);
+        nodes.push(n);
+    }
+    (points.len() > 1).then_some((points, nodes))
+}
+/// The streets for people on foot, split where they meet each other or one of the `streets`.
+fn paths(frame: &Frame, raw: &[Box<RawValue>], streets: &[Way], notes: &mut Vec<String>) -> Vec<Way> {
+    // No way in OpenStreetMap has more points than this.
+    const MOST: usize = 2_000;
+    let mut order = Vec::with_capacity(raw.len());
+    for r in raw {
+        let Ok(r) = serde_json::from_slice::<RawPath>(r.get().as_bytes()) else { continue };
+        if r.node_ids.len() > MOST {
+            continue;
+        }
+        let Some((points, nodes)) = line(frame, &r.coordinates, &r.node_ids) else { continue };
+        let width = r.width_m.filter(|w| (0.5..60.0).contains(w));
+        let way = Way {
+            points,
+            nodes,
+            s: Vec::new(),
+            z: Vec::new(),
+            half: width.map_or_else(|| path_kind(&r.highway), |w| (w as f32 * 0.5).clamp(0.6, 10.0)),
+            width_known: width.is_some(),
+            class: FOOT,
+            oneway: 0,
+            bridge: r.bridge,
+            tunnel: r.tunnel.unwrap_or(false),
+            level: (r.level.unwrap_or(0.0).clamp(-9.0, 9.0) as i8).max(if r.bridge { 1 } else { -9 }),
+            stairs: false,
+            reach: [0.0; 2],
+        };
+        order.push((number(&r.id), r.highway == "steps" && !way.bridge && !way.tunnel, way));
+    }
+    if order.len() < raw.len() {
+        notes
+            .push(format!("{} streets for people on foot were left out: unreadable, or without two usable points, or with too many.", raw.len() - order.len()));
+    }
+    // Every cell must put them in the same order, whatever order the reply had.
+    order.sort_by_key(|o| o.0);
+    order.dedup_by_key(|o| o.0);
+    // Steps that lead up to a bridge hang in the air as it does.
+    let decks: HashSet<i64> = streets.iter().chain(order.iter().map(|o| &o.2)).filter(|w| w.raised()).flat_map(|w| w.nodes.iter().copied()).collect();
+    for (_, _, way) in order.iter_mut().filter(|o| o.1) {
+        if [way.nodes.first(), way.nodes.last()].into_iter().flatten().any(|n| decks.contains(n)) {
+            (way.bridge, way.level, way.stairs) = (true, 1, true);
+        }
+    }
+    let streets = streets.iter().filter(|w| !w.tunnel).flat_map(|w| w.nodes.iter().copied()).collect();
+    streets::split(order.into_iter().map(|o| o.2).collect(), &streets)
 }
 
 /// "osm:way:123" gives 123. Anything else, relations included, gets a hash with the top bit set.

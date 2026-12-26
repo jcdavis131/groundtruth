@@ -36,10 +36,12 @@ struct Streets<'a> {
     z: f32,
     /// Water stops whoever walks or drives, not someone flying.
     flying: bool,
+    /// Wheels find no foot bridge.
+    driving: bool,
 }
 
 impl World for Streets<'_> {
-    fn ground(&self, x: f32, y: f32) -> Option<f32> { self.city.surface(x, y, self.z) }
+    fn ground(&self, x: f32, y: f32) -> Option<f32> { if self.driving { self.city.under_wheels(x, y, self.z) } else { self.city.surface(x, y, self.z) } }
     fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
         // A circle this thin is a question about walls and roofs: the shore has neither.
         if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
@@ -47,8 +49,13 @@ impl World for Streets<'_> {
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
 }
 
-/// The street to land on: near the point asked for, on the ground, and not on a scrap cut off from the rest.
+/// The street to land on: near the point asked for, on the ground, and not on a scrap cut off from the rest. One for cars, as it
+/// has pavements; in a town without any, one for people on foot. How far its pavement is from its middle comes last.
 fn landing_street(cell: &Cell) -> Option<([f32; 2], f32, f32)> {
+    let beside = |(at, heading, half)| (at, heading, half + 0.5 * PAVEMENT);
+    nearest_street(&cell.roads).map(beside).or_else(|| nearest_street(&cell.paths).map(|(at, heading, _)| (at, heading, 0.0)))
+}
+fn nearest_street(roads: &[uni_city::Road]) -> Option<([f32; 2], f32, f32)> {
     const CUT_OFF_M: f32 = 400.0;
     let mut group: HashMap<i64, i64> = HashMap::new();
     fn root(group: &mut HashMap<i64, i64>, mut n: i64) -> i64 {
@@ -61,8 +68,8 @@ fn landing_street(cell: &Cell) -> Option<([f32; 2], f32, f32)> {
         group.entry(n).or_insert(n);
         n
     }
-    let open = |r: &&uni_city::Road| !r.bridge && !r.tunnel && (1..=3).contains(&r.class) && r.points.len() == r.nodes.len();
-    for r in cell.roads.iter().filter(open) {
+    let open = |r: &&uni_city::Road| !r.bridge && !r.tunnel && ((1..=3).contains(&r.class) || r.class == uni_city::FOOT) && r.points.len() == r.nodes.len();
+    for r in roads.iter().filter(open) {
         for n in r.nodes.windows(2) {
             let (a, b) = (root(&mut group, n[0]), root(&mut group, n[1]));
             group.insert(a, b);
@@ -70,12 +77,12 @@ fn landing_street(cell: &Cell) -> Option<([f32; 2], f32, f32)> {
     }
     let mut length: HashMap<i64, f32> = HashMap::new();
     let run = |p: &[[f32; 3]]| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]);
-    for r in cell.roads.iter().filter(open) {
+    for r in roads.iter().filter(open) {
         if let Some(&n) = r.nodes.first() { *length.entry(root(&mut group, n)).or_default() += r.points.windows(2).map(run).sum::<f32>(); }
     }
     let longest = length.values().copied().fold(0.0, f32::max);
     let mut best: Option<(f32, [f32; 2], f32, f32)> = None;
-    for r in cell.roads.iter().filter(open) {
+    for r in roads.iter().filter(open) {
         let Some(&n) = r.nodes.first() else { continue };
         if length.get(&root(&mut group, n)).copied().unwrap_or(0.0) < CUT_OFF_M.min(longest) { continue; }
         for p in r.points.windows(2) {
@@ -279,7 +286,7 @@ impl Drop {
     }
 
     fn streets(&self) -> Streets<'_> {
-        Streets { city: &self.city, z: if self.player.arriving() { self.landing_z } else { self.player.pos[2] }, flying: matches!(self.player.mode, Mode::Fly) }
+        Streets { city: &self.city, z: if self.player.arriving() { self.landing_z } else { self.player.pos[2] }, flying: matches!(self.player.mode, Mode::Fly), driving: matches!(self.player.mode, Mode::Drive) }
     }
     /// What feet would stand on away from streets: the ground, or the water over it.
     fn level(&self, x: f32, y: f32) -> Option<f32> {
@@ -306,8 +313,7 @@ impl Drop {
         let Some(ground) = self.level(0.0, 0.0) else { return };
         let (mut spot, mut along) = ([0.0f32, 0.0], None);
         let [lon, lat] = self.frame.to_geo([0.0, 0.0]);
-        if let Some((at, heading, half)) = self.city.cell(CellKey::at(lat, lon)).and_then(landing_street) {
-            let side = half + 0.5 * PAVEMENT;
+        if let Some((at, heading, side)) = self.city.cell(CellKey::at(lat, lon)).and_then(landing_street) {
             let right = [heading.cos(), -heading.sin()];
             // The side of the street that the chosen point is on, unless a building stands there.
             let sign = if right[0] * at[0] + right[1] * at[1] > 0.0 { -1.0 } else { 1.0 };
@@ -371,8 +377,8 @@ impl Drop {
         // Never walk off the loaded world: the edge holds until the next cell is in.
         let before = (self.player.pos, self.player.car);
         if input.action { self.door(); }
-        let Streets { z, flying, .. } = self.streets();
-        self.player.step(&Streets { city: &self.city, z, flying }, &input, dt);
+        let Streets { z, flying, driving, .. } = self.streets();
+        self.player.step(&Streets { city: &self.city, z, flying, driving }, &input, dt);
         if self.city.ground(self.player.pos[0], self.player.pos[1]).is_none() {
             self.player.pos = before.0;
             self.player.speed = 0.0;
@@ -388,8 +394,8 @@ impl Drop {
     /// Get into the nearest free car, or out of this one.
     fn door(&mut self) {
         if self.player.car.is_some() {
-            let Streets { z, flying, .. } = self.streets();
-            if let Some(car) = self.player.leave(&Streets { city: &self.city, z, flying }) { self.life.give_car(as_mover(&car)); }
+            let Streets { z, flying, driving, .. } = self.streets();
+            if let Some(car) = self.player.leave(&Streets { city: &self.city, z, flying, driving }) { self.life.give_car(as_mover(&car)); }
         } else if let Some(m) = self.life.take_car(self.player.pos, 4.5) {
             self.player.enter(Car { pos: m.pos, heading: m.heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: m.phase, paint: m.paint, kind: m.kind as u8 });
         }
