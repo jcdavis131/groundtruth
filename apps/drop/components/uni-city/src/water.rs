@@ -5,7 +5,7 @@ use crate::poly::{P2, Poly, cross};
 use crate::region::{DRY, FULL, Lattice, N, PAD, PART, Region};
 use crate::streets::Way;
 use crate::sweep::{Side, sides};
-use crate::{PAVEMENT_WIDTH, circle};
+use crate::{FOOT, PAVEMENT_WIDTH, circle};
 
 /// How far the surface stands below the bank.
 pub(crate) const FREEBOARD: f32 = 0.35;
@@ -201,7 +201,9 @@ pub(crate) fn dams(ways: &[Way], region: &Region) -> Vec<Poly> {
         region.lattice.span(p.bounds()).is_some_and(|[i0, j0, i1, j1]| (j0..=j1).any(|j| region.state[j * N + i0..=j * N + i1].iter().any(|&s| s != DRY)))
     };
     for w in ways.iter().filter(|w| !w.raised() && !w.tunnel) {
-        let edge = w.half as f64 + if (1..=3).contains(&w.class) { PAVEMENT_WIDTH as f64 } else { 0.0 } + SHOULDER;
+        // A quay is often no wider than the way along it.
+        let shoulder = if w.class == FOOT { 0.3 } else { SHOULDER };
+        let edge = w.half as f64 + if (1..=3).contains(&w.class) { PAVEMENT_WIDTH as f64 } else { 0.0 } + shoulder;
         for k in 0..w.points.len() {
             let disc = circle(w.points[k], edge, 0);
             if wet(&disc) {
@@ -233,9 +235,19 @@ pub(crate) struct Water {
     pub first: Vec<u32>,
 }
 impl Water {
+    /// With its shore still to be found.
     pub fn new(region: Region, level: Grid) -> Self {
-        let (shore, first) = shoreline(&region);
-        Self { region, level, shore, first }
+        Self { region, level, shore: Vec::new(), first: Vec::new() }
+    }
+    /// Finds the shore of the next rows of squares. True once it is whole.
+    pub fn find_shore(&mut self, boxes: &mut Boxes, rows: usize) -> bool {
+        let from = self.first.len() / N;
+        shoreline(&self.region, boxes, from..from.saturating_add(rows).min(N), &mut self.shore, &mut self.first);
+        let whole = self.first.len() == N * N;
+        if whole {
+            self.first.push(self.shore.len() as u32);
+        }
+        whole
     }
     pub fn holds(&self, x: f32, y: f32) -> bool {
         self.region.contains([x as f64, y as f64])
@@ -288,14 +300,30 @@ impl Water {
     }
 }
 
+/// Boxes around the pieces of every square. Streets along the water can cut a square into a hundred of them, and most pairs are
+/// told apart by their boxes.
+#[derive(Default)]
+pub(crate) struct Boxes {
+    list: Vec<[f64; 4]>,
+    first: Vec<usize>,
+}
+fn around(p: &[P2]) -> [f64; 4] {
+    p.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])])
+}
+
 /// Every edge of every piece, less what it shares with a neighbour.
-fn shoreline(region: &Region) -> (Vec<Shore>, Vec<u32>) {
+fn shoreline(region: &Region, boxes: &mut Boxes, rows: core::ops::Range<usize>, out: &mut Vec<Shore>, first: &mut Vec<u32>) {
     const NEAR: f64 = 1e-4;
     let l = &region.lattice;
-    let mut out: Vec<Shore> = Vec::new();
-    let mut first = Vec::with_capacity(N * N + 1);
     let (mut open, mut next): (Vec<[f64; 2]>, Vec<[f64; 2]>) = (Vec::new(), Vec::new());
-    for square in 0..N * N {
+    if boxes.first.is_empty() {
+        for square in 0..N * N {
+            boxes.first.push(boxes.list.len());
+            boxes.list.extend(region.pieces(square).map(around));
+        }
+    }
+    let boxed = |square: usize| region.pieces(square).zip(&boxes.list[boxes.first[square]..]);
+    for square in rows.start * N..rows.end * N {
         first.push(out.len() as u32);
         let (i, j) = (square % N, square / N);
         if region.state[square] == DRY {
@@ -329,7 +357,11 @@ fn shoreline(region: &Region) -> (Vec<Shore>, Vec<u32>) {
                 };
                 open.clear();
                 open.push([0.0, len]);
-                let mut less = |p: &[P2]| {
+                let own = around(&[a, b]);
+                let mut less = |(p, o): (&[P2], &[f64; 4])| {
+                    if o[0] > own[2] + NEAR || o[2] < own[0] - NEAR || o[1] > own[3] + NEAR || o[3] < own[1] - NEAR {
+                        return;
+                    }
                     for k in 0..p.len() {
                         let (c, e) = (p[k], p[(k + 1) % p.len()]);
                         let off = |q: P2| ((q[0] - a[0]) * d[1] - (q[1] - a[1]) * d[0]).abs();
@@ -360,9 +392,9 @@ fn shoreline(region: &Region) -> (Vec<Shore>, Vec<u32>) {
                     }
                 };
                 if let Some(q) = next_door {
-                    region.pieces(q).for_each(&mut less);
+                    boxed(q).for_each(&mut less);
                 }
-                region.pieces(square).filter(|p| p.as_ptr() != piece.as_ptr()).for_each(&mut less);
+                boxed(square).filter(|(p, _)| p.as_ptr() != piece.as_ptr()).for_each(&mut less);
                 for &[s, t] in &open {
                     let at = |s: f64| {
                         if s <= 0.0 {
@@ -387,8 +419,6 @@ fn shoreline(region: &Region) -> (Vec<Shore>, Vec<u32>) {
             }
         }
     }
-    first.push(out.len() as u32);
-    (out, first)
 }
 
 /// Shores as the low walls that feet and wheels meet, in and just around the cell.

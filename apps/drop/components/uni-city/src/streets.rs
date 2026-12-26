@@ -1,15 +1,27 @@
 //! Street lines before and after they are cut up into cells: splitting at crossings, bridge decks, narrowing, clipping.
 use crate::index::{Bins, F2, closest, dist2};
 use crate::poly::P2;
-use crate::{Area, Road, hash};
-use std::collections::HashMap;
+use crate::{FOOT, PAVEMENT_WIDTH, Road, hash};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 /// Longest stretch of street between points, metres; bridge decks curve, so they get more.
 const LONGEST: f64 = 16.0;
 const LONGEST_DECK: f64 = 8.0;
 /// Clear height given to each level of a bridge, metres. A guess: the data has levels, not heights.
 const LEVEL_HEIGHT: f64 = 5.0;
+/// Least half width of a carriageway between buildings, and of a street for people on foot.
 pub(crate) const NARROWEST: f32 = 2.4;
+const NARROWEST_ON_FOOT: f32 = 0.6;
+/// How many metres of a bridge's own slope one metre of steps stands for: a flight rises by half its length at the most.
+const STEEP: f64 = 11.0;
+/// Room that a deck for people on foot leaves over a street it crosses, metres: for the tallest bus and some air.
+const CLEAR: f64 = 4.5;
+/// How steeply such a deck rises to that height: as gently as will do, at the most like steps.
+const RISES: [f64; 5] = [0.1, 0.16, 0.25, 0.4, STAIRS];
+const STAIRS: f64 = 0.6;
+/// The most at which one comes down in front of a house. If it would have to be steeper, it leads into the house.
+const TO_A_DOOR: f64 = 0.16;
 /// How far outside a cell its uncut streets are kept.
 const HALO: f64 = 30.0;
 
@@ -29,6 +41,8 @@ pub(crate) struct Way {
     pub bridge: bool,
     pub tunnel: bool,
     pub level: i8,
+    /// Steps from the ground up to a bridge: as steep as they have to be.
+    pub stairs: bool,
     /// How far the crossing at each end reaches along this street; hugely negative where the street simply carries on.
     pub reach: [f64; 2],
 }
@@ -51,10 +65,24 @@ impl Way {
     fn ends(&self) -> [i64; 2] {
         [self.nodes[0], self.nodes[self.nodes.len() - 1]]
     }
+    /// Puts a point there, if there is none, so that the height can bend.
+    fn bend_at(&mut self, s: f64) {
+        let i = self.s.partition_point(|&v| v < s - 0.05);
+        if i == 0 || i == self.s.len() || self.s[i] < s + 0.05 {
+            return;
+        }
+        let (from, len) = (s - self.s[i - 1], self.s[i] - self.s[i - 1]);
+        let (a, b) = (self.points[i - 1], self.points[i]);
+        let id = made_up(&[self.nodes[i - 1] as u64, self.nodes[i] as u64, (from * 100.0).round() as u64, 1]);
+        self.points.insert(i, [a[0] + (b[0] - a[0]) * from / len, a[1] + (b[1] - a[1]) * from / len]);
+        self.nodes.insert(i, id);
+        self.s.insert(i, s);
+    }
 }
 
 /// Splits every way where three or more arms meet, so that each piece runs from crossing to crossing.
-pub(crate) fn split(ways: Vec<Way>) -> Vec<Way> {
+/// Streets for people on foot are also split where they meet one of the other `streets`.
+pub(crate) fn split(ways: Vec<Way>, streets: &HashSet<i64>) -> Vec<Way> {
     let mut arms: HashMap<i64, u32> = HashMap::new();
     for w in ways.iter().filter(|w| !w.tunnel) {
         let last = w.nodes.len() - 1;
@@ -67,7 +95,7 @@ pub(crate) fn split(ways: Vec<Way>) -> Vec<Way> {
         let last = w.nodes.len() - 1;
         let mut from = 0;
         for i in 1..=last {
-            if i < last && (w.tunnel || arms.get(&w.nodes[i]).copied().unwrap_or(0) < 3) {
+            if i < last && (w.tunnel || arms.get(&w.nodes[i]).copied().unwrap_or(0) < 3 && !streets.contains(&w.nodes[i])) {
                 continue;
             }
             out.push(Way { points: w.points[from..=i].to_vec(), nodes: w.nodes[from..=i].to_vec(), ..w.bare() });
@@ -157,6 +185,7 @@ pub(crate) fn narrow(ways: &mut [Way], walls: &[(F2, F2)], area: [f64; 4]) -> (u
     let bins = Bins::build(walls, false);
     let (mut narrowed, mut tight) = (0, 0);
     for w in ways.iter_mut().filter(|w| !w.raised() && !w.tunnel) {
+        let least = if w.class == FOOT { NARROWEST_ON_FOOT } else { NARROWEST };
         let mut gap = w.half + 0.1;
         for pair in w.points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -177,17 +206,236 @@ pub(crate) fn narrow(ways: &mut [Way], walls: &[(F2, F2)], area: [f64; 4]) -> (u
         }
         if w.points.windows(2).any(|p| within(p[0], p[1], area).is_some()) {
             narrowed += 1;
-            tight += (room < NARROWEST) as usize;
+            tight += (room < least) as usize;
         }
-        w.half = room.max(NARROWEST.min(w.half));
+        w.half = room.max(least.min(w.half));
     }
     (narrowed, tight)
 }
 
+fn toward(a: P2, b: P2) -> P2 {
+    let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+    [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+}
+
+/// For each way that is a flight of steps up to a bridge, from where to where along it the steps go, metres: they begin at the
+/// edge of the deck, not at its middle, which is where the way ends.
+fn runs(ways: &[Way], streets: &[Way]) -> HashMap<usize, [f64; 2]> {
+    // Which ways a bridge goes on from each end of a flight, and how wide it is to the side.
+    let mut decks: HashMap<i64, Vec<(P2, f64)>> = ways.iter().filter(|w| w.stairs).flat_map(|w| w.ends()).map(|n| (n, Vec::new())).collect();
+    if decks.is_empty() {
+        return HashMap::new();
+    }
+    for w in streets.iter().chain(ways).filter(|w| w.raised() && !w.stairs) {
+        let edge = f64::from(w.half + if (1..=3).contains(&w.class) { PAVEMENT_WIDTH } else { 0.0 });
+        for (i, n) in w.nodes.iter().enumerate() {
+            if let Some(d) = decks.get_mut(n) {
+                let on = [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|k| w.points.get(k));
+                d.extend(on.map(|b| (toward(w.points[i], *b), edge)));
+            }
+        }
+    }
+    let flights = ways.iter().enumerate().filter(|(_, w)| w.stairs);
+    flights
+        .map(|(k, w)| {
+            let n = w.points.len();
+            let lead = |node: i64, a: P2, b: P2| {
+                let u = toward(a, b);
+                // One that goes on straight ahead is left at once.
+                let beside = decks[&node].iter().filter(|(d, _)| u[0] * d[0] + u[1] * d[1] > -0.3);
+                beside.map(|(d, edge)| edge / (u[0] * d[1] - u[1] * d[0]).abs().max(0.35)).fold(0.0, f64::max)
+            };
+            let ([a, b], len) = (w.ends(), w.length());
+            let (from, to) = (lead(a, w.points[0], w.points[1]), lead(b, w.points[n - 1], w.points[n - 2]));
+            // Something must be left to climb on.
+            let fit = (0.7 * len / (from + to).max(1e-9)).min(1.0);
+            (k, [from * fit, len - to * fit])
+        })
+        .collect()
+}
+
+/// Where a deck crosses a street: from where to where along it, metres, and how high it has to be there.
+struct Over {
+    way: usize,
+    span: [f64; 2],
+    z: f64,
+}
+
+/// The streets that a deck may cross, to be found by their place.
+struct Below<'a> {
+    streets: &'a [Way],
+    /// Street and point of each stretch.
+    which: Vec<(usize, usize)>,
+    bins: Bins,
+}
+impl<'a> Below<'a> {
+    fn new(streets: &'a [Way]) -> Self {
+        let flat = |p: P2| [p[0] as f32, p[1] as f32];
+        let open = streets.iter().enumerate().filter(|(_, w)| !w.tunnel);
+        let (which, lines): (Vec<_>, Vec<_>) =
+            open.flat_map(|(k, w)| (1..w.points.len()).map(move |i| ((k, i), (flat(w.points[i - 1]), flat(w.points[i]))))).unzip();
+        Self { streets, which, bins: Bins::build(&lines, false) }
+    }
+}
+
+/// Every place where one of the decks crosses one of these streets that is not joined to it and does not lead over it.
+fn crossed(ways: &[Way], below: &Below, ground: impl Fn(P2) -> f32) -> Vec<Over> {
+    // No real place comes near these.
+    const TRIES: usize = 400_000;
+    const MOST: usize = 2_000;
+    let mut out: Vec<Over> = Vec::new();
+    let flat = |p: P2| [p[0] as f32, p[1] as f32];
+    let mut tries = 0;
+    for (way, w) in ways.iter().enumerate().filter(|(_, w)| w.raised()) {
+        for i in 1..w.points.len() {
+            let (a, b) = (w.points[i - 1], w.points[i]);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let (lo, hi) = (flat([a[0].min(b[0]), a[1].min(b[1])]), flat([a[0].max(b[0]), a[1].max(b[1])]));
+            below.bins.near(lo, hi, |line| {
+                tries += 1;
+                let (k, j) = below.which[line as usize];
+                let street = &below.streets[k];
+                let (c, e) = (street.points[j - 1], street.points[j]);
+                let f = [e[0] - c[0], e[1] - c[1]];
+                let turn = d[0] * f[1] - d[1] * f[0];
+                let (t, u) = (((c[0] - a[0]) * f[1] - (c[1] - a[1]) * f[0]) / turn, ((c[0] - a[0]) * d[1] - (c[1] - a[1]) * d[0]) / turn);
+                if !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&u) || street.raised() && street.level > w.level {
+                    return tries < TRIES;
+                }
+                let at = [a[0] + d[0] * t, a[1] + d[1] * t];
+                let top = f64::from(street.height(street.s[j - 1] + f[0].hypot(f[1]) * u));
+                // Of two bridges on one level the one for cars may be the upper one, where there is room under it.
+                if street.raised() && street.level == w.level && top - f64::from(ground(at)) > 0.7 * CLEAR {
+                    return tries < TRIES;
+                }
+                let joined = w.nodes.iter().zip(&w.points).any(|(n, p)| (p[0] - at[0]).hypot(p[1] - at[1]) < 0.1 && street.nodes.contains(n));
+                if !joined {
+                    let (long, wide) = (d[0].hypot(d[1]), f[0].hypot(f[1]));
+                    let (sin, cos) = ((turn / (long * wide)).abs().max(0.2), ((d[0] * f[0] + d[1] * f[1]) / (long * wide)).abs());
+                    let (s, reach) = (w.s[i - 1] + long * t, (street.half as f64 + w.half as f64 * cos) / sin);
+                    out.push(Over { way, span: [s - reach, s + reach], z: top + CLEAR });
+                }
+                tries < TRIES && out.len() < MOST
+            });
+        }
+    }
+    out
+}
+
+/// What lifts a deck: from a place where it has to be so high it comes down again at this rise.
+#[derive(Clone, Copy)]
+struct Lift {
+    z: f64,
+    rise: f64,
+    /// Metres from that place to each end of this deck, less than none where the place reaches beyond that end; and where it is.
+    away: [f64; 2],
+    span: Option<[f64; 2]>,
+}
+impl Lift {
+    fn height(&self, s: f64, len: f64) -> f64 {
+        let own = self.span.map_or(f64::INFINITY, |[a, b]| (a - s).max(s - b).max(0.0));
+        self.z - self.rise * own.min(self.away[0] + s).min(self.away[1] + len - s).max(0.0)
+    }
+}
+
+/// How the decks have to be lifted for one crossing, or the nodes where one would have to be steeper than steps to come down in time.
+/// `lands` says how high a deck that rests there is at that node, `free` how high it is where it does not, and `house` whether
+/// one that goes no further ends at a house.
+fn lift(
+    ways: &[Way],
+    at: &HashMap<i64, Vec<usize>>,
+    long: &[f64],
+    over: &Over,
+    lands: impl Fn(i64) -> Option<f64>,
+    house: impl Fn(i64) -> bool,
+    free: impl Fn(i64) -> f64,
+) -> Result<Vec<(usize, Lift)>, Vec<i64>> {
+    let mut steep = Vec::new();
+    for rise in RISES {
+        steep.clear();
+        // Steps are as steep as they have to be.
+        let far = |k: usize| if ways[k].stairs { long[k] * STAIRS / rise } else { long[k] };
+        let mut away: HashMap<i64, f64> = HashMap::new();
+        let mut open: Vec<(i64, f64)> = Vec::new();
+        let ([a, b], len) = (ways[over.way].ends(), ways[over.way].length());
+        for (n, d) in [(a, over.span[0]), (b, len - over.span[1])] {
+            open.push((n, d));
+        }
+        let mut touched = vec![over.way];
+        while let Some(k) = (0..open.len()).min_by(|&i, &j| open[i].1.total_cmp(&open[j].1)) {
+            let (n, d) = open.swap_remove(k);
+            if away.contains_key(&n) || away.len() > 64 {
+                continue;
+            }
+            away.insert(n, d);
+            let z = over.z - rise * d.max(0.0);
+            if let Some(rests) = lands(n) {
+                let early = over.z - TO_A_DOOR * d.max(0.0) > rests + 0.05;
+                if z > rests + 0.05 || early && house(n) {
+                    steep.push(n);
+                }
+            } else if z > free(n) {
+                for &k in at.get(&n).into_iter().flatten() {
+                    let [a, b] = ways[k].ends();
+                    open.push((if a == n { b } else { a }, d + far(k)));
+                    touched.push(k);
+                }
+            }
+        }
+        if !steep.is_empty() {
+            continue;
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        let of = |n: i64| away.get(&n).copied().unwrap_or(f64::INFINITY);
+        return Ok(touched
+            .into_iter()
+            .map(|k| (k, Lift { z: over.z, rise, away: ways[k].ends().map(of), span: (k == over.way).then_some(over.span) }))
+            .collect());
+    }
+    Err(steep)
+}
+
 /// Sets every way's heights: the ground, or for raised bridges a deck that leaves the ground gently from where it joins a street.
-pub(crate) fn heights(ways: &mut [Way], window: [f64; 4], ground: impl Fn(P2) -> f32) {
+/// `streets` have their heights already; a deck that ends at one of their bridges ends as high, and one that crosses them leaves
+/// room for their traffic. Says how many decks were left out because they have no room to rise that high.
+pub(crate) fn heights(ways: &mut Vec<Way>, window: [f64; 4], streets: &[Way], ground: impl Fn(P2) -> f32, house: impl Fn(P2) -> bool) -> usize {
+    let before = ways.len();
+    let below = (!streets.is_empty() && ways.iter().any(Way::raised)).then(|| Below::new(streets));
+    let (mut inside, asked) = (HashSet::new(), RefCell::new(HashMap::new()));
+    let house = |n: i64, p: P2| *asked.borrow_mut().entry(n).or_insert_with(|| house(p));
+    // Without one of them its neighbours may end elsewhere.
+    for _ in 0..8 {
+        let ends = inside.len();
+        let low = decks(ways, window, (streets, below.as_ref()), &ground, &house, &mut inside);
+        if low.is_empty() && inside.len() == ends {
+            break;
+        }
+        let mut k = 0;
+        ways.retain(|_| (!low.contains(&k), k += 1).0);
+    }
+    before - ways.len()
+}
+
+/// One round of `heights`. Says which decks do not clear what they cross. A deck may go no further on the map. That it comes down
+/// there is a guess, and where it cannot, it leads into a building: these ends are put `inside`, and stay up in the next round.
+fn decks(
+    ways: &mut [Way],
+    window: [f64; 4],
+    (streets, below): (&[Way], Option<&Below>),
+    ground: impl Fn(P2) -> f32,
+    house: impl Fn(i64, P2) -> bool,
+    inside: &mut HashSet<i64>,
+) -> HashSet<usize> {
+    let mut low = HashSet::new();
+    if ways.is_empty() {
+        return low;
+    }
+    let tops: HashMap<i64, f32> = streets.iter().filter(|w| w.raised()).flat_map(|w| w.nodes.iter().copied().zip(w.z.iter().copied())).collect();
+    let runs = runs(ways, streets);
     #[derive(Clone, Copy)]
     struct End {
+        at: P2,
         base: f64,
         /// Metres along bridges to the nearest place that rests on the ground.
         away: f64,
@@ -209,15 +457,17 @@ pub(crate) fn heights(ways: &mut [Way], window: [f64; 4], ground: impl Fn(P2) ->
         for (n, p) in w.ends().into_iter().zip([w.points[0], w.points[w.points.len() - 1]]) {
             let within = p[0] > window[0] && p[1] > window[1] && p[0] < window[2] && p[1] < window[3];
             let (count, street) = touches[&n];
-            let lands = street || (count == 1 && within);
-            let e = ends.entry(n).or_insert(End { base: ground(p) as f64, away: if lands { 0.0 } else { f64::INFINITY }, level: 0.0, free: !lands && within });
+            let deck = tops.get(&n);
+            let lands = street || deck.is_some() || (count == 1 && within && !inside.contains(&n));
+            let base = deck.copied().unwrap_or_else(|| ground(p)) as f64;
+            let e = ends.entry(n).or_insert(End { at: p, base, away: if lands { 0.0 } else { f64::INFINITY }, level: 0.0, free: !lands && within });
             e.level = e.level.max(w.level as f64);
         }
     }
     for _ in 0..raised.len().min(200) {
         let mut changed = false;
         for &k in &raised {
-            let (len, [a, b]) = (ways[k].length(), ways[k].ends());
+            let (len, [a, b]) = (runs.get(&k).map_or(ways[k].length(), |[from, to]| (to - from) * STEEP), ways[k].ends());
             let (ea, eb) = (ends[&a], ends[&b]);
             let level = ea.level.max(eb.level);
             for (n, away) in [(a, ea.away.min(eb.away + len)), (b, eb.away.min(ea.away + len))] {
@@ -247,32 +497,85 @@ pub(crate) fn heights(ways: &mut [Way], window: [f64; 4], ground: impl Fn(P2) ->
             }
         }
     }
-    for w in ways.iter_mut() {
+    // Six percent at the steepest.
+    let above = |level: f64, away: f64| {
+        let full = LEVEL_HEIGHT * level;
+        let t = (away / (full * 25.0)).min(1.0);
+        full * t * t * (3.0 - 2.0 * t)
+    };
+    let mut lifts: HashMap<usize, Vec<Lift>> = HashMap::new();
+    let overs = below.map_or_else(Vec::new, |b| crossed(ways, b, &ground));
+    if !overs.is_empty() {
+        let mut at: HashMap<i64, Vec<usize>> = HashMap::new();
+        raised.iter().for_each(|&k| ways[k].ends().into_iter().for_each(|n| at.entry(n).or_default().push(k)));
+        let long: Vec<f64> = ways.iter().enumerate().map(|(k, w)| runs.get(&k).map_or(w.length(), |[from, to]| to - from)).collect();
+        for over in &overs {
+            let lands = |n: i64| ends.get(&n).filter(|e| e.away == 0.0).map(|e| e.base);
+            // An end that goes no further on the map, so that it comes down there is no more than a guess.
+            let guess = |n: &i64| touches[n] == (1, false) && !tops.contains_key(n);
+            match lift(ways, &at, &long, over, lands, |n| guess(&n) && house(n, ends[&n].at), |n| ends[&n].base + above(ends[&n].level, ends[&n].away)) {
+                Ok(found) => found.into_iter().for_each(|(k, l)| lifts.entry(k).or_default().push(l)),
+                Err(steep) => {
+                    let mut guessed = steep.into_iter().filter(guess).peekable();
+                    if guessed.peek().is_some() {
+                        inside.extend(guessed);
+                    } else {
+                        low.insert(over.way);
+                    }
+                }
+            }
+        }
+    }
+    for (k, w) in ways.iter_mut().enumerate() {
         if !w.raised() {
             w.z = w.points.iter().map(|&p| ground(p)).collect();
             continue;
         }
         let (len, [a, b]) = (w.length(), w.ends());
         let (ea, eb) = (ends[&a], ends[&b]);
-        let full = LEVEL_HEIGHT * ea.level.max(eb.level);
+        let level = ea.level.max(eb.level);
+        let lifts = lifts.get(&k).map_or(&[][..], |l| l);
+        let lifted = |s: f64| lifts.iter().map(|l| l.height(s, len)).fold(f64::NEG_INFINITY, f64::max);
+        let stairs = runs.get(&k).map(|run| (*run, [(ea.base + above(level, ea.away)).max(lifted(0.0)), (eb.base + above(level, eb.away)).max(lifted(len))]));
+        // The points where the height bends.
+        let bends = match runs.get(&k) {
+            Some(run) => run.to_vec(),
+            None => lifts.iter().flat_map(|l| l.span.unwrap_or([-l.away[0], len + l.away[1]])).collect(),
+        };
+        bends.into_iter().for_each(|s| w.bend_at(s));
         w.z = w
             .points
             .iter()
             .zip(&w.s)
             .map(|(&p, &s)| {
-                let chord = ea.base + (eb.base - ea.base) * s / len.max(1e-9);
-                // Six percent at the steepest.
-                let t = ((ea.away + s).min(eb.away + len - s) / (full * 25.0)).min(1.0);
-                (chord.max(ground(p) as f64) + full * t * t * (3.0 - 2.0 * t)) as f32
+                let floor = ground(p) as f64;
+                let z = match stairs {
+                    Some(([a, b], [from, to])) => (from + (to - from) * ((s - a) / (b - a).max(1e-9)).clamp(0.0, 1.0)).max(floor),
+                    None => {
+                        ((ea.base + (eb.base - ea.base) * s / len.max(1e-9)).max(floor) + above(level, (ea.away + s).min(eb.away + len - s))).max(lifted(s))
+                    }
+                };
+                z as f32
             })
             .collect();
     }
+    // A flight of steps rises from end to end, whatever it crosses.
+    for over in overs.iter().filter(|o| ways[o.way].stairs) {
+        let w = &ways[over.way];
+        if over.span.iter().any(|s| f64::from(w.height(s.clamp(0.0, w.length()))) < over.z - 1.0) {
+            low.insert(over.way);
+        }
+    }
+    low
 }
 
+/// The streets of a cell: cut at its box, the uncut ones near it, and for each of the first its way and where on it that starts, metres.
+pub(crate) type Cut = (Vec<Road>, Vec<Way>, Vec<(u32, f64)>);
+
 /// Cuts the ways at the cell's box and keeps the uncut ones near it.
-pub(crate) fn clip(ways: Vec<Way>, area: &mut Area, ground: impl Fn(P2) -> f32) -> Vec<Road> {
-    let [w, s, e, n] = area.exact;
-    let mut roads = Vec::new();
+pub(crate) fn clip(ways: Vec<Way>, exact: [f64; 4], ground: impl Fn(P2) -> f32) -> Cut {
+    let [w, s, e, n] = exact;
+    let (mut roads, mut uncut, mut origin) = (Vec::new(), Vec::new(), Vec::new());
     for way in ways {
         let near = way
             .points
@@ -281,12 +584,12 @@ pub(crate) fn clip(ways: Vec<Way>, area: &mut Area, ground: impl Fn(P2) -> f32) 
         if !near {
             continue;
         }
-        let index = area.ways.len() as u32;
+        let index = uncut.len() as u32;
         let mut open: Option<(Road, f64)> = None;
         let mut close = |open: &mut Option<(Road, f64)>| {
             if let Some((road, from)) = open.take().filter(|r| r.0.points.len() > 1) {
                 roads.push(road);
-                area.origin.push((index, from));
+                origin.push((index, from));
             }
         };
         for i in 1..way.points.len() {
@@ -303,7 +606,7 @@ pub(crate) fn clip(ways: Vec<Way>, area: &mut Area, ground: impl Fn(P2) -> f32) 
                     t
                 }
             };
-            let Some((t0, t1)) = within(a, b, area.exact).map(|(t0, t1)| (snap(t0), snap(t1))).filter(|(t0, t1)| t0 < t1) else {
+            let Some((t0, t1)) = within(a, b, exact).map(|(t0, t1)| (snap(t0), snap(t1))).filter(|(t0, t1)| t0 < t1) else {
                 close(&mut open);
                 continue;
             };
@@ -346,9 +649,9 @@ pub(crate) fn clip(ways: Vec<Way>, area: &mut Area, ground: impl Fn(P2) -> f32) 
             }
         }
         close(&mut open);
-        area.ways.push(way);
+        uncut.push(way);
     }
-    roads
+    (roads, uncut, origin)
 }
 
 /// The part of a segment inside a box, as fractions of it. A line along the east or north border belongs to the next cell.
@@ -393,6 +696,7 @@ impl Way {
             bridge: r.bridge,
             tunnel: r.tunnel,
             level: r.level,
+            stairs: false,
             reach: [0.0; 2],
         }
     }

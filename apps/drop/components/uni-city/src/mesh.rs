@@ -6,7 +6,7 @@ use crate::poly::{P2, Poly, ring_area, triangulate};
 use crate::region::{DRY, PAD};
 use crate::streets::Way;
 use crate::water::{self, BED, Offing, Water};
-use crate::{Building, Cell, City, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT};
+use crate::{Building, Cell, City, FOOT, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road};
 use std::collections::BTreeMap;
 
 /// Kinds, in `normal[3]`: 0 ground, 1 road, 2 pavement, kerb and bridge sides, 3 wall, 4 roof, 6 water.
@@ -117,6 +117,8 @@ struct Streets {
     /// Boxes round the cuts under low decks, and the strip of each deck.
     deck_cuts: Vec<([f64; 4], u32)>,
     slabs: Vec<Face>,
+    /// Where the ways being laid end, by the number of the place.
+    crossings: BTreeMap<i64, (P2, Vec<Arm>)>,
 }
 
 struct Arm {
@@ -142,11 +144,18 @@ pub(crate) fn circle(c: P2, r: f64, tag: u8) -> Poly {
 }
 
 impl Streets {
-    fn build(ways: &[Way], grid: Option<&Grid>, water: Option<&Water>, bounds: [f64; 4]) -> Self {
-        let mut o = Self::default();
-        let mut crossings: BTreeMap<i64, (P2, Vec<Arm>)> = BTreeMap::new();
-        for way in ways.iter().filter(|w| !w.tunnel && w.points.len() > 1) {
-            o.way(way, grid, water, bounds);
+    /// Lays the ways of a list from one on, as many as fit into `most` points or at least one, and says which is next. Streets
+    /// for people on foot are laid after all others, so that they only fill what the streets and their pavements leave open.
+    fn lay(&mut self, ways: &[Way], from: usize, most: usize, (grid, water, bounds): (Option<&Grid>, Option<&Water>, [f64; 4])) -> usize {
+        let (mut next, mut points) = (from, 0);
+        while next < ways.len() && points < most {
+            let way = &ways[next];
+            next += 1;
+            points += way.points.len();
+            if way.tunnel || way.points.len() < 2 {
+                continue;
+            }
+            self.way(way, grid, water, bounds);
             let n = way.points.len();
             for last in [false, true] {
                 let at = |k: usize| if last { n - 1 - k } else { k };
@@ -164,23 +173,29 @@ impl Streets {
                     straight += l;
                 }
                 let arm = Arm { out, half: way.half as f64, class: way.class, deck: way.raised().then(|| way.z[at(0)]), straight };
-                crossings.entry(way.nodes[at(0)]).or_insert_with(|| (way.points[at(0)], Vec::new())).1.push(arm);
+                self.crossings.entry(way.nodes[at(0)]).or_insert_with(|| (way.points[at(0)], Vec::new())).1.push(arm);
             }
         }
+        next
+    }
+    /// The crossings of the ways laid so far.
+    fn join(&mut self, bounds: [f64; 4]) {
+        let mut crossings = core::mem::take(&mut self.crossings);
         for (at, arms) in crossings.values_mut() {
             if arms.len() > 1 && !outside(&[at[0] - 40.0, at[1] - 40.0, at[0] + 40.0, at[1] + 40.0], &bounds) {
-                o.crossing(*at, arms);
+                self.crossing(*at, arms);
             }
         }
         // Crossings come after every street, so they only fill what the streets leave open.
-        let (fills, kerbs) = (core::mem::take(&mut o.fills), core::mem::take(&mut o.pavement_fills));
-        o.roads.extend(fills);
-        o.pavements.extend(kerbs);
-        for list in [&mut o.roads, &mut o.pavements, &mut o.slabs] {
+        self.roads.append(&mut self.fills);
+        self.pavements.append(&mut self.pavement_fills);
+    }
+    /// Lets go of all that lies wholly outside the cell.
+    fn trim(&mut self, bounds: [f64; 4]) {
+        for list in [&mut self.roads, &mut self.pavements, &mut self.slabs] {
             list.retain(|f| !outside(&f.poly.bounds(), &bounds));
         }
-        o.cuts.retain(|c| !outside(&c.bounds(), &bounds));
-        o
+        self.cuts.retain(|c| !outside(&c.bounds(), &bounds));
     }
 
     fn way(&mut self, way: &Way, grid: Option<&Grid>, water: Option<&Water>, bounds: [f64; 4]) {
@@ -271,10 +286,14 @@ impl Streets {
                 let (e0, e1) = (way.to_end(at(w[0])), way.to_end(at(w[1])));
                 let slope = (e1 - e0) / (w[1] - w[0]);
                 self.strips.push(Strip { to_end: [e0 - slope * w[0], e0 + slope * (1.0 - w[0])], ..strip });
+                let (first, last) = (i == 0 && w[0] == 0.0, i + 2 == n && w[1] == 1.0);
+                let cap = |on: bool| if on { OPEN_EDGE } else { 0 };
+                if way.class == FOOT {
+                    self.pavements.push(Face { poly: strip.patch([w[0], w[1]], -half, half, [OPEN_EDGE, cap(last), OPEN_EDGE, cap(first)]), strip: piece });
+                    continue;
+                }
                 self.roads.push(Face { poly: strip.patch([w[0], w[1]], -half, half, [0; 4]), strip: piece });
                 if paved(way.class) {
-                    let (first, last) = (i == 0 && w[0] == 0.0, i + 2 == n && w[1] == 1.0);
-                    let cap = |on: bool| if on { OPEN_EDGE } else { 0 };
                     self.pavements.push(Face { poly: strip.patch([w[0], w[1]], half, edge, [OPEN_EDGE, cap(last), KERB_EDGE, cap(first)]), strip: piece });
                     self.pavements.push(Face { poly: strip.patch([w[0], w[1]], -edge, -half, [KERB_EDGE, cap(last), OPEN_EDGE, cap(first)]), strip: piece });
                 }
@@ -292,7 +311,11 @@ impl Streets {
     }
     fn disc(&mut self, at: P2, r: f64, pavement: bool, deck: Option<f32>, d: P2, data: [u16; 3]) {
         let strip = self.flat(at, d, deck, data);
-        self.fills.push(Face { poly: circle(at, r, 0), strip });
+        if data[0] == u16::from(FOOT) {
+            self.pavement_fills.push(Face { poly: circle(at, r, OPEN_EDGE), strip });
+        } else {
+            self.fills.push(Face { poly: circle(at, r, 0), strip });
+        }
         if pavement {
             self.pavement_fills.push(Face { poly: circle(at, r + PAVEMENT_WIDTH as f64, OPEN_EDGE), strip });
         }
@@ -550,7 +573,7 @@ impl Builder<'_> {
         if n < 3 || poly.area() < 1e-4 {
             return;
         }
-        let lift = if paved(strip.data[0] as u8) { KERB_HEIGHT + ROAD_LIFT } else { ROAD_LIFT };
+        let lift = if paved(strip.data[0] as u8) || strip.data[0] == u16::from(FOOT) { KERB_HEIGHT + ROAD_LIFT } else { ROAD_LIFT };
         let vertex = |p: P2, z: f32, normal: [i8; 4]| {
             let (t, v) = strip.locate(p);
             Vertex {
@@ -721,7 +744,8 @@ impl Builder<'_> {
         }
     }
     /// The surface of the water, and the banks down to its bed.
-    fn water(&mut self, cell: &Cell, w: &Water, offing: &Offing) {
+    /// `shared` holds the corners that whole squares of water have in common.
+    fn water(&mut self, cell: &Cell, w: &Water, offing: &Offing, rows: core::ops::Range<usize>, shared: &mut Vec<u32>) {
         const ROW: usize = SIDE + 1;
         let level = &w.level;
         let lattice = &w.region.lattice;
@@ -729,8 +753,8 @@ impl Builder<'_> {
             let (x, y) = (p[0] as f32, p[1] as f32);
             Vertex { pos: [x, y, w.height(x, y)], uv: [x, y], normal: [0, 0, 127, WATER], data: [offing.at(w, p, square), 0, 0, 0], spare: 0 }
         };
-        let mut shared = vec![u32::MAX; ROW * ROW];
-        for j in 0..SIDE {
+        shared.resize(ROW * ROW, u32::MAX);
+        for j in rows {
             for i in 0..SIDE {
                 let (square, k) = (Water::square(i, j), j * ROW + i);
                 let corners = lattice.corners(i + PAD, j + PAD);
@@ -901,10 +925,11 @@ fn pack(v: [f32; 3], kind: i8) -> [i8; 4] {
 /// What a mesh in the making does next; the number counts rows, faces or houses already done.
 #[derive(Clone, Copy)]
 enum Stage {
-    Streets,
+    /// Of the streets, and then of those for people on foot.
+    Streets(usize, usize),
     Ground(usize),
     Shore,
-    Water,
+    Water(usize),
     Paving(i8, usize),
     Slabs,
     Houses(usize),
@@ -914,6 +939,8 @@ enum Stage {
 /// a few milliseconds each on a computer.
 const ROWS: usize = 8;
 const PIECES: usize = 9_000;
+/// What laying one point of a street costs, in such pieces.
+const POINT: usize = 9;
 const CORNERS: usize = 6_000;
 
 /// The triangles of one cell, made in steps, so that the page can draw a picture between two of them.
@@ -923,6 +950,7 @@ pub struct Meshing {
     streets: Streets,
     soil: Option<Soil>,
     offing: Option<Offing>,
+    shared: Vec<u32>,
     boxes: Option<[Bins; 2]>,
     work: Scratch,
     stage: Stage,
@@ -951,9 +979,10 @@ impl Meshing {
             streets: Streets::default(),
             soil: None,
             offing: None,
+            shared: Vec::new(),
             boxes: None,
             work: Scratch::default(),
-            stage: Stage::Streets,
+            stage: Stage::Streets(0, 0),
             pace: [ROWS, PIECES, CORNERS],
         }
     }
@@ -964,21 +993,30 @@ impl Meshing {
     /// One step. True once the mesh is whole. `cell` is always the one given to `new`, as it stands in `city`.
     pub fn step(&mut self, cell: &Cell, city: &City) -> bool {
         let [rows, pieces, most] = self.pace;
+        let most_points = (pieces / POINT).max(1);
         let mut b = Builder { mesh: core::mem::take(&mut self.mesh), grid: cell.grid.as_ref(), slopes: core::mem::take(&mut self.slopes) };
         let work = &mut self.work;
         let e = cell.area.bounds.map(f64::from);
         let bounds = Poly::new(&[[e[0], e[1]], [e[2], e[1]], [e[2], e[3]], [e[0], e[3]]], &[0; 4]);
         self.stage = match self.stage {
-            Stage::Streets => {
-                let own: Vec<Way>;
-                let ways = if cell.area.ways.is_empty() && !cell.roads.is_empty() {
-                    own = cell.roads.iter().filter(|r| r.points.len() > 1).map(Way::from_road).collect();
-                    &own
-                } else {
-                    &cell.area.ways
+            Stage::Streets(list, from) => {
+                let by_hand = |roads: &[Road], ways: &[Way]| -> Vec<Way> {
+                    if ways.is_empty() { roads.iter().filter(|r| r.points.len() > 1).map(Way::from_road).collect() } else { Vec::new() }
                 };
-                self.streets = Streets::build(ways, b.grid, cell.area.water.as_ref(), e);
-                Stage::Ground(0)
+                let own = [by_hand(&cell.roads, &cell.area.ways), by_hand(&cell.paths, &cell.area.foot)];
+                let ways = [if own[0].is_empty() { &cell.area.ways } else { &own[0] }, if own[1].is_empty() { &cell.area.foot } else { &own[1] }];
+                let next = self.streets.lay(ways[list], from, most_points, (b.grid, cell.area.water.as_ref(), e));
+                if next < ways[list].len() {
+                    Stage::Streets(list, next)
+                } else {
+                    self.streets.join(e);
+                    if list == 0 && !ways[1].is_empty() {
+                        Stage::Streets(1, 0)
+                    } else {
+                        self.streets.trim(e);
+                        Stage::Ground(0)
+                    }
+                }
             }
             Stage::Ground(from) => {
                 let soil = self.soil.get_or_insert_with(|| b.soil_plan(cell, &self.streets));
@@ -994,13 +1032,19 @@ impl Meshing {
             }
             Stage::Shore => {
                 self.offing = cell.area.water.as_ref().map(Offing::new);
-                Stage::Water
+                if self.offing.is_some() { Stage::Water(0) } else { Stage::Paving(ROAD, 0) }
             }
-            Stage::Water => {
-                if let (Some(w), Some(offing)) = (&cell.area.water, self.offing.take()) {
-                    b.water(cell, w, &offing);
+            Stage::Water(from) => {
+                let to = from.saturating_add(rows).min(SIDE);
+                if let (Some(w), Some(offing)) = (&cell.area.water, &self.offing) {
+                    b.water(cell, w, offing, from..to, &mut self.shared);
                 }
-                Stage::Paving(ROAD, 0)
+                if to < SIDE {
+                    Stage::Water(to)
+                } else {
+                    (self.offing, self.shared) = (None, Vec::new());
+                    Stage::Paving(ROAD, 0)
+                }
             }
             Stage::Paving(kind, from) => {
                 let s = &self.streets;

@@ -6,6 +6,7 @@
 #[cfg(test)]
 mod audit;
 mod cars;
+mod foot;
 pub mod math;
 mod model;
 mod net;
