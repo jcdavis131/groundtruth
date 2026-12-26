@@ -1,0 +1,197 @@
+// The page says why one cannot go on: the edge of what has loaded, a place without streets for cars. And weather that does not answer is left in peace.
+import assert from "node:assert/strict";
+
+const LOADING = "The next part of the city is still loading.";
+const AHEAD = "Part of the city ahead did not load. Trying again.";
+const NO_MAP = "There is no map of part of the area ahead.";
+const NO_STREETS = "No public streets for cars are mapped here. Streets and paths for people on foot are not drawn yet.";
+
+export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
+  /** The words on the notice and the hint, "" for the one that is not up. */
+  const notes = (page) => page.evaluate(() => ["notice", "hint"].map((id) => { const e = document.getElementById(id); return e.hidden || e.classList.contains("gone") ? "" : e.firstElementChild.textContent; }));
+  const [DX, DY] = [0.0104, 0.009];
+  const start = [Math.floor(-97.7431 / DX), Math.floor(30.2672 / DY)];
+  const column = (url) => Number(url.searchParams.get("cx"));
+  const east = (url) => isStreets(url.href) && column(url) > start[0];
+  /** Puts the player that many metres west of the east side of the first block. */
+  const toEdge = (page, metres) => page.evaluate(([side, m]) => { window.fakeJump = (side - window.page.status().lon) * 96_000 - m; }, [(start[0] + 1) * DX, metres]);
+  const pictures = async (page, n) => { const from = await page.evaluate(() => window.page.stats().frames); await page.waitForFunction((to) => window.page.stats().frames >= to, from + n); };
+  /** The clock of the page is moved on past the words of the landing. */
+  const visitAt = async (options = {}) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options.context });
+    await ctx.clock.install();
+    const v = await visit({ search: "?lat=30.2672&lon=-97.7431&heading=90", ...options, share: ctx });
+    await until(async () => { await v.page.clock.fastForward(1000); return !(await notes(v.page))[1]; }, "the words of the landing to go");
+    return v;
+  };
+
+  test("at the edge of what has loaded the page says so to whoever wants to go on, and stops when the next part stands", async () => {
+    let open = null;
+    const gate = new Promise((ok) => { open = ok; });
+    const v = await visitAt({ answer: (url) => (east(url) ? gate.then(() => null) : null) });
+    const { page } = v;
+    await page.waitForFunction(() => window.page.stats().cells >= 4);
+    await toEdge(page, 40);
+    await page.keyboard.down("w");
+    await pictures(page, 30);
+    assert.deepEqual(await notes(page), ["", ""], "not in the middle of a block");
+    await page.keyboard.up("w");
+    await toEdge(page, 0.2);
+    await pictures(page, 30);
+    assert.deepEqual(await notes(page), ["", ""], "not to somebody who stands still");
+    await page.keyboard.down("w");
+    await until(async () => (await notes(page))[1] === LOADING, "the sentence");
+    assert.equal(await page.locator("#live").textContent(), LOADING, "said aloud too");
+    // Longer than the four seconds a hint stays up, of which each picture counts a tenth at most: it must not go and come back, and be read out again each time.
+    await page.evaluate(() => {
+      window.went = 0;
+      const box = document.getElementById("hint");
+      new MutationObserver(() => { window.went += box.classList.contains("gone") ? 1 : 0; }).observe(box, { attributes: true, attributeFilter: ["class"] });
+    });
+    for (let i = 0; i < 60; i++) { await page.clock.fastForward(200); await pictures(page, 1); }
+    assert.equal(await page.evaluate(() => window.went), 0, "steady as long as somebody tries to go on");
+    await page.clock.fastForward(20_000);
+    await pictures(page, 30);
+    assert.equal((await notes(page))[1], LOADING, "as long as somebody tries to go on");
+    // On a phone held sideways the sentence stands clear of the line with the sources.
+    await page.setViewportSize({ width: 740, height: 360 });
+    const [bottom, top] = await page.evaluate(() => { document.body.classList.add("touching"); const box = (id) => document.getElementById(id).getBoundingClientRect(); const edges = [box("hint").bottom, box("credit").top]; document.body.classList.remove("touching"); return edges; });
+    assert.ok(bottom <= top, `the sentence ends at ${bottom}, the sources begin at ${top}`);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // By the page's own clock: how long the sentence is still up after the block stands.
+    await page.evaluate((block) => {
+      const look = () => {
+        const now = performance.now();
+        if (window.log.cells.has(block)) window.stoodAt ??= now;
+        if (document.querySelector("#hint").classList.contains("gone")) window.goneAt ??= now; else requestAnimationFrame(look);
+      };
+      look();
+    }, `${start[0] + 1},${start[1]}`);
+    open();
+    await page.waitForFunction(() => window.goneAt, null, { timeout: 15_000 });
+    const left = await page.evaluate(() => window.goneAt - window.stoodAt);
+    assert.ok(left < 1500, `gone at once, not after ${Math.round(left)} ms`);
+    await pictures(page, 30);
+    assert.deepEqual(await notes(page), ["", ""]);
+    await until(async () => (await page.locator("#live").textContent()) === "", "the spoken line to be free, or the same words would not be read out again");
+    assert.ok((await page.evaluate(() => [...window.log.cells.keys()])).includes(`${start[0] + 1},${start[1]}`), "because the block stands");
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+  test("a part that failed is not called loading, a part without a map is called that, and one sentence is enough", async () => {
+    for (const [status, words] of [[502, AHEAD], [400, NO_MAP]]) {
+      const v = await visitAt({ answer: (url) => (east(url) ? { status, contentType: "application/json", body: "{}" } : isOld(url.href) ? { status: 500, body: "{}" } : null) });
+      const { page } = v;
+      await until(async () => { await page.clock.fastForward(2000); return (await notes(page))[0] === words; }, `the notice after ${status}`);
+      await toEdge(page, 0.2);
+      await page.keyboard.down("w");
+      await pictures(page, 30);
+      assert.deepEqual(await notes(page), [words, ""], "the notice says it already");
+      await page.locator("#notice-close").click();
+      await until(async () => (await notes(page))[1] === words, `the hint after ${status}, because the notice was closed`);
+      assert.equal((await notes(page))[0], "", "what somebody closed stays closed");
+      await toEdge(page, 60);
+      await until(async () => !(await notes(page))[1], "the hint to go away from the edge");
+      await v.close();
+    }
+  });
+  test("the words of the landing and the only way on are not taken away at the edge", async () => {
+    const v = await visit({ search: "?lat=30.2672&lon=-97.7431&heading=90", answer: (url) => (east(url) ? new Promise(() => {}) : null) });
+    const { page } = v;
+    const landing = (await notes(page))[1];
+    assert.match(landing, /W A S D/);
+    await toEdge(page, 0.2);
+    await page.keyboard.down("w");
+    await pictures(page, 20);
+    assert.equal((await notes(page))[1], landing);
+    // Setting the hour puts those words away: then there is room.
+    await page.evaluate(() => { const hour = document.querySelector("#hour"); hour.value = "10"; hour.dispatchEvent(new Event("input")); });
+    await until(async () => (await notes(page))[1] === LOADING, "the sentence");
+    await v.close();
+  });
+  test("a place with houses and no streets for cars says that paths for people on foot are not drawn", async () => {
+    const data = JSON.parse(replies.scene).data;
+    const send = (more) => (url) => (isStreets(url.href) ? { status: 200, contentType: "application/json", body: JSON.stringify({ data: { ...data, ...more(column(url) - start[0]) } }) } : null);
+    const v = await visitAt({ answer: send((east) => (east === 1 ? { roads: [] } : {})) });
+    const { page } = v;
+    await page.waitForFunction(() => window.page.stats().cells === 5);
+    await pictures(page, 20);
+    assert.deepEqual(await notes(page), ["", ""], "not while another block has none");
+    // Another message is not pushed aside.
+    await page.evaluate(() => { const box = document.querySelector("#notice"); box.firstElementChild.textContent = "Something else."; box.hidden = false; });
+    await toEdge(page, -100);
+    await pictures(page, 20);
+    assert.equal((await notes(page))[0], "Something else.");
+    await page.evaluate(() => { document.querySelector("#notice").hidden = true; });
+    await until(async () => (await notes(page))[0] === NO_STREETS, "the sentence");
+    await until(async () => { await page.clock.fastForward(2000); return !(await notes(page))[0]; }, "the sentence to go by itself");
+    await toEdge(page, 100);
+    await pictures(page, 20);
+    await toEdge(page, -100);
+    await pictures(page, 30);
+    assert.deepEqual(await notes(page), ["", ""], "once a visit");
+    await v.close();
+    const none = await visitAt({ answer: send(() => ({ roads: [], buildings: [] })) });
+    await pictures(none.page, 20);
+    assert.notEqual((await notes(none.page))[0], NO_STREETS, "nor where there are no houses either");
+    await none.page.evaluate(() => { document.querySelector("#notice").hidden = true; });
+    await pictures(none.page, 30);
+    assert.deepEqual(await notes(none.page), ["", ""], "also when the notice about that is closed");
+    await none.close();
+  });
+  test("weather that only the lost line kept away comes soon after the line is back", async () => {
+    let down = true;
+    const v = await visitAt({ answer: (url) => (url.pathname === "/api/weather" && down ? new Promise(() => {}) : null) });
+    const { page, seen } = v;
+    await page.route((url) => url.pathname === "/api/weather", (route) => { seen.push("asked"); return down ? route.abort("internetdisconnected") : route.fallback(); });
+    const asked = () => seen.filter((path) => path === "asked").length;
+    // The first question hangs until the page gives it up; from then on the line breaks every one.
+    await until(async () => { await page.clock.fastForward(20_000); await pictures(page, 2); return asked() >= 4; }, "some failed questions", 60_000);
+    down = false;
+    const before = asked();
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    await page.clock.fastForward(20_000);
+    await pictures(page, 3);
+    assert.equal(asked(), before, "a line that comes and goes does not set the pace either");
+    for (let i = 0; i < 4 && asked() === before; i++) { await page.clock.fastForward(20_000); await pictures(page, 3); }
+    assert.equal(asked(), before + 1, "soon after a minute, not after eight");
+    await until(async () => /°F/.test(await page.locator("#sky").textContent()), "the weather");
+    await v.close();
+  });
+  test("weather that fails is asked for again after growing waits, at most six times in the first hour, and as before once it answers", async () => {
+    let well = false;
+    let rest = "600";
+    const refuse = () => { const headers = rest ? { "retry-after": rest } : {}; rest = ""; return { status: 503, headers, contentType: "application/json", body: "{}" }; };
+    const v = await visitAt({ answer: (url) => (url.pathname === "/api/weather" ? (well ? null : refuse()) : null) });
+    const { page, seen } = v;
+    const asked = () => seen.filter((path) => path.startsWith("/api/weather")).length;
+    const minute = () => page.evaluate(() => performance.now() / 60_000);
+    /** Moves the clock on in steps of 20 seconds, with pictures in between, and gives the minutes of the visit at which weather was asked for. */
+    const upTo = async (end) => {
+      const at = [];
+      while (await minute() < end) {
+        const before = asked();
+        await page.clock.fastForward(20_000);
+        await pictures(page, 2);
+        if (asked() > before) at.push(await minute());
+      }
+      return at;
+    };
+    const during = async (minutes) => upTo(await minute() + minutes);
+    await until(() => asked() === 1, "the first question");
+    const first = await upTo(60);
+    assert.ok(first[0] >= 10 && first[0] < 12, `the service asked for ten minutes of peace, and is asked again soon after: at minute ${first[0]}`);
+    assert.ok(first.length >= 3, `asked again at ${first.map((m) => m.toFixed(1))} minutes`);
+    assert.ok(asked() <= 7, `${asked() - 1} times again in the first hour`);
+    for (let i = 2; i < first.length; i++) assert.ok(first[i] - first[i - 1] > 1.5 * (first[i - 1] - first[i - 2]), `growing waits: ${first}`);
+    well = true;
+    // In small steps: the ten minutes begin when it answers.
+    await until(async () => { await during(0.3); return /°F/.test(await page.locator("#sky").textContent()); }, "the weather");
+    const before = asked();
+    await during(8);
+    assert.equal(asked(), before, "good weather is kept for ten minutes");
+    await during(4);
+    assert.equal(asked(), before + 1);
+    await v.close();
+  });
+};

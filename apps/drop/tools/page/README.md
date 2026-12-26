@@ -22,7 +22,7 @@ The function gets these helpers. They are made in `page-test.mjs`, which must no
 
 - `test(name, run)`: adds one test. It fails when `run` throws, or after two minutes.
 - `visit(options)`: opens the page with every request answered from saved replies, and by default waits for the landing. The options are in the first line of
-  the function. `answer: (url) => ...` gives other replies, `realLook: true` takes the real renderer. Back come `page`, `ctx`, `seen` (the requests),
+  the function. `answer: (url) => ...` gives other replies, or a promise of one that comes late or never, `realLook: true` takes the real renderer. Back come `page`, `ctx`, `seen` (the requests),
   `trouble` (errors of the page), `log(f)` and `close()`.
 - `replies`: the saved replies `scene`, `oldScene`, `terrain`, `tiles` and `photo`. `isStreets`, `isTiles` and `isOld` tell which one an address asks for.
 - `drawn(page)`: waits for three more pictures. `goBy(page, 0)`: on foot; 1 is by car, 2 is in the air. `until(ok, what, ms)`: waits until `ok()` is true.

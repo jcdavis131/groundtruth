@@ -546,7 +546,7 @@ export function createNet({
           if (down && silent && lineAway >= began) {
             [source, usgsHangs] = ["usgs", 0];
             start();
-            const again = await fromUsgs(0.12);
+            const again = await fromUsgs(0.16);
             [down, usgsNone] = [!again, again?.state === "none"];
             if (down || usgsNone) source = "tiles"; else got = again;
           }
@@ -764,7 +764,7 @@ export function createNet({
     }
   }
 
-  async function weather(lat, lon, signal) {
+  async function weather(lat, lon, signal, tries = 2) {
     const read = (bytes) => {
       let reply = null;
       try { reply = JSON.parse(text.decode(bytes)); } catch { reply = null; }
@@ -772,7 +772,7 @@ export function createNet({
       if (!point) throw new NetError("bad-reply", "The weather reply could not be read.");
       return readWeather(point, reply.source);
     };
-    const { bytes: _, ...sky } = await ask(`${api}/api/weather?lats=${lat.toFixed(2)}&lons=${lon.toFixed(2)}`, { step: "weather", signal, through: skyGate, read, tries: 3 });
+    const { bytes: _, ...sky } = await ask(`${api}/api/weather?lats=${lat.toFixed(2)}&lons=${lon.toFixed(2)}`, { step: "weather", signal, through: skyGate, read, tries });
     return sky;
   }
 

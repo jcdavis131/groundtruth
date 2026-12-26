@@ -13,6 +13,7 @@ which crossings have mapped traffic signals, and building heights where they are
   reply carries, lamps, then trees, then green areas are left out, and the page says so. When that route does not
   answer, /api/world/scene is read instead: it has no water, green areas, trees or signals, and holds at most 1,200
   buildings and 800 streets; the page says that too and asks again.
+  Mapped, but not drawn yet: foot and bike paths, streets closed to cars, service roads and private roads.
   Names of shops, people and companies are never read or shown.
 
 Ground heights: one of these two for a whole visit; the page names the one in use
@@ -26,7 +27,7 @@ Ground heights: one of these two for a whole visit; the page names the one in us
   measured nearby, or at sea level when none was measured yet.
 
   Terrain Tiles on AWS Open Data, put together by Tilezen Joerd (Mapzen). Used everywhere else on Earth,
-  and for a whole visit when USGS did not answer at its start.
+  and for a whole visit when no heights came from USGS in time at its start.
   https://registry.opendata.aws/terrain-tiles/
   The surveys behind them, each with its own credit: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
   Read through this site's /api/world/cell?part=ground, which mends gaps and takes out false hills over dense building.
