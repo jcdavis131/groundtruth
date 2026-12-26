@@ -410,6 +410,7 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
     await lose(page);
     await page.getByRole("button", { name: "Reload" }).waitFor({ state: "visible", timeout: 5000 });
     assert.match(await page.locator("#hint").innerText(), /The city engine stopped/);
+    assert.ok(!await page.locator("#notice").isVisible(), "nothing is being tried again any more");
     await v.close();
   });
 

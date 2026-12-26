@@ -914,6 +914,8 @@ export async function start({ search = location.search, wasm = null, createLook 
   function reloadOnly(words) {
     input.free();
     shut();
+    // It may still say that something is being tried again.
+    $("notice").hidden = true;
     tell(words);
     hint(words, Infinity, "Reload", reload);
   }
@@ -962,7 +964,6 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (dead || document.hidden) return;
     gone = true;
     if (!arrival.over) return stopped(NO_PICTURE, { retry: reload, label: "Reload" });
-    $("notice").hidden = true;
     reloadOnly(NO_PICTURE);
   }
   view.addEventListener("webglcontextlost", dropped);
