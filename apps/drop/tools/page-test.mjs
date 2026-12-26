@@ -971,6 +971,7 @@ function fakes() {
       if (buttons || ahead || side || yaw || look || up) log.steps.push([buttons, ahead, side, yaw, look, up]);
       clock += dt;
       if (window.fakeJump) { x += window.fakeJump; window.fakeJump = 0; }
+      if (window.fakeNorth) { y += window.fakeNorth; window.fakeNorth = 0; }
       if (!loaded.size) return;
       heading += yaw; pitch += look; speed = ahead * (buttons & 1 ? 5 : 1.5); if (window.fakeMode !== undefined) mode = window.fakeMode;
       x += Math.sin(heading) * speed * dt; y += Math.cos(heading) * speed * dt;

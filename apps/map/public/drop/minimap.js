@@ -25,10 +25,12 @@ export function mapFeatures(bytes) {
     scene = JSON.parse(text.decode(bytes));
     scene = scene?.data ?? scene;
   } catch { /* an empty map */ }
+  // Nothing in a reply may throw here or at painting: this runs in the loop that draws the city.
   const list = (of) => (Array.isArray(of) ? of : []);
-  const good = (pts, least) => Array.isArray(pts) && pts.length >= least && pts.every((p) => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1]));
-  const lines = (of) => list(of).filter((l) => good(l?.coordinates, 2)).map((l) => boxed(String(l.highway ?? l.kind).replace("_link", ""), [l.coordinates]));
-  const rings = (of) => list(of).filter((a) => list(a?.rings).length && a.rings.every((pts) => good(pts, 3))).map((a) => boxed(a.kind, a.rings));
+  const word = (name) => (typeof name === "string" ? name : "");
+  const good = (pts, least) => Array.isArray(pts) && pts.length >= least && pts.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  const lines = (of) => list(of).filter((l) => good(l?.coordinates, 2)).map((l) => boxed(word(l.highway ?? l.kind).replace("_link", ""), [l.coordinates]));
+  const rings = (of) => list(of).filter((a) => list(a?.rings).length && a.rings.every((pts) => good(pts, 3))).map((a) => boxed(word(a.kind), a.rings));
   // The engine leaves streets under the ground out, too.
   map.roads = lines(list(scene?.roads).filter((r) => !r?.tunnel));
   map.rivers = lines(scene?.lines);
@@ -103,12 +105,14 @@ function paintMarks(ctx, width, height, facing) {
  * The map on `canvas`: a function that shows `cells` (mapFeatures results) around lat/lon.
  * `radiusM` is half the map's width in metres; `facing` is degrees clockwise from north.
  * The city is painted once, in tiles, and then only moved, a few tiles in one call, so that
- * the game does not stumble. Returns how many tiles are still to paint: call again soon.
+ * the game does not stumble. Returns how many tiles it `painted` and how many are still `behind`: then call again soon.
  */
 export function createMinimap(canvas) {
   const { width, height } = canvas;
   const tiles = new Map();
   let ctx = null;
+  /** The step of latitude, and the scale, of the tiles on the screen. */
+  let on = { row: NaN, scale: 0 };
 
   return ({ lat, lon, facing, radiusM, cells }) => {
     ctx ??= canvas.getContext("2d");
@@ -116,8 +120,12 @@ export function createMinimap(canvas) {
     const scale = width / (2 * radiusM);
     // Tiles fit together only if a degree is as wide for all of them, so its width changes in steps: at most 0.3 % off at 80° north.
     const row = Math.round(lat * 20) / 20;
-    const [kx, ky] = [111_320 * Math.cos((row * Math.PI) / 180) * scale, -110_540 * scale];
-    const [left, top] = [Math.round(lon * kx - width / 2), Math.round(lat * ky - height / 2)];
+    /** Pixels for a degree at that step, and the pixel in the upper left corner. */
+    const measure = (row) => {
+      const [kx, ky] = [111_320 * Math.cos((row * Math.PI) / 180) * scale, -110_540 * scale];
+      return { kx, ky, left: Math.round(lon * kx - width / 2), top: Math.round(lat * ky - height / 2) };
+    };
+    const { kx, ky, left, top } = measure(row);
     const show = [];
     for (let j = Math.floor(top / TILE); j * TILE < top + height; j++) for (let i = Math.floor(left / TILE); i * TILE < left + width; i++) {
       const key = `${scale},${row},${i},${j}`;
@@ -130,7 +138,7 @@ export function createMinimap(canvas) {
       tile.far = Math.hypot(x + TILE / 2 - left - width / 2, y + TILE / 2 - top - height / 2);
       show.push(tile);
     }
-    let [slowest, behind, at] = [0, 0, performance.now()];
+    let [slowest, painted, behind, at] = [0, 0, 0, performance.now()];
     for (const tile of show.sort((a, b) => a.far - b.far)) {
       const near = cells.filter((c) => meet(c, tile.box));
       if (tile.cells?.length === near.length && near.every((c, i) => c === tile.cells[i])) continue;
@@ -139,6 +147,7 @@ export function createMinimap(canvas) {
       tile.picture ??= Object.assign(document.createElement("canvas"), { width: TILE, height: TILE });
       paintTile(tile.picture.getContext("2d"), tile, kx, ky, near);
       tile.cells = near;
+      painted++;
       // Without a graphics card the browser paints only now, and the time is to count.
       ctx.drawImage(tile.picture, 0, 0);
       const done = performance.now();
@@ -146,9 +155,13 @@ export function createMinimap(canvas) {
     }
     ctx.fillStyle = GROUND;
     ctx.fillRect(0, 0, width, height);
-    for (const tile of show) if (tile.picture) ctx.drawImage(tile.picture, tile.x - left, tile.y - top);
+    // Over a step of latitude the tiles of the last one stay until all of the next are there.
+    const was = behind && on.scale === scale && on.row !== row ? measure(on.row) : null;
+    if (was) for (const [key, tile] of tiles) { if (tile.picture && key.startsWith(`${scale},${on.row},`)) ctx.drawImage(tile.picture, tile.x - was.left, tile.y - was.top); }
+    else for (const tile of show) if (tile.picture) ctx.drawImage(tile.picture, tile.x - left, tile.y - top);
+    if (!was) on = { row, scale };
     paintMarks(ctx, width, height, facing);
     for (const key of tiles.keys()) if (tiles.size > KEEP) tiles.delete(key); else break;
-    return behind;
+    return { painted, behind };
   };
 }
