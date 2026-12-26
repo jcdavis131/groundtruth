@@ -118,6 +118,8 @@ pub struct Building {
 #[derive(Clone, Debug)]
 pub struct Cell {
     pub key: CellKey,
+    /// Everybody drives on the left here.
+    pub left: bool,
     pub roads: Vec<Road>,
     /// Streets, ways, steps and bridges for people on foot, apart from the others: no car ever finds them.
     pub paths: Vec<Road>,
@@ -143,6 +145,7 @@ impl Cell {
         let area = Area::new(frame, key);
         Self {
             key,
+            left: false,
             roads: Vec::new(),
             paths: Vec::new(),
             buildings: Vec::new(),

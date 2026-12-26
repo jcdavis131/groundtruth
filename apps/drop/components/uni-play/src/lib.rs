@@ -99,6 +99,8 @@ pub struct Player {
     pub stride: f32,
     pub car: Option<Car>,
     pub first_person: bool,
+    /// The car's wheel is on the right, as where everybody drives on the left. For the host to say before `enter`.
+    pub right_seat: bool,
     look: f64,
     walker: Walker,
     walker_before: Walker,
@@ -143,6 +145,7 @@ impl Player {
             stride: 0.0,
             car: None,
             first_person: false,
+            right_seat: false,
             look: h,
             walker,
             walker_before: walker,
@@ -202,7 +205,7 @@ impl Player {
         let w = Safe(world);
         let held = self.camera.hold(&self.subject(), self.shown.rig.as_ref());
         let look = self.camera.drive_heading();
-        let at = exit_spot(&w, &rig);
+        let at = exit_spot(&w, &rig, self.right_seat);
         self.rig = None;
         self.mode = Mode::Walk;
         self.look = look;
@@ -324,6 +327,7 @@ impl Player {
             pitch: f64::from(self.pitch),
             speed: f64::from(self.speed),
             first: self.first_person,
+            right_seat: self.right_seat,
             above: self.arrival.map_or(0.0, |a| a.left),
         }
     }
@@ -413,12 +417,13 @@ impl Player {
 }
 
 /// A clear place beside the car: the driver's door, the other side, behind, in front.
-fn exit_spot(w: &Safe, rig: &Rig) -> [f64; 3] {
+fn exit_spot(w: &Safe, rig: &Rig, right_seat: bool) -> [f64; 3] {
     let size = car::spec(rig.kind).size;
     let (s, c) = rig.heading.sin_cos();
     let (side, end) = (0.5 * size[0] + RADIUS + 0.2, 0.5 * size[1] + RADIUS + 0.2);
     let [x, y, z] = rig.at;
-    for [lx, ly] in [[-side, 0.3], [side, 0.3], [-side, -0.3 * size[1]], [side, -0.3 * size[1]], [0.0, -end], [0.0, end]] {
+    let door = if right_seat { side } else { -side };
+    for [lx, ly] in [[door, 0.3], [-door, 0.3], [door, -0.3 * size[1]], [-door, -0.3 * size[1]], [0.0, -end], [0.0, end]] {
         let p = [x + s * ly + c * lx, y + c * ly - s * lx];
         let Some(g) = w.ground(p[0], p[1]) else { continue };
         let level = if g - z > walk::DECK { w.below(p[0], p[1], z).unwrap_or(z) } else { g };

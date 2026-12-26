@@ -284,6 +284,12 @@ impl Reading {
         Self { corners: most.max(1), ..self }
     }
 
+    /// On which side everybody drives in this cell: the replies do not say. Without this it is the right.
+    pub fn keep_left(mut self, left: bool) -> Self {
+        self.cell.left = left;
+        self
+    }
+
     /// One step. The cell comes with the last one; after that there is nothing left to ask for.
     pub fn step(&mut self) -> Option<Cell> {
         let Self { frame, scene, nature, survey, cell, outlines, ways, paths, walls, flooded, boxes, calm, notes, street_notes, stage, corners } = self;
@@ -540,7 +546,7 @@ fn plant(frame: &Frame, cell: &mut Cell, scene: &Scene, shapes: &[Shape], walls:
     let site = Site::new(cell.area.exact, walls, bodies, ways, cell.area.water.as_ref());
     let mut all = props::trees(&site, cell.key, &trees, cell.cover.as_deref().filter(|_| wood), notes);
     let ids: Vec<i64> = scene.signals.iter().map(|s| s.2).collect();
-    let (posts, crossings) = props::signals(&site, &ids, notes);
+    let (posts, crossings) = props::signals(&site, &ids, cell.left, notes);
     all.extend(posts);
     let lamps: Vec<P2> = scene.lamps.iter().map(|p| frame.to_local(p[0], p[1])).collect();
     all.extend(props::lamps(&site, &lamps, notes));

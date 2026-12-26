@@ -348,8 +348,16 @@ fn lamps_mapped_on_a_wall_stand_in_front_of_it() {
 #[test]
 fn signals_face_the_traffic_they_stop() {
     let l = shore_land();
-    let city = l.city(&[l.key]);
-    let cell = city.cell(l.key).expect("a cell");
+    signals_stand_right(&l.city(&[l.key]), l.key, 1.0);
+    // Where everybody drives on the left they stand on the left.
+    let (mut frame, mut city) = (l.frame, City::default());
+    let mut reading = Reading::open(&mut frame, l.key, &l.scene(l.key), Some(&l.terrain(l.key))).expect("a reply").keep_left(true);
+    city.add(std::iter::from_fn(|| Some(reading.step())).flatten().next().expect("a cell"));
+    signals_stand_right(&city, l.key, -1.0);
+}
+/// `hand` is 1 where everybody drives on the right, -1 where on the left.
+fn signals_stand_right(city: &City, key: CellKey, hand: f32) {
+    let cell = city.cell(key).expect("a cell");
     assert_eq!(cell.crossings.len(), 2);
     for c in &cell.crossings {
         let at = c.nodes[0].1;
@@ -363,8 +371,8 @@ fn signals_face_the_traffic_they_stop() {
             let look = [p.heading.sin(), p.heading.cos()];
             let from = [p.pos[0] - at[0], p.pos[1] - at[1]];
             assert!(look[0] * from[0] + look[1] * from[1] > 3.0, "{p:?} looks at the crossing");
-            // At the right-hand kerb of drivers going the other way.
-            let right = [-look[1], look[0]];
+            // At the kerb that drivers going the other way keep to.
+            let right = [-look[1] * hand, look[0] * hand];
             let side = from[0] * right[0] + from[1] * right[1];
             let road = city.nearest_road(p.pos[0], p.pos[1], 20.0).expect("a street");
             let half = cell.roads[road.road].half_width;
