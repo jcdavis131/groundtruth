@@ -565,7 +565,11 @@ impl Net {
                             0.0
                         }
                     }
-                    2 if self.joint(list) => 2.0,
+                    // Where the side changes, both ways cross over each other.
+                    2 if self.joint(list) => {
+                        let [a, b] = [0, 1].map(|k| self.edges[list[k].edge as usize].left);
+                        if a == b { 2.0 } else { 14.0 }
+                    }
                     _ => {
                         let mut need: f32 = 4.0;
                         for (_, y) in list.iter().enumerate().filter(|(k, _)| *k != i) {

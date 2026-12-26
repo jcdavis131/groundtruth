@@ -131,3 +131,30 @@ fn at_a_border_each_keeps_to_the_side_of_the_country_it_is_in() {
     assert!(here[0] > 500 && here[1] == here[0], "{} of {} on the right on this side of the border", here[1], here[0]);
     assert!(there[0] > 500 && there[1] == 0, "{} of {} on the right beyond it", there[1], there[0]);
 }
+
+/// A street that runs on over the border with no crossing there: each stretch keeps to the side of its own block.
+#[test]
+fn on_a_street_over_the_border_the_side_changes_at_the_border() {
+    let (frame, home) = frame();
+    let mut cells = [Cell::empty(&frame, home), Cell::empty(&frame, uni_city::CellKey { cx: home.cx + 1, ..home })];
+    let border = cells[0].area.bounds[2];
+    for (cell, (far, corner, out)) in cells.iter_mut().zip([(1, 11, -250.0), (3, 12, 250.0)]) {
+        cell.roads.push(road(&[(far, border + out, 0.0), (2, border, 0.0)], 2, 5.0, 0));
+        cell.roads.push(road(&[(far, border + out, 0.0), (corner, border + out, -150.0), (13, border, -150.0)], 2, 5.0, 0));
+    }
+    cells[1].left = true;
+    let mut city = City::default();
+    cells.into_iter().for_each(|c| city.add(c));
+    let mut both = [[0; 2]; 2];
+    for seed in 1..13 {
+        watch(&city, [border, 30.0], seed, 300.0, 75.0, |life| {
+            for (k, sum) in both.iter_mut().enumerate() {
+                let [n, right] = sides(life, &city, |p| (20.0..200.0).contains(&((p[0] - border) * [-1.0, 1.0][k])));
+                *sum = [sum[0] + n, sum[1] + right];
+            }
+        });
+    }
+    let [[here, here_right], [there, there_right]] = both;
+    assert!(here > 500 && here_right == here, "{here_right} of {here} on the right on this side");
+    assert!(there > 500 && there_right == 0, "{there_right} of {there} on the right beyond");
+}
