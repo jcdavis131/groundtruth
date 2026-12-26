@@ -322,19 +322,29 @@ fn crossed(ways: &[Way], below: &Below, ground: impl Fn(P2) -> f32) -> Vec<Over>
     out
 }
 
-/// What lifts a deck: from a place where it has to be so high it comes down again at this rise.
+/// What lifts a deck: from a place where it has to be so high it comes down again on both sides.
 #[derive(Clone, Copy)]
 struct Lift {
     z: f64,
-    rise: f64,
-    /// Metres from that place to each end of this deck, less than none where the place reaches beyond that end; and where it is.
-    away: [f64; 2],
-    span: Option<[f64; 2]>,
+    /// How steeply, toward each end of this deck.
+    rise: [f64; 2],
+    on: On,
+}
+#[derive(Clone, Copy)]
+enum On {
+    /// The place lies on this deck, from here to there along it.
+    This([f64; 2]),
+    /// On another one, so many metres from each end of this. Less than none where it reaches beyond that end.
+    Another([f64; 2]),
 }
 impl Lift {
     fn height(&self, s: f64, len: f64) -> f64 {
-        let own = self.span.map_or(f64::INFINITY, |[a, b]| (a - s).max(s - b).max(0.0));
-        self.z - self.rise * own.min(self.away[0] + s).min(self.away[1] + len - s).max(0.0)
+        self.z
+            - match self.on {
+                On::This([a, b]) => (self.rise[0] * (a - s)).max(self.rise[1] * (s - b)),
+                On::Another([a, b]) => (self.rise[0] * (a + s)).min(self.rise[1] * (b + len - s)),
+            }
+            .max(0.0)
     }
 }
 
@@ -350,50 +360,62 @@ fn lift(
     house: impl Fn(i64) -> bool,
     free: impl Fn(i64) -> f64,
 ) -> Result<Vec<(usize, Lift)>, Vec<i64>> {
-    let mut steep = Vec::new();
-    for rise in RISES {
-        steep.clear();
-        // Steps are as steep as they have to be.
-        let far = |k: usize| if ways[k].stairs { long[k] * STAIRS / rise } else { long[k] };
-        let mut away: HashMap<i64, f64> = HashMap::new();
-        let mut open: Vec<(i64, f64)> = Vec::new();
-        let ([a, b], len) = (ways[over.way].ends(), ways[over.way].length());
-        for (n, d) in [(a, over.span[0]), (b, len - over.span[1])] {
-            open.push((n, d));
-        }
-        let mut touched = vec![over.way];
-        while let Some(k) = (0..open.len()).min_by(|&i, &j| open[i].1.total_cmp(&open[j].1)) {
-            let (n, d) = open.swap_remove(k);
-            if away.contains_key(&n) || away.len() > 64 {
+    let (ends, len) = (ways[over.way].ends(), ways[over.way].length());
+    let (mut out, mut too_steep, mut rises) = (Vec::new(), Vec::new(), [0.0; 2]);
+    // Each side comes down as gently as it can, whatever the other has to do.
+    for (side, start) in [over.span[0], len - over.span[1]].into_iter().enumerate() {
+        let mut steep = Vec::new();
+        for rise in RISES {
+            steep.clear();
+            // Steps are as steep as they have to be.
+            let far = |k: usize| if ways[k].stairs { long[k] * STAIRS / rise } else { long[k] };
+            let mut away: HashMap<i64, f64> = HashMap::new();
+            let mut open = vec![(ends[side], start)];
+            let mut touched = Vec::new();
+            while let Some(k) = (0..open.len()).min_by(|&i, &j| open[i].1.total_cmp(&open[j].1)) {
+                let (n, d) = open.swap_remove(k);
+                if away.contains_key(&n) || away.len() > 64 {
+                    continue;
+                }
+                away.insert(n, d);
+                let z = over.z - rise * d.max(0.0);
+                if let Some(rests) = lands(n) {
+                    let early = over.z - TO_A_DOOR * d.max(0.0) > rests + 0.05;
+                    if z > rests + 0.05 || early && house(n) {
+                        steep.push(n);
+                    }
+                } else if z > free(n) {
+                    for &k in at.get(&n).into_iter().flatten().filter(|k| **k != over.way) {
+                        let [a, b] = ways[k].ends();
+                        open.push((if a == n { b } else { a }, d + far(k)));
+                        touched.push(k);
+                    }
+                }
+            }
+            if !steep.is_empty() {
                 continue;
             }
-            away.insert(n, d);
-            let z = over.z - rise * d.max(0.0);
-            if let Some(rests) = lands(n) {
-                let early = over.z - TO_A_DOOR * d.max(0.0) > rests + 0.05;
-                if z > rests + 0.05 || early && house(n) {
-                    steep.push(n);
-                }
-            } else if z > free(n) {
-                for &k in at.get(&n).into_iter().flatten() {
-                    let [a, b] = ways[k].ends();
-                    open.push((if a == n { b } else { a }, d + far(k)));
-                    touched.push(k);
-                }
+            touched.sort_unstable();
+            touched.dedup();
+            let of = |n: i64| away.get(&n).copied().unwrap_or(f64::INFINITY);
+            out.extend(touched.into_iter().map(|k| (k, Lift { z: over.z, rise: [rise; 2], on: On::Another(ways[k].ends().map(of)) })));
+            // Other decks may lead round to its other end.
+            let round = of(ends[1 - side]);
+            if round.is_finite() {
+                let mut back = [f64::INFINITY; 2];
+                back[1 - side] = round;
+                out.push((over.way, Lift { z: over.z, rise: [rise; 2], on: On::Another(back) }));
             }
+            rises[side] = rise;
+            break;
         }
-        if !steep.is_empty() {
-            continue;
-        }
-        touched.sort_unstable();
-        touched.dedup();
-        let of = |n: i64| away.get(&n).copied().unwrap_or(f64::INFINITY);
-        return Ok(touched
-            .into_iter()
-            .map(|k| (k, Lift { z: over.z, rise, away: ways[k].ends().map(of), span: (k == over.way).then_some(over.span) }))
-            .collect());
+        too_steep.append(&mut steep);
     }
-    Err(steep)
+    if !too_steep.is_empty() {
+        return Err(too_steep);
+    }
+    out.push((over.way, Lift { z: over.z, rise: rises, on: On::This(over.span) }));
+    Ok(out)
 }
 
 /// Sets every way's heights: the ground, or for raised bridges a deck that leaves the ground gently from where it joins a street.
@@ -540,7 +562,13 @@ fn decks(
         // The points where the height bends.
         let bends = match runs.get(&k) {
             Some(run) => run.to_vec(),
-            None => lifts.iter().flat_map(|l| l.span.unwrap_or([-l.away[0], len + l.away[1]])).collect(),
+            None => {
+                let bends = |l: &Lift| match l.on {
+                    On::This(span) => span,
+                    On::Another([a, b]) => [-a, len + b],
+                };
+                lifts.iter().flat_map(bends).collect()
+            }
         };
         bends.into_iter().for_each(|s| w.bend_at(s));
         w.z = w

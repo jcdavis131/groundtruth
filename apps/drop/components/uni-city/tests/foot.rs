@@ -326,13 +326,14 @@ fn null_and_an_empty_list_are_no_foot_streets() {
 
 #[test]
 fn a_foot_bridge_mapped_without_a_level_is_a_bridge() {
-    let (l, mut bare) = (over_a_street(-60.0, 60.0), over_a_street(-60.0, 60.0));
+    let (l, mut bare) = (over_a_street(60.0, 60.0), over_a_street(60.0, 60.0));
     let text = String::from_utf8(bare.scene(bare.key)).expect("text");
     let (streets, foot) = text.split_once("\"footways\":").expect("foot streets");
     let foot = foot.replacen("\"bridge\":true,\"tunnel\":false,\"level\":1", "\"bridge\":true,\"tunnel\":false,\"level\":null", 1);
     let scene = format!("{streets}\"footways\":{foot}");
     assert!(scene != text);
     let cell = parse_cell(&mut bare.frame, bare.key, scene.as_bytes(), Some(&l.terrain(l.key))).expect("a cell");
+    assert!(cell.paths.iter().any(|r| r.bridge && r.points.iter().any(|p| p[2] > 4.0)), "no bridge in it");
     assert_eq!(format!("{:?}", cell.paths), format!("{:?}", l.cell(&mut l.frame.clone(), l.key).paths));
 }
 
@@ -526,6 +527,36 @@ fn a_foot_bridge_into_a_house_stays_up() {
         let x = east as f32 - 0.7;
         let high = city.surface(x, 0.0, ground(&city, [x.into(), 0.0]) + 6.0).expect("loaded") - ground(&city, [x.into(), 0.0]);
         assert!(if up { high > 3.0 } else { high < 1.0 }, "{high} m up at its end, {east} m away, a house {house_at} m on");
+    }
+}
+
+/// A house that stands askew: only the end that is at one of its walls is at the house, not every end between its corners.
+#[test]
+fn a_house_askew_counts_only_at_its_walls() {
+    for (off, up) in [(1.0, true), (9.0, false)] {
+        let mut l = over_a_street(60.0, 20.0);
+        l.foot.retain(|f| f.points[0][0] < 20.0);
+        // Its long wall runs from the lower left to the upper right, so far from the end of the deck.
+        let to = off * std::f64::consts::SQRT_2;
+        l.houses.push(vec![[20.0 + to - 25.0, -25.0], [20.0 + to + 25.0, 25.0], [20.0 + to + 35.0, 15.0], [20.0 + to - 15.0, -35.0]]);
+        let city = l.city(&[l.key]);
+        let high = city.surface(19.3, 0.0, ground(&city, [19.3, 0.0]) + 6.0).expect("loaded") - ground(&city, [19.3, 0.0]);
+        assert!(if up { high > 3.0 } else { high < 1.0 }, "{high} m up at its end, a wall {off} m away");
+    }
+}
+
+/// Both ends go no further on the map, and only one of them is at a house.
+#[test]
+fn of_two_loose_ends_the_one_at_a_house_stays_up() {
+    for side in [-1.0, 1.0] {
+        let mut l = over_a_street(20.0, 20.0);
+        l.foot.retain(|f| f.bridge);
+        l.houses.push([[19.0, -10.0], [33.0, -10.0], [33.0, 10.0], [19.0, 10.0]].map(|[x, y]| [side * x, y]).to_vec());
+        let city = l.city(&[l.key]);
+        assert!(room(&city, 0.0).is_some_and(|r| r > 4.4), "{:?}", room(&city, 0.0));
+        let high = |x: f32| city.surface(x, 0.0, ground(&city, [x.into(), 0.0]) + 6.0).expect("loaded") - ground(&city, [x.into(), 0.0]);
+        let at = side as f32 * 19.3;
+        assert!(high(at) > 3.0 && high(-at) < 1.0, "{} m up at the house, {} m at the other end", high(at), high(-at));
     }
 }
 
