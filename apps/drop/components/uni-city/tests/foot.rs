@@ -670,6 +670,36 @@ fn steps_from_the_side_of_a_deck_can_be_climbed() {
     }
 }
 
+/// On one side there is room for a long ramp, on the other the way on lies on the ground right behind the kerb.
+#[test]
+fn a_foot_bridge_with_no_room_on_one_side_is_left_out() {
+    for (west, east) in [(7.0, 60.0), (60.0, 7.0)] {
+        let land = over_a_street(west, east);
+        assert_eq!(room(&land.city(&[land.key]), 0.0), None, "{west} m to the one side, {east} m to the other");
+    }
+}
+
+/// From one end other decks lead round to the other end, where a ramp goes down. All that meet there are at one height.
+#[test]
+fn decks_in_a_ring_meet_at_one_height() {
+    for east in [16.0, 18.0, 20.0, 22.0, 24.0] {
+        let mut l = Land::empty(45.4339, 12.3379);
+        // It ends inside of the ring.
+        l.street("residential", false, &[(100, 0.0, -300.0), (101, 0.0, 1.0)]);
+        l.on_foot("footway", true, &[(1, -4.5, 0.0), (2, east, 0.0)]);
+        l.on_foot("footway", true, &[(1, -4.5, 0.0), (3, -4.5, 5.0), (4, east, 5.0), (2, east, 0.0)]);
+        l.on_foot("footway", true, &[(2, east, 0.0), (5, east + 11.0, 0.0)]);
+        l.on_foot("footway", false, &[(5, east + 11.0, 0.0), (6, 90.0, 0.0)]);
+        let city = l.city(&[l.key]);
+        let over = city.surface(0.0, 0.0, ground(&city, [0.0, 0.0]) + 6.0).expect("loaded") - ground(&city, [0.0, 0.0]);
+        assert!(over > 4.4, "{over} m over the street, {east} m away");
+        let ends = city.cells().flat_map(|c| &c.paths).flat_map(|r| [(r.nodes[0], r.points[0][2]), (*r.nodes.last().unwrap(), r.points.last().unwrap()[2])]);
+        let at: Vec<f32> = ends.filter(|e| e.0 == 2).map(|e| e.1).collect();
+        assert_eq!(at.len(), 3, "decks that meet");
+        assert!(at.iter().all(|z| (z - at[0]).abs() < 0.05), "{at:?} m high where they meet, {east} m away");
+    }
+}
+
 #[test]
 fn a_foot_street_across_the_low_end_of_a_bridge_for_cars_is_no_kerb_in_its_lanes() {
     let mut l = Land::empty(30.2672, -97.7431);
