@@ -5,22 +5,28 @@
 
 const text = new TextDecoder();
 const ROAD_W = { motorway: 5, trunk: 4.5, primary: 4.5, secondary: 3.5, tertiary: 3, residential: 2.5, unclassified: 2.5, living_street: 2 };
+// All solid: neighbouring cells both send what lies on their edge, and twice the same must look like once.
+const [STREET, WATER, BUILDING, GREEN] = ["#e4dfd2", "#4a7fa8", "#57544d", "#33452e"];
+const AREA = { water: WATER, sand: "#57503c", paved: "#2e2f33" };
 
-/** Roads, buildings and areas from one cell reply (the same bytes the engine reads), or null. */
+/** Roads, water, areas and buildings from one cell reply (the same bytes the engine reads), each with the box around it. A reply that cannot be read is an empty map. */
 export function mapFeatures(bytes) {
   try {
     const parsed = JSON.parse(text.decode(bytes));
     const scene = parsed?.data ?? parsed;
-    if (!scene || typeof scene !== "object") return null;
+    const boxed = (kind, pts) => {
+      let [west, south, east, north] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of pts) [west, south, east, north] = [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)];
+      return { kind, pts, west, south, east, north };
+    };
     const lines = (list) => (Array.isArray(list) ? list : [])
-      .map((r) => ({ kind: r?.highway ?? r?.kind ?? "", pts: Array.isArray(r?.coordinates) ? r.coordinates : [] }))
-      .filter((r) => r.pts.length > 1);
+      .filter((r) => Array.isArray(r?.coordinates) && r.coordinates.length > 1)
+      .map((r) => boxed((r.highway ?? r.kind ?? "").replace("_link", ""), r.coordinates));
     const rings = (list) => (Array.isArray(list) ? list : [])
-      .flatMap((b) => (Array.isArray(b?.rings) ? b.rings.map((pts) => ({ kind: b?.kind ?? "building", pts })) : []))
-      .filter((r) => r.pts.length > 2);
-    return { roads: lines(scene.roads), water: lines(scene.lines), areas: [...rings(scene.buildings), ...rings(scene.areas)] };
+      .flatMap((b) => (Array.isArray(b?.rings) ? b.rings.filter((pts) => pts.length > 2).map((pts) => boxed(b.kind, pts)) : []));
+    return { roads: lines(scene.roads), water: lines(scene.lines), areas: rings(scene.areas), buildings: rings(scene.buildings) };
   } catch {
-    return null;
+    return { roads: [], water: [], areas: [], buildings: [] };
   }
 }
 
@@ -33,46 +39,31 @@ export function drawMinimap(ctx, { width, height, lat, lon, facing = 0, radiusM 
   const kx = 111_320 * Math.cos((lat * Math.PI) / 180);
   const px = ([lo]) => width / 2 + (lo - lon) * kx * scale;
   const py = ([, la]) => height / 2 - (la - lat) * 110_540 * scale;
-  const near = (pts) => pts.some((p) => Math.abs(px(p) - width / 2) < width && Math.abs(py(p) - height / 2) < height);
+  const [spanX, spanY] = [radiusM / kx, (radiusM * height) / width / 110_540];
   let drew = 0;
-
-  ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = "rgba(22, 23, 25, 0.92)";
-  ctx.fillRect(0, 0, width, height);
-
-  const path = (pts, close) => {
-    ctx.beginPath();
-    pts.forEach((p, i) => (i ? ctx.lineTo(px(p), py(p)) : ctx.moveTo(px(p), py(p))));
-    if (close) ctx.closePath();
+  /** Calls `paint` for each feature of that name that reaches into the map, with its path laid. */
+  const each = (name, paint) => {
+    for (const cell of cells) for (const f of cell[name]) {
+      if (f.east < lon - spanX || f.west > lon + spanX || f.north < lat - spanY || f.south > lat + spanY) continue;
+      ctx.beginPath();
+      for (const p of f.pts) ctx.lineTo(px(p), py(p));
+      paint(f);
+      drew++;
+    }
   };
-  for (const cell of cells) {
-    for (const area of cell.areas) {
-      if (!near(area.pts)) continue;
-      path(area.pts, true);
-      ctx.fillStyle = area.kind === "building" ? "rgba(185, 179, 164, 0.55)"
-        : /water/.test(area.kind) ? "rgba(84, 130, 170, 0.8)" : "rgba(96, 140, 84, 0.55)";
-      ctx.fill();
-      drew++;
-    }
-    for (const line of cell.water) {
-      if (!near(line.pts)) continue;
-      path(line.pts, false);
-      ctx.strokeStyle = "rgba(84, 130, 170, 0.9)";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      drew++;
-    }
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (const road of cell.roads) {
-      if (!near(road.pts)) continue;
-      path(road.pts, false);
-      ctx.strokeStyle = "rgba(233, 228, 216, 0.85)";
-      ctx.lineWidth = ROAD_W[road.kind] ?? 1.6;
-      ctx.stroke();
-      drew++;
-    }
-  }
+
+  ctx.fillStyle = "#1a1b1d";
+  ctx.fillRect(0, 0, width, height);
+  each("areas", (f) => { ctx.fillStyle = AREA[f.kind] ?? GREEN; ctx.fill(); });
+  ctx.fillStyle = BUILDING;
+  each("buildings", () => ctx.fill());
+  ctx.lineCap = ctx.lineJoin = "round";
+  ctx.strokeStyle = WATER;
+  ctx.lineWidth = 3;
+  each("water", () => ctx.stroke());
+  // Streets last: they are what one looks for.
+  ctx.strokeStyle = STREET;
+  each("roads", (f) => { ctx.lineWidth = ROAD_W[f.kind] ?? 1.6; ctx.stroke(); });
 
   // North, then the player: an amber arrow turned to the facing, ringed so it reads over roads.
   ctx.fillStyle = "#e9e4d8";

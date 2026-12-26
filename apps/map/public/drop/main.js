@@ -437,7 +437,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     return false;
   }
   function put(cell) {
-    cell.map = mapFeatures(cell.reply.scene);
+    cell.map = null;
     // Replacing a cell: take the old one out, but never down to none, or the engine lands the player again.
     if (cell.standing && [...cells.values()].some((c) => c !== cell && c.standing)) engine.removeCell(cell.cx, cell.cy);
     engine.addCell(cell.cx, cell.cy, cell.reply.scene, cell.reply.terrain, (mesh) => look.addCell(cell.key, { ...mesh, box: cell.box }));
@@ -721,14 +721,18 @@ export async function start({ search = location.search, wasm = null, createLook 
     view.focus({ preventScroll: true });
   };
   function drawMap(now) {
-    if (now - minimapAt < 100 || !minimap.offsetParent) return;
+    // Not offsetParent: that is null for everything that is placed "fixed", shown or not.
+    if (now - minimapAt < 100 || touching || !minimap.clientWidth) return;
+    // Read only where the map is shown, and one cell a picture: reading takes longer than drawing.
+    const unread = [...cells.values()].find((c) => c.standing && !c.map);
+    if (unread) { unread.map = mapFeatures(unread.reply.scene); return; }
     minimapAt = now;
     const canvas = $("minimap-view");
     const wide = minimap.getAttribute("aria-expanded") === "true";
     drawMinimap(canvas.getContext("2d"), {
       width: canvas.width, height: canvas.height, lat: here.lat, lon: here.lon, facing,
       radiusM: wide ? 500 : 250,
-      cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map),
+      cells: [...cells.values()].filter((c) => c.standing).map((c) => c.map),
     });
   }
 
