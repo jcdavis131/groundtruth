@@ -489,19 +489,22 @@ export async function start({ search = location.search, wasm = null, createLook 
       if (cell.standing) for (const steps = make(cell, cell.reply); !steps.next().done;);
       return "whole";
     }
-    const cell = making ? null : nextToMake();
-    if (cell) {
-      cell.state = "making";
-      making = { cell, steps: make(cell) };
+    if (!making) {
+      // A photo that waits is shown between two blocks, not after the last of them.
+      for (const cell of cells.values()) {
+        if (cell.photo === "ready" && cell.state === "in") { showPhoto(cell); return "whole"; }
+      }
+      const cell = nextToMake();
+      if (cell) {
+        cell.state = "making";
+        making = { cell, steps: make(cell) };
+      }
     }
     if (making) {
       // Nobody sees a picture yet: the first cell may take its time once.
       const whole = !arrival.over;
       goOn(whole ? Infinity : ms);
       return whole ? "whole" : "piece";
-    }
-    for (const cell of cells.values()) {
-      if (cell.photo === "ready" && cell.state === "in") { showPhoto(cell); return "whole"; }
     }
     return "";
   }

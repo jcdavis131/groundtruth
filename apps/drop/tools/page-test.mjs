@@ -965,7 +965,7 @@ test("net", "drawing scale: a screen held to 30 a second stays sharp, real slown
 /** Runs in the page: an engine with the real export names, whose memory grows at the worst moments, and a plain renderer. */
 function fakes() {
   const memory = new WebAssembly.Memory({ initial: 4 });
-  const log = { steps: [], added: [], removed: [], givenUp: [], stepped: 0, pieces: 0, done: [], times: [], opened: 0, wanted: [], spares: [], wobble: false, fail: window.fakeFail ?? 0, looks: 0, cells: new Map(), photos: [], freed: 0, stars: 0, models: 0, bad: 0 };
+  const log = { steps: [], added: [], removed: [], givenUp: [], stepped: 0, pieces: 0, done: [], times: [], opened: 0, wanted: [], spares: [], looked: 0, swayed: 0, fail: window.fakeFail ?? 0, looks: 0, cells: new Map(), photos: [], photoAfter: [], freed: 0, stars: 0, models: 0, bad: 0 };
   /** A step that takes time, as the real ones do. */
   const toil = () => { for (const end = performance.now() + (window.fakeSlow ?? 0); performance.now() < end;); };
   let [top, given] = [1024, 0];
@@ -1001,6 +1001,8 @@ function fakes() {
       log.stepped++; toil();
       if (window.fakeHold || coming.left-- > 0) return 0;
       const { left, ...made } = coming; coming = null;
+      // One certain reply for one certain block, by its length.
+      if (window.fakeRefuse === `${made.key}:${made.scene}`) { say("bad cell"); return -1; }
       if (log.fail > 0 && !(window.fakeSpare && made.key === cell().join(","))) { log.fail--; say("bad cell"); return -1; }
       log.added.push(made); loaded.add(made.key);
       return 1;
@@ -1017,8 +1019,11 @@ function fakes() {
       const [before, stood] = [[x, y], loaded.has(cell().join())];
       x += Math.sin(heading) * speed * dt; y += Math.cos(heading) * speed * dt;
       // Like the real one: nobody walks off the loaded blocks. Only `fakeJump` does.
-      // It holds them to a few millimetres, not to the same spot.
-      if (stood && !loaded.has(cell().join())) { [x, y] = before; speed = 0; if (window.fakeWobble) x += (log.wobble = !log.wobble) ? -0.004 : 0.004; }
+      if (stood && !loaded.has(cell().join())) {
+        [x, y] = before; speed = 0;
+        // It holds them to a few millimetres, not to the same spot: `fakeWobble` is back and forth from one look of the page to the next.
+        if (window.fakeWobble && log.looked !== log.swayed) { log.swayed = log.looked; x += log.looked % 2 ? -0.004 : 0.004; if (!loaded.has(cell().join())) [x] = before; }
+      }
     },
     frame: (aspect) => {
       if (Math.random() < 0.05) grow();
@@ -1032,7 +1037,7 @@ function fakes() {
     },
     movers: () => { const at = WORDS + 200; new Uint32Array(memory.buffer).set([FRAME, 2], at >> 2); return at; },
     stars: () => { const at = bump(40); const w = WORDS + 240; new Uint32Array(memory.buffer).set([at, 2], w >> 2); return w; },
-    status: () => grow() && say(JSON.stringify({ placed: loaded.size > 0, mode: ["walk", "drive", "fly"][mode], speed, heading, lat: lat0 + y / 111_000, lon: lon0 + x / 96_000, z: 150, cells: loaded.size, heightsKnown: 322, buildings: 721, nearCar: Boolean(window.fakeCar), sunAltitude: window.fakeSun ?? 30, unix: Math.round(unix + clock) })),
+    status: () => ++log.looked && grow() && say(JSON.stringify({ placed: loaded.size > 0, mode: ["walk", "drive", "fly"][mode], speed, heading, lat: lat0 + y / 111_000, lon: lon0 + x / 96_000, z: 150, cells: loaded.size, heightsKnown: 322, buildings: 721, nearCar: Boolean(window.fakeCar), sunAltitude: window.fakeSun ?? 30, unix: Math.round(unix + clock) })),
   };
   const createLook = (gl) => {
     log.looks++;
@@ -1055,7 +1060,7 @@ function fakes() {
         }
         log.cells.set(key, true);
       },
-      setAerial: (key, picture) => { if (!log.cells.has(key)) log.bad++; log.photos.push([key, picture.width]); }, removeCell: (key) => log.cells.delete(key),
+      setAerial: (key, picture) => { if (!log.cells.has(key)) log.bad++; log.photos.push([key, picture.width]); log.photoAfter.push(log.added.length); }, removeCell: (key) => log.cells.delete(key),
       draw: (s) => {
         if (s.u.length !== 80 || !(s.u[79] > 0) || s.movers.length !== s.moverCount * 32) log.bad++;
         log.done.push(log.stepped + log.pieces); log.spares.push(s.spare);

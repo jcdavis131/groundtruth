@@ -471,22 +471,31 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     await v.close();
   });
   test("requests that are refused while the connection is there are not called no connection, and no news of a connection hurries them", async () => {
-    const v = await clocked();
+    // When the page asked for which address, by its own clock.
+    const v = await clocked({ before: () => { window.asked = []; const real = window.fetch; window.fetch = (url, ...rest) => { window.asked.push([String(url?.url ?? url), performance.now()]); return real(url, ...rest); }; } });
     const { page } = v;
-    const got = { sent: 0, failed: 0 };
+    const got = { failed: 0 };
     await five(page);
-    await page.route((url) => isStreets(url.href) || isOld(url.href), (route) => { got[isOld(route.request().url()) ? "failed" : "sent"]++; return route.abort("connectionrefused"); });
+    const from = await page.evaluate(() => window.asked.length);
+    await page.route((url) => isStreets(url.href) || isOld(url.href), (route) => { if (isOld(route.request().url())) got.failed++; return route.abort("connectionrefused"); });
     await page.evaluate(() => { window.fakeJump = 5000; });
     await passes(page, () => got.failed === 15, "five cells to fail three times", 3000);
     assert.ok(await page.evaluate(() => navigator.onLine));
     await until(async () => (await notes(page))[0] === AHEAD, "the sentence, and not the one about the connection");
     assert.ok(!(await tryNow(page).isVisible()), "a button here would send people to a server in trouble");
     await standing(page);
-    const { sent } = got;
-    await page.evaluate(() => { window.dispatchEvent(new Event("online")); });
+    const news = await page.evaluate(() => { window.dispatchEvent(new Event("online")); return window.asked.length; });
     await page.clock.runFor(1000);
     await page.waitForTimeout(300);
-    assert.equal(got.sent, sent, "asked before their own time");
+    // On a busy machine one block may be further than the others, and its own time may come in this very second.
+    const asked = await page.evaluate(() => window.asked);
+    const early = asked.slice(news).filter(([url, at], i) => {
+      if (!isStreets(url)) return false;
+      const before = asked.slice(from, news + i).filter(([u]) => u === url);
+      // Three requests make one try. After the third try a block waits for a minute.
+      return before.length % 3 === 0 && at - before.at(-1)[1] < 60_000;
+    });
+    assert.deepEqual(early, [], "asked before their own time");
     await v.close();
   });
   /** Walks on to five new cells, two of which get `answer` for each request that `counts` picks. For a minute and a half the browser says every ten seconds that it is online. Gives back the number of such requests for cells in trouble, of which one round for all of them has `each`. */

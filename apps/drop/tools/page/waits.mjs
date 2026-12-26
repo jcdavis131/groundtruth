@@ -166,7 +166,8 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     const { page } = v;
     await page.waitForFunction(() => window.log.cells.size === 5);
     await until(async () => { await page.clock.fastForward(1000); return own === 2; }, "the block to be asked for again", 30_000);
-    await page.evaluate(() => { window.log.fail = 1; });
+    // The engine has it already, and the renderer does not take it. What the engine itself refuses leaves the old block where it is.
+    await page.evaluate(() => { window.fakeBreak = 1; });
     open();
     await until(async () => (await notes(page))[0] === "This part of the city could not be built. Trying again.", "the notice");
     await until(async () => { await page.clock.fastForward(1000); return page.evaluate(() => window.log.cells.size === 5); }, "the block to come back", 30_000);
