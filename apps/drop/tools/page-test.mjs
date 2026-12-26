@@ -10,7 +10,7 @@ import { launch } from "./browser.mjs";
 import { POLICY, serve } from "./serve.mjs";
 import { createNet, gate, loadWasm, memoryCache, NetError, readWeather, retryAfterMs, tilePlan } from "../../map/public/drop/net.js";
 import { deadzone } from "../../map/public/drop/input.js";
-import { atSunHour, createScaler, mapAddress, pointName, readAddress, sunHour } from "../../map/public/drop/main.js";
+import { atSunHour, createScaler, mapAddress, pieceMs, pointName, readAddress, sunHour } from "../../map/public/drop/main.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const saved = (name) => readFile(join(root, "tests-data/austin", name));
@@ -928,6 +928,24 @@ test("net", "drawing scale: falls when slow, returns when fine, does not bounce,
   for (let i = 0; i < 2000; i++) s.feed(90);
   assert.equal(s.scale, 0.5);
 });
+test("net", "drawing scale: loading work is not held against it, slow drawing beside it is", () => {
+  const s = createScaler();
+  for (let i = 0; i < 600; i++) s.feed(33, 14);
+  assert.equal(s.scale, 1, "19 ms without the work");
+  // Neither the work itself nor the turn of the screen that it cost.
+  for (let i = 0; i < 600; i++) assert.equal(s.feed(50, 20), 1, `30 ms without the work, picture ${i}`);
+  for (let i = 0; i < 60; i++) s.feed(60, 5);
+  assert.ok(s.scale < 1, "55 ms without the work");
+  // Held to 30 a second and sharp all the same: there, too, work may cost one turn of the screen, and slowness beyond that counts.
+  const t = createScaler();
+  for (let i = 0; i < 1800; i++) t.feed(33.3);
+  for (let i = 0; i < 600; i++) assert.equal(t.feed(50, i % 2 ? 4 : 12), 1, `46 or 38 ms without the work, picture ${i}`);
+  for (let i = 0; i < 60; i++) t.feed(80, 5);
+  assert.ok(t.scale < 1, "75 ms without the work");
+});
+test("net", "loading work in a picture: a quarter of what it took without, 4 ms at least and 25 at most", () => {
+  assert.deepEqual([-3, 0, 12.7, 16, 40, 95, 100, 2000].map(pieceMs), [4, 4, 4, 4, 10, 23.75, 25, 25]);
+});
 test("net", "drawing scale: a screen held to 30 a second stays sharp, real slowness still counts", () => {
   const s = createScaler();
   for (let i = 0; i < 1800; i++) s.feed(33.3);
@@ -947,12 +965,14 @@ test("net", "drawing scale: a screen held to 30 a second stays sharp, real slown
 /** Runs in the page: an engine with the real export names, whose memory grows at the worst moments, and a plain renderer. */
 function fakes() {
   const memory = new WebAssembly.Memory({ initial: 4 });
-  const log = { steps: [], added: [], removed: [], times: [], opened: 0, fail: window.fakeFail ?? 0, looks: 0, cells: new Map(), photos: [], freed: 0, stars: 0, models: 0, bad: 0 };
-  let top = 1024;
+  const log = { steps: [], added: [], removed: [], givenUp: [], stepped: 0, pieces: 0, done: [], times: [], opened: 0, wanted: [], spares: [], looked: 0, swayed: 0, fail: window.fakeFail ?? 0, looks: 0, cells: new Map(), photos: [], photoAfter: [], freed: 0, stars: 0, models: 0, bad: 0 };
+  /** A step that takes time, as the real ones do. */
+  const toil = () => { for (const end = performance.now() + (window.fakeSlow ?? 0); performance.now() < end;); };
+  let [top, given] = [1024, 0];
   const grow = () => memory.grow(1);
   const bump = (len) => { const at = (top + 15) & ~15; top = at + len; while (top > memory.buffer.byteLength) grow(); return at; };
   const [FRAME, WORDS, TEXT] = [bump(400), bump(400), bump(2000)];
-  let [len, heading, pitch, unix, x, y, mode, speed, loaded, lat0, lon0, clock] = [0, 0.6, 0, 0, 0, 0, 0, 0, new Set(), 0, 0, 0];
+  let [len, heading, pitch, unix, x, y, mode, speed, loaded, lat0, lon0, clock, coming] = [0, 0.6, 0, 0, 0, 0, 0, 0, new Set(), 0, 0, 0, null];
   const say = (s) => { const b = new TextEncoder().encode(s); new Uint8Array(memory.buffer).set(b, TEXT); len = b.length; };
   const ints = (list) => { new Int32Array(memory.buffer).set(list, WORDS >> 2); return WORDS; };
   const [DY, DX] = [0.009, 0.0104];
@@ -963,21 +983,31 @@ function fakes() {
   // Two trees, a signal and a lamp; the memory grows in the middle of handing them over.
   const props = () => { const at = bump(4 * 32); const f = new Float32Array(memory.buffer, at, 32); f.fill(0); [30, 31, 40, 41].forEach((kind, i) => f.set([i * 9, 12, 0, 0, kind < 40 ? 8 : 1, kind, 0, kind < 40 ? 3 : 1], i * 8)); grow(); return ints([at, 4]); };
   const cover = () => { const at = bump(256 * 256 * 4); new Uint8Array(memory.buffer, at, 256 * 256 * 4).fill(200); grow(); return ints([at, 256]); };
+  // As in the engine, what a mesh was made of is gone after `mesh_done`: a renderer that copies it later finds nothing.
   const wasm = {
-    memory, abi: () => 2, props, cover, alloc: (n) => { const at = bump(n); grow(); return at; }, release: () => { log.freed++; }, message_ptr: () => TEXT, message_len: () => len,
+    memory, abi: () => 3, props, cover, alloc: (n) => { const at = bump(n); grow(); return at; }, release: () => { log.freed++; }, message_ptr: () => TEXT, message_len: () => len,
     open: (lat, lon, h, t) => { [lat0, lon0, unix] = [lat, lon, t]; if (Number.isFinite(h)) heading = (h * Math.PI) / 180; log.opened++; return 0; },
     set_time: (t) => { unix = t; clock = 0; log.times.push(t); },
-    wanted: () => { const [cx, cy] = cell(); const list = []; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) if (!loaded.has(`${cx + i},${cy + j}`)) list.push(cx + i, cy + j); return ints([list.length / 2, ...list]); },
+    wanted: () => { const [cx, cy] = cell(); const list = []; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) if (!loaded.has(`${cx + i},${cy + j}`)) list.push([cx + i, cy + j]); if (window.fakeBack) list.reverse(); log.wanted = list.map(String); return ints([list.length, ...list.flat()]); },
     to_drop: () => { const [cx, cy] = cell(); const far = [...loaded].map((k) => k.split(",").map(Number)).filter(([a, b]) => Math.abs(a - cx) > 2 || Math.abs(b - cy) > 2); return ints([far.length, ...far.flat()]); },
     request: (cx, cy) => { const r = (v) => Math.round(v * 1e5) / 1e5; new Float64Array(memory.buffer).set([r((cy + 0.5) * DY), r((cx + 0.5) * DX), 560, cx * DX, cy * DY, (cx + 1) * DX, (cy + 1) * DY, ...box(cx, cy)], WORDS >> 3); return WORDS; },
-    cell_add: (cx, cy, s, sn, t, tn) => {
-      if (log.fail-- > 0) { say("bad cell"); return 1; }
+    // As in the engine: the city knows nothing of the block being made, and a second one takes its place.
+    cell_begin: (cx, cy, s, sn, t, tn) => {
       const u8 = new Uint8Array(memory.buffer);
-      log.added.push({ key: `${cx},${cy}`, scene: sn, terrain: tn, ends: [u8[s], u8[s + sn - 1], tn ? u8[t + tn - 1] : 0] });
-      loaded.add(`${cx},${cy}`);
-      return 0;
+      coming = { key: `${cx},${cy}`, left: window.fakeSteps ?? 3, scene: sn, terrain: tn, ends: [u8[s], u8[s + sn - 1], tn ? u8[t + tn - 1] : 0] };
     },
-    mesh: () => { top = Math.min(top, 1 << 24); return triangle(108); }, mesh_done: () => {}, cell_remove: (cx, cy) => { log.removed.push(`${cx},${cy}`); loaded.delete(`${cx},${cy}`); }, model: () => triangle(84),
+    cell_step: () => {
+      if (!coming) { say("no block is being made"); return -1; }
+      log.stepped++; toil();
+      if (window.fakeHold || coming.left-- > 0) return 0;
+      const { left, ...made } = coming; coming = null;
+      // One certain reply for one certain block, by its length.
+      if (window.fakeRefuse === `${made.key}:${made.scene}`) { say("bad cell"); return -1; }
+      if (log.fail > 0 && !(window.fakeSpare && made.key === cell().join(","))) { log.fail--; say("bad cell"); return -1; }
+      log.added.push(made); loaded.add(made.key);
+      return 1;
+    },
+    mesh: () => { given = top = Math.min(top, 1 << 24); return triangle(108); }, mesh_done: () => { new Uint8Array(memory.buffer, given, top - given).fill(0); }, cell_remove: (cx, cy) => { const key = `${cx},${cy}`; log.removed.push(key); loaded.delete(key); if (coming?.key === key) { coming = null; log.givenUp.push(key); } }, model: () => triangle(84),
     step: (dt, buttons, ahead, side, yaw, look, up) => {
       if (window.fakeTrap) throw new WebAssembly.RuntimeError("unreachable");
       if (buttons || ahead || side || yaw || look || up) log.steps.push([buttons, ahead, side, yaw, look, up]);
@@ -989,7 +1019,11 @@ function fakes() {
       const [before, stood] = [[x, y], loaded.has(cell().join())];
       x += Math.sin(heading) * speed * dt; y += Math.cos(heading) * speed * dt;
       // Like the real one: nobody walks off the loaded blocks. Only `fakeJump` does.
-      if (stood && !loaded.has(cell().join())) { [x, y] = before; speed = 0; }
+      if (stood && !loaded.has(cell().join())) {
+        [x, y] = before; speed = 0;
+        // It holds them to a few millimetres, not to the same spot: `fakeWobble` is back and forth from one look of the page to the next.
+        if (window.fakeWobble && log.looked !== log.swayed) { log.swayed = log.looked; x += log.looked % 2 ? -0.004 : 0.004; if (!loaded.has(cell().join())) [x] = before; }
+      }
     },
     frame: (aspect) => {
       if (Math.random() < 0.05) grow();
@@ -1003,7 +1037,7 @@ function fakes() {
     },
     movers: () => { const at = WORDS + 200; new Uint32Array(memory.buffer).set([FRAME, 2], at >> 2); return at; },
     stars: () => { const at = bump(40); const w = WORDS + 240; new Uint32Array(memory.buffer).set([at, 2], w >> 2); return w; },
-    status: () => grow() && say(JSON.stringify({ placed: loaded.size > 0, mode: ["walk", "drive", "fly"][mode], speed, heading, lat: lat0 + y / 111_000, lon: lon0 + x / 96_000, z: 150, cells: loaded.size, heightsKnown: 322, buildings: 721, nearCar: Boolean(window.fakeCar), sunAltitude: window.fakeSun ?? 30, unix: Math.round(unix + clock) })),
+    status: () => ++log.looked && grow() && say(JSON.stringify({ placed: loaded.size > 0, mode: ["walk", "drive", "fly"][mode], speed, heading, lat: lat0 + y / 111_000, lon: lon0 + x / 96_000, z: 150, cells: loaded.size, heightsKnown: 322, buildings: 721, nearCar: Boolean(window.fakeCar), sunAltitude: window.fakeSun ?? 30, unix: Math.round(unix + clock) })),
   };
   const createLook = (gl) => {
     log.looks++;
@@ -1016,10 +1050,21 @@ function fakes() {
     const at = gl.getUniformLocation(p, "v");
     return {
       setModels: (m) => { log.models = m.length; if (m.some((q) => q.vertices.length !== 84)) log.bad++; }, setStars: (s) => { log.stars = s.length; },
-      addCell: (key, m) => { if (m.vertices.length !== 108 || m.indices.length !== 3 || m.indices[2] !== 2 || m.box.length !== 4) log.bad++; if (m.props.length !== 128 || new Float32Array(m.props.slice().buffer)[8 + 5] !== 31 || m.cover?.side !== 256 || m.cover.pixels.length !== 262144 || m.cover.pixels[262143] !== 200) log.bad++; log.cells.set(key, true); },
-      setAerial: (key, picture) => { if (!log.cells.has(key)) log.bad++; log.photos.push([key, picture.width]); }, removeCell: (key) => log.cells.delete(key),
+      // Only the first step may read what it is given; the block is drawn after the last.
+      *takeCell(key, m) {
+        if (m.vertices.length !== 108 || m.indices.length !== 3 || m.indices[2] !== 2 || m.box.length !== 4) log.bad++; if (m.props.length !== 128 || new Float32Array(m.props.slice().buffer)[8 + 5] !== 31 || m.cover?.side !== 256 || m.cover.pixels.length !== 262144 || m.cover.pixels[262143] !== 200) log.bad++;
+        for (let i = window.fakeTakes ?? 2; i > 0 || window.fakeHoldLook; i--) {
+          yield;
+          log.pieces++; toil();
+          if (window.fakeBreak > 0) { window.fakeBreak--; throw new Error("no room on the card"); }
+        }
+        log.cells.set(key, true);
+      },
+      setAerial: (key, picture) => { if (!log.cells.has(key)) log.bad++; log.photos.push([key, picture.width]); log.photoAfter.push(log.added.length); }, removeCell: (key) => log.cells.delete(key),
       draw: (s) => {
         if (s.u.length !== 80 || !(s.u[79] > 0) || s.movers.length !== s.moverCount * 32) log.bad++;
+        log.done.push(log.stepped + log.pieces); log.spares.push(s.spare);
+        for (const end = performance.now() + (window.fakeDraw ?? 0); performance.now() < end;);
         log.weather = s.weather; log.detail = s.detail; log.calm = s.calm;
         gl.viewport(0, 0, s.width, s.height); gl.useProgram(p); gl.uniform3f(at, s.u[78], s.u[77], s.width / s.height); gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
@@ -1179,9 +1224,9 @@ test("page", "without the new route the city still opens, says what is missing, 
   assert.deepEqual(v.trouble, []);
   await v.close();
 });
-test("page", "an engine of the older version is refused in plain words", async () => {
+for (const version of [1, 2, 4]) test("page", `an engine of version ${version} is refused in plain words`, async () => {
   const page = await browser.newPage();
-  await page.route(/\/test\.html/, async (route) => route.fulfill({ contentType: "text/html", body: (await readFile(join(root, "../map/public/drop/index.html"), "utf8")).replace("start();\n", `const f = (${fakes})(); f.wasm.abi = () => 1; start(f);\n`) }));
+  await page.route(/\/test\.html/, async (route) => route.fulfill({ contentType: "text/html", body: (await readFile(join(root, "../map/public/drop/index.html"), "utf8")).replace("start();\n", `const f = (${fakes})(); f.wasm.abi = () => ${version}; start(f);\n`) }));
   await page.goto(`http://127.0.0.1:${site.port}/drop/test.html?lat=30.2672&lon=-97.7431`);
   await page.locator("#retry").waitFor({ state: "visible" });
   assert.match(await page.locator("#arrival-message").textContent(), /different versions\. Reload the page/);
@@ -1562,7 +1607,7 @@ test("page", "a lost graphics context comes back with every cell", async () => {
   await page.waitForFunction(() => window.log.looks === 2 && window.log.cells.size === 5 && window.log.photos.length >= 5);
   assert.equal(await v.log(() => window.log.bad), 0);
   assert.equal(await v.log(() => window.log.disposed), 1, "the old renderer does not come back beside the new one");
-  assert.equal(await v.log(() => window.log.removed.length), 5, "never more cells in the engine than on the ground");
+  assert.deepEqual(await v.log(() => [window.log.removed.length, window.page.status().cells]), [0, 5], "each cell stands until its new self does, and there is never more than one of it");
   assert.deepEqual(v.trouble, []);
   await v.close();
 });
@@ -1575,7 +1620,8 @@ test("page", "buildings that failed are asked for again and the cell is swapped"
   const key = await v.log(() => window.log.added[0].key);
   await v.page.waitForFunction((k) => window.log.added.filter((a) => a.key === k).length === 2, key, { timeout: 25_000 });
   await v.page.waitForFunction((k) => window.log.photos.filter((p) => p[0] === k).length === 2, key);
-  assert.deepEqual(await v.log(() => [window.log.removed, window.log.bad]), [[key], 0]);
+  // The poor one stood until the full one did, so nothing was ever taken away.
+  assert.deepEqual(await v.log(() => [window.log.removed, window.page.status().cells, window.log.bad]), [[], 5, 0]);
   assert.ok(!(await v.page.locator("#notice").isVisible()));
   await v.close();
 });

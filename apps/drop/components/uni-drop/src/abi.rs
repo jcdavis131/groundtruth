@@ -24,7 +24,7 @@ fn put<T>(to: &mut Vec<T>, from: impl IntoIterator<Item = T>) -> *const T {
 fn pairs(keys: Vec<CellKey>) -> Vec<i32> { std::iter::once(keys.len() as i32).chain(keys.into_iter().flat_map(|k| [k.cx, k.cy])).collect() }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn abi() -> i32 { 2 }
+pub extern "C" fn abi() -> i32 { 3 }
 
 /// Memory for the page to write into; give it back with `release` and the same length.
 #[unsafe(no_mangle)]
@@ -88,30 +88,33 @@ pub extern "C" fn request(cx: i32, cy: i32) -> *const f64 {
     })
 }
 
+/// Takes the replies for a cell that `cell_step` then makes; one that was still being made is given up.
+///
 /// # Safety
 /// Each pointer and length must name bytes the page wrote through `alloc`; a terrain length of 0 means none.
+/// The bytes are copied: the page may release them right away.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cell_add(cx: i32, cy: i32, scene: *const u8, scene_len: usize, terrain: *const u8, terrain_len: usize) -> i32 {
+pub unsafe extern "C" fn cell_begin(cx: i32, cy: i32, scene: *const u8, scene_len: usize, terrain: *const u8, terrain_len: usize) {
     // SAFETY: promised by the caller; nothing keeps these slices after the call.
     let (scene, terrain) = unsafe { (std::slice::from_raw_parts(scene, scene_len), (terrain_len > 0).then(|| std::slice::from_raw_parts(terrain, terrain_len))) };
-    with(|s| {
-        let Some(d) = s.drop.as_mut() else {
-            s.message = "open a place first".into();
-            return 1;
-        };
-        match d.cell_add(CellKey { cx, cy }, scene, terrain) {
-            Ok(mesh) => {
-                s.mesh = Some(mesh);
-                0
-            }
-            Err(e) => {
-                s.message = e;
-                1
-            }
+    with(|s| s.drop.iter_mut().for_each(|d| d.cell_begin(CellKey { cx, cy }, scene, terrain)))
+}
+/// A few milliseconds of work on that cell: 0 there is more to do, 1 it stands and `mesh` holds it, -1 it failed, with the reason in the message.
+#[unsafe(no_mangle)]
+pub extern "C" fn cell_step() -> i32 {
+    with(|s| match s.drop.as_mut().ok_or_else(|| "open a place first".to_string()).and_then(Drop::cell_step) {
+        Ok(None) => 0,
+        Ok(Some(mesh)) => {
+            s.mesh = Some(mesh);
+            1
+        }
+        Err(e) => {
+            s.message = e;
+            -1
         }
     })
 }
-/// The mesh of the last `cell_add`, valid until the next one or `mesh_done`.
+/// The mesh of the last cell made, valid until the next one is or until `mesh_done`.
 #[unsafe(no_mangle)]
 pub extern "C" fn mesh() -> *const u32 {
     with(|s| {
@@ -126,7 +129,7 @@ pub extern "C" fn mesh_done() {
         s.drop.iter_mut().for_each(Drop::layers_done);
     })
 }
-/// Trees, signals and lamps of the last `cell_add`, valid as long as `mesh`.
+/// Trees, signals and lamps of the last cell made, valid as long as `mesh`.
 #[unsafe(no_mangle)]
 pub extern "C" fn props() -> *const u32 {
     with(|s| {
@@ -134,7 +137,7 @@ pub extern "C" fn props() -> *const u32 {
         put(&mut s.words, words)
     })
 }
-/// Ground cover of the last `cell_add` as pointer and side, valid as long as `mesh`. The side is 0 when there is none to read.
+/// Ground cover of the last cell made as pointer and side, valid as long as `mesh`. The side is 0 when there is none to read.
 #[unsafe(no_mangle)]
 pub extern "C" fn cover() -> *const u32 {
     with(|s| {

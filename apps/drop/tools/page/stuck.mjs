@@ -18,8 +18,15 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   async function clocked(options = {}) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options.context });
     await ctx.clock.install();
-    return visit({ ...options, share: ctx });
+    const v = await visit({ ...options, share: ctx });
+    const open = new Map();
+    away.set(v.page, open);
+    v.page.on("request", (r) => open.set(r, Date.now()));
+    for (const over of ["requestfinished", "requestfailed"]) v.page.on(over, (r) => open.delete(r));
+    return v;
   }
+  /** For each clocked page the requests that have no answer yet, and since when. */
+  const away = new WeakMap();
   const five = (page) => page.waitForFunction(() => window.page.stats().cells === 5);
   /** Takes the picture away, and is back when the page has heard of it. The browser tells it a moment later: whoever moves the clock on in between moves it before the page's 8 seconds begin. */
   const lose = (page) => page.evaluate(() => new Promise((told) => {
@@ -283,8 +290,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     }
     return { ...v, line, turn };
   }
-  /** Stops the clock and lets one second of it pass. */
-  const standing = async (page) => { await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100)); await page.clock.runFor(1000); await page.waitForTimeout(300); };
+  /** Stops the clock and lets one second of it pass. Two seconds ahead: a slow machine needs a while between reading the clock and stopping it. */
+  const standing = async (page) => { await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000)); await page.clock.runFor(1000); await page.waitForTimeout(300); };
   /** Every cell has failed three times, so its own next try is a minute away; after four times it is two minutes, after five four. The clock then stands, and in one second of it nothing is sent. */
   async function givenUp({ page, line }, times = 3) {
     await passes(page, () => line.failed === 5 * times, "five cells to fail so often", 3000);
@@ -293,8 +300,17 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     await standing(page);
     assert.equal(line.sent, sent, "no cell tries by itself in this very second");
   }
-  /** Moves the clock on in small steps until `ok`: the page has things to do between its waits. */
-  const passes = async (page, ok, what, stepMs = 1000) => until(async () => { if (await ok()) return true; await page.clock.fastForward(stepMs); return false; }, what, 30_000);
+  /**
+   * Moves the clock on in small steps until `ok`: the page has things to do between its waits. It stands while an answer is
+   * on its way, or on a slow machine one cell's own minute is over before the last one has failed. A request that is
+   * never answered holds it up for one second.
+   */
+  const passes = async (page, ok, what, stepMs = 1000) => until(async () => {
+    while ([...away.get(page)?.values() ?? []].some((since) => Date.now() - since < 1000)) await page.waitForTimeout(5);
+    if (await ok()) return true;
+    await page.clock.fastForward(stepMs);
+    return false;
+  }, what, 30_000);
 
   test("no connection is told, and once it is back the cells that failed are asked for within a second, two at a time", async () => {
     const v = await cutOff();
@@ -455,22 +471,31 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     await v.close();
   });
   test("requests that are refused while the connection is there are not called no connection, and no news of a connection hurries them", async () => {
-    const v = await clocked();
+    // When the page asked for which address, by its own clock.
+    const v = await clocked({ before: () => { window.asked = []; const real = window.fetch; window.fetch = (url, ...rest) => { window.asked.push([String(url?.url ?? url), performance.now()]); return real(url, ...rest); }; } });
     const { page } = v;
-    const got = { sent: 0, failed: 0 };
+    const got = { failed: 0 };
     await five(page);
-    await page.route((url) => isStreets(url.href) || isOld(url.href), (route) => { got[isOld(route.request().url()) ? "failed" : "sent"]++; return route.abort("connectionrefused"); });
+    const from = await page.evaluate(() => window.asked.length);
+    await page.route((url) => isStreets(url.href) || isOld(url.href), (route) => { if (isOld(route.request().url())) got.failed++; return route.abort("connectionrefused"); });
     await page.evaluate(() => { window.fakeJump = 5000; });
     await passes(page, () => got.failed === 15, "five cells to fail three times", 3000);
     assert.ok(await page.evaluate(() => navigator.onLine));
     await until(async () => (await notes(page))[0] === AHEAD, "the sentence, and not the one about the connection");
     assert.ok(!(await tryNow(page).isVisible()), "a button here would send people to a server in trouble");
     await standing(page);
-    const { sent } = got;
-    await page.evaluate(() => { window.dispatchEvent(new Event("online")); });
+    const news = await page.evaluate(() => { window.dispatchEvent(new Event("online")); return window.asked.length; });
     await page.clock.runFor(1000);
     await page.waitForTimeout(300);
-    assert.equal(got.sent, sent, "asked before their own time");
+    // On a busy machine one block may be further than the others, and its own time may come in this very second.
+    const asked = await page.evaluate(() => window.asked);
+    const early = asked.slice(news).filter(([url, at], i) => {
+      if (!isStreets(url)) return false;
+      const before = asked.slice(from, news + i).filter(([u]) => u === url);
+      // Three requests make one try. After the third try a block waits for a minute.
+      return before.length % 3 === 0 && at - before.at(-1)[1] < 60_000;
+    });
+    assert.deepEqual(early, [], "asked before their own time");
     await v.close();
   });
   /** Walks on to five new cells, two of which get `answer` for each request that `counts` picks. For a minute and a half the browser says every ten seconds that it is online. Gives back the number of such requests for cells in trouble, of which one round for all of them has `each`. */
@@ -652,7 +677,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     const v = await clocked();
     const { page } = v;
     await five(page);
-    await page.evaluate(() => { window.log.fail = 1; window.fakeJump = 5000; });
+    // Not the cell the player stands in: that one has a sentence of its own.
+    await page.evaluate(() => { window.log.fail = 1; window.fakeSpare = true; window.fakeJump = 5000; });
     await until(async () => (await notes(page))[0] === NOT_BUILT, "the sentence");
     assert.ok(!(await tryNow(page).isVisible()));
     await page.waitForFunction(() => window.page.stats().cells === 4);

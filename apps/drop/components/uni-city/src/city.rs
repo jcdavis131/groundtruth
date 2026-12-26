@@ -135,8 +135,12 @@ pub struct City {
 impl City {
     /// Adds or replaces a cell. Its ground is bent within 64 m of neighbours already here so that borders meet;
     /// mesh the cell as returned by `cell()` afterwards, not the one passed in.
-    pub fn add(&mut self, mut cell: Cell) {
-        self.remove(cell.key);
+    pub fn add(&mut self, cell: Cell) {
+        let cell = self.meet(cell);
+        self.place(cell);
+    }
+    /// Bends the ground of a cell to its neighbours here, as `add` does. Its mesh can then be made before it is placed.
+    pub fn meet(&self, mut cell: Cell) -> Cell {
         if let Some(before) = cell.grid.clone() {
             let after = self.blend(before.clone(), |s, p| if s.cell.grid.is_some() { s.cell.ground(p[0], p[1]) } else { f32::NAN });
             settle(&mut cell, &before, &after);
@@ -148,6 +152,12 @@ impl City {
             cell.area.water = Some(water);
         }
         self.join_decks(&mut cell);
+        cell
+    }
+    /// Takes in a cell that has met its neighbours, in place of the one with its key.
+    pub fn place(&mut self, mut cell: Cell) {
+        cell.roofs = Vec::new();
+        self.remove(cell.key);
         self.added += 1;
         self.slots.push(Slot::new(cell, self.added));
         self.stand();
@@ -681,7 +691,7 @@ impl City {
     }
 
     /// Bends the borders of a new grid to those of the cells already here. `known` gives what a cell has at a place on
-    /// its border, not a number for nothing.
+    /// its border, not a number for nothing. An older cell with its key is no neighbour: it ends where the new one does.
     fn blend(&self, mut grid: Grid, known: impl Fn(&Slot, F2) -> f32) -> Grid {
         let [w, s, e, n] = grid.bounds;
         for side in 0..4 {
@@ -735,7 +745,7 @@ impl City {
             for last in [false, true] {
                 let at = if last { road.points.len() - 1 } else { 0 };
                 let (node, z) = (road.nodes[at], road.points[at][2]);
-                let there = self.cells().flat_map(|c| &c.roads).find_map(|o| {
+                let there = self.cells().filter(|c| c.key != cell.key).flat_map(|c| &c.roads).find_map(|o| {
                     let k = if o.nodes.first() == Some(&node) {
                         0
                     } else if o.nodes.last() == Some(&node) {

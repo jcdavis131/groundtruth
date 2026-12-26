@@ -415,18 +415,17 @@ pub(crate) fn banks(water: &Water, bounds: [f32; 4], ground: impl Fn(f32, f32) -
 }
 
 /// How far each node of the padded lattice is from the shore, and the nearest stretch of it.
-pub(crate) struct Offing<'a> {
-    water: &'a Water,
+pub(crate) struct Offing {
     nearest: Vec<u32>,
 }
-impl<'a> Offing<'a> {
-    pub fn new(water: &'a Water) -> Self {
+impl Offing {
+    pub fn new(water: &Water) -> Self {
         let l = &water.region.lattice;
-        let mut o = Self { water, nearest: vec![u32::MAX; ROW * ROW] };
+        let mut o = Self { nearest: vec![u32::MAX; ROW * ROW] };
         let mut far = vec![f64::MAX; ROW * ROW];
         let mut offer = |far: &mut [f64], k: usize, s: u32| {
             if s != u32::MAX && s != o.nearest[k] {
-                let d = away([l.xs[k % ROW], l.ys[k / ROW]], &water.shore[s as usize]);
+                let d = away2([l.xs[k % ROW], l.ys[k / ROW]], &water.shore[s as usize]);
                 if d < far[k] {
                     (far[k], o.nearest[k]) = (d, s);
                 }
@@ -465,20 +464,24 @@ impl<'a> Offing<'a> {
     }
     /// Decimetres to the shore from a place in a square of the region. Beyond 60 m only what both cells at a border can
     /// know is said, so that they agree there: the value can then be too small.
-    pub fn at(&self, p: P2, square: usize) -> u16 {
+    pub fn at(&self, water: &Water, p: P2, square: usize) -> u16 {
         let k = square / N * ROW + square % N;
-        let own = self.water.along(square).iter().map(|s| away(p, s));
-        let corners = [k, k + 1, k + ROW, k + ROW + 1].into_iter().filter_map(|q| self.water.shore.get(self.nearest[q] as usize)).map(|s| away(p, s));
-        let l = &self.water.region.lattice;
+        let own = water.along(square).iter().map(|s| away(p, s));
+        let corners = [k, k + 1, k + ROW, k + ROW + 1].into_iter().filter_map(|q| water.shore.get(self.nearest[q] as usize)).map(|s| away(p, s));
+        let l = &water.region.lattice;
         let inside = (p[0] - l.xs[PAD]).min(l.xs[PAD + SIDE] - p[0]).min(p[1] - l.ys[PAD]).min(l.ys[PAD + SIDE] - p[1]).max(0.0);
         (own.chain(corners).fold(60.0 + inside, f64::min) * 10.0).round() as u16
     }
 }
 
 pub(crate) fn away(p: P2, s: &Shore) -> f64 {
+    away2(p, s).sqrt()
+}
+/// The square of it, which is enough to tell which is nearer.
+fn away2(p: P2, s: &Shore) -> f64 {
     let d = [s[1][0] - s[0][0], s[1][1] - s[0][1]];
     let t = (((p[0] - s[0][0]) * d[0] + (p[1] - s[0][1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0.0, 1.0);
-    (p[0] - s[0][0] - d[0] * t).hypot(p[1] - s[0][1] - d[1] * t)
+    (p[0] - s[0][0] - d[0] * t).powi(2) + (p[1] - s[0][1] - d[1] * t).powi(2)
 }
 
 /// Pieces of a square: itself when it is all water.

@@ -1,15 +1,20 @@
 // Work done once when a cell arrives: tell street crossings from driveways, place lamps, map roof heights, and cut
-// the triangles into tiles so that only what is in view is drawn.
+// the triangles into tiles so that only what is in view is drawn. Each is done in steps of about a millisecond on a computer.
 const LAMP_EVERY = 32, PLAIN = 100;               // metres; dm from an end that is no crossing
+const SOME = 30_000;                              // indices looked at in one step
 export const TILES = 8, GRID = 2;                 // tiles a side; metres per roof-map square
+
+/** Goes through all steps at once and gives what they lead to. */
+export const whole = (steps) => { for (;;) { const { done, value } = steps.next(); if (done) return value; } };
 
 /** Road vertices carry dm to the edge of the nearest end in data[3], 0 inside a crossing. Ends where fewer than three
  *  streets meet (driveways, dead ends) get no crosswalk: their distances are raised to PLAIN. Also makes uv.y positive on
  *  the right of the direction of uv.x. Returns lamps [x, y, z, heading], one every 32 m on alternating sides. */
-export function streets(f, u16, i8, step, indices, blocked) {
+export function* streets(f, u16, i8, step, indices, blocked) {
   const flip = new Uint8Array((f.length / step) | 0), ends = new Map(), roads = [], lamps = [], bins = new Map();
   const kind = (v) => i8[(v * step + 5) * 4 + 3], data = (v, k) => u16[(v * step + 6) * 2 + k];
   for (let t = 0; t < indices.length; t += 3) {
+    if (t % SOME === 0) yield;
     const a = indices[t], b = indices[t + 1], c = indices[t + 2];
     if (kind(a) !== 1) continue;
     const pa = a * step, pb = b * step, pc = c * step, s1 = f[pb + 3] - f[pa + 3], t1 = f[pb + 4] - f[pa + 4], s2 = f[pc + 3] - f[pa + 3], t2 = f[pc + 4] - f[pa + 4], det = s1 * t2 - s2 * t1;
@@ -44,7 +49,10 @@ export function streets(f, u16, i8, step, indices, blocked) {
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const e of bins.get(bin(x + i * SIDE, y + j * SIDE)) ?? []) visit(e);
   };
   for (const e of ends.values()) { const k = bin(e.x, e.y); if (!bins.has(k)) bins.set(k, []); bins.get(k).push(e); }
+  yield;
+  let turn = 0;
   for (const e of ends.values()) {
+    if (++turn % 400 === 0) yield;
     const arms = [];
     around(e.x, e.y, (o) => {
       // Only ends that look away from a shared middle belong to the same crossing.
@@ -54,27 +62,31 @@ export function streets(f, u16, i8, step, indices, blocked) {
   }
   const seen = new Uint8Array(flip.length);
   for (const v of roads) {
+    if (++turn % 8000 === 0) yield;
     if (seen[v]) continue; seen[v] = 1;
     if (data(v, 3) >= PLAIN) continue;
     const p = v * step; let best = 1e9, real = true;
     around(f[p], f[p + 1], (e) => { const x = f[p] - e.x, y = f[p + 1] - e.y, along = x * e.dx + y * e.dy, d = Math.abs(along - data(v, 3) / 10) + Math.max(0, Math.abs(x * e.dy - y * e.dx) - e.hw); if (d < best) { best = d; real = e.real; } });
     if (!real) u16[(p + 6) * 2 + 3] = PLAIN;
   }
+  yield;
   for (let v = 0; v < flip.length; v++) if (flip[v]) f[v * step + 4] = -f[v * step + 4];
   return new Float32Array(lamps);
 }
 
 /** Roof height above ground in dm on a 2 m grid aligned to the world. */
-export function roofs(f, u16, i8, step, indices) {
+export function* roofs(f, u16, i8, step, indices) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const kind = (v) => i8[(v * step + 5) * 4 + 3];
   for (let t = 0; t < indices.length; t++) if (kind(indices[t]) === 4) {
     const p = indices[t] * step; x0 = Math.min(x0, f[p]); x1 = Math.max(x1, f[p]); y0 = Math.min(y0, f[p + 1]); y1 = Math.max(y1, f[p + 1]);
   }
+  yield;
   if (!(x1 > x0)) return { x: 0, y: 0, w: 0, h: 0, z: new Uint16Array(0) };
   const gx = Math.floor(x0 / GRID), gy = Math.floor(y0 / GRID), w = Math.min(2048, Math.ceil(x1 / GRID) - gx), h = Math.min(2048, Math.ceil(y1 / GRID) - gy);
   const z = new Uint16Array(w * h);
   for (let t = 0; t < indices.length; t += 3) {
+    if (t % SOME === 0) yield;
     if (kind(indices[t]) !== 4) continue;
     const a = indices[t] * step, b = indices[t + 1] * step, c = indices[t + 2] * step, top = u16[(a + 6) * 2 + 1];
     const ax = f[a] / GRID - gx, ay = f[a + 1] / GRID - gy, bx = f[b] / GRID - gx, by = f[b + 1] / GRID - gy, cx = f[c] / GRID - gx, cy = f[c + 1] / GRID - gy;
@@ -91,20 +103,23 @@ export function roofs(f, u16, i8, step, indices) {
 }
 
 /** Reorders triangles into flat things then casters, each by tile. `tiles` holds per tile: first index, count, box. */
-export function tile(f, i8, step, indices) {
+export function* tile(f, i8, step, indices) {
   const n = indices.length / 3, bins = TILES * TILES * 2, bin = new Uint8Array(n), counts = new Uint32Array(bins + 1);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let p = 0; p < f.length; p += step) { if (f[p] < x0) x0 = f[p]; if (f[p] > x1) x1 = f[p]; if (f[p + 1] < y0) y0 = f[p + 1]; if (f[p + 1] > y1) y1 = f[p + 1]; }
+  yield;
   const sx = TILES / Math.max(1e-3, x1 - x0), sy = TILES / Math.max(1e-3, y1 - y0);
   for (let t = 0; t < n; t++) {
     const v = indices[t * 3], p = v * step, k = i8[(p + 5) * 4 + 3];
     const b = Math.min(TILES - 1, ((f[p] - x0) * sx) | 0) + TILES * Math.min(TILES - 1, ((f[p + 1] - y0) * sy) | 0) + (k === 3 || k === 4 ? TILES * TILES : 0);
     bin[t] = b; counts[b + 1]++;
   }
+  yield;
   for (let b = 0; b < bins; b++) counts[b + 1] += counts[b];
   const start = counts.slice(0, bins), out = new Uint32Array(indices.length), box = new Float32Array(bins * 6), next = start.slice();
   for (let b = 0; b < bins; b++) for (let k = 0; k < 3; k++) { box[b * 6 + k] = Infinity; box[b * 6 + 3 + k] = -Infinity; }
   for (let t = 0; t < n; t++) {
+    if (t % (SOME / 3) === 0) yield;
     const b = bin[t], o = next[b]++ * 3;
     for (let k = 0; k < 3; k++) {
       const v = indices[t * 3 + k], p = v * step; out[o + k] = v;

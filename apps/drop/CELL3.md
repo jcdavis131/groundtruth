@@ -32,11 +32,11 @@ The sea is an area `water` made from coastline ways (land on the left), closed a
 status "ready"|"partial"|"unavailable", `verticalDatum: "mixed, near mean sea level"`, `grid {width,height,bbox (sample centres, w,s,e,n),elevationsM (northernmost row first)}`. 117 x 117 samples: 101 across the cell (both edges included) and 8 more of the same step on each side,
 so neighbours in a row share edge samples exactly. From AWS terrain tiles z14, mended, false hills over dense building taken out (opening, then smoothing) while real hills stay.
 
-## Engine (ABI 2)
-`abi()` = 2. scene/1 and /2 still parse (no new layers). New exports:
-- `props() -> ptr` (u32: ptr, count) of the last `cell_add`, valid like `mesh()`. 32 bytes each: `pos f32x3, heading f32, high f32, kind f32, paint u32 rgba8, wide f32`. Model scaled by `wide` in x,y and `high` in z.
+## Engine (since ABI 2)
+scene/1 and /2 still parse (no new layers). New exports:
+- `props() -> ptr` (u32: ptr, count) of the last cell made, valid like `mesh()`. 32 bytes each: `pos f32x3, heading f32, high f32, kind f32, paint u32 rgba8, wide f32`. Model scaled by `wide` in x,y and `high` in z.
   Kinds: 30 broad tree, 31 needle tree, 32 palm (unit models: height 1, crown radius 1), 40 signal (model in metres, high=wide=1), 41 street lamp (same). `model(kind)` serves them in the ModelVertex layout; alpha codes added: 30 leaves, 20 bark, 80 signal red, 81 amber, 82 green, 90/100 unchanged.
-- `cover() -> ptr` (u32: ptr, side) of the last `cell_add`: side*side RGBA8 (side 256), row 0 at the NORTH edge, over the cell box; coverage 0..255: R grass, G wood, B sand, A paved. All zero when nothing is mapped.
+- `cover() -> ptr` (u32: ptr, side) of the last cell made: side*side RGBA8 (side 256), row 0 at the NORTH edge, over the cell box; coverage 0..255: R grass, G wood, B sand, A paved. All zero when nothing is mapped.
 Signal: `paint` = r: group 0 or 1, g: cycle offset in half seconds, b,a: 0. Phase t = (frame uniform 19 `time s` + offset/2) mod 50; group 0 green 0..20, amber 20..23, red otherwise; group 1 green 25..45, amber 45..48, red otherwise. Cars obey the same clock.
 Water: vertex kind 6 in the cell mesh: uv = local x,y; data = [distance to shore in dm capped 65535, 0,0,0]; the ground is cut away or sunk beneath it. Neighbouring cells meet without a step. Bridges stand over it. Walkers and cars cannot enter it (`push_out` treats shores as low walls, `ray` does not); landing, parked cars, people, trees and lamps avoid it.
 `status()` JSON gains `"trees":n,"signals":n,"water":bool`.

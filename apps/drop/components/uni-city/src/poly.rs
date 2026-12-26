@@ -104,11 +104,12 @@ pub fn triangulate(rings: &[Vec<[f32; 2]>]) -> Option<Vec<[u32; 3]>> {
             };
             !crosses(&loop_) && !holes[h..].iter().any(|r| crosses(r))
         };
-        let mut near: Vec<usize> = (0..loop_.len()).collect();
-        let far = |i: usize| (pts[loop_[i] as usize][0] - from[0]).hypot(pts[loop_[i] as usize][1] - from[1]);
-        near.sort_by(|&a, &b| far(a).total_cmp(&far(b)));
+        // Measured once each, not at every comparison: a big block has hundreds of corners and dozens of courtyards.
+        let mut near: Vec<(f64, usize)> =
+            loop_.iter().enumerate().map(|(i, &k)| ((pts[k as usize][0] - from[0]).hypot(pts[k as usize][1] - from[1]), i)).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
         // A corner already used by a bridge appears twice; only the copy whose angle faces the hole will do.
-        let at = near.into_iter().find(|&i| {
+        let at = near.into_iter().map(|n| n.1).find(|&i| {
             let n = loop_.len();
             let (a, b, c) = (pts[loop_[(i + n - 1) % n] as usize], pts[loop_[i] as usize], pts[loop_[(i + 1) % n] as usize]);
             let (l, r) = (cross(b, c, from) > 0.0, cross(b, from, a) > 0.0);

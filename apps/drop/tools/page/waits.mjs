@@ -21,14 +21,15 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options.context });
     await ctx.clock.install();
     const v = await visit({ search: "?lat=30.2672&lon=-97.7431&heading=90", ...options, share: ctx });
-    await until(async () => { await v.page.clock.fastForward(1000); return !(await notes(v.page))[1]; }, "the words of the landing to go");
+    await until(async () => { await v.page.clock.fastForward(1000); return !(await notes(v.page))[1]; }, "the words of the landing to go", 30_000);
     return v;
   };
 
   test("at the edge of what has loaded the page says so to whoever wants to go on, and stops when the next part stands", async () => {
     let open = null;
     const gate = new Promise((ok) => { open = ok; });
-    const v = await visitAt({ answer: (url) => (east(url) ? gate.then(() => null) : null) });
+    // Whoever walks against the edge is moved to and fro by a few millimetres there.
+    const v = await visitAt({ before: () => { window.fakeWobble = true; }, answer: (url) => (east(url) ? gate.then(() => null) : null) });
     const { page } = v;
     await page.waitForFunction(() => window.page.stats().cells >= 4);
     await toEdge(page, 40);
@@ -78,6 +79,100 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     assert.deepEqual(v.trouble, []);
     await v.close();
   });
+  test("the page says so at every side, on foot, by car and in the air, and to somebody who only moves sideways", async () => {
+    const v = await visitAt({ answer: (url) => (isStreets(url.href) && (column(url) !== start[0] || Number(url.searchParams.get("cy")) !== start[1]) ? new Promise(() => {}) : null) });
+    const { page } = v;
+    /** Puts the player that near to the north (1) or south side (0) of the first block, in the middle of it. */
+    const toSide = (north) => page.evaluate(([mid, side, back]) => {
+      const { lat, lon } = window.page.status();
+      window.fakeJump = (mid - lon) * 96_000;
+      window.fakeNorth = (side - lat) * 111_000 + back;
+    }, [(start[0] + 0.5) * DX, (start[1] + north) * DY, north ? -0.2 : 0.2]);
+    const told = async (key, what) => {
+      await page.keyboard.down(key);
+      await until(async () => (await notes(page))[1] === LOADING, `the sentence ${what}`);
+      await page.keyboard.up(key);
+      await page.evaluate(() => { window.fakeJump = -300; });
+      await until(async () => !(await notes(page))[1], `the sentence to go ${what}`);
+    };
+    // The player looks east.
+    for (const [mode, what] of [[1, "in a car"], [2, "in the air"], [0, "on foot"]]) {
+      await page.evaluate((m) => { window.fakeMode = m; }, mode);
+      await page.waitForFunction((word) => document.querySelector("#mode").textContent === word, ["Walking", "Driving", "Flying"][mode]);
+      await toEdge(page, 0.2);
+      await pictures(page, 2);
+      await told("w", what);
+    }
+    await toSide(1);
+    await pictures(page, 2);
+    await told("a", "at the north side, going left");
+    await toSide(0);
+    await pictures(page, 2);
+    await told("d", "at the south side, going right");
+    await v.close();
+  });
+  test("somebody who turns round at the edge and walks away is not told again", async () => {
+    // Almost along the edge, so that half a metre takes two seconds: whoever is told while leaving is told here.
+    const v = await visitAt({ search: "?lat=30.2672&lon=-97.7431&heading=190", answer: (url) => (east(url) ? new Promise(() => {}) : null) });
+    const { page } = v;
+    await toEdge(page, 0.05);
+    await page.keyboard.down("s");
+    await until(async () => (await notes(page))[1] === LOADING, "the sentence");
+    await page.keyboard.up("s");
+    await until(async () => { await page.clock.fastForward(1000); return !(await notes(page))[1]; }, "the sentence to go");
+    await page.evaluate(() => {
+      window.back = 0;
+      const box = document.getElementById("hint");
+      new MutationObserver(() => { window.back += box.classList.contains("gone") ? 0 : 1; }).observe(box, { attributes: true, attributeFilter: ["class"] });
+      window.from = window.page.status().lon;
+    });
+    await page.keyboard.down("w");
+    await page.waitForFunction(() => (window.from - window.page.status().lon) * 96_000 > 0.6);
+    assert.equal(await page.evaluate(() => window.back), 0);
+    await v.close();
+  });
+  test("without a connection the edge says that, not that the city is loading", async () => {
+    const v = await visitAt({ answer: (url) => (east(url) ? new Promise(() => {}) : null) });
+    const { page } = v;
+    await v.ctx.setOffline(true);
+    await toEdge(page, 0.2);
+    await page.keyboard.down("w");
+    await until(async () => (await notes(page)).some((words) => /no connection/i.test(words)), "the words about the connection");
+    if ((await notes(page))[0]) await page.locator("#notice-close").click();
+    await until(async () => /no connection/i.test((await notes(page))[1]), "the hint about the connection");
+    await v.close();
+  });
+  test("a part that could not be built is called that at the edge too", async () => {
+    const words = "Part of the city ahead could not be built. Trying again.";
+    let open = null;
+    const gate = new Promise((ok) => { open = ok; });
+    const v = await visitAt({ answer: (url) => (east(url) ? gate.then(() => null) : null) });
+    const { page } = v;
+    await page.waitForFunction(() => window.page.stats().cells >= 4);
+    await page.evaluate(() => { window.log.fail = 99; });
+    open();
+    await until(async () => (await notes(page))[0] === words, "the notice");
+    await page.locator("#notice-close").click();
+    await toEdge(page, 0.2);
+    await page.keyboard.down("w");
+    await until(async () => (await notes(page))[1] === words, "the hint");
+    await v.close();
+  });
+  test("the block underfoot is not called \"ahead\" when it cannot be built again", async () => {
+    const poor = replies.scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
+    let [own, open] = [0, null];
+    const gate = new Promise((ok) => { open = ok; });
+    const v = await visitAt({ answer: (url) => (isStreets(url.href) && column(url) === start[0] && Number(url.searchParams.get("cy")) === start[1] ? (own++ < 1 ? { status: 200, body: poor } : gate.then(() => null)) : null) });
+    const { page } = v;
+    await page.waitForFunction(() => window.log.cells.size === 5);
+    await until(async () => { await page.clock.fastForward(1000); return own === 2; }, "the block to be asked for again", 30_000);
+    // The engine has it already, and the renderer does not take it. What the engine itself refuses leaves the old block where it is.
+    await page.evaluate(() => { window.fakeBreak = 1; });
+    open();
+    await until(async () => (await notes(page))[0] === "This part of the city could not be built. Trying again.", "the notice");
+    await until(async () => { await page.clock.fastForward(1000); return page.evaluate(() => window.log.cells.size === 5); }, "the block to come back", 30_000);
+    await v.close();
+  });
   test("a part that failed is not called loading, a part without a map is called that, and one sentence is enough", async () => {
     for (const [status, words] of [[502, AHEAD], [400, NO_MAP]]) {
       const v = await visitAt({ answer: (url) => (east(url) ? { status, contentType: "application/json", body: "{}" } : isOld(url.href) ? { status: 500, body: "{}" } : null) });
@@ -124,7 +219,12 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     assert.equal((await notes(page))[0], "Something else.");
     await page.evaluate(() => { document.querySelector("#notice").hidden = true; });
     await until(async () => (await notes(page))[0] === NO_STREETS, "the sentence");
-    await until(async () => { await page.clock.fastForward(2000); return !(await notes(page))[0]; }, "the sentence to go by itself");
+    // What has taken its place meanwhile stays.
+    await page.evaluate(() => { document.querySelector("#notice").firstElementChild.textContent = "Something else."; });
+    await page.clock.fastForward(20_000);
+    await pictures(page, 3);
+    assert.equal((await notes(page))[0], "Something else.");
+    await page.evaluate(() => { document.querySelector("#notice").hidden = true; });
     await toEdge(page, 100);
     await pictures(page, 20);
     await toEdge(page, -100);
@@ -143,7 +243,9 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     let down = true;
     const v = await visitAt({ answer: (url) => (url.pathname === "/api/weather" && down ? new Promise(() => {}) : null) });
     const { page, seen } = v;
-    await page.route((url) => url.pathname === "/api/weather", (route) => { seen.push("asked"); return down ? route.abort("internetdisconnected") : route.fallback(); });
+    let answer = null;
+    const held = new Promise((ok) => { answer = ok; });
+    await page.route((url) => url.pathname === "/api/weather", (route) => { seen.push("asked"); return down ? route.abort("internetdisconnected") : held.then(() => route.fallback()); });
     const asked = () => seen.filter((path) => path === "asked").length;
     // The first question hangs until the page gives it up; from then on the line breaks every one.
     await until(async () => { await page.clock.fastForward(20_000); await pictures(page, 2); return asked() >= 4; }, "some failed questions", 60_000);
@@ -155,7 +257,12 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     assert.equal(asked(), before, "a line that comes and goes does not set the pace either");
     for (let i = 0; i < 4 && asked() === before; i++) { await page.clock.fastForward(20_000); await pictures(page, 3); }
     assert.equal(asked(), before + 1, "soon after a minute, not after eight");
+    // The line goes and comes once more while the question is under way.
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    answer();
     await until(async () => /°F/.test(await page.locator("#sky").textContent()), "the weather");
+    for (let i = 0; i < 12; i++) { await page.clock.fastForward(20_000); await pictures(page, 2); }
+    assert.equal(asked(), before + 1, "good weather is kept for ten minutes");
     await v.close();
   });
   test("weather that fails is asked for again after growing waits, at most six times in the first hour, and as before once it answers", async () => {
@@ -184,6 +291,10 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     assert.ok(first.length >= 3, `asked again at ${first.map((m) => m.toFixed(1))} minutes`);
     assert.ok(asked() <= 7, `${asked() - 1} times again in the first hour`);
     for (let i = 2; i < first.length; i++) assert.ok(first[i] - first[i - 1] > 1.5 * (first[i - 1] - first[i - 2]), `growing waits: ${first}`);
+    const pressed = asked();
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    await during(3);
+    assert.equal(asked(), pressed, "a line that comes back does not hurry a service in trouble");
     well = true;
     // In small steps: the ten minutes begin when it answers.
     await until(async () => { await during(0.3); return /°F/.test(await page.locator("#sky").textContent()); }, "the weather");
@@ -192,6 +303,11 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     assert.equal(asked(), before, "good weather is kept for ten minutes");
     await during(4);
     assert.equal(asked(), before + 1);
+    // A second bad spell begins with short waits again.
+    well = false;
+    await until(async () => { await during(0.4); return asked() === before + 2; }, "the next question", 30_000);
+    await during(2);
+    assert.ok(asked() >= before + 3, "asked again after a minute or so");
     await v.close();
   });
 };

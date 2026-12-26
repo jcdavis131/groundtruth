@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { launch } from "./browser.mjs";
 import { serve } from "./serve.mjs";
-import { streets, roofs, tile } from "../../map/public/drop/look/mesh.js";
+import { streets, roofs, tile, whole } from "../../map/public/drop/look/mesh.js";
 import { createSky } from "../../map/public/drop/look/sky.js";
 import { NATURE, riverside, natureModels, crowded } from "./nature.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), ".."), out = process.argv.find((a) => a.startsWith("--out="))?.slice(6) ?? join(root, "out/look"), STEP = 9;
@@ -163,8 +163,8 @@ async function realPlace() {
 }
 
 function units() {
-  const cell = town(), f = new Float32Array(cell.vertices.slice().buffer), u16 = new Uint16Array(f.buffer), i8 = new Int8Array(f.buffer), roof = roofs(f, u16, i8, STEP, cell.indices);
-  const was = u16.slice(), t0 = performance.now(), lamps = streets(f, u16, i8, STEP, cell.indices, () => false), took = performance.now() - t0; let crossing = 0, drive = 0;
+  const cell = town(), f = new Float32Array(cell.vertices.slice().buffer), u16 = new Uint16Array(f.buffer), i8 = new Int8Array(f.buffer), roof = whole(roofs(f, u16, i8, STEP, cell.indices));
+  const was = u16.slice(), t0 = performance.now(), lamps = whole(streets(f, u16, i8, STEP, cell.indices, () => false)), took = performance.now() - t0; let crossing = 0, drive = 0;
   for (let k = 0; k < f.length; k += STEP) if (i8[k * 4 + 23] === 1 && u16[k * 2 + 12] <= 3) {
     const y = f[k + 1], now = u16[k * 2 + 15], old = was[k * 2 + 15], own = NS.find(([c, w]) => Math.abs(Math.abs(f[k] - c) - w) < 0.01 && Math.abs(f[k + 3] - (y + SPAN)) < 0.01);
     if (own) assert.ok(Math.abs(f[k + 4] - (f[k] - own[0])) < 1e-3, "right of a northbound street is east, whichever way the mesh had it");
@@ -176,7 +176,7 @@ function units() {
   assert.ok(crossing > 100 && drive >= 4, `${crossing} ${drive}`);
   assert.ok(lamps.length / 4 > 60);
   for (let k = 0; k < lamps.length; k += 4) { const [x, y] = [lamps[k], lamps[k + 1]]; assert.ok(!NS.some(([c, w]) => Math.abs(x - c) < w) && !EW.some(([c, w]) => Math.abs(y - c) < w), `lamp on the carriageway at ${x},${y}`); }
-  const cut = tile(f, i8, STEP, cell.indices), key = (a, t) => `${a[t]},${a[t + 1]},${a[t + 2]}`, before = new Set(), after = new Set();
+  const cut = whole(tile(f, i8, STEP, cell.indices)), key = (a, t) => `${a[t]},${a[t + 1]},${a[t + 2]}`, before = new Set(), after = new Set();
   for (let t = 0; t < cell.indices.length; t += 3) { before.add(key(cell.indices, t)); after.add(key(cut.indices, t)); }
   assert.equal(cut.tiles.reduce((s, t) => s + t.count, 0), cell.indices.length); assert.deepEqual([...after].sort(), [...before].sort());
   assert.ok(roof.z.some((z) => z > 400));
@@ -275,7 +275,7 @@ async function nature(browser, port, stars, b64) {
     const whole = { vertices: raw(cell.v), indices: new Uint32Array(raw(cell.i).buffer), box: cell.box, props: raw(cell.props), cover: { side: 256, pixels: raw(cell.cover) } }, kinds = new Int8Array(whole.vertices.buffer);
     const dry = { ...whole, indices: whole.indices.filter((_, i) => kinds[whole.indices[i - (i % 3)] * 36 + 23] !== 6) }, treeless = { ...whole, props: null };
     let look = createLook(gl, { quality: "high" }); look.setModels(shapes()); look.setStars(floats(stars));
-    const shot = (view, more = {}) => { const u = floats(views[view]); if (more.t !== undefined) u[19] = more.t; look.draw({ u, movers: null, moverCount: 0, weather: { ...still, ...more.weather }, width: more.w ?? W, height: more.h ?? H, detail: more.detail, calm: more.calm }); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); return px.slice(); };
+    const shot = (view, more = {}) => { const u = floats(views[view]); if (more.t !== undefined) u[19] = more.t; look.draw({ u, movers: null, moverCount: 0, weather: { ...still, ...more.weather }, width: more.w ?? W, height: more.h ?? H, detail: more.detail, calm: more.calm, spare: more.spare }); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); return px.slice(); };
     const share = (a, b, by = 12, keep = () => true) => { let n = 0, all = 0; for (let i = 0; i < a.length; i += 4) if (keep(i)) { all++; if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > by) n++; } return n / Math.max(1, all); };
     const mean = (a, b, keep = () => true) => { let s = 0, n = 0; for (let i = 0; i < a.length; i += 4) if (keep(i)) { s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); n += 3; } return s / Math.max(1, n); };
     const put = (c) => { look.removeCell("a"); look.addCell("a", c); };
@@ -332,6 +332,35 @@ async function nature(browser, port, stars, b64) {
       put({ ...whole, cover: { side: 256, pixels: new Uint8Array(9) } }); shot("park"); return words.join("; ");
     });
     await step("cells with everything leak nothing", () => { put(whole); shot("park"); const before = living(), was = JSON.stringify(look.stats()); for (let k = 0; k < 12; k++) { look.addCell("a", whole); look.addCell("b", { ...base, props: crowd, cover: whole.cover }); shot("park", { w: 32, h: 18 }); look.removeCell("b"); look.setModels(shapes()); } shot("park"); const now = living(), then = JSON.stringify(look.stats()); return now !== before ? `${before} became ${now}` : was !== then ? `${was} became ${then}` : ""; });
+    await step("a cell taken in steps is seen when it is whole, and then the same as one taken at once", () => {
+      put(whole); shot("park"); const full = shot("park"), want = JSON.stringify(look.stats());
+      put(treeless); shot("park"); const before = shot("park"), lives = living();
+      if (mean(full, before) < 1) return "the two cells look the same";
+      /** Takes the cell in, a picture after every step or every third; what was given is written over after the first, as the engine does. */
+      const take = (most, was = before) => {
+        const c = { vertices: whole.vertices.slice(), indices: whole.indices.slice(), box: whole.box, props: whole.props.slice(), cover: { side: 256, pixels: whole.cover.pixels.slice() } }, steps = look.takeCell("a", c);
+        for (let n = 0; ; n++) {
+          if (steps.next().done) return n;
+          if (!n) { c.vertices.fill(255); c.indices.fill(1e9); c.props.fill(255); c.cover.pixels.fill(255); }
+          if (n >= most) return n;
+          if (n < 3 || n % 3 === 0) { const off = mean(shot("park", { spare: 0.01 }), was); if (off > 0.02) throw new Error(`after step ${n} the picture has changed by ${off}`); }
+        }
+      };
+      take(9); shot("park");
+      if (living() !== lives) return `left off in the middle: ${lives} became ${living()}`;
+      // The maps of the ground around the eye follow a little in each picture.
+      const follow = (n, what) => {
+        let off = 0, now = "", pictures = 0;
+        do { off = mean(shot("park", { spare: 0.01 }), full); now = JSON.stringify(look.stats()); } while ((off > 0.02 || now !== want) && ++pictures < 200);
+        notes[`steps of ${what}`] = `${n}, maps after ${pictures} pictures`;
+        return off > 0.02 ? `${what}: ${off} away from the one taken at once` : now !== want ? `${what}: ${want} became ${now}` : n < 10 || pictures < 10 ? `${what}: only ${n} steps and ${pictures} pictures` : "";
+      };
+      const wrong = follow(take(Infinity), "a cell renewed");
+      if (wrong) return wrong;
+      // The usual case: none was here before.
+      look.removeCell("a"); shot("park");
+      return follow(take(Infinity, shot("park")), "a new cell");
+    });
     await step("a removed cell frees its pictures", () => { const s = () => { const n = look.stats(); return [n.textureBytes, n.bufferBytes]; }; look.removeCell("a"); shot("park"); const a = s(), lived = living(); put(whole); shot("park"); const b = s(); look.removeCell("a"); shot("park"); const c = s(); return b[0] > a[0] && b[1] > a[1] && c.join() === a.join() && living() === lived ? "" : `${a}, ${b}, ${c}`; });
     await step("trees and water come back with the context", async () => { put(whole); const before = shot("park"), gone = wait("webglcontextlost"); ext.loseContext(); await gone; look.draw({ u: floats(views.park), width: W, height: H }); const here = wait("webglcontextrestored"); ext.restoreContext(); await here; const n = mean(shot("park"), before); return n < 0.5 ? "" : `off by ${n}`; });
     await step("a new renderer on the restored context", async () => { const before = shot("park"), gone = wait("webglcontextlost"), hold = (e) => { e.preventDefault(); look.dispose(); }; gl.canvas.addEventListener("webglcontextlost", hold, { once: true }); ext.loseContext(); await gone; const here = wait("webglcontextrestored"); ext.restoreContext(); await here; for (const s of Object.values(alive)) s.clear(); look = createLook(gl, { quality: "high" }); look.setModels(shapes()); look.setStars(floats(stars)); look.addCell("a", whole); const n = mean(shot("park"), before); return n < 0.5 ? "" : `off by ${n}`; });

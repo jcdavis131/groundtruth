@@ -17,7 +17,9 @@ interface Exports extends Record<string, unknown> {
   abi(): number;
   open(lat: number, lon: number, heading: number, unix: number): number;
   alloc(bytes: number): number;
-  cell_add(cx: number, cy: number, scene: number, sceneBytes: number, terrain: number, terrainBytes: number): number;
+  cell_begin(cx: number, cy: number, scene: number, sceneBytes: number, terrain: number, terrainBytes: number): void;
+  /** 0: there is more to do, 1: the cell stands, -1: it cannot be read. */
+  cell_step(): number;
   step(dt: number, buttons: number, ahead: number, side: number, yaw: number, pitch: number, up: number): void;
   status(): void;
   message_ptr(): number;
@@ -53,7 +55,7 @@ describe("the drop page", () => {
     const bytes = readFileSync(join(page, "drop.wasm"));
     const { instance } = await WebAssembly.instantiate(new Uint8Array(bytes), {});
     const e = instance.exports as unknown as Exports;
-    expect(e.abi()).toBe(2);
+    expect(e.abi()).toBe(3);
     expect(e.open(30.2672, -97.7431, NaN, 1_798_000_000)).toBe(0);
     const put = (body: Buffer) => {
       const at = e.alloc(body.length) >>> 0;
@@ -61,7 +63,10 @@ describe("the drop page", () => {
       return at;
     };
     const [scene, terrain] = [saved("scene.json"), saved("terrain.json")];
-    expect(e.cell_add(-9399, 3363, put(scene), scene.length, put(terrain), terrain.length)).toBe(0);
+    e.cell_begin(-9399, 3363, put(scene), scene.length, put(terrain), terrain.length);
+    let made = 0;
+    while (!made) made = e.cell_step();
+    expect(made).toBe(1);
     for (let i = 0; i < 60; i++) e.step(0.1, 0, 0, 0, 0, 0, 0);
     e.status();
     const status = JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, e.message_ptr() >>> 0, e.message_len())));

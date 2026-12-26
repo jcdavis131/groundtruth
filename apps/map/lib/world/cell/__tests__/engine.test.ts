@@ -41,7 +41,9 @@ interface Exports extends Record<string, unknown> {
   memory: WebAssembly.Memory;
   open(lat: number, lon: number, heading: number, unix: number): number;
   alloc(bytes: number): number;
-  cell_add(cx: number, cy: number, scene: number, sceneBytes: number, terrain: number, terrainBytes: number): number;
+  cell_begin(cx: number, cy: number, scene: number, sceneBytes: number, terrain: number, terrainBytes: number): void;
+  /** 0: there is more to do, 1: the cell stands, -1: it cannot be read. */
+  cell_step(): number;
   request(cx: number, cy: number): number;
   mesh(): number;
   props(): number;
@@ -69,7 +71,10 @@ function read(cell: CellId, text: string) {
   const bytes = new TextEncoder().encode(text);
   const at = e.alloc(bytes.length) >>> 0;
   new Uint8Array(e.memory.buffer).set(bytes, at);
-  if (e.cell_add(cell.cx, cell.cy, at, bytes.length, 0, 0)) return message();
+  e.cell_begin(cell.cx, cell.cy, at, bytes.length, 0, 0);
+  let made = 0;
+  while (!made) made = e.cell_step();
+  if (made < 0) return message();
 
   // West, south, east and north of the cell in metres; degrees run evenly between them.
   const [x0, y0, x1, y1] = [...new Float64Array(e.memory.buffer, e.request(cell.cx, cell.cy) >>> 0, 11)].slice(7);
