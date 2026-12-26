@@ -27,6 +27,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   }
   /** For each clocked page the requests that have no answer yet, and since when. */
   const away = new WeakMap();
+  /** Requests that a test never answers. */
+  const silent = new WeakSet();
   const five = (page) => page.waitForFunction(() => window.page.stats().cells === 5);
   /** Takes the picture away, and is back when the page has heard of it. The browser tells it a moment later: whoever moves the clock on in between moves it before the page's 8 seconds begin. */
   const lose = (page) => page.evaluate(() => new Promise((told) => {
@@ -250,16 +252,20 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   async function cutOff(only = () => true, underWay = 0, late = false) {
     const v = await clocked();
     const { page, ctx } = v;
-    const line = { up: false, sick: false, silent: false, sent: 0, failed: 0, asked: 0, open: 0, most: 0 };
+    const line = { up: false, sick: false, silent: false, lateMs: 0, sent: 0, failed: 0, asked: 0, open: 0, most: 0 };
     const unanswered = new Set();
     await five(page);
     await page.route((url) => (url.pathname.startsWith("/api/world/") || url.hostname === "elevation.nationalmap.gov") && only(url.href), async (route) => {
       if (isStreets(route.request().url())) line.sent++;
       // The older route is the last thing a cell tries, and it never has an answer here.
       if (isOld(route.request().url())) line.failed++;
-      if (!line.up) return route.abort("internetdisconnected");
+      if (!line.up) {
+        // One answer that takes its time, in a round that is nearly over: the others' waits must not run on meanwhile.
+        if (line.lateMs && line.failed === 14) await new Promise((r) => setTimeout(r, line.lateMs));
+        return route.abort("internetdisconnected");
+      }
       if (isStreets(route.request().url())) line.asked++;
-      if (line.silent) return unanswered.add(route);
+      if (line.silent) { silent.add(route.request()); return unanswered.add(route); }
       if (!isStreets(route.request().url())) return route.fallback();
       if (line.sick) return route.fulfill({ status: 500, body: "{}" });
       line.most = Math.max(line.most, ++line.open);
@@ -302,11 +308,11 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   }
   /**
    * Moves the clock on in small steps until `ok`: the page has things to do between its waits. It stands while an answer is
-   * on its way, or on a slow machine one cell's own minute is over before the last one has failed. A request that is
-   * never answered holds it up for one second.
+   * on its way, however late, or one cell's own minute is over before the last one has failed. Only a request that is never
+   * answered holds it up for no more than one second.
    */
   const passes = async (page, ok, what, stepMs = 1000) => until(async () => {
-    while ([...away.get(page)?.values() ?? []].some((since) => Date.now() - since < 1000)) await page.waitForTimeout(5);
+    while ([...away.get(page) ?? []].some(([request, since]) => Date.now() - since < (silent.has(request) ? 1000 : 15_000))) await page.waitForTimeout(5);
     if (await ok()) return true;
     await page.clock.fastForward(stepMs);
     return false;
@@ -375,7 +381,7 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     assert.ok(took < 45, `${took} seconds, and at the cells' own pace it would be a minute and a half`);
     await v.close();
   });
-  const silent = (late) => async () => {
+  const staysSilent = (late) => async () => {
     // One try for each of the five cells, and a second one when the first had the connection for a moment only. A few may ask once more after the tunnel that cut them.
     for (const [on, off, most] of [[3, 9, 10 + 4], [7, 9, 5 + 4]]) {
       const v = await cutOff(undefined, 0, late);
@@ -396,12 +402,13 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
       await v.close();
     }
   };
-  test("a connection that comes and goes does not hurry a service that stays silent again and again, and the page says what is missing", silent(false));
-  test("nor when its requests break a moment before the page hears that the connection is gone", silent(true));
-  test("nor when the page never hears that the connection is gone", silent("never"));
+  test("a connection that comes and goes does not hurry a service that stays silent again and again, and the page says what is missing", staysSilent(false));
+  test("nor when its requests break a moment before the page hears that the connection is gone", staysSilent(true));
+  test("nor when the page never hears that the connection is gone", staysSilent("never"));
   test("the sentence about the connection, once closed, comes back with its button at the next loss", async () => {
     const v = await cutOff();
     const { page, line } = v;
+    line.lateMs = 2500;
     await givenUp(v);
     await page.locator("#notice-close").click();
     assert.equal((await notes(page))[0], "");
