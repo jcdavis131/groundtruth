@@ -16,14 +16,17 @@ which crossings have mapped traffic signals, and building heights where they are
   Names of shops, people and companies are never read or shown.
 
 Ground heights: one of these two for a whole visit; the page names the one in use
-  U.S. Geological Survey, 3D Elevation Program (3DEP). Public domain. Bare earth, NAVD88 metres.
+  U.S. Geological Survey, 3D Elevation Program (3DEP). Public domain. Bare earth, metres: NAVD88 in the lower 48
+  states, the vertical datum in use there elsewhere.
   https://www.usgs.gov/3d-elevation-program
-  Used where the visit begins in the contiguous United States and USGS has heights there. Read from USGS, or through
-  this site's /api/world/terrain when USGS does not answer. Survey dates are not published with the heights. Where USGS
+  Used where the visit begins in the United States (the lower 48 states, Alaska, Hawaii, Puerto Rico, the U.S. Virgin
+  Islands) and USGS has heights there. Read from USGS, or, in the lower 48 states, through this site's
+  /api/world/terrain when USGS does not answer. Survey dates are not published with the heights. Where USGS
   has none, as over open water, the ground is drawn flat, level with the lowest ground measured nearby, or at sea level
   when none was measured yet.
 
-  Terrain Tiles on AWS Open Data, put together by Tilezen Joerd (Mapzen). Used everywhere else on Earth.
+  Terrain Tiles on AWS Open Data, put together by Tilezen Joerd (Mapzen). Used everywhere else on Earth,
+  and for a whole visit when USGS did not answer at its start.
   https://registry.opendata.aws/terrain-tiles/
   The surveys behind them, each with its own credit: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
   Read through this site's /api/world/cell?part=ground, which mends gaps and takes out false hills over dense building.
