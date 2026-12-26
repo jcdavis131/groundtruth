@@ -45,6 +45,11 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     await page.clock.fastForward(20_000);
     await pictures(page, 30);
     assert.equal((await notes(page))[1], LOADING, "as long as somebody tries to go on");
+    // On a phone held sideways the sentence stands clear of the line with the sources.
+    await page.setViewportSize({ width: 740, height: 360 });
+    const [bottom, top] = await page.evaluate(() => { document.body.classList.add("touching"); const box = (id) => document.getElementById(id).getBoundingClientRect(); const edges = [box("hint").bottom, box("credit").top]; document.body.classList.remove("touching"); return edges; });
+    assert.ok(bottom <= top, `the sentence ends at ${bottom}, the sources begin at ${top}`);
+    await page.setViewportSize({ width: 1280, height: 720 });
     // By the page's own clock: how long the sentence is still up after the block stands.
     await page.evaluate((block) => {
       const look = () => {
@@ -169,11 +174,12 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     assert.ok(asked() <= 7, `${asked() - 1} times again in the first hour`);
     for (let i = 2; i < first.length; i++) assert.ok(first[i] - first[i - 1] > 1.5 * (first[i - 1] - first[i - 2]), `growing waits: ${first}`);
     well = true;
-    await until(async () => { await during(2); return /°F/.test(await page.locator("#sky").textContent()); }, "the weather");
+    // In small steps: the ten minutes begin when it answers.
+    await until(async () => { await during(0.3); return /°F/.test(await page.locator("#sky").textContent()); }, "the weather");
     const before = asked();
-    await during(9);
+    await during(8);
     assert.equal(asked(), before, "good weather is kept for ten minutes");
-    await during(3);
+    await during(4);
     assert.equal(asked(), before + 1);
     await v.close();
   });

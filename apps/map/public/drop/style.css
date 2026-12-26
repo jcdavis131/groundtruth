@@ -137,7 +137,7 @@ h1 { font-size: clamp(28px, 6vw, 40px); line-height: 1.1; letter-spacing: -0.01e
 .touching #notes { bottom: calc(var(--low) + 236px); }
 .touching #credit { right: auto; left: var(--left); }
 @media (max-height: 480px) {
-  .touching #notes { bottom: calc(var(--low) + 8px); width: min(420px, 50vw); }
+  .touching #notes { bottom: calc(var(--low) + 34px); width: min(420px, 50vw); }
   .touching #pads { gap: 6px; }
   .touching #pads button { height: 46px; }
   #arrival { place-items: start center; overflow: auto; }
