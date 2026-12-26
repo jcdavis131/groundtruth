@@ -583,7 +583,16 @@ fn steps_at_both_ends_lift_a_foot_bridge_over_the_street() {
             let tops: Vec<f32> = cell.paths.iter().flat_map(|p| &p.points).filter(|p| (p[0] - x).abs() < 0.01).map(|p| p[2]).collect();
             assert!(tops.len() > 1 && tops.iter().all(|z| (z - tops[0]).abs() < 0.01), "{tops:?} at {x} with steps {long} m long");
         }
-        walk(&city, &[[-50.0, 0.0], [50.0, 0.0]], ground(&city, [-50.0, 0.0]) + 0.2);
+        // They begin on the ground, and lead whoever goes up them to the deck and down again.
+        for x in [-9.0 - long, 9.0 + long] {
+            let feet: Vec<f32> =
+                cell.paths.iter().filter(|p| p.bridge).flat_map(|p| &p.points).filter(|p| (p[0] - x as f32).abs() < 0.01).map(|p| p[2]).collect();
+            let floor = ground(&city, [x, 0.0]);
+            assert!(!feet.is_empty() && feet.iter().all(|z| (z - floor).abs() < 0.35), "{feet:?} at {x}, the ground at {floor}, with steps {long} m long");
+        }
+        let way = walk(&city, &[[-50.0, 0.0], [50.0, 0.0]], ground(&city, [-50.0, 0.0]) + 0.2);
+        let over = way.iter().filter(|p| p[0].abs() < 1.0).map(|p| p[2] - ground(&city, [p[0].into(), 0.0])).fold(f32::MAX, f32::min);
+        assert!(over > 4.4, "only {over} m up over the street with steps {long} m long");
     }
 }
 
@@ -717,4 +726,201 @@ fn a_foot_street_across_the_low_end_of_a_bridge_for_cars_is_no_kerb_in_its_lanes
         assert_eq!(without.surface(x, y, z), with.surface(x, y, z), "at {x} {y} on foot");
     });
     assert!(looked > 1_000, "{looked} places");
+}
+
+/// The land with one word of its reply altered, for what `Land` cannot say.
+fn altered(l: &Land, from: &str, to: &str) -> City {
+    let scene = String::from_utf8(l.scene(l.key)).expect("text");
+    assert!(scene.contains(from), "nothing to alter");
+    let (mut frame, mut city) = (l.frame, City::default());
+    city.add(parse_cell(&mut frame, l.key, scene.replace(from, to).as_bytes(), Some(&l.terrain(l.key))).expect("a cell"));
+    city
+}
+
+/// Steps straight on and square to the deck, of every length, over a street: whoever walks up to them gets over it.
+#[test]
+fn steps_of_any_length_lead_over_the_street() {
+    let mut led = 0;
+    for half in [7.0, 9.0, 12.0, 16.0, 30.0] {
+        for (flight, beside) in [6.0, 7.0, 7.6, 8.0, 9.0, 10.0, 12.0, 15.0, 20.0].into_iter().flat_map(|f| [(f, false), (f, true)]) {
+            let mut l = Land::empty(45.4339, 12.3379);
+            l.street("residential", false, &[(100, 0.0, -300.0), (101, 0.0, 300.0)]);
+            // Along the way from the west: the street on foot, the foot of the steps, the deck.
+            let west = if beside {
+                [[-half, -flight - 30.0], [-half, -flight], [-half, 0.0]]
+            } else {
+                [[-half - flight - 30.0, 0.0], [-half - flight, 0.0], [-half, 0.0]]
+            };
+            for (n, side) in [(0, 1.0), (10, -1.0)] {
+                let at = |k: usize| (1 + k as i64 + n, west[k][0] * side, west[k][1]);
+                l.on_foot("footway", false, &[at(0), at(1)]);
+                l.on_foot("steps", false, &[at(1), at(2)]);
+            }
+            l.on_foot("footway", true, &[(3, -half, 0.0), (13, half, 0.0)]);
+            let city = l.city(&[l.key]);
+            let what = format!("a deck of {} m, steps of {flight} m, beside it: {beside}", 2.0 * half);
+            let Some(up) = room(&city, 0.0) else {
+                assert!(half < 9.0, "left out: {what}");
+                continue;
+            };
+            assert!(up > 4.4, "{up} m of room: {what}");
+            let line: Vec<P> = west.into_iter().chain(west.into_iter().rev().map(|[x, y]| [-x, y])).collect();
+            let way = walk(&city, &line, ground(&city, line[0]) + 0.2);
+            let over = way.iter().filter(|p| p[0].abs() < 1.0).map(|p| p[2] - ground(&city, [p[0].into(), p[1].into()])).fold(f32::MAX, f32::min);
+            assert!(over > 4.4, "comes past {over} m up: {what}");
+            led += 1;
+        }
+    }
+    assert!(led > 75, "{led} led over it");
+}
+
+/// Made-up foot bridges of many sorts over one to three streets: of one piece or several, with steps at none, one or both ends, some
+/// with a branch or a second way round, on level ground and on hills.
+#[test]
+fn made_up_foot_bridges_hold_together() {
+    let (mut decks, mut feet, mut whole) = (0, 0, 0);
+    for seed in 0..600u64 {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77;
+        let mut any = |a: f64, b: f64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            a + (b - a) * ((state >> 33) as f64 / (1u64 << 31) as f64)
+        };
+        for _ in 0..5 {
+            any(0.0, 1.0);
+        }
+        let mut l = Land::empty(45.4339, 12.3379);
+        if seed % 2 == 1 {
+            l.ground = |_, x, y| 20.0 + 5.0 * (x / 40.0).sin() * (y / 55.0).cos();
+        }
+        for k in 0..1 + any(0.0, 3.0) as i64 {
+            let (x, lean) = (any(-20.0, 20.0), any(-60.0, 60.0));
+            l.street("residential", false, &[(500 + 2 * k, x - lean, -200.0), (501 + 2 * k, x + lean, 200.0)]);
+        }
+        let (west, east) = (-any(8.0, 90.0), any(8.0, 90.0));
+        let mut xs: Vec<f64> = [west, east].into_iter().chain((0..any(0.0, 5.0) as usize).map(|_| any(west, east))).collect();
+        xs.sort_by(f64::total_cmp);
+        xs.dedup_by(|a, b| *a - *b < 2.0);
+        let deck: Vec<_> = xs.iter().enumerate().map(|(i, &x)| (100 + i as i64, x, 0.0)).collect();
+        for w in deck.windows(2) {
+            l.on_foot("footway", true, w);
+        }
+        let last = deck[deck.len() - 1];
+        // The whole way over it, from the street on foot on one side to the one on the other.
+        let mut line: Vec<P> = deck.iter().map(|d| [d.1, d.2]).collect();
+        for (n, (node, x, _), side) in [(0, deck[0], -1.0), (10, last, 1.0)] {
+            let mut from = (node, x, 0.0);
+            if any(0.0, 1.0) < 0.6 {
+                let flight = any(5.0, 20.0);
+                let foot = if any(0.0, 1.0) < 0.5 { (200 + n, x + side * flight, 0.0) } else { (200 + n, x, -flight) };
+                l.on_foot("steps", false, &[from, foot]);
+                from = foot;
+                line.insert(if side < 0.0 { 0 } else { line.len() }, [foot.1, foot.2]);
+            }
+            let away = [from.1 + side * 30.0, from.2];
+            l.on_foot("footway", false, &[from, (201 + n, away[0], away[1])]);
+            line.insert(if side < 0.0 { 0 } else { line.len() }, away);
+        }
+        if any(0.0, 1.0) < 0.4 {
+            let (node, x, _) = deck[any(0.0, deck.len() as f64) as usize];
+            let end = (300, x, any(6.0, 50.0));
+            l.on_foot(if any(0.0, 1.0) < 0.5 { "steps" } else { "footway" }, true, &[(node, x, 0.0), end]);
+            l.on_foot("footway", false, &[end, (301, x, 80.0)]);
+        }
+        if any(0.0, 1.0) < 0.2 {
+            let far = any(8.0, 50.0);
+            l.on_foot("footway", true, &[deck[0], (310, west, far), (311, east, far), last]);
+        }
+        let city = l.city(&[l.key]);
+        let cell = city.cells().next().expect("loaded");
+        let up: Vec<_> = cell.paths.iter().filter(|p| p.bridge).collect();
+        decks += usize::from(!up.is_empty());
+        // Whoever goes along it is as high as the deck wherever two pieces of it meet.
+        if !cell.notes.iter().any(|n| n.contains("left out")) {
+            whole += 1;
+            let way = walk(&city, &line, ground(&city, line[0]) + 0.2);
+            for q in up.iter().filter(|p| p.nodes.iter().all(|n| *n < 300)).flat_map(|p| [p.points[0], p.points[p.points.len() - 1]]) {
+                let there = way.iter().filter(|p| (p[0] - q[0]).hypot(p[1] - q[1]) < 0.15).map(|p| p[2]).fold(f32::MIN, f32::max);
+                assert!((there - q[2]).abs() < 0.35, "seed {seed}: walks {there} m high past {q:?}");
+            }
+        }
+        let mut at = std::collections::HashMap::<i64, Vec<[f32; 3]>>::new();
+        for p in &up {
+            for k in [0, p.points.len() - 1] {
+                at.entry(p.nodes[k]).or_default().push(p.points[k]);
+            }
+            for w in p.points.windows(2) {
+                let (rise, long) = ((w[1][2] - w[0][2]).abs(), (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+                assert!(long < 0.1 || rise / long < 0.8, "seed {seed}: {rise} m up in {long} m at {:?}", w[0]);
+            }
+        }
+        let below = |n: &i64| cell.paths.iter().chain(&cell.roads).any(|r| !r.bridge && r.nodes.contains(n));
+        for (n, ends) in &at {
+            assert!(ends.iter().all(|p| (p[2] - ends[0][2]).abs() < 0.05), "seed {seed}: torn apart at {ends:?}");
+            if below(n) || ends.len() == 1 {
+                feet += 1;
+                let floor = ground(&city, [ends[0][0].into(), ends[0][1].into()]);
+                assert!(ends[0][2] - floor < 0.35, "seed {seed}: ends {} m over the ground at {:?}", ends[0][2] - floor, ends[0]);
+            }
+        }
+    }
+    assert!(decks > 400 && feet > 900 && whole > 200, "{decks} with a deck, {feet} ends on the ground, {whole} walked over");
+}
+
+/// A street that crosses at an acute angle stays longer beneath the deck.
+#[test]
+fn a_foot_bridge_clears_a_street_that_crosses_askew() {
+    let mut l = Land::empty(45.4339, 12.3379);
+    l.street("secondary", false, &[(100, -300.0, -120.0), (101, 300.0, 120.0)]);
+    l.on_foot("footway", false, &[(1, -120.0, 0.0), (2, -90.0, 0.0)]);
+    l.on_foot("footway", true, &[(2, -90.0, 0.0), (3, 90.0, 0.0)]);
+    l.on_foot("footway", false, &[(3, 90.0, 0.0), (4, 120.0, 0.0)]);
+    let city = l.city(&[l.key]);
+    let half = f64::from(city.cells().next().expect("loaded").roads[0].half_width);
+    // Where the middle of the deck lies over either edge of the carriageway.
+    let edge = (half / (120.0f64).atan2(300.0).sin()) as f32;
+    for x in [-edge, -0.5 * edge, 0.0, 0.5 * edge, edge] {
+        let up = city.surface(x, 0.0, ground(&city, [x.into(), 0.0]) + 6.0).expect("loaded") - ground(&city, [x.into(), 0.0]);
+        assert!(up > 4.4, "{up} m up at {x}, the street reaches {edge} m to each side");
+    }
+}
+
+/// What lies in a tunnel, or passes over the deck on a higher level, does not lift it.
+#[test]
+fn a_foot_bridge_is_not_lifted_over_a_tunnel_or_a_higher_bridge() {
+    let mut l = over_a_street(60.0, 60.0);
+    let top = |city: &City| {
+        city.cells().flat_map(|c| &c.paths).filter(|p| p.bridge).flat_map(|p| &p.points).map(|p| p[2]).fold(f32::MIN, f32::max) - ground(city, [0.0, 0.0])
+    };
+    let over = top(&l.city(&[l.key]));
+    l.street("residential", false, &[(200, 40.0, -200.0), (201, 40.0, 200.0)]);
+    let two = top(&l.city(&[l.key]));
+    assert!(over > 4.4 && two > 4.4, "{over} and {two} m up");
+    // Forty metres out the deck is on its way down: a street there would hold it up.
+    let at = |city: &City| city.surface(40.0, 0.0, ground(city, [40.0, 0.0]) + 6.0).expect("loaded") - ground(city, [40.0, 0.0]);
+    assert!(at(&l.city(&[l.key])) > 4.4);
+    let street = r#""highway":"residential","oneway":"both","bridge":false,"tunnel":false,"level":null"#;
+    for (what, to) in [
+        ("a tunnel", r#""highway":"residential","oneway":"both","bridge":false,"tunnel":true,"level":-1"#),
+        ("a bridge two levels up", r#""highway":"residential","oneway":"both","bridge":true,"tunnel":false,"level":2"#),
+    ] {
+        let high = at(&altered(&l, street, to));
+        assert!(high < 3.5, "{high} m up over {what}");
+    }
+}
+
+/// A deck over several streets clears every one of them.
+#[test]
+fn a_foot_bridge_clears_every_street_it_crosses() {
+    let mut l = Land::empty(45.4339, 12.3379);
+    for (k, x) in [-60.0, -20.0, 0.0, 45.0].into_iter().enumerate() {
+        l.street("residential", false, &[(100 + 2 * k as i64, x, -200.0), (101 + 2 * k as i64, x, 200.0)]);
+    }
+    l.on_foot("footway", false, &[(1, -140.0, 0.0), (2, -90.0, 0.0)]);
+    l.on_foot("footway", true, &[(2, -90.0, 0.0), (3, 75.0, 0.0)]);
+    l.on_foot("footway", false, &[(3, 75.0, 0.0), (4, 125.0, 0.0)]);
+    let city = l.city(&[l.key]);
+    for x in [-60.0, -20.0, 0.0, 45.0f32] {
+        let up = city.surface(x, 0.0, ground(&city, [x.into(), 0.0]) + 6.0).expect("loaded") - ground(&city, [x.into(), 0.0]);
+        assert!(up > 4.4, "{up} m up over the street at {x}");
+    }
 }

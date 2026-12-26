@@ -334,7 +334,8 @@ struct Lift {
 enum On {
     /// The place lies on this deck, from here to there along it.
     This([f64; 2]),
-    /// On another one, so many metres from each end of this. Less than none where it reaches beyond that end.
+    /// On another one, so many metres from each end of this, a flight of steps counted by its height. Less than none where it
+    /// reaches beyond that end.
     Another([f64; 2]),
 }
 impl Lift {
@@ -345,6 +346,13 @@ impl Lift {
                 On::Another([a, b]) => (self.rise[0] * (a + s)).min(self.rise[1] * (b + len - s)),
             }
             .max(0.0)
+    }
+    /// At one end of this deck. A flight of steps comes down further than its metres on the map say, so each of its ends goes by its own.
+    fn at_end(&self, end: usize, len: f64) -> f64 {
+        match self.on {
+            On::This(_) => self.height([0.0, len][end], len),
+            On::Another(away) => self.z - (self.rise[end] * away[end]).max(0.0),
+        }
     }
 }
 
@@ -424,13 +432,17 @@ fn lift(
 pub(crate) fn heights(ways: &mut Vec<Way>, window: [f64; 4], streets: &[Way], ground: impl Fn(P2) -> f32, house: impl Fn(P2) -> bool) -> usize {
     let before = ways.len();
     let below = (!streets.is_empty() && ways.iter().any(Way::raised)).then(|| Below::new(streets));
-    let (mut inside, asked) = (HashSet::new(), RefCell::new(HashMap::new()));
+    let asked = RefCell::new(HashMap::new());
     let house = |n: i64, p: P2| *asked.borrow_mut().entry(n).or_insert_with(|| house(p));
+    let mut meet: HashMap<i64, u32> = HashMap::new();
+    ways.iter().filter(|w| !w.tunnel).flat_map(Way::ends).for_each(|n| *meet.entry(n).or_default() += 1);
+    let mut loose: HashMap<i64, bool> = meet.into_iter().filter(|m| m.1 == 1).map(|m| (m.0, false)).collect();
     // Without one of them its neighbours may end elsewhere.
     for _ in 0..8 {
-        let ends = inside.len();
-        let low = decks(ways, window, (streets, below.as_ref()), &ground, &house, &mut inside);
-        if low.is_empty() && inside.len() == ends {
+        let inside = |l: &HashMap<i64, bool>| l.values().filter(|v| **v).count();
+        let ends = inside(&loose);
+        let low = decks(ways, window, (streets, below.as_ref()), &ground, &house, &mut loose);
+        if low.is_empty() && inside(&loose) == ends {
             break;
         }
         let mut k = 0;
@@ -439,15 +451,16 @@ pub(crate) fn heights(ways: &mut Vec<Way>, window: [f64; 4], streets: &[Way], gr
     before - ways.len()
 }
 
-/// One round of `heights`. Says which decks do not clear what they cross. A deck may go no further on the map. That it comes down
-/// there is a guess, and where it cannot, it leads into a building: these ends are put `inside`, and stay up in the next round.
+/// One round of `heights`. Says which decks do not clear what they cross. A deck may go no further on the map: `loose` has all such
+/// ends, not those that only lost what they led to in an earlier round. That it comes down there is a guess, and where it cannot, it
+/// leads into a building: these ends are marked, and stay up in the next round.
 fn decks(
     ways: &mut [Way],
     window: [f64; 4],
     (streets, below): (&[Way], Option<&Below>),
     ground: impl Fn(P2) -> f32,
     house: impl Fn(i64, P2) -> bool,
-    inside: &mut HashSet<i64>,
+    loose: &mut HashMap<i64, bool>,
 ) -> HashSet<usize> {
     let mut low = HashSet::new();
     if ways.is_empty() {
@@ -480,7 +493,7 @@ fn decks(
             let within = p[0] > window[0] && p[1] > window[1] && p[0] < window[2] && p[1] < window[3];
             let (count, street) = touches[&n];
             let deck = tops.get(&n);
-            let lands = street || deck.is_some() || (count == 1 && within && !inside.contains(&n));
+            let lands = street || deck.is_some() || (count == 1 && within && loose.get(&n) != Some(&true));
             let base = deck.copied().unwrap_or_else(|| ground(p)) as f64;
             let e = ends.entry(n).or_insert(End { at: p, base, away: if lands { 0.0 } else { f64::INFINITY }, level: 0.0, free: !lands && within });
             e.level = e.level.max(w.level as f64);
@@ -525,6 +538,8 @@ fn decks(
         let t = (away / (full * 25.0)).min(1.0);
         full * t * t * (3.0 - 2.0 * t)
     };
+    // An end before anything lifts it. Where bridges meet on a hill, that is not below the ground.
+    let rests = |level: f64, e: &End| e.base.max(ground(e.at).into()) + above(level, e.away);
     let mut lifts: HashMap<usize, Vec<Lift>> = HashMap::new();
     let overs = below.map_or_else(Vec::new, |b| crossed(ways, b, &ground));
     if !overs.is_empty() {
@@ -534,16 +549,15 @@ fn decks(
         for over in &overs {
             let lands = |n: i64| ends.get(&n).filter(|e| e.away == 0.0).map(|e| e.base);
             // An end that goes no further on the map, so that it comes down there is no more than a guess.
-            let guess = |n: &i64| touches[n] == (1, false) && !tops.contains_key(n);
-            match lift(ways, &at, &long, over, lands, |n| guess(&n) && house(n, ends[&n].at), |n| ends[&n].base + above(ends[&n].level, ends[&n].away)) {
+            let guess = |n: &i64| touches[n] == (1, false) && !tops.contains_key(n) && loose.contains_key(n);
+            match lift(ways, &at, &long, over, lands, |n| guess(&n) && house(n, ends[&n].at), |n| rests(ends[&n].level, &ends[&n])) {
                 Ok(found) => found.into_iter().for_each(|(k, l)| lifts.entry(k).or_default().push(l)),
                 Err(steep) => {
-                    let mut guessed = steep.into_iter().filter(guess).peekable();
-                    if guessed.peek().is_some() {
-                        inside.extend(guessed);
-                    } else {
+                    let guessed: Vec<i64> = steep.into_iter().filter(guess).collect();
+                    if guessed.is_empty() {
                         low.insert(over.way);
                     }
+                    guessed.into_iter().for_each(|n| _ = loose.insert(n, true));
                 }
             }
         }
@@ -558,7 +572,10 @@ fn decks(
         let level = ea.level.max(eb.level);
         let lifts = lifts.get(&k).map_or(&[][..], |l| l);
         let lifted = |s: f64| lifts.iter().map(|l| l.height(s, len)).fold(f64::NEG_INFINITY, f64::max);
-        let stairs = runs.get(&k).map(|run| (*run, [(ea.base + above(level, ea.away)).max(lifted(0.0)), (eb.base + above(level, eb.away)).max(lifted(len))]));
+        let stairs = runs.get(&k).map(|run| {
+            let end = |i: usize, e: &End| lifts.iter().map(|l| l.at_end(i, len)).fold(rests(level, e), f64::max);
+            (*run, [end(0, &ea), end(1, &eb)])
+        });
         // The points where the height bends.
         let bends = match runs.get(&k) {
             Some(run) => run.to_vec(),

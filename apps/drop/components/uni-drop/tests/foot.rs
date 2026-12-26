@@ -14,6 +14,14 @@ fn drop_at(l: &Land, x: f64, y: f64) -> Drop {
     d.cell_add(l.key, &l.scene(l.key), None).expect("a cell");
     d
 }
+/// The same with the ground told as level, and settled.
+fn drop_from(l: &Land, [x, y]: [f64; 2]) -> Drop {
+    let [lon, lat] = l.frame.to_geo([x, y]);
+    let mut d = Drop::open(lat, lon, 0.0, NOON).expect("a place");
+    d.cell_add(l.key, &l.scene(l.key), None).expect("a cell");
+    for _ in 0..360 { d.step(1.0 / 60.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+    d
+}
 /// Alleys 60 m apart both ways, 4 m wide, with a canal across all of them and a bridge over it in every other one.
 fn islands() -> Land {
     let mut l = Land::empty(45.4339, 12.3379);
@@ -125,6 +133,40 @@ fn walks_over_the_bridge_and_stops_at_the_water_beside_it() {
         }
         let y = d.player().pos[1] - 10.0;
         assert!(if over { y > 45.0 } else { y < 25.0 }, "from {x}: came to {y}");
+    }
+}
+
+/// A visitor on the pavement goes to the steps of a foot bridge, up them, and stands on the deck over the street.
+#[test]
+fn gets_up_the_steps_of_a_foot_bridge_over_a_street() {
+    for (half, flight, beside) in [(9.0, 8.0, false), (7.0, 6.0, true), (12.0, 7.0, true), (9.0, 12.0, false), (16.0, 9.0, true)] {
+        let mut l = Land::empty(45.4339, 12.3379);
+        l.street("residential", false, &[(100, 0.0, -300.0), (101, 0.0, 300.0)]);
+        let foot = |side: f64| if beside { [side * half, -flight] } else { [side * (half + flight), 0.0] };
+        let away = |side: f64, far: f64| { let [x, y] = foot(side); if beside { [x, y - far] } else { [x + side * far, y] } };
+        for (n, side) in [(0, -1.0), (10, 1.0)] {
+            let ([x, y], [u, v]) = (foot(side), away(side, 30.0));
+            l.on_foot("footway", false, &[(1 + n, u, v), (2 + n, x, y)]);
+            l.on_foot("steps", false, &[(2 + n, x, y), (3 + n, side * half, 0.0)]);
+        }
+        l.on_foot("footway", true, &[(3, -half, 0.0), (13, half, 0.0)]);
+        let from = away(-1.0, 6.0);
+        let mut d = drop_from(&l, from);
+        let line = [foot(-1.0), [-half, 0.0], [0.0, 0.0]].map(|p| [(p[0] - from[0]) as f32, (p[1] - from[1]) as f32]);
+        let mut next = 0;
+        for _ in 0..60 * 60 {
+            let p = d.player().pos;
+            let to = [line[next][0] - p[0], line[next][1] - p[1]];
+            if to[0].hypot(to[1]) < 0.5 {
+                next += 1;
+                if next == line.len() { break; }
+            }
+            let turn = (to[0].atan2(to[1]) - d.player().heading + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            d.step(1.0 / 60.0, 0, 1.0, 0.0, turn.clamp(-0.1, 0.1), 0.0, 0.0);
+        }
+        let p = d.player().pos;
+        let up = p[2] - d.city().ground(p[0], p[1]).expect("loaded");
+        assert!(next == line.len() && up > 4.4, "comes to {p:?}, {up} m up: deck {half} m to each side, steps of {flight} m, beside it: {beside}");
     }
 }
 
