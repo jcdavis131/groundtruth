@@ -955,7 +955,8 @@ impl Traffic {
             let d = sub(flat(near), b.0);
             let f = facing(b.1);
             let out = [(dot(d, f).abs() - b.2).max(0.0), (dot(d, right(f)).abs() - b.3).max(0.0)];
-            len(out).max((z - near[2]).abs() - 2.5)
+            // Not one in a tunnel underneath or on a bridge overhead.
+            if (z - near[2]).abs() < 2.5 { len(out) } else { f32::INFINITY }
         };
         let mut best: Option<(f32, bool, usize)> = None;
         for (i, p) in self.parked.iter().enumerate() {

@@ -66,7 +66,7 @@ fn turns_stay_clear_of_lanes_they_do_not_share() {
     let net = Net::build(&austin(), 1);
     let all = open(&net);
     for (a, p) in all.iter().filter(|(_, p)| p.way == Way::Turn) {
-        for (b, q) in all.iter().filter(|(b, q)| q.way == Way::Lane && p.from != *b && p.to != *b && p.level == q.level) {
+        for (b, q) in all.iter().filter(|(b, q)| q.way == Way::Lane && p.from != *b && p.to != *b) {
             for x in points(&net, p) {
                 if x[0] < q.bounds[0] - 3.0 || x[0] > q.bounds[2] + 3.0 || x[1] < q.bounds[1] - 3.0 || x[1] > q.bounds[3] + 3.0 {
                     continue;
@@ -222,5 +222,206 @@ fn driving_on_the_left_is_driving_on_the_right_in_a_mirror() {
             }
         }
         assert!(both_ways > 20, "{both_ways} of {} on streets with two ways", net.slots.len());
+    }
+}
+
+/// Streets on level ground: places with their nodes, class, half width, bridge, tunnel, level.
+type Plan<'a> = (&'a [(i64, f32, f32)], u8, f32, bool, bool, i8);
+fn town(streets: &[Plan]) -> City {
+    let key = CellKey::at(30.2672, -97.7431);
+    let [lat, lon] = key.centre();
+    let mut cell = uni_city::Cell::empty(&Frame::new(lat, lon), key);
+    for &(line, class, half_width, bridge, tunnel, level) in streets {
+        let (points, nodes) = line.iter().map(|p| ([p.1, p.2, 0.0], p.0)).unzip();
+        cell.roads.push(uni_city::Road { points, nodes, half_width, width_known: true, class, oneway: 0, bridge, tunnel, level });
+    }
+    let mut city = City::default();
+    city.add(cell);
+    city
+}
+
+/// How far down the middle of each tunnel lies, metre by metre: its two ends, then for each point how far along and how deep.
+fn depths(net: &Net) -> Vec<([u32; 2], Vec<[f32; 2]>)> {
+    let deep = |c: &Path| points(net, c).iter().enumerate().map(|(k, p)| [k as f32 * c.ds, -p[2]]).collect();
+    net.edges.iter().filter(|e| e.tunnel).map(|e| ([e.a, e.b], deep(&net.paths[e.centre as usize]))).collect()
+}
+
+#[test]
+fn a_deeper_tunnel_never_lies_higher_and_none_is_steep() {
+    for long in [40.0, 90.0, 180.0, 400.0] {
+        let depth = |level: i8| {
+            let net = Net::build(
+                &town(&[
+                    (&[(1, -400.0, 0.0), (2, 0.0, 0.0)], 2, 5.0, false, false, 0),
+                    (&[(2, 0.0, 0.0), (3, long, 0.0)], 2, 5.0, false, true, level),
+                    (&[(3, long, 0.0), (4, 480.0, 0.0)], 2, 5.0, false, false, 0),
+                ]),
+                1,
+            );
+            let mut all = depths(&net);
+            assert_eq!(all.len(), 1);
+            all.remove(0).1
+        };
+        let levels = [-1, -2, -5, -9].map(depth);
+        for w in levels.windows(2) {
+            assert!(w[0].iter().zip(&w[1]).all(|(a, b)| b[1] > a[1] - 0.01), "{long} m long: {w:?}");
+        }
+        let deepest = |line: &Vec<[f32; 2]>| line.iter().map(|p| p[1]).fold(0.0, f32::max);
+        assert!((deepest(&levels[0]) - if long > 120.0 { 6.0 } else { deepest(&levels[0]) }).abs() < 0.1 && (long < 400.0 || deepest(&levels[1]) > 11.9));
+    }
+    // A short branch of the first level goes off one on the fourth, and comes up again.
+    let net = Net::build(
+        &town(&[
+            (&[(1, -500.0, 0.0), (2, -400.0, 0.0)], 1, 6.0, false, false, 0),
+            (&[(2, -400.0, 0.0), (3, 0.0, 0.0)], 1, 6.0, false, true, -4),
+            (&[(3, 0.0, 0.0), (4, 400.0, 0.0)], 1, 6.0, false, true, -4),
+            (&[(4, 400.0, 0.0), (5, 500.0, 0.0)], 1, 6.0, false, false, 0),
+            (&[(3, 0.0, 0.0), (6, 0.0, 80.0)], 2, 5.0, false, true, -1),
+            (&[(6, 0.0, 80.0), (7, 0.0, 300.0)], 2, 5.0, false, false, 0),
+        ]),
+        1,
+    );
+    let all = depths(&net);
+    assert_eq!(all.len(), 3);
+    for (_, line) in &all {
+        let steepest = line.windows(2).map(|w| (w[1][1] - w[0][1]).abs() / (w[1][0] - w[0][0])).fold(0.0, f32::max);
+        assert!(steepest < 0.16, "as steep as {steepest}");
+    }
+    // Where they meet all lie at one height.
+    let mut at: std::collections::HashMap<u32, Vec<f32>> = Default::default();
+    for (ends, line) in &all {
+        at.entry(ends[0]).or_default().push(line[0][1]);
+        at.entry(ends[1]).or_default().push(line[line.len() - 1][1]);
+    }
+    assert!(at.values().all(|v| v.iter().all(|d| (d - v[0]).abs() < 0.01)), "{at:?}");
+}
+
+/// Where the map tells no level a tunnel is most often a way through a house, and lies as high as the street.
+#[test]
+fn a_passage_through_a_house_stays_up() {
+    // The last is a tunnel that has one house above it.
+    for (level, house, up) in [(0, 55.0, true), (0, 0.0, false), (-1, 55.0, false), (0, 20.0, false)] {
+        let mut city = town(&[
+            (&[(1, -200.0, 0.0), (2, -60.0, 0.0)], 2, 5.0, false, false, 0),
+            (&[(2, -60.0, 0.0), (3, 60.0, 0.0)], 2, 5.0, false, true, level),
+            (&[(3, 60.0, 0.0), (4, 200.0, 0.0)], 2, 5.0, false, false, 0),
+        ]);
+        if house > 0.0 {
+            let mut cell = city.cells().next().unwrap().clone();
+            let ring = vec![[-house, -20.0], [house, -20.0], [house, 20.0], [-house, 20.0]];
+            cell.buildings.push(uni_city::Building { id: 1, rings: vec![ring], base: 0.0, height: 12.0, height_known: true, seed: 1 });
+            city = City::default();
+            city.add(cell);
+        }
+        let deepest = depths(&Net::build(&city, 1)).iter().flat_map(|t| &t.1).map(|p| p[1]).fold(0.0, f32::max);
+        assert_eq!(deepest < 0.01, up, "level {level}, a house of {house} m to each side, {deepest} m down");
+    }
+}
+
+/// Bridges for cars over a canal, as in Amsterdam: that a street at a crossing is one takes no pavement away, at any angle.
+#[test]
+fn the_crossing_at_the_end_of_a_bridge_closes_no_pavement() {
+    for angle in (20..=160).step_by(10) {
+        for (half, other) in [(3.0, 3.0), (3.0, 5.0), (5.0, 3.0)] {
+            let (s, c) = (angle as f32).to_radians().sin_cos();
+            let walks = |bridge: bool| {
+                let streets: [Plan; 5] = [
+                    (&[(1, -150.0, 0.0), (2, -30.0, 0.0)], 3, half, false, false, 0),
+                    // Narrower, so that it stays a piece of its own where it is no bridge.
+                    (&[(2, -30.0, 0.0), (3, 0.0, 0.0)], 3, half - 0.5, bridge, false, i8::from(bridge)),
+                    (&[(3, 0.0, 0.0), (4, 150.0, 0.0)], 3, half, false, false, 0),
+                    (&[(5, -150.0 * c, -150.0 * s), (3, 0.0, 0.0)], 3, other, false, false, 0),
+                    (&[(3, 0.0, 0.0), (6, 150.0 * c, 150.0 * s)], 3, other, false, false, 0),
+                ];
+                Net::build(&town(&streets), 1).edges.iter().map(|e| e.walk).collect::<Vec<_>>()
+            };
+            let (with, without) = (walks(true), walks(false));
+            let taken = with.iter().zip(&without).filter(|(a, b)| (0..2).any(|k| b[k] && !a[k])).count();
+            assert!(
+                with.len() == 5 && without.len() == 5 && taken == 0,
+                "{angle} degrees, half widths {half} and {other}: {with:?}, without a bridge {without:?}"
+            );
+        }
+    }
+}
+
+/// Where a road on stilts forks and its arms go on side by side, the pavement of one would lie on the carriageway of the other.
+#[test]
+fn nobody_walks_between_the_arms_of_a_fork_of_bridges() {
+    for apart in [6.5, 7.0, 7.5] {
+        let net = Net::build(
+            &town(&[
+                (&[(1, -200.0, 0.0), (2, 0.0, 0.0)], 1, 4.0, true, false, 1),
+                (&[(2, 0.0, 0.0), (5, 30.0, apart / 2.0), (3, 200.0, apart / 2.0)], 1, 4.0, true, false, 1),
+                (&[(2, 0.0, 0.0), (6, 30.0, -apart / 2.0), (4, 200.0, -apart / 2.0)], 1, 4.0, true, false, 1),
+            ]),
+            1,
+        );
+        // Out of the fork the left arm has the other on its right, and the right arm on its left.
+        assert_eq!(net.edges.iter().map(|e| e.walk).collect::<Vec<_>>(), [[true, true], [false, true], [true, false]], "{apart} m apart");
+    }
+}
+
+/// A bus on a bridge that is too low, and somebody who would walk beside its lane: as near as their bodies touch, that is no way.
+#[test]
+fn a_way_that_a_bus_would_brush_is_driven_over() {
+    let net = Net::build(&town(&[(&[(1, -200.0, 0.0), (2, 200.0, 0.0)], 2, 5.0, true, false, 1)]), 1);
+    let mut near = Near::default();
+    (0..net.paths.len() as u32).for_each(|i| near.put(&net, i));
+    let (i, _) = open(&net).into_iter().find(|(_, p)| p.way == Way::Lane).unwrap();
+    let on = net.at(i, 100.0);
+    // Half of a bus and half of a person, and one step more than that.
+    let bodies = crate::cars::SIZE[3][1] / 2.0 + 0.25;
+    for (aside, height, hit) in [(bodies, 0.0, true), (bodies, 2.0, true), (bodies + 0.7, 0.0, false), (bodies, 4.0, false)] {
+        // Outwards: on the other side is the next lane.
+        let at = [on[0], on[1] + on[1].signum() * aside];
+        assert_eq!(net.driven_over(&near, false, None, at, on[2] - height), hit, "{aside} m beside the lane, {height} m beneath it");
+    }
+}
+
+/// A motorway on stilts, three kilometres of it: what one street of it takes must stay a step.
+#[test]
+fn a_long_bridge_is_no_long_step() {
+    let line = |y: f32, id: i64| [(id, -1500.0, y), (id + 1, 1500.0, y)];
+    let (a, b, c) = (line(-9.0, 1), line(9.0, 3), line(0.0, 5));
+    let city = town(&[(&a, 1, 6.0, true, false, 1), (&b, 1, 6.0, true, false, 1), (&c, 1, 3.0, false, false, 0)]);
+    let mut making = Making::new(city.cells().map(|c| c.key).collect(), 1);
+    let mut steps = vec![];
+    loop {
+        let (stage, began) = (making.stage, std::time::Instant::now());
+        let done = making.step(&city, 1.0 / 60.0);
+        steps.push((began.elapsed().as_secs_f32() * 1e3, stage));
+        if done {
+            break;
+        }
+    }
+    let all = steps.iter().filter(|s| s.1 == Stage::Pavements).count();
+    let longest = steps.iter().filter(|s| s.1 == Stage::Pavements).map(|s| s.0).fold(0.0, f32::max);
+    assert!(all >= 3, "three streets in {all} steps");
+    assert!(longest < 40.0, "{longest} ms in one step");
+}
+
+/// Who crosses a road finds a pavement on the other side, or one more road to cross to it. Nobody walks on where there is none.
+#[test]
+fn a_corner_leads_nobody_along_a_side_without_a_pavement() {
+    // Beside the mouth of a tunnel, houses leave no pavement on that side of the road.
+    let mut mouth = town(&[
+        (&[(4, 0.0, -150.0), (1, 0.0, 0.0)], 2, 5.0, false, false, 0),
+        (&[(5, -150.0, 0.0), (1, 0.0, 0.0)], 2, 5.0, false, false, 0),
+        (&[(1, 0.0, 0.0), (3, 150.0, 0.0)], 2, 5.0, false, false, 0),
+        (&[(1, 0.0, 0.0), (2, 0.0, 150.0)], 2, 5.0, false, true, -1),
+    ]);
+    let mut cell = mouth.cells().next().unwrap().clone();
+    for (id, w) in [(1, 12.0), (2, -148.0)] {
+        let ring = vec![[w, 5.3], [w + 136.0, 5.3], [w + 136.0, 25.0], [w, 25.0]];
+        cell.buildings.push(uni_city::Building { id, rings: vec![ring], base: 0.0, height: 12.0, height_known: true, seed: 1 });
+    }
+    mouth = City::default();
+    mouth.add(cell);
+    for (what, city, least) in [("beside a tunnel", mouth, 100), ("Austin", austin(), 10_000)] {
+        let net = Net::build(&city, 1);
+        assert!(net.edges.iter().any(|e| !e.inner && e.walk != [true; 2]), "{what}: every side has a pavement");
+        let (all, closed) = crate::people::led_along(&net);
+        assert!(all > least && closed.is_empty(), "{what}: {} of {all} were led along a side without a pavement, first {:?}", closed.len(), closed.first());
     }
 }
