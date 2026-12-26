@@ -66,7 +66,7 @@ fn turns_stay_clear_of_lanes_they_do_not_share() {
     let net = Net::build(&austin(), 1);
     let all = open(&net);
     for (a, p) in all.iter().filter(|(_, p)| p.way == Way::Turn) {
-        for (b, q) in all.iter().filter(|(b, q)| q.way == Way::Lane && p.from != *b && p.to != *b && p.level == q.level) {
+        for (b, q) in all.iter().filter(|(b, q)| q.way == Way::Lane && p.from != *b && p.to != *b) {
             for x in points(&net, p) {
                 if x[0] < q.bounds[0] - 3.0 || x[0] > q.bounds[2] + 3.0 || x[1] < q.bounds[1] - 3.0 || x[1] > q.bounds[3] + 3.0 {
                     continue;

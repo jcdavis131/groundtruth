@@ -2,7 +2,7 @@
 //! ends on the pavement, and people turn from the one into the other.
 
 use crate::math::*;
-use crate::net::{Net, PAVEMENT, Way, blank, in_street};
+use crate::net::{Near, Net, PAVEMENT, Way, blank, in_street};
 use std::collections::HashMap;
 use uni_city::{CellKey, City};
 
@@ -29,8 +29,9 @@ pub struct Lane {
     /// Metres at each end that lie in another street.
     pub trim: [f32; 2],
     pub mouth: [Option<Mouth>; 2],
-    /// Of use to somebody walking: not all of it lies in another street or in a tunnel.
+    /// Of use to somebody walking: not all of it lies in another street or in a tunnel, and no cars drive over it.
     pub open: bool,
+    bridge: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -90,13 +91,13 @@ impl Net {
         let len = points.windows(2).map(|w| dist(flat(w[0]), flat(w[1]))).sum();
         let path = self.push(&points, 0.0, len, blank(Way::Centre));
         let half = if road.half_width.is_finite() { road.half_width.clamp(0.5, 10.0) } else { 1.0 };
-        self.foot.lanes.push(Lane { path, half, nodes, trim: [0.0; 2], mouth: [None; 2], open: !road.tunnel });
+        self.foot.lanes.push(Lane { path, half, nodes, trim: [0.0; 2], mouth: [None; 2], open: !road.tunnel, bridge: road.bridge });
         Some(points.len())
     }
 
     /// Finds where the foot street of this number leaves the streets it meets, and the pavement there.
-    pub(crate) fn foot_mouths(&mut self, city: &City, number: usize) {
-        let Lane { path, open: true, .. } = self.foot.lanes[number] else { return };
+    pub(crate) fn foot_mouths(&mut self, city: &City, near: &Near, number: usize) {
+        let Lane { path, bridge, open: true, .. } = self.foot.lanes[number] else { return };
         let len = self.paths[path as usize].len;
         for at_b in [false, true] {
             let along = |k: f32| if at_b { len - k } else { k };
@@ -157,9 +158,13 @@ impl Net {
                 self.foot.mouths.entry(m.edge).or_default().push((m, number as u32, at_b));
             }
         }
-        // Both ends may have taken all of a short one.
+        // Both ends may have taken all of a short one, and a bridge may stand too low over it.
+        let [from, to] = [false, true].map(|at_b| self.foot.lanes[number].end(self, at_b));
+        let steps = ((to - from) / 3.0).ceil().max(1.0) as usize;
+        let on = |k: usize| self.at(path, lerp(from, to, k as f32 / steps as f32));
+        let open = from + 0.5 < to && !(0..=steps).map(on).any(|p| self.driven_over(near, bridge, flat(p), p[2]));
         let lane = &mut self.foot.lanes[number];
-        lane.open = lane.trim[0] + lane.trim[1] + 0.5 < len;
+        lane.open = open;
         if !lane.open {
             self.foot.mouths.values_mut().for_each(|v| v.retain(|m| m.1 != number as u32));
         }

@@ -510,6 +510,56 @@ impl Net {
         self.junctions = vec![Junction::default(); nodes];
     }
 
+    /// Takes the tunnels down from the ground that the map gives them: gently from each mouth, where they join a street under
+    /// the sky, to their full depth. One that is cut where the next block is not loaded goes on down there.
+    fn sink(&mut self) {
+        /// Metres down for each level: a guess, as with bridges, since the data has levels and no depths.
+        const DEPTH: f32 = 6.0;
+        /// Metres from the mouth to the full depth of one level: fifteen percent at the steepest.
+        const RAMP: f32 = 60.0;
+        let tunnels: Vec<usize> = (0..self.edges.len()).filter(|i| self.edges[*i].tunnel).collect();
+        // Metres to the nearest mouth, and levels down.
+        let mut ends: HashMap<u32, (f32, f32)> = HashMap::new();
+        for e in tunnels.iter().map(|i| &self.edges[*i]) {
+            for n in [e.a, e.b] {
+                let end = ends.entry(n).or_insert((f32::INFINITY, 1.0));
+                end.1 = end.1.max(-f32::from(e.level));
+            }
+        }
+        for e in self.edges.iter().filter(|e| !e.tunnel) {
+            for n in [e.a, e.b] {
+                if let Some(end) = ends.get_mut(&n) {
+                    end.0 = 0.0;
+                }
+            }
+        }
+        for _ in 0..tunnels.len().min(200) {
+            let mut changed = false;
+            for e in tunnels.iter().map(|i| &self.edges[*i]) {
+                let l = self.paths[e.centre as usize].len;
+                for (n, o) in [(e.a, e.b), (e.b, e.a)] {
+                    let away = ends[&o].0 + l;
+                    if let Some(end) = ends.get_mut(&n).filter(|end| away < end.0) {
+                        (end.0, changed) = (away, true);
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for i in tunnels {
+            let e = &self.edges[i];
+            let (a, b, c) = (ends[&e.a], ends[&e.b], &self.paths[e.centre as usize]);
+            for k in 0..c.n {
+                let s = c.len * k as f32 / (c.n - 1).max(1) as f32;
+                let level = lerp(a.1, b.1, s / c.len.max(1e-3));
+                let t = ((a.0 + s).min(b.0 + c.len - s) / (RAMP * level)).min(1.0);
+                self.points[(c.start + k) as usize][2] -= DEPTH * level * t * t * (3.0 - 2.0 * t);
+            }
+        }
+    }
+
     /// Place on an edge `d` metres in from one end.
     fn place_in(&self, e: u32, at_b: bool, d: f32) -> P2 {
         let c = self.edges[e as usize].centre;
@@ -996,13 +1046,15 @@ impl Net {
     fn close(&mut self, mut hits: Vec<(u32, u32)>) {
         hits.sort_unstable();
         hits.dedup();
-        // The street that matters less gives way; a turn before a lane at the same crossing.
+        let below = |lane: u32| self.edges[self.paths[lane as usize].from as usize].tunnel;
+        let below: Vec<bool> = self.paths.iter().enumerate().map(|(i, p)| if p.way == Way::Turn { below(p.from) || below(p.to) } else { p.way == Way::Lane && below(i as u32) }).collect();
+        // Nobody sees a tunnel. Else the street that matters less gives way; a turn before a lane at the same crossing.
         for (a, b) in hits {
             let (p, q) = (&self.paths[a as usize], &self.paths[b as usize]);
             if p.closed || q.closed {
                 continue;
             }
-            let weight = |p: &Path, i: u32| (p.way == Way::Turn, p.class, std::cmp::Reverse(p.len as u32), i);
+            let weight = |p: &Path, i: u32| (below[i as usize], p.way == Way::Turn, p.class, std::cmp::Reverse(p.len as u32), i);
             let loser = if weight(p, a) > weight(q, b) { a } else { b };
             self.paths[loser as usize].closed = true;
             self.shut += 1;
@@ -1012,9 +1064,6 @@ impl Net {
     /// Neither joined end to end, nor sharing a crossing that already makes them take turns.
     fn strangers(&self, a: u32, b: u32) -> bool {
         let (p, q) = (&self.paths[a as usize], &self.paths[b as usize]);
-        if p.level != q.level {
-            return false;
-        }
         match (p.way, q.way) {
             (Way::Turn, Way::Turn) => p.junction != q.junction,
             (Way::Lane, Way::Turn) => q.from != a && q.to != a,
@@ -1149,8 +1198,23 @@ impl Net {
         }
     }
 
-    /// Opens a pavement where most of it is clear of buildings and of other streets.
-    fn pavements(&mut self, city: &City, i: usize) {
+    /// Does a car drive over a place where people walk? Only where one of the two streets is a bridge: the ground knows of all others.
+    pub(crate) fn driven_over(&self, near: &Near, bridge: bool, p: P2, z: f32) -> bool {
+        const PASSING: f32 = 1.7;
+        let at = Near::key(p);
+        let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (at.0 + dx, at.1 + dy)));
+        around.flat_map(|at| near.at(at)).any(|(k, _)| {
+            let q = &self.paths[k as usize];
+            let of = if q.way == Way::Turn { [q.from, q.to].map(|l| self.paths[l as usize].from) } else { [q.from; 2] };
+            !q.closed && (bridge || of.iter().any(|e| self.edges[*e as usize].bridge)) && {
+                let (s, d) = self.nearest(k, p);
+                d < PASSING && (self.at(k, s)[2] - z).abs() < 2.5
+            }
+        })
+    }
+
+    /// Opens a pavement where most of it is clear of buildings and of other streets, and none of it is driven over.
+    fn pavements(&mut self, city: &City, near: &Near, i: usize) {
         {
             let e = &self.edges[i];
             if e.inner || !(1..=3).contains(&e.class) || e.tunnel {
@@ -1160,6 +1224,13 @@ impl Net {
             let mut open = [false; 2];
             for (side, o) in open.iter_mut().enumerate() {
                 let (mut clear, mut all) = (0, 0);
+                let mut s = self.corner(i as u32, false);
+                let mut driven = false;
+                while s < self.corner(i as u32, true) && !driven {
+                    let p = self.beside(i as u32, s, if side == 0 { 1.0 } else { -1.0 }, 1.0);
+                    driven = self.driven_over(near, self.edges[i].bridge, p, self.at(c, s)[2]);
+                    s += 3.0;
+                }
                 let mut s = 2.0;
                 while s < l {
                     let p = self.beside(i as u32, s, if side == 0 { 1.0 } else { -1.0 }, 1.0);
@@ -1168,7 +1239,7 @@ impl Net {
                     all += 1;
                     s += 6.0;
                 }
-                *o = all > 0 && clear * 10 >= all * 8 && c != NONE;
+                *o = all > 0 && clear * 10 >= all * 8 && c != NONE && !driven;
             }
             self.edges[i].walk = open;
         }
@@ -1400,6 +1471,7 @@ impl Making {
             Stage::Chain => {
                 let Joined { pieces, up, .. } = &mut self.joined;
                 net.chain(std::mem::take(pieces), up.len());
+                net.sink();
                 self.go_on(Stage::Cross);
                 return ALL;
             }
@@ -1456,7 +1528,7 @@ impl Making {
             }
             Stage::Pace => Stage::Pavements,
             Stage::Pavements if i < net.edges.len() => {
-                net.pavements(city, i);
+                net.pavements(city, &self.near, i);
                 return 14 * points(net, i);
             }
             Stage::Pavements => Stage::Crossings,
@@ -1489,7 +1561,7 @@ impl Making {
                 Stage::Mouths
             }
             Stage::Mouths if i < net.foot.lanes.len() => {
-                net.foot_mouths(city, i);
+                net.foot_mouths(city, &self.near, i);
                 return 250 + net.edges.len() / 4;
             }
             Stage::Mouths => Stage::Whole,
@@ -1641,7 +1713,7 @@ struct Gather {
 impl Gather {
     /// Reads the road of this number, and says about how long that took. None when there are no more.
     fn road(&mut self, city: &City, blocks: &[CellKey], number: usize) -> Option<usize> {
-        // Cars in a tunnel are shown on the ground above it, which will not do where that is water.
+        // Cars in a tunnel go down through the ground above it, which will not do where that is water.
         let drowned = |r: &uni_city::Road| {
             r.tunnel
                 && r.points.windows(2).any(|w| {
