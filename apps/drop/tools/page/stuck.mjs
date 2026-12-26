@@ -13,7 +13,7 @@ const NOT_DRAWN = "The city could not be drawn here. Try again, or open the page
 const CANNOT_RUN = "This browser cannot run the city. Update it, or open this page in another browser.";
 const NOT_LOADED = "The city engine did not load. Check the connection and try again.";
 
-export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
+export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld }) => {
   /** A visit whose clock runs by itself and can be moved on: the waits of the page are long. */
   async function clocked(options = {}) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options.context });
@@ -181,7 +181,7 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     const card = (page) => page.evaluate(() => [document.querySelector("#arrival-message"), ...document.querySelectorAll("#arrival-buttons > :not([hidden])")].map((e) => e.textContent));
     for (const [name, answer, flat] of [
       ["streets that refuse", (url) => (isStreets(url.href) || isOld(url.href) ? { status: 500, body: "{}" } : null), false],
-      ["heights that refuse", (url) => (url.pathname === "/api/world/terrain" ? { status: 500, body: "{}" } : null), true],
+      ["heights that refuse", (url) => (url.pathname === "/api/world/terrain" || isTiles(url.href) ? { status: 500, body: "{}" } : null), true],
       ["streets that rest", (url) => (isStreets(url.href) ? waiting(300) : null), false],
     ]) {
       const v = await clocked({ wait: false, answer });
@@ -586,7 +586,7 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
     await v.close();
   });
   test("a wait for the heights leaves flat ground open, and an engine that stops meanwhile can be tried again at once", async () => {
-    const v = await clocked({ wait: false, answer: (url) => (url.pathname === "/api/world/terrain" ? waiting(300) : null) });
+    const v = await clocked({ wait: false, answer: (url) => (url.pathname === "/api/world/terrain" || isTiles(url.href) ? waiting(300) : null) });
     const { page } = v;
     await passes(page, () => page.locator("#flat").isVisible(), "the choice of flat ground");
     assert.ok(await page.locator("#retry").isDisabled());

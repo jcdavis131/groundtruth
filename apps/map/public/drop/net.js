@@ -6,11 +6,17 @@ export const CACHE_DAYS = 7;
 export const CACHE_CELLS = 60;
 /** Goes before every stored key. Change it when what is stored, or what the engine makes of it, changes. */
 const CACHE_FORM = "2|";
-/** USGS heights, and the site's terrain route, only cover this window (west, south, east, north). */
-const HEIGHTS_BOX = [-125, 24, -66, 50];
+/** The lower 48 states (west, south, east, north), the window of the site's own terrain route. */
+const LOWER_48 = [-125, 24, -66, 50];
+/**
+ * Where a visit begins on heights from USGS: there, in Hawaii, in Alaska with its last islands and its strip along Canada, and in Puerto Rico with
+ * the Virgin Islands. The strip ends short of Hyder: USGS has nothing for Stewart, the Canadian half of the same small place.
+ */
+const USGS_BOXES = [LOWER_48, [-160.7, 18.8, -154.7, 22.4], [-180, 51, -141, 72], [172, 51, 180, 54], [-141, 54.5, -130.2, 60.5], [-68, 17.6, -64.5, 18.6]];
 /** NAIP was flown over the lower 48 states: nothing is asked outside this window, the one the site itself uses for them. */
-const PHOTO_BOX = HEIGHTS_BOX;
+const PHOTO_BOX = LOWER_48;
 const inBox = ([w, s, e, n], lon, lat) => lon > w && lon < e && lat > s && lat < n;
+const usgsAt = (lon, lat) => USGS_BOXES.some((box) => inBox(box, lon, lat));
 const TILES = "https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad";
 /** USGS answers browsers directly. Asking it here leaves the site's own route, which rests for a minute after any refusal, as the second way. */
 const USGS = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage";
@@ -328,6 +334,10 @@ export function createNet({
   const quads = new Map();
   /** USGS did not answer in time: nobody asks it before this time. */
   let usgsHangs = 0;
+  /** USGS did not answer when this visit began, so the visit stands on the other source. */
+  let usgsDown = false;
+  /** When this site was last out of reach. Then it is the visitor's own line that is away, and silence says nothing about USGS. Another host may be blocked, so only this site tells. */
+  let lineAway = 0;
 
   async function once(url, signal, within = timeoutMs) {
     const stop = new AbortController();
@@ -378,6 +388,7 @@ export function createNet({
       } catch (error) {
         if (!(error instanceof NetError)) throw error;
         failure = error;
+        if (failure.kind === "offline" && url.startsWith(`${api}/api/`)) lineAway = now();
       } finally { leave(); }
       // The street source rests for up to a minute after a refusal but does not say so: every cell waits, not only this one.
       if (step === "streets" && failure.status === 503) failure.retryAfterMs ||= 8000 * attempt;
@@ -438,36 +449,39 @@ export function createNet({
     } finally { if (visitGround.deciding === mine) visitGround.deciding = null; open(); }
   }
 
-  /** Ends `work` after heightsMs: two sources that both hang must not hold the visitor for minutes. */
-  async function limited(signal, work) {
+  /** Ends `work` after that many milliseconds: two sources that both hang must not hold the visitor for minutes. */
+  async function limited(signal, within, work) {
     const both = new AbortController();
     const cancel = () => both.abort(signal.reason);
     signal.throwIfAborted();
     signal.addEventListener("abort", cancel, { once: true });
-    const timer = setTimeout(() => both.abort(new NetError("timeout", "Ground heights took too long to answer.")), heightsMs);
+    const timer = setTimeout(() => both.abort(new NetError("timeout", "Ground heights took too long to answer.")), within);
     try { return await work(both); } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
     }
   }
 
-  /** USGS, then the site's own route to it. State none: nothing measured here. */
-  function usgsHeights({ lat, lon, radius, query }, key, signal) {
-    const covered = inBox(HEIGHTS_BOX, lon, lat);
+  /** USGS, wherever the visit goes, and in the lower 48 states the site's own route to it as the second way. State none: nothing measured here. `share`: how much of the time it has. */
+  function usgsHeights({ lat, lon, radius, query }, key, signal, share) {
+    const covered = inBox(LOWER_48, lon, lat);
+    const within = heightsMs * share;
     const read = (bytes) => {
       const got = readTerrain(bytes);
       if (got.state === "unavailable" && covered && !got.notCovered) throw new NetError("server", "USGS heights are not answering right now.");
       return got;
     };
     const place = { lat, lon, radius };
-    return limited(signal, async (both) => {
+    return limited(signal, within, async (both) => {
       const site = (tries) => ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries });
-      // One turn at USGS, queue, waits and tries together, leaves the site's route most of the time. One that hangs is left alone for a minute.
+      // One turn at USGS, queue, waits and tries together, leaves the site's route some of the time. One that hangs is left alone for a minute.
+      // Where there is no second way, USGS has all of the time, and is asked again at the next try.
       const direct = async () => {
+        if (!covered) return usgs(both.signal);
         const turn = new AbortController();
         const end = () => turn.abort(both.signal.reason);
         both.signal.addEventListener("abort", end, { once: true });
-        const bell = setTimeout(() => turn.abort(new NetError("timeout", "USGS took too long to answer.")), heightsMs * 0.4);
+        const bell = setTimeout(() => turn.abort(new NetError("timeout", "USGS took too long to answer.")), visitGround.source ? within * 0.4 : within * 0.75);
         try { return await usgs(turn.signal); } catch (error) {
           if (error instanceof NetError && error.kind === "timeout" && !both.signal.aborted) usgsHangs = now() + 60_000;
           throw error;
@@ -476,16 +490,18 @@ export function createNet({
           both.signal.removeEventListener("abort", end);
         }
       };
-      const usgs = (signal) => ask(heightsAddress(heightsUrl, place), { step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: 15_000 });
+      const usgs = (signal) => ask(heightsAddress(heightsUrl, place), { step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: covered ? 15_000 : heightsMs * 0.6 });
       const either = async () => {
         // USGS drops connections in bursts, so it gets a second turn after the site's route.
-        for (const way of [direct, () => site(1), direct]) {
+        for (const way of covered ? [direct, () => site(1), direct] : [direct]) {
           if (now() < usgsHangs) break;
           try { return await way(); } catch (error) { if (!(error instanceof NetError) || both.signal.aborted) throw error; }
         }
-        return site(now() < usgsHangs ? 3 : 1);
+        if (covered) return site(now() < usgsHangs ? 3 : 1);
+        if (now() < usgsHangs) throw new NetError("timeout", "USGS took too long to answer.");
+        return direct();
       };
-      const got = await (covered && heightsUrl ? either() : site(Math.min(4, attempts)));
+      const got = await (heightsUrl ? either() : site(Math.min(4, attempts)));
       return got.state === "none" || got.state === "unavailable" ? { bytes: null, state: "none", fetchedAt: got.fetchedAt } : got;
     });
   }
@@ -496,24 +512,47 @@ export function createNet({
       if (got.state === "unavailable" || got.state === "none") throw new NetError("server", "The height source is not answering right now.");
       return got;
     };
-    return limited(signal, (both) => ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}&part=ground`, { step: "heights", source: "tiles", key, signal: both.signal, through: heightGate, read, tries: Math.min(4, attempts) }));
+    return limited(signal, heightsMs, (both) => ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}&part=ground`, { step: "heights", source: "tiles", key, signal: both.signal, through: heightGate, read, tries: Math.min(4, attempts) }));
   }
 
   /** Answers with a state: ready, partial, stale, none (USGS has no heights there) or failed. Never a NetError. */
   function heights(place, key, signal) {
     return decided(signal, async (fixed) => {
-      let source = fixed ?? (inBox(HEIGHTS_BOX, place.lon, place.lat) ? "usgs" : "tiles");
+      let source = fixed ?? (usgsAt(place.lon, place.lat) ? "usgs" : "tiles");
       const start = () => onProgress({ step: "heights", key, state: "start", source });
       start();
+      const began = now();
+      /** Nothing at all came back at the last try, not even a refusal. */
+      let silent = false;
+      /** What USGS has. At the start of a visit null, when it does not answer: then there is the other source. */
+      const fromUsgs = async (share) => {
+        try { return await usgsHeights(place, key, signal, share); } catch (error) {
+          if (fixed || !(error instanceof NetError)) throw error;
+          silent = error.kind === "offline" || error.kind === "timeout";
+          return null;
+        }
+      };
       try {
-        let got = await (source === "usgs" ? usgsHeights : tileHeights)(place, key, signal);
-        let usgsNone = false;
-        if (!fixed && got.state === "none") {
-          // USGS has nothing where the visit begins: the whole visit uses the other source.
-          [source, usgsNone] = ["tiles", true];
+        // At the start of a visit there is another source to turn to, and somebody waiting for the first picture: 20 s, or 8 where USGS has no second way.
+        let got = source === "usgs" ? await fromUsgs(fixed ? 1 : inBox(LOWER_48, place.lon, place.lat) ? 0.4 : 0.16) : null;
+        let usgsNone = got?.state === "none" && !fixed;
+        // USGS has nothing where the visit begins, or does not answer: the whole visit uses the other source.
+        if (source === "usgs" && (!got || usgsNone)) {
+          let down = !got;
+          source = "tiles";
           start();
           got = await tileHeights(place, key, signal);
+          // The site was out of reach meanwhile, and is not any more: it was the visitor's line, so USGS is asked again. Shortly: there is ground to stand on now.
+          if (down && silent && lineAway >= began) {
+            [source, usgsHangs] = ["usgs", 0];
+            start();
+            const again = await fromUsgs(0.12);
+            [down, usgsNone] = [!again, again?.state === "none"];
+            if (down || usgsNone) source = "tiles"; else got = again;
+          }
+          usgsDown ||= down;
         }
+        got ??= await tileHeights(place, key, signal);
         const none = got.state === "none";
         onProgress({ step: "heights", key, state: "done", source, none });
         return { ...got, source, usgsNone, note: none ? "USGS has no ground heights here, as over open water." : got.state === "partial" ? "Some ground heights are missing in this cell." : got.state === "stale" ? "Ground heights are from an earlier reply." : "" };
@@ -601,7 +640,7 @@ export function createNet({
     const fits = (h, fixed) => {
       if (fixed) return h.source === fixed;
       // "USGS has nothing here", kept by a visit already on USGS, would hold a new one to a source without heights.
-      return h.source === "usgs" ? h.state !== "none" : h.usgsNone || !inBox(HEIGHTS_BOX, lon, lat);
+      return h.source === "usgs" ? h.state !== "none" : h.usgsNone || !usgsAt(lon, lat);
     };
     let ownGround = false;
     const groundOf = async () => {
@@ -638,7 +677,7 @@ export function createNet({
       const entry = { key: CACHE_FORM + key, at: kept?.at ?? now(), scene: sceneBytes.slice().buffer, streets: streetFacts, terrain: settled ? groundBytes?.slice().buffer ?? null : null, heights: settled ? groundFacts : null };
       try { await cache.put(entry); } catch (error) { trouble(error); }
     };
-    return { scene: sceneBytes, terrain: ground.state === "none" ? levelGround(place) : groundBytes, terrainNote: ground.note, keep, about: { ...streetFacts, cached: Boolean(kept), heights: ground.state, ground: ground.source, heightsFetchedAt: ground.fetchedAt, retryAfterMs: ground.retryAfterMs ?? 0 } };
+    return { scene: sceneBytes, terrain: ground.state === "none" ? levelGround(place) : groundBytes, terrainNote: ground.note, keep, about: { ...streetFacts, cached: Boolean(kept), heights: ground.state, ground: ground.source, usgsDown: usgsDown && ground.source === "tiles", heightsFetchedAt: ground.fetchedAt, retryAfterMs: ground.retryAfterMs ?? 0 } };
   }
   let cleaned = null;
   /** Takes stored replies out, after an engine that stopped while they were loaded. */
