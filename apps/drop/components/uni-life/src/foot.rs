@@ -162,7 +162,7 @@ impl Net {
         let [from, to] = [false, true].map(|at_b| self.foot.lanes[number].end(self, at_b));
         let steps = ((to - from) / 3.0).ceil().max(1.0) as usize;
         let on = |k: usize| self.at(path, lerp(from, to, k as f32 / steps as f32));
-        let open = from + 0.5 < to && !(0..=steps).map(on).any(|p| self.driven_over(near, bridge, flat(p), p[2]));
+        let open = from + 0.5 < to && !(0..=steps).map(on).any(|p| self.driven_over(near, bridge, None, flat(p), p[2]));
         let lane = &mut self.foot.lanes[number];
         lane.open = open;
         if !lane.open {

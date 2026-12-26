@@ -73,8 +73,10 @@ fn a_tunnel_in_pieces_goes_down_as_one_in_one_piece() {
     let all = cell.roads.pop().unwrap();
     // Shorter than the way down.
     let ends = [(13, -90.0), (20, -65.0), (21, -40.0), (22, 40.0), (23, 65.0), (14, 90.0)];
-    for w in ends.windows(2) {
+    for (k, w) in ends.windows(2).enumerate() {
         let mut piece = all.clone();
+        // Pieces that are alike would be joined again.
+        piece.half_width = [5.0, 4.0][k % 2];
         piece.points = w.iter().map(|e| [0.0, e.1, 0.0]).collect();
         piece.nodes = w.iter().map(|e| e.0).collect();
         cell.roads.push(piece);

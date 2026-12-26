@@ -148,6 +148,27 @@ fn open(net: &Net, edge: u32, side: f32) -> bool {
     net.edges[edge as usize].walk[usize::from(side < 0.0)]
 }
 
+/// The same corner of a crossing as part of the street beside. With it how many streets meet there, and which way the two leave.
+fn round(net: &Net, at: Corner) -> Option<(Corner, usize, [f32; 2])> {
+    let e = &net.edges[at.edge as usize];
+    let ends = &net.junctions[if at.at_b { e.b } else { e.a } as usize].ends;
+    let (n, k) = (ends.len(), ends.iter().position(|x| x.edge == at.edge && x.at_b == at.at_b)?);
+    // Looking out along the street, is one on its right?
+    let outward = at.side * if at.at_b { -1.0 } else { 1.0 };
+    let next = &ends[if outward > 0.0 { (k + 1) % n } else { (k + n - 1) % n }];
+    // The same corner seen from the neighbour's side is on the other hand.
+    Some((Corner { edge: next.edge, at_b: next.at_b, side: -outward * if next.at_b { -1.0 } else { 1.0 } }, n, [ends[k].heading, next.heading]))
+}
+/// Does somebody who has come over a road find a pavement here, straight away or over the next one?
+fn leads(net: &Net, at: Corner, over: bool) -> bool {
+    open(net, at.edge, at.side)
+        || round(net, at).filter(|(_, n, _)| *n > 1).is_some_and(|(c, n, _)| {
+            let e = &net.edges[c.edge as usize];
+            open(net, c.edge, c.side)
+                || over && n > 2 && e.class != 0 && e.cross[c.at_b as usize] && !e.tunnel && leads(net, Corner { side: -c.side, ..c }, false)
+        })
+}
+
 impl People {
     pub fn new() -> Self {
         People { near_at: [f32::MAX; 2], fresh: true, ..Default::default() }
@@ -201,38 +222,31 @@ impl People {
 
     /// At a corner: where next? `crossed` after coming over a road.
     fn choose(net: &Net, at: Corner, crossed: bool, rng: &mut Rng) -> Leg {
-        let e = &net.edges[at.edge as usize];
-        let ends = &net.junctions[if at.at_b { e.b } else { e.a } as usize].ends;
-        let n = ends.len();
-        let Some(k) = ends.iter().position(|x| x.edge == at.edge && x.at_b == at.at_b) else {
-            return Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } };
-        };
-        // Looking out along the street, is one on its right?
-        let outward = at.side * if at.at_b { -1.0 } else { 1.0 };
-        let (me, next) = (ends[k], ends[if outward > 0.0 { (k + 1) % n } else { (k + n - 1) % n }]);
-        // The same corner seen from the neighbour's side is on the other hand.
-        let there = Corner { edge: next.edge, at_b: next.at_b, side: -outward * if next.at_b { -1.0 } else { 1.0 } };
-        let came = heading(mul(facing(me.heading), -1.0));
-        let class = |c: u32| net.edges[c as usize].class;
+        let back = Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } };
+        let Some((there, n, [mine, next])) = round(net, at) else { return back };
+        let came = heading(mul(facing(mine), -1.0));
+        let (e, f) = (&net.edges[at.edge as usize], &net.edges[there.edge as usize]);
         let mut picks = [(0.0f32, Leg::Wait { from: at }); 4];
         if n > 1 {
-            let ahead = 1.0 + 1.5 * turn(came, next.heading).cos().max(-0.5);
-            if open(net, next.edge, there.side) {
+            let ahead = 1.0 + 1.5 * turn(came, next).cos().max(-0.5);
+            if open(net, there.edge, there.side) {
                 picks[0] = (if crossed { 1.4 } else { ahead }, Leg::Round { to: there, cross: false });
             }
-            if n > 2 && class(next.edge) != 0 && net.edges[next.edge as usize].cross[next.at_b as usize] && !net.edges[next.edge as usize].tunnel {
-                picks[1] = (if class(next.edge) == 4 { 2.0 } else { 0.9 }, Leg::Round { to: there, cross: true });
+            let beyond = leads(net, Corner { side: -there.side, ..there }, true);
+            if beyond && n > 2 && f.class != 0 && f.cross[there.at_b as usize] && !f.tunnel {
+                picks[1] = (if f.class == 4 { 2.0 } else { 0.9 }, Leg::Round { to: there, cross: true });
             }
         }
-        if !crossed && class(at.edge) != 0 && e.cross[at.at_b as usize] && (n > 2 || n == 1) {
+        let over = leads(net, Corner { side: -at.side, ..at }, true);
+        if over && !crossed && e.class != 0 && e.cross[at.at_b as usize] && (n > 2 || n == 1) {
             picks[2] = (if n == 1 { 0.6 } else { 0.35 }, Leg::Wait { from: at });
         }
         if crossed && open(net, at.edge, at.side) {
-            picks[3] = (1.0, Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } });
+            picks[3] = (1.0, back);
         }
         let total: f32 = picks.iter().map(|p| p.0).sum();
         if total <= 0.0 {
-            return Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } };
+            return back;
         }
         let mut x = rng.unit() * total;
         for (w, leg) in picks {
@@ -241,7 +255,7 @@ impl People {
                 return leg;
             }
         }
-        Leg::Along { edge: at.edge, side: at.side, way: if at.at_b { -1.0 } else { 1.0 } }
+        back
     }
 
     fn enter(p: &mut Person, net: &Net, leg: Leg) {
@@ -804,4 +818,34 @@ fn blank() -> Person {
         now: Pose::default(),
         was_phase: 0.0,
     }
+}
+
+/// Follows everyone who comes to a corner on an open pavement until they walk along one again: how many did, and the closed ones among those.
+#[cfg(test)]
+pub(crate) fn led_along(net: &Net) -> (usize, Vec<(u32, f32)>) {
+    let mut rng = Rng::new(7);
+    let (mut all, mut closed) = (0, vec![]);
+    for edge in (0..net.edges.len() as u32).filter(|e| !net.edges[*e as usize].inner) {
+        for (side, at_b) in [(1.0, false), (1.0, true), (-1.0, false), (-1.0, true)] {
+            for _ in 0..if open(net, edge, side) { 40 } else { 0 } {
+                let (mut leg, mut over) = (People::choose(net, Corner { edge, at_b, side }, false, &mut rng), 0);
+                let on = loop {
+                    let from = match leg {
+                        Leg::Along { edge, side, .. } => break (edge, side),
+                        Leg::Round { to, cross: false } => break (to.edge, to.side),
+                        Leg::Round { to: from, .. } | Leg::Wait { from } => from,
+                        _ => unreachable!(),
+                    };
+                    over += 1;
+                    assert!(over < 200);
+                    leg = People::choose(net, Corner { side: -from.side, ..from }, true, &mut rng);
+                };
+                all += 1;
+                if !open(net, on.0, on.1) {
+                    closed.push(on);
+                }
+            }
+        }
+    }
+    (all, closed)
 }
