@@ -903,8 +903,10 @@ fn a_foot_bridge_is_not_lifted_over_a_tunnel_or_a_higher_bridge() {
         ("a tunnel", r#""highway":"residential","oneway":"both","bridge":false,"tunnel":true,"level":-1"#),
         ("a bridge two levels up", r#""highway":"residential","oneway":"both","bridge":true,"tunnel":false,"level":2"#),
     ] {
-        let high = at(&altered(&l, street, to));
+        let city = altered(&l, street, to);
+        let (high, there) = (at(&city), top(&city));
         assert!(high < 3.5, "{high} m up over {what}");
+        assert!(there > 4.4, "no foot bridge beside {what}: {there} m up");
     }
 }
 
