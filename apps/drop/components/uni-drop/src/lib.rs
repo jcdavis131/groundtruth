@@ -222,7 +222,6 @@ impl Drop {
         // A quarter of a megabyte that only the page needs, and only once.
         self.cover = cell.cover.take().unwrap_or_else(|| vec![0; COVER * COVER * 4]);
         self.city.add(cell);
-        self.life.cells_changed(&self.city);
         let cell = self.city.cell(key).ok_or("the cell was not kept")?;
         self.props.clone_from(&cell.props);
         let mesh = mesh_cell(cell, &self.city);
@@ -237,7 +236,6 @@ impl Drop {
     pub fn layers_done(&mut self) { (self.props, self.cover) = Default::default(); }
     pub fn cell_remove(&mut self, key: CellKey) {
         self.city.remove(key);
-        self.life.cells_changed(&self.city);
     }
 
     fn streets(&self) -> Streets<'_> {
@@ -289,6 +287,8 @@ impl Drop {
         self.player = Player::new([free[0], free[1], z], self.heading.or(along).unwrap_or_else(|| self.widest_view([free[0], free[1], z])));
         self.player.arrive(260.0);
         self.placed = true;
+        // Nobody sees a picture yet: the traffic may take its time once.
+        while !self.life.tend(&self.city, self.player.pos, f32::INFINITY) {}
     }
 
     fn velocity(&self) -> [f32; 2] {
@@ -340,6 +340,7 @@ impl Drop {
         }
         // The signals run by the clock the page draws them with.
         self.life.set_clock(self.clock - dt as f64);
+        self.life.tend(&self.city, self.player.pos, dt);
         self.life.step(&self.city, self.player.pos, self.velocity(), self.player.car.is_some(), dt);
         self.gather();
     }

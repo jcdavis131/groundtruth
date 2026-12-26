@@ -44,6 +44,8 @@ struct Wall {
 #[derive(Clone, Debug)]
 struct Slot {
     cell: Cell,
+    /// How many blocks had been added when this one was.
+    number: u32,
     walls: Vec<Wall>,
     wall_bins: Bins,
     body_bins: Bins,
@@ -54,7 +56,7 @@ struct Slot {
     bank_bins: Bins,
 }
 impl Slot {
-    fn new(cell: Cell) -> Self {
+    fn new(cell: Cell, number: u32) -> Self {
         let mut walls = Vec::new();
         let mut bodies = Vec::with_capacity(cell.buildings.len());
         for (k, b) in cell.buildings.iter().enumerate() {
@@ -83,6 +85,7 @@ impl Slot {
             body_bins: Bins::build(&bodies, true),
             piece_bins: Bins::build(&lines, false),
             cell,
+            number,
             walls,
             pieces,
             banks,
@@ -126,6 +129,7 @@ pub struct RoadHit {
 #[derive(Clone, Debug, Default)]
 pub struct City {
     slots: Vec<Slot>,
+    added: u32,
 }
 
 impl City {
@@ -144,7 +148,8 @@ impl City {
             cell.area.water = Some(water);
         }
         self.join_decks(&mut cell);
-        self.slots.push(Slot::new(cell));
+        self.added += 1;
+        self.slots.push(Slot::new(cell, self.added));
         self.stand();
     }
     /// Puts the props of the last cell on what is under them, now that its ground is settled.
@@ -167,6 +172,10 @@ impl City {
     }
     pub fn cells(&self) -> impl Iterator<Item = &Cell> {
         self.slots.iter().map(|s| &s.cell)
+    }
+    /// Each block with a number that is another one once it has been loaded again, and its box: west, south, east, north.
+    pub fn blocks(&self) -> impl Iterator<Item = (CellKey, u32, [f32; 4])> {
+        self.slots.iter().map(|s| (s.cell.key, s.number, s.cell.area.bounds))
     }
 
     /// Terrain height. None outside the loaded cells, 0 in a cell without terrain.

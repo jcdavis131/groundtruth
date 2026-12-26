@@ -62,14 +62,16 @@ Fixed internal steps of 1/120 s with interpolation; same inputs give the same pa
 ```rust
 #[repr(C)] pub struct Mover { pub pos:[f32;3], pub heading:f32, pub pitch:f32, pub kind:f32 /*0 sedan,1 suv,2 van,3 bus,10 person*/, pub paint:u32 /*rgba8*/, pub phase:f32 /*wheel spin rad or stride 0..1*/ }  // 32 bytes
 pub struct Life { .. }
-impl Life { pub fn new(seed:u32)->Self; pub fn cells_changed(&mut self, city:&City); pub fn step(&mut self, city:&City, player:[f32;3], player_velocity:[f32;2], player_is_car:bool, dt:f32); pub fn movers(&self)->&[Mover];
+impl Life { pub fn new(seed:u32)->Self; pub fn cells_changed(&mut self, city:&City); /* joins the streets of all cells at once */
+  pub fn tend(&mut self, city:&City, player:[f32;3], seconds:f32)->bool; /* joins those of the cells around the player, with the work of that many seconds (INFINITY: all of it); true when done */ pub fn step(&mut self, city:&City, player:[f32;3], player_velocity:[f32;2], player_is_car:bool, dt:f32); pub fn movers(&self)->&[Mover];
   pub fn take_car(&mut self, near:[f32;3], reach:f32)->Option<Mover>;  /* parked or stopped car becomes the player's */ pub fn give_car(&mut self, m:Mover); }
 pub fn model(kind:u8)->(Vec<ModelVertex>,Vec<u32>);  // #[repr(C)] ModelVertex{pos:[f32;3],normal:[i8;4],colour:[u8;4]/*a:255 paint,200 glass,150 tyre,100 head lamp,90 tail lamp,50 skin,40 clothes*/,limb:[f32;2]/*limb id, pivot height*/} 28 bytes; about 900 triangles or fewer
 ```
-Right-hand traffic on the joined road graph (shared OSM node ids), lane keeping, IDM following, yielding at crossings, stops for the player; parked cars along class 3 streets; people on pavements. Up to 90 cars and 120 people within 350 m, spawned out of sight; nothing beyond. Deterministic from seed + address.
+Right-hand traffic on the joined road graph (shared OSM node ids), lane keeping, IDM following, yielding at crossings, stops for the player; parked cars along class 3 streets; people on pavements. Up to 90 cars and 120 people within 350 m, spawned out of sight; nothing beyond.
+The game calls `tend` once a picture with the time the picture stands: a cell joins the network of streets 600 m from the player, and the old network carries the traffic until the next is whole. The next is made with about 1 ms of work per sixtieth of a second on average. The longest step in a fast flight over Austin took 5 to 7 ms at 60 pictures a second, 6 to 9 ms at 30 and 11 to 13 ms at 20 (busy desktop processor): a few stages and the change-over cannot be divided, and the work per picture grows with its time. What was begun is finished before anything newer is looked at. A cell more than 900 m away is left out of the next network, but is no reason to make one. Joining all loaded cells at every change took 0.5 s and more over a dense city. Deterministic from seed + address.
 
 ## wasm `uni-drop` (owner: integrator) and page
-Exports: `memory`, `alloc(len)->ptr`, `release(ptr,len)`, `abi()->i32` (=1), `message_ptr/message_len` (UTF-8 of the last error or JSON status),
+Exports: `memory`, `alloc(len)->ptr`, `release(ptr,len)`, `abi()->i32` (=2), `message_ptr/message_len` (UTF-8 of the last error or JSON status),
 `open(lat,lon,heading,unix_s:f64)->i32`, `wanted()->ptr` (i32: n, then cx,cy pairs, most urgent first, cells not loaded), `request(cx,cy)->ptr` (f64 lat, lon, radius),
 `cell_add(cx,cy,scene_ptr,scene_len,terrain_ptr,terrain_len)->i32` (0 ok, 1 error in message), `mesh()->ptr` (u32: vptr,vbytes,iptr,icount), `cell_remove(cx,cy)`, `to_drop()->ptr` (i32 n, pairs: cells now far away),
 `step(dt, buttons:u32, ahead, side, yaw, pitch, up)`, `frame(aspect)->ptr` (f32 uniforms below), `movers()->ptr` (u32: ptr,count), `model(kind)->ptr` (u32: vptr,vbytes,iptr,icount), `stars()->ptr` (u32: ptr,count; each star f32 x,y,z J2000, magnitude, b-v), `status()` (JSON in message: mode, speed, lat, lon, street heading, heights known/total).

@@ -13,9 +13,9 @@ mod people;
 
 use cars::{Block, Parked, Pose, Sight, Traffic};
 use math::*;
-use net::Net;
+use net::{Making, Net};
 use people::{Other, People};
-use uni_city::City;
+use uni_city::{CellKey, City};
 
 pub use model::{HIP, ModelVertex, SHOULDER, model};
 pub use people::STRIDE;
@@ -24,6 +24,12 @@ pub use people::STRIDE;
 pub const TICK: f32 = 1.0 / 30.0;
 /// A jump longer than this in one step is a new place, not a movement.
 const ELSEWHERE: f32 = 200.0;
+/// A block's streets join the network when the player is this near, and may leave it when this far away, metres. Cars are
+/// about for 350 m around the player and people for 210. Making the next network takes a second or two; the difference is
+/// what a fast flight covers meanwhile. A block that arrives late, or while another network is being made, can come nearer
+/// than 350 m before it has traffic.
+const JOIN: f32 = 600.0;
+const LEAVE: f32 = 900.0;
 
 /// One car or person to draw. `pos` is on the ground under the middle of the body, `pitch` is nose
 /// up, `phase` is wheel turn in radians (0 only for a parked car) or the stride from 0 to 1.
@@ -79,10 +85,17 @@ pub struct Walker {
     pub running: bool,
 }
 
+/// A block, and which loading of it.
+type Loaded = (CellKey, u32);
+
 #[derive(Clone, Debug)]
 pub struct Life {
     seed: u32,
     net: Net,
+    /// The blocks the network is made of.
+    blocks_in: Vec<Loaded>,
+    /// The next network, and the blocks it will be made of.
+    making: Option<(Vec<Loaded>, Making)>,
     traffic: Traffic,
     people: People,
     movers: Vec<Mover>,
@@ -98,11 +111,18 @@ pub struct Life {
     kind: u8,
 }
 
+/// Are they all still loaded as they were?
+fn stand(blocks: &[Loaded], city: &City) -> bool {
+    blocks.iter().all(|&b| city.blocks().any(|(key, number, _)| (key, number) == b))
+}
+
 impl Life {
     pub fn new(seed: u32) -> Self {
         Life {
             seed,
             net: Net::default(),
+            blocks_in: vec![],
+            making: None,
             traffic: Traffic::new(),
             people: People::new(),
             movers: Vec::with_capacity(256),
@@ -117,10 +137,54 @@ impl Life {
         }
     }
 
-    /// Joins the streets of all loaded cells again. Cars and people stay where they are.
+    /// Joins the streets of all loaded cells again, at once. Cars and people stay where they are.
     pub fn cells_changed(&mut self, city: &City) {
-        let before = std::mem::replace(&mut self.net, Net::build(city, self.seed));
-        self.net.prune(self.last.unwrap_or_default());
+        let all = city.blocks().map(|(key, number, _)| (key, number)).collect();
+        self.take_over(all, Net::build(city, self.seed), self.last.unwrap_or_default());
+    }
+
+    /// Keeps the network to the blocks around the player: the one there is stays in use until the next is whole. The work is
+    /// given out by time and not by picture, so that a slow device has the streets ahead as soon as a fast one; `seconds` is how
+    /// long the picture stands. True when nothing is left to do.
+    pub fn tend(&mut self, city: &City, player: P3, seconds: f32) -> bool {
+        if !player.iter().all(|v| v.is_finite()) {
+            return true;
+        }
+        // What was begun is finished, whatever else has come meanwhile: in fast flight something always has. Only a block
+        // that is gone or was loaded again in between makes it useless.
+        let (blocks, mut making) = match self.making.take().filter(|m| stand(&m.0, city)) {
+            Some(begun) => begun,
+            None if self.up_to_date(city, player) => return true,
+            None => {
+                let blocks: Vec<Loaded> = self.around(city, player).collect();
+                let keys = blocks.iter().map(|b| b.0).collect();
+                (blocks, Making::new(keys, self.seed))
+            }
+        };
+        if !making.step(city, seconds) {
+            self.making = Some((blocks, making));
+            return false;
+        }
+        self.take_over(blocks, making.net, player);
+        self.up_to_date(city, player)
+    }
+    /// The blocks that belong in the network with the player there.
+    fn around<'a>(&'a self, city: &'a City, player: P3) -> impl Iterator<Item = Loaded> + 'a {
+        city.blocks().filter_map(move |(key, number, [w, s, e, n])| {
+            let [x, y] = [(w - player[0]).max(player[0] - e).max(0.0), (s - player[1]).max(player[1] - n).max(0.0)];
+            let known = self.blocks_in.iter().any(|b| b.0 == key);
+            (x.hypot(y) < if known { LEAVE } else { JOIN }).then_some((key, number))
+        })
+    }
+    /// Does the network have all it should? A block far behind is no reason to make another: it goes with the next one that comes.
+    fn up_to_date(&self, city: &City, player: P3) -> bool {
+        stand(&self.blocks_in, city) && self.around(city, player).all(|b| self.blocks_in.contains(&b))
+    }
+
+    fn take_over(&mut self, blocks: Vec<Loaded>, net: Net, player: P3) {
+        (self.blocks_in, self.making) = (blocks, None);
+        let before = std::mem::replace(&mut self.net, net);
+        self.net.prune(player);
         self.traffic.rebuilt(&before, &self.net, &mut self.drive_rng);
         self.people.rebuilt(&self.net);
     }
