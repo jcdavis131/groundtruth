@@ -391,7 +391,10 @@ impl Reading {
                     notes.push(format!("{low} foot bridge{} left out: too short to rise over the street below.", if low == 1 { " was" } else { "s were" }));
                 }
                 if many > 0 {
-                    notes.push(format!("{many} foot bridge{} left out: more crossings than a block can hold.", if many == 1 { " was" } else { "s were" }));
+                    notes.push(format!(
+                        "{many} foot bridge{} left out: crossing or leading to more than a block can hold.",
+                        if many == 1 { " was" } else { "s were" }
+                    ));
                 }
                 let (roads, foot) = (streets::clip(core::mem::take(ways), cell.area.exact, near), streets::clip(core::mem::take(paths), cell.area.exact, near));
                 (cell.roads, cell.area.ways, cell.area.origin) = roads;

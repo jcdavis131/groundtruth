@@ -316,7 +316,47 @@ fn made_up_foot_streets_neither_crash_nor_stall() {
         let (i, k) = (n / 36, n % 36);
         [web(40_000 + 2 * n, [i, k], [i + 1, k]), web(40_001 + 2 * n, [i, k], [i, k + 1])]
     });
+    // It passes under a bridge two hundred times and is joined to it, so none of that is a crossing. A thousand more nodes lie elsewhere.
+    let mut passes: Vec<[f64; 2]> = (0..200).map(|k| [if k % 2 == 0 { -3.0 } else { 3.0 }, 0.0]).collect();
+    passes.extend((0..1000).map(|k| [(k % 200) as f64 * 4.0 - 400.0, 40.0 + (k / 200) as f64 * 14.0]));
+    passes.push([0.0, 0.0]);
+    let passes = road(&f, 11, &(0..1200).map(|k| 70_000 + k).chain([7]).collect::<Vec<i64>>(), &passes, "residential");
+    let mut joined: Vec<[f64; 2]> = (0..300).map(|k| [0.01, if k % 2 == 0 { -0.05 } else { 0.05 }]).collect();
+    joined.push([0.0, 0.0]);
+    let joined = deck(12, &(0..300).map(|k| 80_000 + k).chain([7]).collect::<Vec<i64>>(), near(&joined));
+    // One node in very many places, nine kilometres away.
+    let away = |n: usize, y: f64| (0..n).map(|k| [9000.0 + (k % 2) as f64, y]).collect::<Vec<_>>();
+    let on_one_node = |id: usize| on_the_ground(deck(id, &[7; 2000], near(&away(2000, id as f64))));
+    // Bridges over ten streets lead to a node where 25,000 more begin, each of those in a place of its own.
+    let mut hub: Vec<Value> = (0..800)
+        .map(|k| {
+            let (x, y) = ((k % 10) as f64 * 90.0 - 406.0, (k / 10) as f64 * 11.0 - 440.0);
+            deck(50_000 + k, &[7, 300_000 + k as i64], near(&[[x, y], [x + 12.0, y]]))
+        })
+        .collect();
+    hub.extend((0..25_000).map(|k| {
+        let (x, y) = ((k % 160) as f64 * 35.0 - 2800.0, 1200.0 + (k / 160) as f64 * 14.0);
+        deck(60_000 + k, &[7, 400_000 + k as i64], near(&[[x, y], [x + 5.0, y]]))
+    }));
     let cases: Vec<(&str, Vec<Value>, Vec<Value>)> = vec![
+        ("a bridge joined to a street that passes under it 200 times", vec![passes], vec![joined]),
+        ("one node 40,000 times in twenty foot streets", vec![], (0..20).map(|k| on_one_node(20 + k)).collect()),
+        ("one node 40,000 times in one street", vec![road(&f, 10, &[7; 40_000], &away(40_000, 0.0), "residential")], vec![]),
+        (
+            "800 bridges that lead to 25,000 more",
+            (0..10)
+                .map(|k| {
+                    road(
+                        &f,
+                        10 + k,
+                        &[9000 + 2 * k as i64, 9001 + 2 * k as i64],
+                        &[[k as f64 * 90.0 - 400.0, -460.0], [k as f64 * 90.0 - 400.0, 460.0]],
+                        "residential",
+                    )
+                })
+                .collect(),
+            hub,
+        ),
         ("44,100 crossings of bridges and streets", grids, over),
         ("a web of 2,592 decks over eighteen streets", lines(18, 10.0), net.collect()),
         ("a star of 3,000 bridges over a street round its middle", vec![ring(8.0)], star(3000, 60.0)),
@@ -357,10 +397,10 @@ fn made_up_foot_streets_neither_crash_nor_stall() {
         assert!(began.elapsed().as_secs_f64() < 6.0, "{what} took {:?}", began.elapsed());
         assert!(c.buildings.len() == 1 && !c.roads.is_empty(), "{what}");
         // A bridge that was not looked at to its end is not there, and that is said.
-        let said = c.notes.iter().any(|n| n.contains("more crossings than a block can hold"));
+        let said = c.notes.iter().any(|n| n.contains("leading to more than a block can hold"));
         assert_eq!(
             said,
-            ["44,100", "a star of 3,000 short", "bridges across the world", "1,500 bridges"].iter().any(|w| what.starts_with(w)),
+            ["44,100", "a star of 3,000 short", "bridges across the world", "1,500 bridges", "800 bridges"].iter().any(|w| what.starts_with(w)),
             "{what}: {:?}",
             c.notes
         );
@@ -402,6 +442,39 @@ fn a_crowded_block_keeps_all_of_its_streets() {
     assert!(counted[0] >= 40 && counted[1] >= 120 && counted[2] >= 35, "{counted:?} streets, foot streets and bridges, {:?}", cell.notes);
 }
 
+/// More streets than a block can hold, once for cars and once on foot. What is left out is said, and it does not depend on the order
+/// of the reply, since two blocks that both reach there have to leave out the same.
+#[test]
+fn what_is_too_much_is_left_out_by_number_and_said() {
+    let (key, f) = (CellKey::at(LAT, LON), Frame::new(LAT, LON));
+    let line = |id: usize, kind: &str| {
+        // All over one spot, each a little further on, so that every one can be told by its place.
+        let y = (id % 1000) as f64 * 0.02;
+        road(&f, id, &[2 * id as i64, 2 * id as i64 + 1], &[[-300.0, y], [300.0, y]], kind)
+    };
+    for (kind, note) in [
+        ("residential", " streets were left out: more than a block can hold."),
+        ("footway", " streets for people on foot were left out: more than a block can hold."),
+    ] {
+        let ways: Vec<Value> = (0..300).map(|k| line(1000 + k * 7 % 300, kind)).collect();
+        let left = |ways: Vec<Value>| {
+            let (roads, foot) = if kind == "footway" { (vec![], ways) } else { (ways, vec![]) };
+            let mut reply: Value = serde_json::from_slice(&scene(roads, vec![])).expect("json");
+            reply["data"]["schema"] = json!("arxiviq.scene/3");
+            reply["data"]["footways"] = json!(foot);
+            let c = parse_cell(&mut f.clone(), key, reply.to_string().as_bytes(), None).expect("cell");
+            let mut at: Vec<i32> = c.roads.iter().chain(&c.paths).map(|r| (r.points[0][1] * 100.0).round() as i32).collect();
+            at.sort_unstable();
+            at.dedup();
+            assert!(c.notes.contains(&format!("{}{note}", 300 - at.len())), "{} are left: {:?}", at.len(), c.notes);
+            at
+        };
+        let (one, other) = (left(ways.clone()), left(ways.into_iter().rev().collect()));
+        assert!(one == other, "{kind}: {} and {} are left", one.len(), other.len());
+        assert!((50..250).contains(&one.len()) && one[0] == 0, "{kind}: {} are left, the first at {}", one.len(), one[0]);
+    }
+}
+
 /// Twenty bridges over a hundred streets each are left out. Ten over one street elsewhere stay.
 #[test]
 fn a_bridge_over_too_much_takes_no_other_with_it() {
@@ -415,7 +488,7 @@ fn a_bridge_over_too_much_takes_no_other_with_it() {
     let long = (0..20).map(|k| deck(1000 + k, [-60.0, 260.0], k as f64 * 10.0 - 250.0));
     reply["data"]["footways"] = json!(long.chain((0..10).map(|k| deck(2000 + k, [-210.0, -90.0], k as f64 * 20.0))).collect::<Vec<_>>());
     let cell = parse_cell(&mut f.clone(), key, reply.to_string().as_bytes(), None).expect("cell");
-    assert!(cell.notes.iter().any(|n| n.starts_with("20 foot bridges were left out: more crossings")), "{:?}", cell.notes);
+    assert!(cell.notes.iter().any(|n| n.starts_with("20 foot bridges were left out: crossing")), "{:?}", cell.notes);
     let bridges = cell.paths.iter().filter(|p| p.bridge).count();
     assert!(bridges == 10, "{bridges} bridges, {:?}", cell.notes);
 }

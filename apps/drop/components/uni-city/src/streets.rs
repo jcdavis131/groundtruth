@@ -132,7 +132,7 @@ pub(crate) fn split(ways: Vec<Way>, streets: &HashSet<i64>, block: [f64; 4]) -> 
                 2 => -1e6,
                 _ => {
                     let half = out[k].half as f64;
-                    let far = arms.iter().filter_map(|&(o, e)| {
+                    let far = arms.iter().take(ARMS).filter_map(|&(o, e)| {
                         let (sin, cos) = ((d[0] * e[1] - d[1] * e[0]).abs(), (d[0] * e[0] + d[1] * e[1]).abs());
                         (sin > 0.35).then(|| (out[o].half as f64 + half * cos) / sin)
                     });
@@ -191,6 +191,9 @@ fn beyond(p: P2, [w, s, e, n]: [f64; 4]) -> f64 {
     (w - p[0]).max(p[0] - e).max(0.0).hypot((s - p[1]).max(p[1] - n).max(0.0))
 }
 
+/// Of the ways that begin at one node no more than these are looked at. The most in 51 recorded blocks is 11, in Tokyo.
+const ARMS: usize = 200;
+
 /// Which of these ways are more than a real block holds. Every step of a block's making compares streets with those beside them, so
 /// what they cost is the sum over all spots of the square of how much lies there.
 pub(crate) struct Crowd {
@@ -199,7 +202,8 @@ pub(crate) struct Crowd {
     squares: HashMap<[i32; 2], usize>,
 }
 impl Crowd {
-    // The fullest of 51 recorded blocks has 132,000 on foot, in Venice, and 21,000 for cars, which are wider, in Hong Kong.
+    // The fullest of 51 recorded blocks, about 17 of them more or less whole, has 132,000 on foot, round a labyrinth in Venice, whose
+    // alleys have 59,000. For cars it is 21,000, in Hong Kong. Those are wider.
     pub(crate) const ON_FOOT: usize = 1_000_000;
     pub(crate) const FOR_CARS: usize = 500_000;
     pub(crate) fn new(block: [f64; 4], most: usize) -> Self {
@@ -248,7 +252,7 @@ pub(crate) fn narrow(ways: &mut [Way], walls: &[(F2, F2)], area: [f64; 4]) -> (u
     for w in ways.iter_mut().filter(|w| !w.raised() && !w.tunnel) {
         let least = if w.class == FOOT { NARROWEST_ON_FOOT } else { NARROWEST };
         let mut gap = w.half + 0.1;
-        for pair in w.points.windows(2) {
+        'way: for pair in w.points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let steps = ((b[0] - a[0]).hypot(b[1] - a[1]) / 1.0).ceil().max(1.0) as usize;
             let Some((from, to)) = within(a, b, near) else { continue };
@@ -258,8 +262,12 @@ pub(crate) fn narrow(ways: &mut [Way], walls: &[(F2, F2)], area: [f64; 4]) -> (u
                 bins.near([p[0] - gap, p[1] - gap], [p[0] + gap, p[1] + gap], |i| {
                     let (u, v) = walls[i as usize];
                     gap = gap.min(dist2(p, closest(p, u, v).0).sqrt());
-                    true
+                    gap - 0.1 >= least
                 });
+                // It gets no narrower than that, however close the next wall is.
+                if gap - 0.1 < least {
+                    break 'way;
+                }
             }
         }
         let room = gap - 0.1;
@@ -304,7 +312,7 @@ fn runs(ways: &[Way], streets: &[Way]) -> HashMap<usize, [f64; 2]> {
             let lead = |node: i64, a: P2, b: P2| {
                 let u = toward(a, b);
                 // One that goes on straight ahead is left at once.
-                let beside = decks[&node].iter().filter(|(d, _)| u[0] * d[0] + u[1] * d[1] > -0.3);
+                let beside = decks[&node].iter().take(ARMS).filter(|(d, _)| u[0] * d[0] + u[1] * d[1] > -0.3);
                 beside.map(|(d, edge)| edge / (u[0] * d[1] - u[1] * d[0]).abs().max(0.35)).fold(0.0, f64::max)
             };
             let ([a, b], len) = (w.ends(), w.length());
@@ -326,6 +334,9 @@ struct Over {
 /// The streets that a deck may cross, to be found by their place.
 struct Below<'a> {
     streets: &'a [Way],
+    /// Which node lies on which of them, and all of those nodes.
+    on: HashSet<(i64, usize)>,
+    nodes: HashSet<i64>,
     /// Street and point of each stretch.
     which: Vec<(usize, usize)>,
     bins: Bins,
@@ -339,7 +350,9 @@ impl<'a> Below<'a> {
         };
         let (which, lines): (Vec<_>, Vec<_>) =
             open.flat_map(|(k, w)| (1..w.points.len()).filter_map(move |i| Some(((k, i), part(w.points[i - 1], w.points[i])?)))).unzip();
-        Self { streets, which, bins: Bins::build(&lines, false) }
+        let on: HashSet<_> = streets.iter().enumerate().filter(|(_, w)| !w.tunnel).flat_map(|(k, w)| w.nodes.iter().map(move |n| (*n, k))).collect();
+        let nodes = on.iter().map(|o| o.0).collect();
+        Self { streets, on, nodes, which, bins: Bins::build(&lines, false) }
     }
 }
 
@@ -356,6 +369,7 @@ fn crossed(ways: &[Way], below: &Below, ground: impl Fn(P2) -> f32) -> (Vec<Over
     let mut tries = 0;
     for (way, w) in ways.iter().enumerate().filter(|(_, w)| w.raised()) {
         let first = out.len();
+        let joints: Vec<(i64, P2)> = w.nodes.iter().copied().zip(w.points.iter().copied()).filter(|(n, _)| below.nodes.contains(n)).collect();
         for i in 1..w.points.len() {
             if tries >= TRIES || out.len() >= MOST.min(first + ON_ONE) {
                 break;
@@ -380,7 +394,10 @@ fn crossed(ways: &[Way], below: &Below, ground: impl Fn(P2) -> f32) -> (Vec<Over
                 if street.raised() && street.level == w.level && top - f64::from(ground(at)) > 0.7 * CLEAR {
                     return tries < TRIES;
                 }
-                let joined = w.nodes.iter().zip(&w.points).any(|(n, p)| (p[0] - at[0]).hypot(p[1] - at[1]) < 0.1 && street.nodes.contains(n));
+                let joined = joints.iter().any(|(n, p)| {
+                    tries += 1;
+                    (p[0] - at[0]).abs() < 0.1 && (p[0] - at[0]).hypot(p[1] - at[1]) < 0.1 && below.on.contains(&(*n, k))
+                });
                 if !joined {
                     let (long, wide) = (d[0].hypot(d[1]), f[0].hypot(f[1]));
                     let (sin, cos) = ((turn / (long * wide)).abs().max(0.2), ((d[0] * f[0] + d[1] * f[1]) / (long * wide)).abs());
@@ -445,8 +462,9 @@ fn lift(
     house: impl Fn(i64) -> bool,
     free: impl Fn(i64) -> f64,
 ) -> Result<Vec<(usize, Lift)>, Option<Vec<i64>>> {
-    // The most on the real map, in Hong Kong, is 79.
+    // The most on the real map, in Hong Kong, is 79. And no more of the ways between them than this.
     const LEADS: usize = 400;
+    const LED: usize = 10 * LEADS;
     // A whole number in the order of the metres, as in `f64::total_cmp`. They are below zero where the street reaches beyond a deck's end.
     let swap = |b: i64| b ^ (((b >> 63) as u64) >> 1) as i64;
     let key = |d: f64| swap(d.to_bits() as i64);
@@ -479,7 +497,12 @@ fn lift(
                         steep.push(n);
                     }
                 } else if z > free(n) {
-                    for &k in at.get(&n).into_iter().flatten().filter(|k| **k != over.way) {
+                    let arms = at.get(&n).map_or(&[][..], Vec::as_slice);
+                    many = touched.len() + arms.len() > LED;
+                    if many {
+                        break;
+                    }
+                    for &k in arms.iter().filter(|k| **k != over.way) {
                         let [a, b] = ways[k].ends();
                         open.push(Reverse((key(d + far(k)), if a == n { b } else { a })));
                         touched.push(k);

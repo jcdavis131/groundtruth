@@ -679,7 +679,6 @@ fn steps_from_the_side_of_a_deck_can_be_climbed() {
     }
 }
 
-/// On one side there is room for a long ramp, on the other the way on lies on the ground right behind the kerb.
 /// At one end a flight of steps leads off a stub of the deck and crosses a side street too low, so it is left out. The stub then
 /// leads nowhere and goes too, and the bridge stays: it has steps of its own at that end.
 #[test]
@@ -757,6 +756,7 @@ fn a_foot_bridge_does_not_take_the_next_one_along() {
     assert!(second > 4.4, "{second} m over the second street");
 }
 
+/// On one side there is room for a long ramp, on the other the way on lies on the ground right behind the kerb.
 #[test]
 fn a_foot_bridge_with_no_room_on_one_side_is_left_out() {
     for (west, east) in [(7.0, 60.0), (60.0, 7.0)] {
