@@ -161,6 +161,15 @@ fn before_the_mirror(mirrored: bool) -> City {
     let turned = |x: f32| if mirrored { -x } else { x };
     let mut cell = uni_city::Cell::empty(&frame, key);
     (cell.roads, cell.buildings, cell.crossings) = (real.roads.clone(), real.buildings.clone(), real.crossings.clone());
+    // Far outside, what Austin's middle has none of: two crossings so close that they become one, with two ways between them.
+    for (k, (half_width, apart)) in [(5.0, 14.0), (5.0, 22.0), (3.0, 14.0), (3.0, 18.0)].into_iter().enumerate() {
+        let at = |id: i64, x: f32, y: f32| ([1500.0 + 400.0 * k as f32 + x, y, 0.0], -(10 * k as i64 + id));
+        let (a, b) = (at(1, 0.0, 0.0), at(2, 0.0, apart));
+        for line in [[at(3, -80.0, 0.0), a], [a, b], [b, at(4, 80.0, apart)], [at(5, 0.0, -80.0), a], [b, at(6, 0.0, apart + 80.0)]] {
+            let (points, nodes) = line.into_iter().unzip();
+            cell.roads.push(uni_city::Road { points, nodes, half_width, class: 2, oneway: 0, ..real.roads[0].clone() });
+        }
+    }
     cell.roads.iter_mut().flat_map(|r| &mut r.points).for_each(|p| p[0] = turned(p[0]));
     for ring in cell.buildings.iter_mut().flat_map(|b| &mut b.rings) {
         ring.iter_mut().for_each(|p| p[0] = turned(p[0]));
