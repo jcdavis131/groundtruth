@@ -13,9 +13,9 @@ mod people;
 
 use cars::{Block, Parked, Pose, Sight, Traffic};
 use math::*;
-use net::Net;
+use net::{Making, Net};
 use people::{Other, People};
-use uni_city::City;
+use uni_city::{CellKey, City};
 
 pub use model::{HIP, ModelVertex, SHOULDER, model};
 pub use people::STRIDE;
@@ -24,6 +24,10 @@ pub use people::STRIDE;
 pub const TICK: f32 = 1.0 / 30.0;
 /// A jump longer than this in one step is a new place, not a movement.
 const ELSEWHERE: f32 = 200.0;
+/// A block's streets join the network when the player is this near, and leave it when this far away, metres. Cars are
+/// about for 350 m around the player and people for 210, so nobody sees where the network ends.
+const JOIN: f32 = 600.0;
+const LEAVE: f32 = 900.0;
 
 /// One car or person to draw. `pos` is on the ground under the middle of the body, `pitch` is nose
 /// up, `phase` is wheel turn in radians (0 only for a parked car) or the stride from 0 to 1.
@@ -79,10 +83,17 @@ pub struct Walker {
     pub running: bool,
 }
 
+/// A block, and which loading of it.
+type Loaded = (CellKey, u32);
+
 #[derive(Clone, Debug)]
 pub struct Life {
     seed: u32,
     net: Net,
+    /// The blocks the network is made of.
+    blocks_in: Vec<Loaded>,
+    /// The next network, and the blocks it will be made of.
+    making: Option<(Vec<Loaded>, Making)>,
     traffic: Traffic,
     people: People,
     movers: Vec<Mover>,
@@ -103,6 +114,8 @@ impl Life {
         Life {
             seed,
             net: Net::default(),
+            blocks_in: vec![],
+            making: None,
             traffic: Traffic::new(),
             people: People::new(),
             movers: Vec::with_capacity(256),
@@ -117,10 +130,51 @@ impl Life {
         }
     }
 
-    /// Joins the streets of all loaded cells again. Cars and people stay where they are.
+    /// Joins the streets of all loaded cells again, at once. Cars and people stay where they are.
     pub fn cells_changed(&mut self, city: &City) {
-        let before = std::mem::replace(&mut self.net, Net::build(city, self.seed));
-        self.net.prune(self.last.unwrap_or_default());
+        let all = city.blocks().map(|(key, number, _)| (key, number)).collect();
+        self.take_over(all, Net::build(city, self.seed), self.last.unwrap_or_default());
+    }
+
+    /// Keeps the network to the blocks around the player, with a little work at each call: the one there is stays in use
+    /// until the next is whole. True when nothing is left to do.
+    pub fn tend(&mut self, city: &City, player: P3) -> bool {
+        if !player.iter().all(|v| v.is_finite()) {
+            return true;
+        }
+        let going = self.making.as_ref().map_or(&self.blocks_in, |m| &m.0);
+        let near = |(key, number, [w, s, e, n]): (CellKey, u32, [f32; 4])| {
+            let [x, y] = [(w - player[0]).max(player[0] - e).max(0.0), (s - player[1]).max(player[1] - n).max(0.0)];
+            let known = self.blocks_in.iter().chain(going).any(|b| b.0 == key);
+            (x.hypot(y) < if known { LEAVE } else { JOIN }).then_some((key, number))
+        };
+        let as_wanted = |blocks: &[Loaded]| {
+            let mut n = 0;
+            city.blocks().filter_map(near).all(|b| (n += 1, blocks.contains(&b)).1) && n == blocks.len()
+        };
+        if as_wanted(&self.blocks_in) {
+            self.making = None;
+            return true;
+        }
+        if self.making.as_ref().is_none_or(|m| !as_wanted(&m.0)) {
+            let blocks: Vec<Loaded> = city.blocks().filter_map(near).collect();
+            let keys = blocks.iter().map(|b| b.0).collect();
+            self.making = Some((blocks, Making::new(keys, self.seed)));
+        }
+        if let Some((blocks, mut making)) = self.making.take() {
+            if !making.step(city) {
+                self.making = Some((blocks, making));
+                return false;
+            }
+            self.take_over(blocks, making.net, player);
+        }
+        true
+    }
+
+    fn take_over(&mut self, blocks: Vec<Loaded>, net: Net, player: P3) {
+        (self.blocks_in, self.making) = (blocks, None);
+        let before = std::mem::replace(&mut self.net, net);
+        self.net.prune(player);
         self.traffic.rebuilt(&before, &self.net, &mut self.drive_rng);
         self.people.rebuilt(&self.net);
     }

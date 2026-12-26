@@ -1,7 +1,7 @@
 //! Checks of the network itself on real streets: every path open to cars is smooth, on tarmac and clear of strangers.
 
 use crate::math::*;
-use crate::net::{Net, Path, Way};
+use crate::net::{Near, Net, Path, Slot, Way};
 use uni_city::{CellKey, City, Frame};
 
 fn austin() -> City {
@@ -94,4 +94,35 @@ fn nobody_waits_to_cross_in_the_mouth_of_another_street() {
         }
     }
     assert!(seen > 500, "only {seen} kerbs to cross from");
+}
+
+#[test]
+fn looking_in_squares_finds_what_asking_every_path_finds() {
+    let city = austin();
+    let net = Net::build(&city, 1);
+    let mut near = Near::default();
+    (0..net.paths.len() as u32).for_each(|i| near.put(&net, i));
+    let ways = open(&net);
+    // Every lane and turn against that place.
+    let plain = |c: &Slot| !ways.iter().any(|(i, _)| [-1.6, 0.0, 1.6].iter().any(|k| net.nearest(*i, add(flat(c.pos), mul(facing(c.heading), *k))).1 < 1.95));
+    // The places cars are parked at, before those in the way are taken out.
+    let mut all = Net { slots: vec![], ..net.clone() };
+    (0..all.edges.len()).for_each(|i| all.kerbside(&city, 1, i));
+    let kept: Vec<P3> = all.slots.iter().filter(|c| plain(c)).map(|c| c.pos).collect();
+    assert!(kept.len() > 300 && all.slots.len() > kept.len(), "{} of {} places", kept.len(), all.slots.len());
+    assert_eq!(net.slots.iter().map(|c| c.pos).collect::<Vec<_>>(), kept);
+    // And places right beside lanes and turns, also those that are closed.
+    let (mut free, mut tried) = (0, 0);
+    for (i, p) in net.paths.iter().enumerate().filter(|(i, p)| p.way != Way::Centre && (p.closed || i % 9 == 0)) {
+        for (k, x) in points(&net, p).iter().enumerate().step_by(4) {
+            let along = net.along(i as u32, net.nearest(i as u32, flat(*x)).0);
+            for off in [0.3, 1.9, 2.0, 2.6] {
+                let at = add(flat(*x), mul(right(along), if k % 8 == 0 { off } else { -off }));
+                let c = Slot { pos: [at[0], at[1], x[2]], heading: along[0].atan2(along[1]) + off, ..net.slots[0] };
+                assert_eq!(net.clear(&near, &c), plain(&c), "{off} m beside path {i} at {at:?}");
+                (free, tried) = (free + usize::from(plain(&c)), tried + 1);
+            }
+        }
+    }
+    assert!(free > 100 && tried > 2 * free, "{free} of {tried} free");
 }

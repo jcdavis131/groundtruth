@@ -7,7 +7,8 @@
 use crate::cars::{GAP, SIZE};
 use crate::math::*;
 use std::collections::HashMap;
-use uni_city::{City, Crossing};
+use std::hash::{BuildHasherDefault, Hasher};
+use uni_city::{CellKey, City, Crossing};
 
 pub const NONE: u32 = u32::MAX;
 const STEP: f32 = 1.5;
@@ -402,20 +403,11 @@ impl Net {
         self.paths.len() as u32 - 1
     }
 
+    /// The streets of all blocks in one go. `Making` does the same in steps.
     pub fn build(city: &City, seed: u32) -> Net {
-        let mut net = Net::default();
-        let (pieces, open, ids) = pieces(city);
-        net.chain(pieces, open.len());
-        let home = net.cross(&open);
-        net.lights(city, &ids, &home);
-        net.lanes(city);
-        net.connect(city);
-        net.close_overlaps();
-        net.swing_buses();
-        net.pace();
-        net.pavements(city);
-        net.kerbside(city, seed);
-        net
+        let mut making = Making::new(city.cells().map(|c| c.key).collect(), seed);
+        while !making.step(city) {}
+        making.net
     }
 
     /// Joins pieces through nodes where a street merely continues.
@@ -641,10 +633,10 @@ impl Net {
             && dot(unit(d(&list[0])), unit(d(&list[1]))) < -0.8
     }
 
-    fn lanes(&mut self, city: &City) {
-        for i in 0..self.edges.len() {
+    fn lanes(&mut self, city: &City, i: usize) {
+        {
             if self.edges[i].inner {
-                continue;
+                return;
             }
             let e = self.edges[i].clone();
             let plan = plan(e.half, e.class, e.oneway);
@@ -775,7 +767,8 @@ impl Net {
         round(&line, 6.0)
     }
 
-    fn connect(&mut self, city: &City) {
+    /// Which lanes and inner streets belong to each crossing.
+    fn ways(&self) -> Ways {
         let lanes = self.paths.len() as u32;
         let mut into: Vec<Vec<u32>> = vec![vec![]; self.junctions.len()];
         let mut out: Vec<Vec<u32>> = vec![vec![]; self.junctions.len()];
@@ -794,13 +787,18 @@ impl Net {
             let e = &self.edges[p.from as usize];
             out[if p.forward { e.a } else { e.b } as usize].push(i);
         }
-        for j in 0..self.junctions.len() {
+        Ways { into, out, inner, ends }
+    }
+
+    /// The turns through one crossing.
+    fn connect(&mut self, city: &City, Ways { into, out, inner, ends }: &Ways, j: usize) {
+        {
             // Where the loaded streets end nobody turns round: more may load at any moment.
             if self.junctions[j].open && self.junctions[j].ends.len() == 1 {
                 for &i in &into[j] {
                     self.paths[i as usize].exit = true;
                 }
-                continue;
+                return;
             }
             for &from in &into[j] {
                 let a = self.paths[from as usize].clone();
@@ -815,7 +813,7 @@ impl Net {
                     }
                     let other = self.place_in(b.from, !b.forward, 0.0);
                     if let std::collections::hash_map::Entry::Vacant(v) = routes.entry(b.from * 2 + u32::from(b.forward)) {
-                        let Some(r) = self.through(&inner[j], node, other, &ends) else { continue };
+                        let Some(r) = self.through(&inner[j], node, other, ends) else { continue };
                         v.insert(r);
                     }
                     let bend = turn(heading(da), heading(self.along(to, 0.0)));
@@ -934,50 +932,38 @@ impl Net {
         found
     }
 
-    /// Two paths that run through each other without a shared crossing cannot both carry cars.
-    fn close_overlaps(&mut self) {
-        const CELL: f32 = 4.0;
+    /// Pairs of paths, this one and another, that run through each other without a shared crossing: they cannot both carry cars.
+    fn overlaps(&self, near: &Near, i: u32, hits: &mut Vec<(u32, u32)>) {
         const APART: f32 = 2.2;
         // Bodies swing wide in a turn.
         const TURNING: f32 = 2.55;
-        let key = |p: P2| ((p[0] / CELL).floor() as i32, (p[1] / CELL).floor() as i32);
-        let mut order: Vec<((i32, i32), u32, u32)> = vec![];
-        for (i, p) in self.paths.iter().enumerate().filter(|(_, p)| p.way != Way::Centre) {
-            for k in p.start..p.start + p.n {
-                order.push((key(flat(self.points[k as usize])), i as u32, k));
-            }
-        }
-        order.sort_unstable();
-        let mut cells: HashMap<(i32, i32), (u32, u32)> = HashMap::with_capacity(order.len() / 2);
-        let mut runs: Vec<((i32, i32), u32, u32)> = vec![];
-        for run in order.chunk_by(|a, b| a.0 == b.0) {
-            let from = runs.last().map_or(0, |r| r.2);
-            let to = from + run.len() as u32;
-            cells.insert(run[0].0, (from, to));
-            runs.push((run[0].0, from, to));
+        let o = &self.paths[i as usize];
+        if o.way == Way::Centre {
+            return;
         }
         let mut last = (NONE, NONE);
-        let mut hits: Vec<(u32, u32)> = vec![];
-        for (at, from, to) in runs {
+        for k in o.start..o.start + o.n {
+            let x = self.points[k as usize];
+            let at = Near::key(flat(x));
             for (dx, dy) in [(0, 0), (1, 0), (1, 1), (0, 1), (-1, 1)] {
-                let Some(&(a, b)) = cells.get(&(at.0 + dx, at.1 + dy)) else { continue };
-                for o in &order[from as usize..to as usize] {
-                    for q in &order[a as usize..b as usize] {
-                        let pair = (o.1.min(q.1), o.1.max(q.1));
-                        if q.1 == o.1 || pair == last {
-                            continue;
-                        }
-                        let (x, y) = (self.points[o.2 as usize], self.points[q.2 as usize]);
-                        let turning = self.paths[o.1 as usize].way == Way::Turn || self.paths[q.1 as usize].way == Way::Turn;
-                        let near = dist(flat(x), flat(y)) < if turning { TURNING } else { APART };
-                        if near && (x[2] - y[2]).abs() < 3.0 && self.strangers(pair.0, pair.1) {
-                            last = pair;
-                            hits.push(pair);
-                        }
+                for (q, m) in near.at((at.0 + dx, at.1 + dy)) {
+                    let pair = (i.min(q), i.max(q));
+                    if q == i || pair == last {
+                        continue;
+                    }
+                    let y = self.points[m as usize];
+                    let turning = o.way == Way::Turn || self.paths[q as usize].way == Way::Turn;
+                    let close = dist(flat(x), flat(y)) < if turning { TURNING } else { APART };
+                    if close && (x[2] - y[2]).abs() < 3.0 && self.strangers(pair.0, pair.1) {
+                        last = pair;
+                        hits.push(pair);
                     }
                 }
             }
         }
+    }
+
+    fn close(&mut self, mut hits: Vec<(u32, u32)>) {
         hits.sort_unstable();
         hits.dedup();
         // The street that matters less gives way; a turn before a lane at the same crossing.
@@ -1050,9 +1036,9 @@ impl Net {
 
     /// Tries every turn with a bus's body and closes to buses those that sweep over a
     /// neighbouring lane or over the kerb where people stand and walk.
-    fn swing_buses(&mut self) {
+    fn swing_buses(&mut self, j: usize) {
         let [long, wide, base, _] = SIZE[3];
-        for j in 0..self.junctions.len() {
+        {
             let turns = self.junctions[j].turns.clone();
             let mut lanes: Vec<u32> = turns.iter().flat_map(|t| [self.paths[*t as usize].from, self.paths[*t as usize].to]).collect();
             lanes.sort_unstable();
@@ -1113,9 +1099,8 @@ impl Net {
     }
 
     /// Speeds from how sharply each path bends, held low enough before each bend.
-    fn pace(&mut self) {
-        self.speed = vec![0.0; self.points.len()];
-        for i in 0..self.paths.len() {
+    fn pace(&mut self, i: usize) {
+        {
             let p = self.paths[i].clone();
             let at = |k: u32| flat(self.points[(p.start + k.min(p.n - 1)) as usize]);
             let mut next = f32::MAX;
@@ -1135,11 +1120,11 @@ impl Net {
     }
 
     /// Opens a pavement where most of it is clear of buildings and of other streets.
-    fn pavements(&mut self, city: &City) {
-        for i in 0..self.edges.len() {
+    fn pavements(&mut self, city: &City, i: usize) {
+        {
             let e = &self.edges[i];
             if e.inner || !(1..=3).contains(&e.class) || e.tunnel {
-                continue;
+                return;
             }
             let (l, c) = (self.paths[e.centre as usize].len, e.centre);
             let mut open = [false; 2];
@@ -1157,9 +1142,13 @@ impl Net {
             }
             self.edges[i].walk = open;
         }
-        for i in 0..self.edges.len() {
+    }
+
+    /// Whether both kerbs can be reached to cross at the ends of a street.
+    fn cross_here(&mut self, city: &City, i: usize) {
+        {
             if self.edges[i].inner {
-                continue;
+                return;
             }
             for at_b in [false, true] {
                 let s = self.corner(i as u32, at_b);
@@ -1186,9 +1175,9 @@ impl Net {
         if at_b { l - t } else { t }
     }
 
-    fn kerbside(&mut self, city: &City, seed: u32) {
-        let mut slots = vec![];
-        for (i, e) in self.edges.iter().enumerate() {
+    pub(crate) fn kerbside(&mut self, city: &City, seed: u32, i: usize) {
+        {
+            let e = &self.edges[i];
             let l = self.paths[e.centre as usize].len;
             for side in 0..2 {
                 if !e.park[side] || e.inner || e.bridge || e.tunnel {
@@ -1210,25 +1199,231 @@ impl Net {
                         && city.inside_building(p[0], p[1]).is_none()
                         && let Some((back, front)) = z(-1.4).zip(z(1.4))
                     {
-                        slots.push(Slot { pos: [p[0], p[1], (back + front) * 0.5 + 0.06], heading: heading(f), pitch: (front - back).atan2(2.8), hash });
+                        self.slots.push(Slot { pos: [p[0], p[1], (back + front) * 0.5 + 0.06], heading: heading(f), pitch: (front - back).atan2(2.8), hash });
                     }
                     s += 6.6;
                 }
             }
         }
-        // Not where another street's cars would pass.
-        slots.retain(|c| {
-            !self.paths.iter().enumerate().any(|(i, p)| {
-                p.way != Way::Centre
-                    && !p.closed
-                    && c.pos[0] > p.bounds[0] - 4.0
-                    && c.pos[0] < p.bounds[2] + 4.0
-                    && c.pos[1] > p.bounds[1] - 4.0
-                    && c.pos[1] < p.bounds[3] + 4.0
-                    && [-1.6, 0.0, 1.6].iter().any(|k| self.nearest(i as u32, add(flat(c.pos), mul(facing(c.heading), *k))).1 < 1.95)
-            })
-        });
-        self.slots = slots;
+    }
+    /// Not where another street's cars would pass.
+    pub(crate) fn clear(&self, near: &Near, c: &Slot) -> bool {
+        const PASSING: f32 = 1.95;
+        // Samples of a path are at most 3 m apart, so one of them lies in the squares around a place that the path passes.
+        const _: () = assert!(PASSING * PASSING + 1.5 * 1.5 < Near::SIDE * Near::SIDE);
+        [-1.6, 0.0, 1.6].iter().all(|k| {
+            let q = add(flat(c.pos), mul(facing(c.heading), *k));
+            let at = Near::key(q);
+            let mut last = NONE;
+            (-1..=1)
+                .flat_map(|dx| (-1..=1).map(move |dy| (at.0 + dx, at.1 + dy)))
+                .flat_map(|at| near.at(at))
+                .all(|(i, _)| i == std::mem::replace(&mut last, i) || self.paths[i as usize].closed || self.nearest(i, q).1 >= PASSING)
+        })
+    }
+}
+
+/// The lanes into and out of each crossing, its inner streets, and where those begin and end.
+#[derive(Clone, Debug, Default)]
+struct Ways {
+    into: Vec<Vec<u32>>,
+    out: Vec<Vec<u32>>,
+    inner: Vec<Vec<u32>>,
+    ends: HashMap<u32, (P2, P2)>,
+}
+
+/// Which points of lanes and turns lie in each square of the ground.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Near {
+    first: HashMap<(i32, i32), u32, BuildHasherDefault<Quick>>,
+    /// The path of each point, and the next point in the same square.
+    all: Vec<(u32, u32)>,
+}
+impl Near {
+    const SIDE: f32 = 4.0;
+    fn key(p: P2) -> (i32, i32) {
+        ((p[0] / Self::SIDE).floor() as i32, (p[1] / Self::SIDE).floor() as i32)
+    }
+    pub(crate) fn put(&mut self, net: &Net, i: u32) {
+        let p = &net.paths[i as usize];
+        for k in p.start..p.start + p.n {
+            let next = if p.way == Way::Centre { NONE } else { self.first.insert(Self::key(flat(net.points[k as usize])), k).unwrap_or(NONE) };
+            self.all.push((i, next));
+        }
+    }
+    /// Path and point.
+    fn at(&self, square: (i32, i32)) -> impl Iterator<Item = (u32, u32)> {
+        let mut k = self.first.get(&square).copied().unwrap_or(NONE);
+        std::iter::from_fn(move || {
+            let &(i, next) = self.all.get(k as usize)?;
+            Some((i, std::mem::replace(&mut k, next)))
+        })
+    }
+}
+/// Squares need no defence against a hostile choice of keys.
+#[derive(Clone, Debug, Default)]
+struct Quick(u64);
+impl Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.write_i32(*b as i32));
+    }
+    fn write_i32(&mut self, v: i32) {
+        self.0 = mix(self.0 ^ v as u32 as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// The network of some blocks, made in steps: for a neighbourhood it takes far longer than a picture may.
+#[derive(Clone, Debug)]
+pub struct Making {
+    blocks: Vec<CellKey>,
+    seed: u32,
+    stage: Stage,
+    /// The next street, crossing or path of the stage.
+    next: usize,
+    pub net: Net,
+    gather: Gather,
+    ways: Ways,
+    near: Near,
+    hits: Vec<(u32, u32)>,
+    /// How many places for parked cars have been found clear; they stand first, in their order.
+    kept: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    Gather,
+    Join,
+    Lanes,
+    Turns,
+    Squares,
+    Overlaps,
+    Buses,
+    Pace,
+    Pavements,
+    Crossings,
+    Kerbs,
+    Clear,
+    Whole,
+}
+/// How much is done in a step: about a millisecond. The weights below are what a point, a turn and so on took in Austin,
+/// in fortieths of a microsecond on one machine; only their proportions matter.
+const WORK: usize = 40_000;
+
+impl Making {
+    pub fn new(mut blocks: Vec<CellKey>, seed: u32) -> Self {
+        // The same network whichever block came first.
+        blocks.sort_unstable();
+        Self {
+            blocks,
+            seed,
+            stage: Stage::Gather,
+            next: 0,
+            net: Net::default(),
+            gather: Gather::default(),
+            ways: Ways::default(),
+            near: Near::default(),
+            hits: vec![],
+            kept: 0,
+        }
+    }
+    /// True when the network is whole. The blocks must be the same at every step.
+    pub fn step(&mut self, city: &City) -> bool {
+        let mut left = WORK as isize;
+        while left > 0 && self.stage != Stage::Whole {
+            left -= self.one(city) as isize;
+        }
+        self.stage == Stage::Whole
+    }
+    /// Does the next street, crossing or path, and says about how long that took.
+    fn one(&mut self, city: &City) -> usize {
+        let (i, net) = (self.next, &mut self.net);
+        self.next += 1;
+        let points = |net: &Net, i: usize| net.paths[net.edges[i].centre as usize].n as usize;
+        let then = match self.stage {
+            Stage::Gather => {
+                if let Some(n) = self.gather.road(city, &self.blocks, i) {
+                    return 8 * n;
+                }
+                Stage::Join
+            }
+            Stage::Join => {
+                let (pieces, open, ids) = std::mem::take(&mut self.gather).pieces(city, &self.blocks);
+                net.chain(pieces, open.len());
+                let home = net.cross(&open);
+                net.lights(city, &ids, &home);
+                Stage::Lanes
+            }
+            Stage::Lanes if i < net.edges.len() => {
+                net.lanes(city, i);
+                return 6 * points(net, i);
+            }
+            Stage::Lanes => {
+                self.ways = net.ways();
+                Stage::Turns
+            }
+            Stage::Turns if i < net.junctions.len() => {
+                net.connect(city, &self.ways, i);
+                return 140 * (1 + net.junctions[i].turns.len());
+            }
+            Stage::Turns => Stage::Squares,
+            Stage::Squares if i < net.paths.len() => {
+                self.near.put(net, i as u32);
+                return net.paths[i].n as usize;
+            }
+            Stage::Squares => Stage::Overlaps,
+            Stage::Overlaps if i < net.paths.len() => {
+                net.overlaps(&self.near, i as u32, &mut self.hits);
+                return 6 * net.paths[i].n as usize;
+            }
+            Stage::Overlaps => {
+                net.close(std::mem::take(&mut self.hits));
+                Stage::Buses
+            }
+            Stage::Buses if i < net.junctions.len() => {
+                net.swing_buses(i);
+                return 35 * (1 + net.junctions[i].turns.len());
+            }
+            Stage::Buses => {
+                net.speed = vec![0.0; net.points.len()];
+                Stage::Pace
+            }
+            Stage::Pace if i < net.paths.len() => {
+                net.pace(i);
+                return net.paths[i].n as usize;
+            }
+            Stage::Pace => Stage::Pavements,
+            Stage::Pavements if i < net.edges.len() => {
+                net.pavements(city, i);
+                return 14 * points(net, i);
+            }
+            Stage::Pavements => Stage::Crossings,
+            Stage::Crossings if i < net.edges.len() => {
+                net.cross_here(city, i);
+                return 250;
+            }
+            Stage::Crossings => Stage::Kerbs,
+            Stage::Kerbs if i < net.edges.len() => {
+                net.kerbside(city, self.seed, i);
+                return 2 * points(net, i);
+            }
+            Stage::Kerbs => Stage::Clear,
+            Stage::Clear if i < net.slots.len() => {
+                if net.clear(&self.near, &net.slots[i]) {
+                    net.slots.swap(self.kept, i);
+                    self.kept += 1;
+                }
+                return 130;
+            }
+            Stage::Clear => {
+                net.slots.truncate(self.kept);
+                Stage::Whole
+            }
+            Stage::Whole => Stage::Whole,
+        };
+        (self.stage, self.next) = (then, 0);
+        1
     }
 }
 
@@ -1344,25 +1539,42 @@ fn bend_once(line: &[P3]) -> Vec<P3> {
     out
 }
 
-/// Cuts roads at every node that more than two half-streets share. Returns the pieces, which nodes
-/// are cut ends of the loaded area, and the number of each OSM node.
-fn pieces(city: &City) -> (Vec<Piece>, Vec<bool>, HashMap<i64, u32>) {
-    let mut cells: Vec<_> = city.cells().collect();
-    cells.sort_by_key(|c| c.key);
-    let mut ids: HashMap<i64, u32> = HashMap::new();
-    type Cut = (P2, i8, u32);
-    let mut cuts: HashMap<(i32, i32), Vec<Cut>> = HashMap::new();
-    let mut open: Vec<bool> = vec![];
-    let mut roads = vec![];
-    // Cars in a tunnel are shown on the ground above it, which will not do where that is water.
-    let drowned = |r: &uni_city::Road| {
-        r.tunnel
-            && r.points.windows(2).any(|w| {
-                let n = (dist(flat(w[0]), flat(w[1])) / 8.0).clamp(1.0, 500.0) as usize;
-                (0..=n).map(|k| lerp3(w[0], w[1], k as f32 / n as f32)).any(|p| city.water(p[0], p[1]).is_some())
-            })
-    };
-    for r in cells.iter().flat_map(|c| &c.roads).filter(|r| !drowned(r)) {
+/// The roads of the blocks, with a number for each node, whichever block it was read from.
+#[derive(Clone, Debug, Default)]
+struct Gather {
+    ids: HashMap<i64, u32>,
+    /// Ends cut at a block's border: place, level and number of the node.
+    cuts: HashMap<(i32, i32), Vec<(P2, i8, u32)>>,
+    open: Vec<bool>,
+    /// Block and road, its points and their nodes.
+    roads: Vec<((usize, usize), Vec<P3>, Vec<u32>)>,
+    block: usize,
+    /// Which road, counted over all blocks, is the first of this block.
+    first: usize,
+}
+impl Gather {
+    /// Reads the road of this number, and says about how long that took. None when there are no more.
+    fn road(&mut self, city: &City, blocks: &[CellKey], number: usize) -> Option<usize> {
+        // Cars in a tunnel are shown on the ground above it, which will not do where that is water.
+        let drowned = |r: &uni_city::Road| {
+            r.tunnel
+                && r.points.windows(2).any(|w| {
+                    let n = (dist(flat(w[0]), flat(w[1])) / 8.0).clamp(1.0, 500.0) as usize;
+                    (0..=n).map(|k| lerp3(w[0], w[1], k as f32 / n as f32)).any(|p| city.water(p[0], p[1]).is_some())
+                })
+        };
+        let roads = loop {
+            let roads = city.cell(*blocks.get(self.block)?).map_or(&[][..], |c| &c.roads);
+            if number - self.first < roads.len() {
+                break roads;
+            }
+            (self.block, self.first) = (self.block + 1, self.first + roads.len());
+        };
+        let r = &roads[number - self.first];
+        if drowned(r) {
+            return Some(r.points.len());
+        }
+        let Self { ids, cuts, open, .. } = self;
         let mut points: Vec<P3> = vec![];
         let mut nodes: Vec<u32> = vec![];
         for (p, id) in r.points.iter().zip(&r.nodes) {
@@ -1399,44 +1611,53 @@ fn pieces(city: &City) -> (Vec<Piece>, Vec<bool>, HashMap<i64, u32>) {
             }
             nodes.push(n);
         }
+        let n = r.points.len();
         if points.len() > 1 {
-            roads.push((r, points, nodes));
+            self.roads.push(((self.block, number - self.first), points, nodes));
         }
+        Some(n)
     }
-    let mut uses = vec![0u32; open.len()];
-    let mut end = vec![false; open.len()];
-    for (_, _, nodes) in &roads {
-        for (i, n) in nodes.iter().enumerate() {
-            let tip = i == 0 || i + 1 == nodes.len();
-            uses[*n as usize] += if tip { 1 } else { 2 };
-            end[*n as usize] |= tip;
-        }
-    }
-    let mut out = vec![];
-    for (r, points, nodes) in &roads {
-        let mut from = 0;
-        for i in 1..nodes.len() {
-            let n = nodes[i] as usize;
-            if i + 1 < nodes.len() && uses[n] == 2 && !end[n] {
-                continue;
+
+    /// Cuts roads at every node that more than two half-streets share. Returns the pieces, which nodes
+    /// are cut ends of the loaded area, and the number of each OSM node.
+    fn pieces(self, city: &City, blocks: &[CellKey]) -> (Vec<Piece>, Vec<bool>, HashMap<i64, u32>) {
+        let Self { ids, mut open, roads, .. } = self;
+        let mut uses = vec![0u32; open.len()];
+        let mut end = vec![false; open.len()];
+        for (_, _, nodes) in &roads {
+            for (i, n) in nodes.iter().enumerate() {
+                let tip = i == 0 || i + 1 == nodes.len();
+                uses[*n as usize] += if tip { 1 } else { 2 };
+                end[*n as usize] |= tip;
             }
-            let half = if r.half_width.is_finite() { r.half_width.clamp(1.5, 20.0) } else { 3.0 };
-            out.push(Piece {
-                points: points[from..=i].to_vec(),
-                a: nodes[from],
-                b: nodes[i],
-                half,
-                class: r.class.min(4),
-                oneway: r.oneway.signum(),
-                level: r.level,
-                bridge: r.bridge,
-                tunnel: r.tunnel,
-            });
-            from = i;
         }
+        let mut out = vec![];
+        for ((block, road), points, nodes) in &roads {
+            let Some(r) = city.cell(blocks[*block]).and_then(|c| c.roads.get(*road)) else { continue };
+            let mut from = 0;
+            for i in 1..nodes.len() {
+                let n = nodes[i] as usize;
+                if i + 1 < nodes.len() && uses[n] == 2 && !end[n] {
+                    continue;
+                }
+                let half = if r.half_width.is_finite() { r.half_width.clamp(1.5, 20.0) } else { 3.0 };
+                out.push(Piece {
+                    points: points[from..=i].to_vec(),
+                    a: nodes[from],
+                    b: nodes[i],
+                    half,
+                    class: r.class.min(4),
+                    oneway: r.oneway.signum(),
+                    level: r.level,
+                    bridge: r.bridge,
+                    tunnel: r.tunnel,
+                });
+                from = i;
+            }
+        }
+        for (o, u) in open.iter_mut().zip(&uses) {
+            *o &= *u == 1;
+        }
+        (out, open, ids)
     }
-    for (o, u) in open.iter_mut().zip(&uses) {
-        *o &= *u == 1;
-    }
-    (out, open, ids)
 }
