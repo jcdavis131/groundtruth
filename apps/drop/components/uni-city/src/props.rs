@@ -378,8 +378,8 @@ pub(crate) fn lamps(site: &Site, mapped: &[P2], notes: &mut Vec<String>) -> Vec<
 const AHEAD: f64 = 45.0;
 const TOGETHER: f64 = 40.0;
 
-/// Puts a post at every approach to a crossing that has mapped signals.
-pub(crate) fn signals(site: &Site, mapped: &[i64], notes: &mut Vec<String>) -> (Vec<Prop>, Vec<Crossing>) {
+/// Puts a post at every approach to a crossing that has mapped signals, on the side the traffic keeps to.
+pub(crate) fn signals(site: &Site, mapped: &[i64], left: bool, notes: &mut Vec<String>) -> (Vec<Prop>, Vec<Crossing>) {
     let ways = site.ways;
     let wanted: HashSet<i64> = mapped.iter().copied().collect();
     if wanted.is_empty() {
@@ -444,11 +444,11 @@ pub(crate) fn signals(site: &Site, mapped: &[i64], notes: &mut Vec<String>) -> (
     }
     let mut crossings = Vec::new();
     let mut posts = Vec::new();
-    let mut left: Vec<(i64, P2)> = served.iter().map(|(&n, &p)| (n, p)).collect();
-    while let Some(&(leader, at)) = left.first() {
+    let mut waiting: Vec<(i64, P2)> = served.iter().map(|(&n, &p)| (n, p)).collect();
+    while let Some(&(leader, at)) = waiting.first() {
         let near = |p: P2| (p[0] - at[0]).hypot(p[1] - at[1]) <= TOGETHER;
-        let own: Vec<(i64, P2)> = left.iter().copied().filter(|n| near(n.1)).collect();
-        left.retain(|n| !near(n.1));
+        let own: Vec<(i64, P2)> = waiting.iter().copied().filter(|n| near(n.1)).collect();
+        waiting.retain(|n| !near(n.1));
         // Ways are in order of importance.
         let main = own.iter().flat_map(|n| arms(n.0)).min_by_key(|a| (a.0, a.1));
         let axis = main.map_or(0.0, |&(k, last)| {
@@ -477,7 +477,7 @@ pub(crate) fn signals(site: &Site, mapped: &[i64], notes: &mut Vec<String>) -> (
                     let (a, b, l) = (w.points[i - 1], w.points[i], (w.s[i] - w.s[i - 1]).max(1e-9));
                     let sign = if last { 1.0 } else { -1.0 };
                     let d = [(b[0] - a[0]) / l * sign, (b[1] - a[1]) / l * sign];
-                    let (t, out) = ((s - w.s[i - 1]) / l, w.half as f64 + 0.5);
+                    let (t, out) = ((s - w.s[i - 1]) / l, (w.half as f64 + 0.5) * if left { -1.0 } else { 1.0 });
                     let p = [a[0] + (b[0] - a[0]) * t + d[1] * out, a[1] + (b[1] - a[1]) * t - d[0] * out];
                     let q = p.map(|v| v as f32);
                     let clear = site.street(q).is_none_or(|s| s.0 < -0.2) && !site.built(q, 0.2) && !site.wet(q, 0.3);

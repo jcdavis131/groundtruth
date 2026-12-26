@@ -7,13 +7,13 @@ mod view;
 use std::collections::HashMap;
 use uni_city::{COVER, Cell, CellKey, City, Frame, Mesh, Meshing, Prop, Reading, kind};
 use uni_frames::{AU_M, Instant, Site, V3, dot, norm, scale, sub, unit};
-use uni_life::{Life, Mover};
+use uni_life::{LEFT_BUS, Life, Mover};
 use uni_play::{Car, Eye, Input, Mode, Player, World};
 
 pub const UNIFORMS: usize = 80;
 /// Naked-eye stars, five f32 each: J2000 unit vector, Hipparcos magnitude, B-V colour. Built from data/hipparcos_bright.csv.
 pub static STARS: &[u8] = include_bytes!("../stars.bin");
-pub const MODELS: [u8; 10] = [0, 1, 2, 3, 10, 30, 31, 32, 40, 41];
+pub const MODELS: [u8; 11] = [0, 1, 2, 3, LEFT_BUS, 10, 30, 31, 32, 40, 41];
 
 const KEEP_M: f32 = 1700.0;
 const WANT_M: f32 = 800.0;
@@ -124,7 +124,7 @@ pub fn sky(site: Site, at: Instant) -> Result<Sky, String> {
 
 /// A cell on its way in. The city knows nothing of it before it is whole, so nobody walks into a wall that is not drawn.
 enum Coming {
-    Replies { scene: Vec<u8>, terrain: Option<Vec<u8>> },
+    Replies { scene: Vec<u8>, terrain: Option<Vec<u8>>, left: bool },
     Reading(Box<Reading>),
     Shaping(Box<Cell>, Box<Meshing>),
     Whole(Box<Cell>, Mesh),
@@ -146,6 +146,8 @@ pub struct Drop {
     sky_at: f64,
     movers: Vec<Mover>,
     coming: Option<(CellKey, Coming)>,
+    /// Everybody drives on the left in the cells that come from now on.
+    left: bool,
     props: Vec<Prop>,
     cover: Vec<u8>,
     pub uniforms: [f32; UNIFORMS],
@@ -174,6 +176,7 @@ impl Drop {
             sky_at: 0.0,
             movers: Vec::with_capacity(256),
             coming: None,
+            left: false,
             props: Vec::new(),
             cover: Vec::new(),
             uniforms: [0.0; UNIFORMS],
@@ -239,16 +242,20 @@ impl Drop {
             if let Some(mesh) = self.cell_step()? { return Ok(mesh); }
         }
     }
+    /// On which side everybody drives in the cells begun from now on, until told otherwise. At first it is the right.
+    pub fn keep_left(&mut self, left: bool) { self.left = left; }
     /// Takes the replies for a cell that `cell_step` then makes, in place of any that was still being made.
     pub fn cell_begin(&mut self, key: CellKey, scene: &[u8], terrain: Option<&[u8]>) {
-        self.coming = Some((key, Coming::Replies { scene: scene.to_vec(), terrain: terrain.map(<[u8]>::to_vec) }));
+        self.coming = Some((key, Coming::Replies { scene: scene.to_vec(), terrain: terrain.map(<[u8]>::to_vec), left: self.left }));
     }
     /// A few milliseconds of work on the cell begun. Its mesh comes with the last step, which also puts it in the city,
     /// in place of the one with its key. After an error there is no cell being made any more.
     pub fn cell_step(&mut self) -> Result<Option<Mesh>, String> {
         let (key, stage) = self.coming.take().ok_or("no block is being made")?;
         let next = match stage {
-            Coming::Replies { scene, terrain } => Coming::Reading(Box::new(Reading::open(&mut self.frame, key, &scene, terrain.as_deref())?)),
+            Coming::Replies { scene, terrain, left } => {
+                Coming::Reading(Box::new(Reading::open(&mut self.frame, key, &scene, terrain.as_deref())?.keep_left(left)))
+            }
             Coming::Reading(mut reading) => match reading.step() {
                 None => Coming::Reading(reading),
                 Some(cell) => {
@@ -397,6 +404,8 @@ impl Drop {
             let Streets { z, flying, driving, .. } = self.streets();
             if let Some(car) = self.player.leave(&Streets { city: &self.city, z, flying, driving }) { self.life.give_car(as_mover(&car)); }
         } else if let Some(m) = self.life.take_car(self.player.pos, 4.5) {
+            // A car from here, and it stays one across a border.
+            self.player.right_seat = self.city.cell(self.key_at(m.pos[0], m.pos[1])).is_some_and(|c| c.left);
             self.player.enter(Car { pos: m.pos, heading: m.heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: m.phase, paint: m.paint, kind: m.kind as u8 });
         }
     }

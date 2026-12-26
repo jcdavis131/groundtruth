@@ -88,6 +88,10 @@ pub extern "C" fn request(cx: i32, cy: i32) -> *const f64 {
     })
 }
 
+/// Everybody drives on the left (1) or on the right (0, as after `open`) in the cells begun from now on.
+#[unsafe(no_mangle)]
+pub extern "C" fn keep_left(left: i32) { with(|s| s.drop.iter_mut().for_each(|d| d.keep_left(left != 0))) }
+
 /// Takes the replies for a cell that `cell_step` then makes; one that was still being made is given up.
 ///
 /// # Safety

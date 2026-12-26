@@ -22,6 +22,8 @@ pub struct Subject {
     pub pitch: f64,
     pub speed: f64,
     pub first: bool,
+    /// The driver sits on the right.
+    pub right_seat: bool,
     /// Height still to fall when arriving.
     pub above: f64,
 }
@@ -96,9 +98,9 @@ impl Camera {
         if let Some(r) = rig {
             let size = spec(r.kind).size;
             if s.first {
-                // Driver on the left, head steady against part of the rocking.
+                // In the driver's seat, head steady against part of the rocking.
                 let (sn, cs) = r.heading.sin_cos();
-                let (lx, ly) = (-0.2 * size[0], if r.kind == 3 { 0.42 * size[1] } else { 0.04 * size[1] });
+                let (lx, ly) = (if s.right_seat { 0.2 } else { -0.2 } * size[0], if r.kind == 3 { 0.42 * size[1] } else { 0.04 * size[1] });
                 let up = (size[2] * 0.8).min(2.2) + ly * r.pitch.sin() - lx * r.roll.sin();
                 let anchor = [x + sn * ly + cs * lx, y + cs * ly - sn * lx, s.at[2] + up];
                 return Shot { anchor, off: [0.0; 3], heading: r.heading + self.head[0].clamp(-2.4, 2.4), pitch: r.pitch * 0.6 + self.head[1], fov: 1.15 };

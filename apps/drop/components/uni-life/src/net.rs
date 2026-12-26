@@ -1,4 +1,4 @@
-//! The street network: roads joined at shared nodes, lanes to the right of the centre line, smooth
+//! The street network: roads joined at shared nodes, lanes on the side of the centre line that its block drives on, smooth
 //! turns through every crossing, and which turns get in each other's way.
 //!
 //! Every lane and every turn is a [`Path`] of evenly spaced samples. Safety comes from here: paths
@@ -61,7 +61,7 @@ pub struct Path {
     /// Place in the crossing's table of conflicts, for a turn.
     pub slot: u32,
     pub forward: bool,
-    /// Lane number from the left, and how many lanes go this way.
+    /// Lane number, counted towards the kerb, and how many lanes go this way.
     pub index: u8,
     pub lanes: u8,
     pub class: u8,
@@ -100,6 +100,14 @@ pub struct Edge {
     pub cross: [bool; 2],
     /// Parked cars: right of a to b, left.
     pub park: [bool; 2],
+    /// Everybody drives on the left here.
+    pub left: bool,
+}
+impl Edge {
+    /// 1 where everybody drives on the right, -1 where on the left: there everything is as in a mirror.
+    fn hand(&self) -> f32 {
+        if self.left { -1.0 } else { 1.0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -165,6 +173,7 @@ struct Piece {
     level: i8,
     bridge: bool,
     tunnel: bool,
+    left: bool,
 }
 impl Piece {
     fn flip(&mut self) {
@@ -178,11 +187,12 @@ impl Piece {
             && self.level == o.level
             && self.bridge == o.bridge
             && self.tunnel == o.tunnel
+            && self.left == o.left
             && (self.half - o.half).abs() < 0.3
     }
 }
 
-/// Lanes on an edge: sideways places to the right of a to b, for each way of travel, left lane first as the driver sees it.
+/// Lanes on an edge: sideways places to the right of a to b, for each way of travel, the lane by the middle of the street first.
 struct Plan {
     forward: ([f32; 3], usize),
     back: ([f32; 3], usize),
@@ -193,7 +203,18 @@ struct Plan {
 /// Width a parked car takes from the street.
 const PARKED: f32 = 2.0;
 
-fn plan(half: f32, class: u8, oneway: i8) -> Plan {
+fn plan(half: f32, class: u8, oneway: i8, left: bool) -> Plan {
+    let mut plan = plan_right(half, class, oneway);
+    if left {
+        for by in plan.forward.0.iter_mut().chain(&mut plan.back.0) {
+            *by = -*by;
+        }
+        plan.park.reverse();
+    }
+    plan
+}
+
+fn plan_right(half: f32, class: u8, oneway: i8) -> Plan {
     let mut park = [false; 2];
     let usable = 2.0 * half;
     if oneway == 0 {
@@ -480,6 +501,7 @@ impl Net {
                     walk: [false; 2],
                     cross: [false; 2],
                     park: [false; 2],
+                    left: p.left,
                 };
                 let centre = self.push(&line, 0.0, l, path);
                 self.edges.push(Edge { centre, ..edge });
@@ -641,7 +663,7 @@ impl Net {
                 return;
             }
             let e = self.edges[i].clone();
-            let plan = plan(e.half, e.class, e.oneway);
+            let plan = plan(e.half, e.class, e.oneway, e.left);
             self.edges[i].park = plan.park;
             let c = self.paths[e.centre as usize].clone();
             let line: Vec<P3> = self.points[c.start as usize..(c.start + c.n) as usize].to_vec();
@@ -657,7 +679,7 @@ impl Net {
             for (at, n, forward) in [(plan.forward.0, plan.forward.1, true), (plan.back.0, plan.back.1, false)] {
                 for (k, by) in at.iter().enumerate().take(n) {
                     let most = (e.half - 1.1).max(by.abs());
-                    let mut lane = beside(&cut, |k| (by + if forward { spread[k] } else { -spread[k] }).clamp(-most, most));
+                    let mut lane = beside(&cut, |k| (by + if forward { spread[k] } else { -spread[k] } * e.hand()).clamp(-most, most));
                     if !forward {
                         lane.reverse();
                     }
@@ -757,7 +779,7 @@ impl Net {
         for &(e, forward) in via {
             let edge = &self.edges[e as usize];
             let l = self.paths[edge.centre as usize].len;
-            let by = if edge.oneway == 0 { (edge.half * 0.5).clamp(1.35, 3.2) } else { 0.0 };
+            let by = if edge.oneway == 0 { (edge.half * 0.5).clamp(1.35, 3.2) * edge.hand() } else { 0.0 };
             if l > 2.0 * CORNER {
                 put(e, forward, CORNER, l - CORNER, by);
             } else if l > 3.0 {
@@ -805,6 +827,7 @@ impl Net {
             for &from in &into[j] {
                 let a = self.paths[from as usize].clone();
                 let node = self.place_in(a.from, a.forward, 0.0);
+                let hand = self.edges[a.from as usize].hand();
                 let (pa, da) = (self.at(from, a.len), self.along(from, a.len));
                 let mut choices: Vec<(u32, f32, bool)> = vec![];
                 let mut routes: HashMap<u32, Vec<(u32, bool)>> = HashMap::new();
@@ -820,9 +843,10 @@ impl Net {
                     }
                     let bend = turn(heading(da), heading(self.along(to, 0.0)));
                     let (i, n, k, m) = (a.index as i32, a.lanes as i32, b.index as i32, b.lanes as i32);
-                    let fits = if bend > 0.6 {
+                    // Towards the kerb from the lane by the kerb, across the street from the lane by its middle.
+                    let fits = if bend * hand > 0.6 {
                         i == n - 1 && k == m - 1
-                    } else if bend < -0.6 {
+                    } else if bend * hand < -0.6 {
                         i == 0 && k == 0
                     } else {
                         k == (i + m - n).clamp(0, m - 1) || (i == 0 && m > n && k == 0)
@@ -841,7 +865,7 @@ impl Net {
                     let back = b.from == a.from && b.forward != a.forward;
                     let mut closed = false;
                     let mut line = if back {
-                        about_turn(pa, da, pb)
+                        about_turn(pa, da, pb, hand)
                     } else {
                         let via = routes.get(&(b.from * 2 + u32::from(b.forward))).map_or(&[][..], |v| v);
                         let middle: Vec<(P2, P2)> = via
@@ -849,7 +873,7 @@ impl Net {
                             .filter_map(|&(e, forward)| {
                                 let (p, q) = if forward { ends[&e] } else { (ends[&e].1, ends[&e].0) };
                                 let edge = &self.edges[e as usize];
-                                let by = if edge.oneway == 0 { (edge.half * 0.5).clamp(1.35, 3.2) } else { 0.0 };
+                                let by = if edge.oneway == 0 { (edge.half * 0.5).clamp(1.35, 3.2) * edge.hand() } else { 0.0 };
                                 let d = unit(sub(q, p));
                                 (dist(p, q) > 3.0).then(|| (add(mul(add(p, q), 0.5), mul(right(d), by)), d))
                             })
@@ -1191,7 +1215,7 @@ impl Net {
                     let p = self.beside(i as u32, s, sign, -(PARKED * 0.5));
                     let d = self.along(e.centre, s);
                     // Parked the way the near lane runs.
-                    let with = if e.oneway != 0 { e.oneway as f32 } else { sign };
+                    let with = if e.oneway != 0 { e.oneway as f32 } else { sign * e.hand() };
                     let f = mul(d, with);
                     let hash = mix((((p[0] * 2.0) as i64 as u64) << 32) ^ ((p[1] * 2.0) as i64 as u64 & 0xffff_ffff) ^ ((seed as u64) << 17));
                     let straight = dot(self.along(e.centre, s - 4.0), self.along(e.centre, s + 4.0)) > 0.985;
@@ -1518,21 +1542,21 @@ fn round_ends(line: &[P3]) -> Vec<P3> {
 }
 
 /// Out to the kerb, round, and back.
-fn about_turn(a: P3, d: P2, b: P3) -> Vec<P3> {
+fn about_turn(a: P3, d: P2, b: P3, hand: f32) -> Vec<P3> {
     const R: f32 = 3.4;
-    let side = right(d);
+    let side = mul(right(d), hand);
     let middle = mul(add(flat(a), flat(b)), 0.5);
     let ahead = add(middle, mul(d, 6.0));
     let mut out = vec![];
-    let (east, west) = (add(ahead, mul(side, R)), sub(ahead, mul(side, R)));
-    curve(flat(a), d, 2.4, east, d, 2.4, 5, |p, k| out.push([p[0], p[1], lerp(a[2], b[2], k * 0.3)]));
+    let (out_by, home_by) = (add(ahead, mul(side, R)), sub(ahead, mul(side, R)));
+    curve(flat(a), d, 2.4, out_by, d, 2.4, 5, |p, k| out.push([p[0], p[1], lerp(a[2], b[2], k * 0.3)]));
     for i in 1..10 {
         let (s, c) = (i as f32 * std::f32::consts::PI / 10.0).sin_cos();
         let p = add(ahead, add(mul(side, R * c), mul(d, R * s)));
         out.push([p[0], p[1], lerp(a[2], b[2], 0.3 + 0.04 * i as f32)]);
     }
     let home = mul(d, -1.0);
-    curve(west, home, 2.4, flat(b), home, 2.4, 5, |p, k| out.push([p[0], p[1], lerp(a[2], b[2], 0.7 + 0.3 * k)]));
+    curve(home_by, home, 2.4, flat(b), home, 2.4, 5, |p, k| out.push([p[0], p[1], lerp(a[2], b[2], 0.7 + 0.3 * k)]));
     out
 }
 
@@ -1691,7 +1715,7 @@ impl Gather {
         }
         let mut out = vec![];
         for ((block, road), points, nodes) in &roads {
-            let Some(r) = city.cell(blocks[*block]).and_then(|c| c.roads.get(*road)) else { continue };
+            let Some((r, left)) = city.cell(blocks[*block]).and_then(|c| Some((c.roads.get(*road)?, c.left))) else { continue };
             let mut from = 0;
             for i in 1..nodes.len() {
                 let n = nodes[i] as usize;
@@ -1709,6 +1733,7 @@ impl Gather {
                     level: r.level,
                     bridge: r.bridge,
                     tunnel: r.tunnel,
+                    left,
                 });
                 from = i;
             }

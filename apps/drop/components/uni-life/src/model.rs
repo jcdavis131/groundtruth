@@ -646,10 +646,24 @@ fn lamp() -> Shape {
     m
 }
 
+/// Left and right changed over.
+fn mirrored((mut vertices, mut triangles): (Vec<ModelVertex>, Vec<u32>)) -> (Vec<ModelVertex>, Vec<u32>) {
+    for v in &mut vertices {
+        (v.pos[0], v.normal[0]) = (-v.pos[0], v.normal[0].saturating_neg());
+    }
+    // Seen from outside they must still run anticlockwise.
+    triangles.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+    (vertices, triangles)
+}
+
+/// The bus for places where everybody drives on the left: its doors are on the other side. It moves as kind 3 all the same.
+pub const LEFT_BUS: u8 = 4;
+
 /// The shape for a mover's or a prop's `kind`; empty for a kind there is no shape for.
 pub fn model(kind: u8) -> (Vec<ModelVertex>, Vec<u32>) {
     match kind {
         0..=3 => car(kind as usize).finish(),
+        LEFT_BUS => mirrored(model(3)),
         10 => person().finish(),
         30 => broad_tree().finish(),
         31 => needle_tree().finish(),
