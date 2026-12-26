@@ -10,6 +10,7 @@ pub struct Street {
     pub points: Vec<P>,
     pub highway: &'static str,
     pub bridge: bool,
+    pub tunnel: bool,
     pub oneway: &'static str,
     pub width: Option<f64>,
 }
@@ -81,13 +82,13 @@ impl Land {
     pub fn street(&mut self, highway: &'static str, bridge: bool, points: &[(i64, f64, f64)]) -> &mut Street {
         let id = self.streets.len() as u32 + 1;
         let (nodes, points) = (points.iter().map(|p| p.0).collect(), points.iter().map(|p| [p.1, p.2]).collect());
-        self.streets.push(Street { id, nodes, points, highway, bridge, oneway: "both", width: None });
+        self.streets.push(Street { id, nodes, points, highway, bridge, tunnel: false, oneway: "both", width: None });
         self.streets.last_mut().expect("just pushed")
     }
     pub fn on_foot(&mut self, highway: &'static str, bridge: bool, points: &[(i64, f64, f64)]) -> &mut Street {
         let id = self.foot.len() as u32 + 5001;
         let (nodes, points) = (points.iter().map(|p| p.0).collect(), points.iter().map(|p| [p.1, p.2]).collect());
-        self.foot.push(Street { id, nodes, points, highway, bridge, oneway: "both", width: None });
+        self.foot.push(Street { id, nodes, points, highway, bridge, tunnel: false, oneway: "both", width: None });
         self.foot.last_mut().expect("just pushed")
     }
     fn geo(&self, p: P) -> String {
@@ -108,8 +109,8 @@ impl Land {
         let near = |r: &&Street| !cut(&r.points, window).is_empty() || r.points.iter().any(|&p| within(p));
         let foot = self.foot.iter().filter(near).map(|r| {
             format!(
-                r#"{{"id":"osm:way:{}","nodeIds":{:?},"coordinates":{},"highway":"{}","bridge":{},"tunnel":false,"level":{},"widthM":{},"widthSource":"unknown"}}"#,
-                r.id, r.nodes, self.list(&r.points), r.highway, r.bridge, if r.bridge { "1" } else { "null" }, number(r.width)
+                r#"{{"id":"osm:way:{}","nodeIds":{:?},"coordinates":{},"highway":"{}","bridge":{},"tunnel":{},"level":{},"widthM":{},"widthSource":"unknown"}}"#,
+                r.id, r.nodes, self.list(&r.points), r.highway, r.bridge, r.tunnel, if r.bridge { "1" } else { "null" }, number(r.width)
             )
         });
         let foot = join(foot.collect());

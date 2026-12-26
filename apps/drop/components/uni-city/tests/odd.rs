@@ -257,6 +257,169 @@ fn push_out_finds_the_nearest_place() {
     assert!(far.is_empty());
 }
 
+/// Replies that hold more foot streets and bridges than any place on earth. What is too much is left out, the town stays.
+#[test]
+fn made_up_foot_streets_neither_crash_nor_stall() {
+    let key = CellKey::at(LAT, LON);
+    let f = Frame::new(LAT, LON);
+    let deck = |id: usize, nodes: &[i64], p: Vec<[f64; 2]>| json!({"id": format!("osm:way:{id}"), "nodeIds": nodes, "coordinates": p, "highway": "footway", "bridge": true, "level": 1});
+    let near = |p: &[[f64; 2]]| p.iter().map(|&p| f.to_geo(p)).collect::<Vec<_>>();
+    let ring = |r: f64| {
+        let p: Vec<[f64; 2]> = (0..=40).map(|k| (k as f64 * std::f64::consts::TAU / 40.0).sin_cos()).map(|(s, c)| [r * c, r * s]).collect();
+        road(&f, 1, &(1..=41).collect::<Vec<i64>>(), &p, "residential")
+    };
+    let far = |id: usize, k: usize| json!({"id": format!("osm:way:{id}"), "nodeIds": [2 * id, 2 * id + 1], "coordinates": [[LON - 80.0, LAT + 0.4 + k as f64 / 1e4], [LON + 80.0, LAT - 0.4 + k as f64 / 1e4]], "highway": "residential", "oneway": "both", "bridge": false, "level": null});
+    let star = |n: usize, long: f64| {
+        (0..n).map(|k| deck(100 + k, &[7, 1000 + k as i64], near(&[[0.0, 0.0], [long * (k as f64).cos(), long * (k as f64).sin()]]))).collect::<Vec<_>>()
+    };
+    let mut r = 9;
+    let tangle = |id: usize, r: &mut u64| {
+        let p: Vec<[f64; 2]> = (0..2000).map(|_| [rnd(r) * 20.0, rnd(r) * 20.0]).collect();
+        deck(id, &(0..2000).map(|k| (id * 10_000 + k) as i64).collect::<Vec<_>>(), near(&p))
+    };
+    let across = |k: usize| {
+        deck(500 + k, &[5000 + 2 * k as i64, 5001 + 2 * k as i64], vec![[LON - 80.0, LAT - 0.4 + k as f64 / 1e4], [LON + 80.0, LAT + 0.4 + k as f64 / 1e4]])
+    };
+    let lines = |n: usize, by: f64| {
+        (0..n)
+            .map(|k| {
+                road(&f, 10 + k, &[9000 + 2 * k as i64, 9001 + 2 * k as i64], &[[k as f64 * by - 9.0, -300.0], [k as f64 * by - 9.0, 300.0]], "residential")
+            })
+            .collect::<Vec<_>>()
+    };
+    let along = |id: usize, y: f64| deck(id, &[2 * id as i64, 2 * id as i64 + 1], near(&[[-450.0, y], [450.0, y]]));
+    let zigzag = road(
+        &f,
+        10,
+        &(0..9000).map(|k| 50_000 + k).collect::<Vec<i64>>(),
+        &(0..9000).map(|k| [k as f64 * 0.1 - 450.0, (k % 2) as f64 * 40.0 - 20.0]).collect::<Vec<_>>(),
+        "residential",
+    );
+    let on_the_ground = |mut w: Value| {
+        w["bridge"] = json!(false);
+        w["level"] = Value::Null;
+        w
+    };
+    // Seven by seven places, each with thirty streets and thirty bridges a metre apart.
+    let (mut grids, mut over) = (vec![], vec![]);
+    for k in 0..49 * 30 {
+        let (x, y, by) = ((k / 30 % 7) as f64 * 130.0 - 390.0, (k / 210) as f64 * 130.0 - 390.0, (k % 30) as f64);
+        grids.push(road(&f, 20_000 + k, &[2 * k as i64, 2 * k as i64 + 1], &[[x + by, y - 40.0], [x + by, y + 70.0]], "residential"));
+        over.push(deck(30_000 + k, &[100_000 + 2 * k as i64, 100_001 + 2 * k as i64], near(&[[x - 40.0, y + by], [x + 70.0, y + by]])));
+    }
+    // Decks from node to node, five metres apart, over eighteen streets.
+    let node = |i: usize, k: usize| (200_000 + i * 100 + k) as i64;
+    let web = |id: usize, a: [usize; 2], b: [usize; 2]| {
+        deck(id, &[node(a[0], a[1]), node(b[0], b[1])], near(&[a, b].map(|[i, k]| [i as f64 * 5.0 - 20.0, k as f64 * 5.0 - 90.0])))
+    };
+    let net = (0..1296).flat_map(|n| {
+        let (i, k) = (n / 36, n % 36);
+        [web(40_000 + 2 * n, [i, k], [i + 1, k]), web(40_001 + 2 * n, [i, k], [i, k + 1])]
+    });
+    let cases: Vec<(&str, Vec<Value>, Vec<Value>)> = vec![
+        ("44,100 crossings of bridges and streets", grids, over),
+        ("a web of 2,592 decks over eighteen streets", lines(18, 10.0), net.collect()),
+        ("a star of 3,000 bridges over a street round its middle", vec![ring(8.0)], star(3000, 60.0)),
+        ("a star of 3,000 short bridges over a street round its middle", vec![ring(8.0)], star(3000, 20.0)),
+        ("a star of 12,000 streets", vec![], star(12_000, 60.0).into_iter().enumerate().map(|(k, w)| if k % 2 == 0 { w } else { on_the_ground(w) }).collect()),
+        ("bridges of 2,000 points in 20 m over forty streets", lines(40, 0.5), (0..3).map(|k| tangle(20 + k, &mut r)).collect()),
+        ("bridges across the world over 500 streets", lines(500, 1.0), (0..8).map(across).collect()),
+        ("bridges and streets across the world", (0..40).map(|k| far(10 + k, k)).collect(), (0..8).map(across).collect()),
+        ("a street of 9,000 points to and fro under thirty bridges", vec![zigzag], (0..30).map(|k| along(600 + k, k as f64 - 15.0)).collect()),
+        ("1,500 bridges over 1,500 streets", lines(1500, 0.6), (0..1500).map(|k| along(9000 + k, k as f64 * 0.6 - 450.0)).collect()),
+        ("twenty streets of 2,000 points in 20 m", vec![], (0..20).map(|k| tangle(20 + k, &mut r)).map(on_the_ground).collect()),
+        (
+            "a hundred bridges of 2,000 points side by side",
+            vec![],
+            (0..100)
+                .map(|k| {
+                    deck(
+                        20 + k,
+                        &(0..2000).map(|i| (k * 10_000 + i) as i64).collect::<Vec<_>>(),
+                        near(&(0..2000).map(|i| [i as f64 * 0.3 - 300.0, k as f64 * 2.0]).collect::<Vec<_>>()),
+                    )
+                })
+                .collect(),
+        ),
+    ];
+    for (what, mut roads, foot) in cases {
+        roads.push(road(&f, 5, &[31, 32], &[[-200.0, 400.0], [200.0, 400.0]], "primary"));
+        let mut reply: Value =
+            serde_json::from_slice(&scene(roads, vec![house(&f, 3, &[[90.0, 90.0], [99.0, 90.0], [99.0, 99.0], [90.0, 99.0]], None)])).expect("json");
+        reply["data"]["schema"] = json!("arxiviq.scene/3");
+        reply["data"]["footways"] = json!(foot);
+        let began = Instant::now();
+        let mut city = City::default();
+        city.add(parse_cell(&mut f.clone(), key, reply.to_string().as_bytes(), None).expect(what));
+        let c = city.cell(key).expect("cell");
+        assert!(mesh_cell(c, &city).vertices.iter().all(|v| v.pos.iter().all(|p| p.is_finite())), "{what}");
+        println!("{what}: {:?}, {} streets, {} foot streets, {:?}", began.elapsed(), c.roads.len(), c.paths.len(), c.notes);
+        assert!(began.elapsed().as_secs_f64() < 6.0, "{what} took {:?}", began.elapsed());
+        assert!(c.buildings.len() == 1 && !c.roads.is_empty(), "{what}");
+        // A bridge that was not looked at to its end is not there, and that is said.
+        let said = c.notes.iter().any(|n| n.contains("more crossings than a block can hold"));
+        assert_eq!(
+            said,
+            ["44,100", "a star of 3,000 short", "bridges across the world", "1,500 bridges"].iter().any(|w| what.starts_with(w)),
+            "{what}: {:?}",
+            c.notes
+        );
+        assert!(!said || c.paths.iter().all(|p| !p.bridge), "{what}");
+    }
+}
+
+/// Twice as dense as any place on earth, and still nothing is left out: paths ten metres apart both ways, a street every thirty, ten
+/// bridges over all those streets, and a hundred and sixty from one point.
+#[test]
+fn a_crowded_block_keeps_all_of_its_streets() {
+    let key = CellKey::at(LAT, LON);
+    let f = Frame::new(LAT, LON);
+    let across = |n: usize, by: f64, id: usize, kind: &str| {
+        let line = |k: usize, turned: bool| {
+            let at = k as f64 * by - 450.0;
+            let p = [[-450.0, at], [450.0, at]].map(|p| if turned { [p[1], p[0]] } else { p });
+            road(
+                &f,
+                id + 2 * k + turned as usize,
+                &[(10 * id + 4 * k + 2 * turned as usize) as i64, (10 * id + 4 * k + 2 * turned as usize + 1) as i64],
+                &p,
+                kind,
+            )
+        };
+        (0..n).flat_map(|k| [line(k, false), line(k, true)]).collect::<Vec<_>>()
+    };
+    let mut reply: Value = serde_json::from_slice(&scene(across(30, 30.0, 1000, "residential"), vec![])).expect("json");
+    reply["data"]["schema"] = json!("arxiviq.scene/3");
+    let mut foot = across(90, 10.0, 5000, "footway");
+    let deck = |id: usize, a: [f64; 2], b: [f64; 2]| json!({"id": format!("osm:way:{id}"), "nodeIds": [if id < 7200 { 7 } else { 80_000 + id }, 90_000 + id], "coordinates": [f.to_geo(a), f.to_geo(b)], "highway": "footway", "bridge": true, "level": 1});
+    foot.extend((0..160).map(|k| deck(7000 + k, [5.0, 5.0], [5.0 + 40.0 * (k as f64 * 0.0393).cos(), 5.0 + 40.0 * (k as f64 * 0.0393).sin()])));
+    foot.extend((0..10).map(|k| deck(7200 + k, [-445.0, k as f64 * 60.0 - 273.0], [445.0, k as f64 * 60.0 - 273.0])));
+    reply["data"]["footways"] = json!(foot);
+    let cell = parse_cell(&mut f.clone(), key, reply.to_string().as_bytes(), None).expect("cell");
+    assert!(!cell.notes.iter().any(|n| n.contains("a block can hold")), "{:?}", cell.notes);
+    let bridges = cell.paths.iter().filter(|p| p.bridge).count();
+    let counted = [cell.roads.len(), cell.paths.len() - bridges, bridges];
+    assert!(counted[0] >= 40 && counted[1] >= 120 && counted[2] >= 35, "{counted:?} streets, foot streets and bridges, {:?}", cell.notes);
+}
+
+/// Twenty bridges over a hundred streets each are left out. Ten over one street elsewhere stay.
+#[test]
+fn a_bridge_over_too_much_takes_no_other_with_it() {
+    let key = CellKey::at(LAT, LON);
+    let f = Frame::new(LAT, LON);
+    let street = |id: usize, x: f64| road(&f, id, &[2 * id as i64, 2 * id as i64 + 1], &[[x, -300.0], [x, 300.0]], "residential");
+    let deck = |id: usize, x: [f64; 2], y: f64| json!({"id": format!("osm:way:{id}"), "nodeIds": [2 * id, 2 * id + 1], "coordinates": x.map(|x| f.to_geo([x, y])), "highway": "footway", "bridge": true, "level": 1});
+    let streets: Vec<Value> = (0..100).map(|k| street(100 + k, k as f64 * 2.0)).chain([street(300, -150.0)]).collect();
+    let mut reply: Value = serde_json::from_slice(&scene(streets, vec![])).expect("json");
+    reply["data"]["schema"] = json!("arxiviq.scene/3");
+    let long = (0..20).map(|k| deck(1000 + k, [-60.0, 260.0], k as f64 * 10.0 - 250.0));
+    reply["data"]["footways"] = json!(long.chain((0..10).map(|k| deck(2000 + k, [-210.0, -90.0], k as f64 * 20.0))).collect::<Vec<_>>());
+    let cell = parse_cell(&mut f.clone(), key, reply.to_string().as_bytes(), None).expect("cell");
+    assert!(cell.notes.iter().any(|n| n.starts_with("20 foot bridges were left out: more crossings")), "{:?}", cell.notes);
+    let bridges = cell.paths.iter().filter(|p| p.bridge).count();
+    assert!(bridges == 10, "{bridges} bridges, {:?}", cell.notes);
+}
+
 #[test]
 fn hostile_replies_neither_crash_nor_stall() {
     let key = CellKey::at(LAT, LON);

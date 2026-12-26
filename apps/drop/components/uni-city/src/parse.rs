@@ -5,7 +5,7 @@ use crate::index::{closest, dist2};
 use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
 use crate::props::{self, RawTree, Site};
 use crate::region::Region;
-use crate::streets::{self, Way};
+use crate::streets::{self, Crowd, Way};
 use crate::water::{self, Outlines, Water};
 use crate::{Building, Cell, CellKey, FOOT, Frame, hash};
 use serde::Deserialize;
@@ -305,7 +305,7 @@ impl Reading {
             }
             // Water comes before anything that stands on the ground, and after the streets that keep it out.
             Stage::Streets => {
-                *ways = self::ways(frame, &scene.roads, *nature, street_notes);
+                *ways = self::ways(frame, &scene.roads, *nature, cell.area.exact, street_notes);
                 *walls = outlines.out.iter().flat_map(|s| &s.rings).flat_map(|r| (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()]))).collect();
                 let (narrowed, tight) = streets::narrow(ways, walls, cell.area.exact);
                 if narrowed > 0 {
@@ -317,7 +317,7 @@ impl Reading {
                 if scene.footways.as_ref().is_none_or(|f| f.is_empty()) { Stage::Water } else { Stage::Paths }
             }
             Stage::Paths => {
-                *paths = self::paths(frame, scene.footways.as_deref().unwrap_or_default(), ways, street_notes);
+                *paths = self::paths(frame, scene.footways.as_deref().unwrap_or_default(), ways, cell.area.exact, street_notes);
                 let (narrowed, _) = streets::narrow(paths, walls, cell.area.exact);
                 if narrowed > 0 {
                     street_notes.push(format!("{narrowed} streets for people on foot were narrowed to fit between buildings."));
@@ -386,9 +386,12 @@ impl Reading {
                         || outlines.out.iter().any(|s| inside(&s.rings, p[0], p[1]))
                 };
                 streets::heights(ways, window, &[], near, house);
-                let low = streets::heights(paths, window, ways, near, house);
+                let [low, many] = streets::heights(paths, window, ways, near, house);
                 if low > 0 {
                     notes.push(format!("{low} foot bridge{} left out: too short to rise over the street below.", if low == 1 { " was" } else { "s were" }));
+                }
+                if many > 0 {
+                    notes.push(format!("{many} foot bridge{} left out: more crossings than a block can hold.", if many == 1 { " was" } else { "s were" }));
                 }
                 let (roads, foot) = (streets::clip(core::mem::take(ways), cell.area.exact, near), streets::clip(core::mem::take(paths), cell.area.exact, near));
                 (cell.roads, cell.area.ways, cell.area.origin) = roads;
@@ -697,7 +700,7 @@ fn five_nearest(known: &[([f64; 2], f64)], at: [f64; 2]) -> Option<f64> {
 }
 
 /// `lift` puts a bridge that has no layer on the first one: it has to clear what it was built over.
-fn ways(frame: &Frame, raw: &[RawRoad], lift: bool, notes: &mut Vec<String>) -> Vec<Way> {
+fn ways(frame: &Frame, raw: &[RawRoad], lift: bool, block: [f64; 4], notes: &mut Vec<String>) -> Vec<Way> {
     let mut bad = 0;
     let mut order = Vec::with_capacity(raw.len());
     for r in raw {
@@ -734,7 +737,12 @@ fn ways(frame: &Frame, raw: &[RawRoad], lift: bool, notes: &mut Vec<String>) -> 
     if bad > 0 {
         notes.push(format!("{bad} streets were left out: fewer than two usable points."));
     }
-    streets::split(order.into_iter().map(|o| o.2).collect(), &HashSet::new())
+    let (all, mut crowd) = (order.len(), Crowd::new(block, Crowd::FOR_CARS));
+    order.retain(|o| crowd.holds(&o.2.points));
+    if order.len() < all {
+        notes.push(format!("{} streets were left out: more than a block can hold.", all - order.len()));
+    }
+    streets::split(order.into_iter().map(|o| o.2).collect(), &HashSet::new(), block)
 }
 /// Local points and their nodes; none when fewer than two are of use.
 fn line(frame: &Frame, coordinates: &[[f64; 2]], node_ids: &[i64]) -> Option<(Vec<P2>, Vec<i64>)> {
@@ -753,7 +761,7 @@ fn line(frame: &Frame, coordinates: &[[f64; 2]], node_ids: &[i64]) -> Option<(Ve
     (points.len() > 1).then_some((points, nodes))
 }
 /// The streets for people on foot, split where they meet each other or one of the `streets`.
-fn paths(frame: &Frame, raw: &[Box<RawValue>], streets: &[Way], notes: &mut Vec<String>) -> Vec<Way> {
+fn paths(frame: &Frame, raw: &[Box<RawValue>], streets: &[Way], block: [f64; 4], notes: &mut Vec<String>) -> Vec<Way> {
     // No way in OpenStreetMap has more points than this.
     const MOST: usize = 2_000;
     let mut order = Vec::with_capacity(raw.len());
@@ -788,6 +796,11 @@ fn paths(frame: &Frame, raw: &[Box<RawValue>], streets: &[Way], notes: &mut Vec<
     // Every cell must put them in the same order, whatever order the reply had.
     order.sort_by_key(|o| o.0);
     order.dedup_by_key(|o| o.0);
+    let (all, mut crowd) = (order.len(), Crowd::new(block, Crowd::ON_FOOT));
+    order.retain(|o| crowd.holds(&o.2.points));
+    if order.len() < all {
+        notes.push(format!("{} streets for people on foot were left out: more than a block can hold.", all - order.len()));
+    }
     // Steps that lead up to a bridge hang in the air as it does.
     let decks: HashSet<i64> = streets.iter().chain(order.iter().map(|o| &o.2)).filter(|w| w.raised()).flat_map(|w| w.nodes.iter().copied()).collect();
     for (_, _, way) in order.iter_mut().filter(|o| o.1) {
@@ -796,7 +809,7 @@ fn paths(frame: &Frame, raw: &[Box<RawValue>], streets: &[Way], notes: &mut Vec<
         }
     }
     let streets = streets.iter().filter(|w| !w.tunnel).flat_map(|w| w.nodes.iter().copied()).collect();
-    streets::split(order.into_iter().map(|o| o.2).collect(), &streets)
+    streets::split(order.into_iter().map(|o| o.2).collect(), &streets, block)
 }
 
 /// "osm:way:123" gives 123. Anything else, relations included, gets a hash with the top bit set.

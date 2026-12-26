@@ -680,6 +680,83 @@ fn steps_from_the_side_of_a_deck_can_be_climbed() {
 }
 
 /// On one side there is room for a long ramp, on the other the way on lies on the ground right behind the kerb.
+/// At one end a flight of steps leads off a stub of the deck and crosses a side street too low, so it is left out. The stub then
+/// leads nowhere and goes too, and the bridge stays: it has steps of its own at that end.
+#[test]
+fn a_stub_without_its_steps_does_not_take_the_bridge_along() {
+    let mut l = Land::empty(45.4339, 12.3379);
+    l.street("secondary", false, &[(100, 0.0, -300.0), (101, 0.0, 300.0)]);
+    l.street("residential", false, &[(102, -21.0, -300.0), (103, -21.0, 300.0)]);
+    l.on_foot("footway", true, &[(2, -6.5, 0.0), (3, 40.0, 0.0)]);
+    l.on_foot("footway", true, &[(2, -6.5, 0.0), (5, -10.5, 0.0)]);
+    l.on_foot("steps", false, &[(5, -10.5, 0.0), (6, -25.0, 0.0)]);
+    l.on_foot("steps", false, &[(2, -6.5, 0.0), (7, -6.5, 12.0)]);
+    l.on_foot("footway", false, &[(3, 40.0, 0.0), (4, 80.0, 0.0)]);
+    let city = l.city(&[l.key]);
+    let up = room(&city, 0.0).expect("the bridge is there");
+    assert!(up > 4.4, "{up} m over the street");
+    let left = city.cells().flat_map(|c| &c.paths).filter(|p| p.bridge && p.points.iter().any(|p| p[0] < -7.0)).count();
+    assert!(left == 0, "{left} pieces of the stub are left");
+    let top = walk(&city, &[[-6.5, 14.0], [-6.5, 0.0], [70.0, 0.0]], ground(&city, [-6.5, 14.0]) + 0.2).iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+    assert!(top > 4.4, "{top} m at the highest");
+}
+
+/// The deck goes on in a tunnel, which is not drawn. So it ends there as if it went no further on the map, and stays up.
+#[test]
+fn a_foot_bridge_that_goes_on_in_a_tunnel_stays() {
+    let mut l = over_a_street(60.0, 8.0);
+    l.foot.last_mut().expect("the way on").tunnel = true;
+    let up = room(&l.city(&[l.key]), 0.0);
+    assert!(up.is_some_and(|r| r > 4.4), "{up:?}");
+}
+
+/// Two flights of steps lead off the end of a deck and cross a side street too low, so both are left out. There is no way down any
+/// more, and no house either: the deck goes too, and does not hang in the air.
+#[test]
+fn a_foot_bridge_that_lost_all_its_steps_does_not_hang_in_the_air() {
+    let mut l = Land::empty(45.4339, 12.3379);
+    l.street("secondary", false, &[(100, 0.0, -300.0), (101, 0.0, 300.0)]);
+    l.street("residential", false, &[(102, 13.0, -300.0), (103, 13.0, 300.0)]);
+    l.on_foot("footway", false, &[(1, -80.0, 0.0), (2, -60.0, 0.0)]);
+    l.on_foot("footway", true, &[(2, -60.0, 0.0), (3, 7.0, 0.0)]);
+    l.on_foot("steps", false, &[(3, 7.0, 0.0), (4, 18.0, 5.0)]);
+    l.on_foot("steps", false, &[(3, 7.0, 0.0), (5, 18.0, -5.0)]);
+    let city = l.city(&[l.key]);
+    let left = city.cells().flat_map(|c| &c.paths).filter(|p| p.bridge).count();
+    assert!(left == 0, "{left} pieces left, {:?} m over the street", room(&city, 0.0));
+}
+
+/// Behind the street the deck rests on a hill and goes down on its far side. What is behind the hill is no reason to come down
+/// steeply before it.
+#[test]
+fn a_hill_holds_up_a_foot_bridge() {
+    let mut l = Land::empty(45.4339, 12.3379);
+    l.ground = |_, x, _| 5.0 + 6.0 * (1.0 - (x - 20.0).abs() / 11.0).max(0.0);
+    l.street("residential", false, &[(100, 0.0, -300.0), (101, 0.0, 300.0)]);
+    l.on_foot("footway", false, &[(1, -90.0, 0.0), (2, -70.0, 0.0)]);
+    l.on_foot("footway", true, &[(2, -70.0, 0.0), (3, 20.0, 0.0)]);
+    l.on_foot("footway", true, &[(3, 20.0, 0.0), (4, 36.0, 0.0)]);
+    l.on_foot("footway", false, &[(4, 36.0, 0.0), (5, 80.0, 0.0)]);
+    let city = l.city(&[l.key]);
+    let deck = |x: f32| city.surface(x, 0.0, 12.0).expect("loaded");
+    let (at_street, before) = (deck(4.0), deck(11.0));
+    assert!(at_street - ground(&city, [4.0, 0.0]) > 4.0, "{at_street} m at the street");
+    assert!((at_street - before) / 7.0 < 0.11, "from {at_street} to {before} m in 7 m");
+}
+
+/// The first of two bridges in a row has no room to come down before the ground between them, and is left out. The second has.
+#[test]
+fn a_foot_bridge_does_not_take_the_next_one_along() {
+    let mut l = over_a_street(60.0, 7.0);
+    l.street("secondary", false, &[(102, 67.0, -300.0), (103, 67.0, 300.0)]);
+    l.on_foot("footway", true, &[(3, 7.0, 0.0), (6, 130.0, 0.0)]);
+    l.foot[2].points[1] = [7.0, 60.0];
+    let city = l.city(&[l.key]);
+    assert_eq!(room(&city, 0.0), None);
+    let second = city.surface(67.0, 0.0, 12.0).expect("loaded") - ground(&city, [67.0, 0.0]);
+    assert!(second > 4.4, "{second} m over the second street");
+}
+
 #[test]
 fn a_foot_bridge_with_no_room_on_one_side_is_left_out() {
     for (west, east) in [(7.0, 60.0), (60.0, 7.0)] {
