@@ -149,3 +149,78 @@ fn no_long_stage_is_done_in_one_go() {
         assert!(begun_in.contains(&whole), "{whole:?} shares its step");
     }
 }
+
+/// Austin's middle on flat ground, or what one sees of it in a mirror. Everybody drives on the right in it, on the left in the mirror.
+fn before_the_mirror(mirrored: bool) -> City {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests-data/austin/");
+    let scene = std::fs::read(format!("{folder}scene.json")).expect("saved Austin reply");
+    let key = CellKey::at(30.2672, -97.7431);
+    let [lat, lon] = key.centre();
+    let mut frame = Frame::new(lat, lon);
+    let real = uni_city::parse_cell(&mut frame, key, &scene, None).expect("Austin cell");
+    let turned = |x: f32| if mirrored { -x } else { x };
+    let mut cell = uni_city::Cell::empty(&frame, key);
+    (cell.roads, cell.buildings, cell.crossings) = (real.roads.clone(), real.buildings.clone(), real.crossings.clone());
+    // Far outside, what Austin's middle has none of: two crossings so close that they become one, with two ways between them.
+    for (k, (half_width, apart)) in [(5.0, 14.0), (5.0, 22.0), (3.0, 14.0), (3.0, 18.0)].into_iter().enumerate() {
+        let at = |id: i64, x: f32, y: f32| ([1500.0 + 400.0 * k as f32 + x, y, 0.0], -(10 * k as i64 + id));
+        let (a, b) = (at(1, 0.0, 0.0), at(2, 0.0, apart));
+        for line in [[at(3, -80.0, 0.0), a], [a, b], [b, at(4, 80.0, apart)], [at(5, 0.0, -80.0), a], [b, at(6, 0.0, apart + 80.0)]] {
+            let (points, nodes) = line.into_iter().unzip();
+            cell.roads.push(uni_city::Road { points, nodes, half_width, class: 2, oneway: 0, ..real.roads[0].clone() });
+        }
+    }
+    cell.roads.iter_mut().flat_map(|r| &mut r.points).for_each(|p| p[0] = turned(p[0]));
+    for ring in cell.buildings.iter_mut().flat_map(|b| &mut b.rings) {
+        ring.iter_mut().for_each(|p| p[0] = turned(p[0]));
+        if mirrored {
+            ring.reverse();
+        }
+    }
+    for c in &mut cell.crossings {
+        c.axis = turned(c.axis);
+        c.nodes.iter_mut().for_each(|n| n.1[0] = turned(n.1[0]));
+    }
+    cell.left = mirrored;
+    let mut city = City::default();
+    city.add(cell);
+    city
+}
+
+#[test]
+fn driving_on_the_left_is_driving_on_the_right_in_a_mirror() {
+    let [here, there] = [false, true].map(|m| Net::build(&before_the_mirror(m), 1));
+    assert!(here.paths.len() > 700, "{} paths", here.paths.len());
+    assert_eq!((here.paths.len(), here.edges.len(), here.shut), (there.paths.len(), there.edges.len(), there.shut));
+    for (i, (p, q)) in here.paths.iter().zip(&there.paths).enumerate() {
+        assert_eq!((p.way, p.from, p.to, p.turns, p.index, p.closed, p.wide), (q.way, q.from, q.to, q.turns, q.index, q.closed, q.wide), "path {i}");
+        assert!((p.bend + q.bend).abs() < 0.01, "path {i} bends {} and {}", p.bend, q.bend);
+        assert_eq!(p.n, q.n, "path {i}");
+        for (a, b) in points(&here, p).iter().zip(points(&there, q)) {
+            assert!(dist([-a[0], a[1]], flat(*b)) < 0.02, "path {i}: {a:?} is not the mirror image of {b:?}");
+        }
+    }
+    for (e, f) in here.edges.iter().zip(&there.edges) {
+        assert_eq!((e.park, e.walk, e.cross), ([f.park[1], f.park[0]], [f.walk[1], f.walk[0]], f.cross));
+    }
+    // Who gives way to whom.
+    for (j, k) in here.junctions.iter().zip(&there.junctions) {
+        assert_eq!((&j.turns, &j.conflict), (&k.turns, &k.conflict));
+    }
+    // Which places have a car is thrown by dice, so other ones here: but each stands at a kerb, nose the way the lane beside it runs.
+    for (net, hand) in [(&here, 1.0), (&there, -1.0)] {
+        let mut both_ways = 0;
+        for s in &net.slots {
+            let near = net.edges.iter().filter(|e| !e.inner).map(|e| (e, net.nearest(e.centre, flat(s.pos)))).min_by(|a, b| a.1.1.total_cmp(&b.1.1));
+            let (e, (at, _)) = near.expect("a street");
+            let off = dot(sub(flat(s.pos), flat(net.at(e.centre, at))), right(facing(s.heading)));
+            if e.oneway == 0 {
+                both_ways += 1;
+                assert!(off * hand > 1.0, "a car parked {off} m to the right of the middle, seen its own way");
+            } else {
+                assert!(dot(net.along(e.centre, at), facing(s.heading)) * f32::from(e.oneway) > 0.9, "parked against the traffic");
+            }
+        }
+        assert!(both_ways > 20, "{both_ways} of {} on streets with two ways", net.slots.len());
+    }
+}

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use uni_life::{car_size, model};
+use uni_life::{LEFT_BUS, car_size, model};
 
 const KINDS: [u8; 5] = [0, 1, 2, 3, 10];
 /// Trees, a signal and a street lamp.
@@ -38,7 +38,7 @@ fn shells(kind: u8) -> Vec<Vec<[[f32; 3]; 3]>> {
 
 #[test]
 fn every_part_is_closed_and_faces_out() {
-    for kind in KINDS.into_iter().chain(STANDING) {
+    for kind in KINDS.into_iter().chain(STANDING).chain([LEFT_BUS]) {
         let all = shells(kind);
         assert!(all.len() >= if kind == 41 { 4 } else { 5 });
         for s in all {
@@ -62,7 +62,7 @@ fn every_part_is_closed_and_faces_out() {
 
 #[test]
 fn normals_agree_with_the_winding() {
-    for kind in KINDS.into_iter().chain(STANDING) {
+    for kind in KINDS.into_iter().chain(STANDING).chain([LEFT_BUS]) {
         let (v, n) = model(kind);
         for t in n.chunks(3) {
             let p = [0, 1, 2].map(|k| v[t[k] as usize]);
@@ -174,4 +174,16 @@ fn a_signal_has_three_lamps_that_look_ahead() {
     let (v, _) = model(41);
     let lens: Vec<_> = v.iter().filter(|p| p.colour[3] == 100).collect();
     assert!(!lens.is_empty() && lens.iter().all(|p| p.pos[1] > 1.0 && p.pos[2] > 5.0), "the lamp hangs over the street");
+}
+
+#[test]
+fn a_bus_has_its_doors_at_the_kerb() {
+    // Its windows start 1.3 m up, its doors well below.
+    let doors = |kind: u8| {
+        let low = model(kind).0.into_iter().filter(|p| p.colour[3] == 200 && p.normal[0].abs() > 100 && p.pos[2] < 0.6);
+        low.map(|p| p.pos[0]).collect::<Vec<_>>()
+    };
+    let (right, left) = (doors(3), doors(LEFT_BUS));
+    assert!(right.len() >= 4 && right.iter().all(|x| *x > 1.0), "{right:?}");
+    assert!(left.len() == right.len() && left.iter().all(|x| *x < -1.0), "{left:?}");
 }

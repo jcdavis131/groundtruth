@@ -26,6 +26,25 @@ fn getting_in_and_out() {
 }
 
 #[test]
+fn the_wheel_and_the_door_are_on_the_right_where_told() {
+    let w = open();
+    for (right_seat, hand) in [(false, -1.0), (true, 1.0)] {
+        for kind in 0..4 {
+            let mut p = Player::new([0.0; 3], 0.0);
+            p.right_seat = right_seat;
+            p.enter(car([2.0, 0.0, 0.0], 0.0, 0.0, kind));
+            p.first_person = true;
+            run(&mut p, &w, &Input::default(), 2.0);
+            let seat = (p.eye(&w).pos[0] - 2.0) * hand;
+            assert!((0.3..0.7).contains(&seat), "kind {kind}: the eye is {seat} m to the driver's side");
+            p.leave(&w).unwrap();
+            let out = (p.pos[0] - 2.0) * hand;
+            assert!((1.2..2.6).contains(&out), "kind {kind}: out {out} m on the driver's side");
+        }
+    }
+}
+
+#[test]
 fn door_against_a_wall_uses_the_other_side() {
     let w = Town { blocks: vec![Block { at: [-6.0, 0.0], half: [5.0, 20.0], turn: 0.0, top: 9.0 }], land: flat };
     let mut p = driver([0.05, 0.0, 0.0], 0.0, 0.0, 0);
