@@ -67,12 +67,12 @@ export default ({ test, visit, until, replies, isStreets }) => {
     await v.close();
   });
   test("it moves with the player, and shows every block that stands", async () => {
-    // One street from south to north in each block, 80 m east of its west side for even columns and 160 m for odd ones.
+    // One street from south to north in each block, 80 m east of its west side for even columns and 160 m for odd ones, and in another place in each of three rows.
     const [DX, DY] = [0.0104, 0.009];
-    const street = (cx, cy) => (cx + (cx % 2 ? 0.16 : 0.08)) * DX;
-    const v = await visit({ size: desktop, answer: blocks((cx, cy) => ({ roads: [{ highway: "primary", coordinates: [[street(cx), (cy + 0.02) * DY], [street(cx), (cy + 0.98) * DY]] }] })) });
+    const street = (cx, cy) => (cx + (cx % 2 ? 0.16 : 0.08) + (cy % 3) * 0.05) * DX;
+    const v = await visit({ size: desktop, answer: blocks((cx, cy) => ({ roads: [{ highway: "primary", coordinates: [[street(cx, cy), (cy + 0.02) * DY], [street(cx, cy), (cy + 0.98) * DY]] }] })) });
     const [cx, cy] = (await v.log(() => window.log.added[0].key)).split(",").map(Number);
-    const along = (x, y) => [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((part) => [street(x), (y + part) * DY]);
+    const along = (x, y) => [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((part) => [street(x, y), (y + part) * DY]);
     await v.page.locator("#minimap").click();
     await there(v.page, along(cx + 1, cy), 3, "the street of the block in the east");
     await there(v.page, along(cx, cy - 1), 3, "the street of the block in the south");
@@ -82,6 +82,10 @@ export default ({ test, visit, until, replies, isStreets }) => {
     await until(async () => (await v.log(() => window.page.status())).lon > (cx + 5) * DX, "the jump");
     const far = Math.floor((await v.log(() => window.page.status())).lon / DX);
     await there(v.page, [...along(far, cy), ...along(far + 1, cy)], 3, "the streets six blocks on");
+    await v.page.evaluate(() => { window.fakeNorth = 4000; });
+    await until(async () => (await v.log(() => window.page.status())).lat > (cy + 3) * DY, "the jump to the north");
+    const up = Math.floor((await v.log(() => window.page.status())).lat / DY);
+    await there(v.page, [...along(far, up), ...along(far + 1, up)], 3, "the streets four blocks further north");
     await v.close();
   });
   test("the mark in the middle points where the player looks", async () => {
@@ -273,6 +277,18 @@ export default ({ test, visit, until, replies, isStreets }) => {
       for (let i = 0; i < 99; i++) { const { behind } = m.draw({ lat: 30.0251, lon: -97, facing: 0, radiusM: 500, cells }); out.push(dark()); if (!behind) break; }
       delete performance.now;
       const same = sum(m) === look(map(), { lat: 30.0251, lon: -97, cells, radiusM: 500 });
+      // The old map goes on moving with the player while it stands in: 38 m east here, and it looks like the new one there.
+      const going = map();
+      look(going, { lat: 30.0249, lon: -97, cells, radiusM: 500 });
+      const before = pixels(going);
+      performance.now = () => (t += 3);
+      going.draw({ lat: 30.0251, lon: -97, facing: 0, radiusM: 500, cells });
+      const { behind: missing } = going.draw({ lat: 30.0251, lon: -96.9996, facing: 0, radiusM: 500, cells });
+      delete performance.now;
+      const during = pixels(going);
+      look(going, { lat: 30.0251, lon: -96.9996, cells, radiusM: 500 });
+      const after = pixels(going);
+      const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 60) n++; return n / (a.length / 4); };
       // Opened in the same moment: there is no old map of that size, so the new tiles show as they come.
       const both = map();
       look(both, { lat: 30.0249, lon: -97, cells });
@@ -280,8 +296,9 @@ export default ({ test, visit, until, replies, isStreets }) => {
       both.draw({ lat: 30.0251, lon: -97, facing: 0, radiusM: 500, cells });
       delete performance.now;
       const light = () => { const data = pixels(both); let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 2] > 180) n++; return n; };
-      return { dark: out, same, opened: light() };
+      return { dark: out, same, opened: light(), missing, moved: apart(during, after), still: apart(before, after) };
     });
+    assert.ok(seen.missing > 0 && seen.moved < 0.1 && seen.still > 3 * seen.moved, `tiles missing ${seen.missing}, unlike the new map: moved along ${seen.moved.toFixed(3)}, if it stood still ${seen.still.toFixed(3)}`);
     assert.ok(seen.opened > 200, `streets on the first tile: ${seen.opened}`);
     assert.ok(seen.dark.length > 9, `it takes several calls: ${seen.dark.length}`);
     for (const d of seen.dark) assert.ok(Math.abs(d - seen.dark[0]) < 0.02, `bare ground: ${seen.dark.map((x) => x.toFixed(2))}`);
@@ -331,13 +348,13 @@ export default ({ test, visit, until, replies, isStreets }) => {
     assert.deepEqual(seen.edge.map((c) => c > 185), [false, true, true, false], `${seen.edge}`);
   });
   test("reading and painting the map does not blur the city", async () => {
-    // Pictures 16 ms apart by their own clock, and 120 ms after one in which the map read a block or painted a tile.
+    // Pictures 16 ms apart by their own clock, and 120 ms after one in which the map read a block or painted a tile. The page is not the only one who asks for the next picture, so the clock moves once for each, not once for each question.
     const v = await visit({ size: desktop, before: () => {
       const [ask, read, fill] = [window.requestAnimationFrame.bind(window), JSON.parse, CanvasRenderingContext2D.prototype.fillRect];
-      let [at, busy] = [0, false];
+      let [at, seen, busy] = [0, 0, false];
       window.busy = 0;
       const mark = () => { if (!busy) window.busy++; busy = true; };
-      window.requestAnimationFrame = (f) => ask((t) => { at = (at || t) + (busy ? 120 : 16); busy = false; f(at); });
+      window.requestAnimationFrame = (f) => ask((t) => { if (t !== seen) { at = (at || t) + (busy ? 120 : 16); busy = false; seen = t; } f(at); });
       JSON.parse = function (...a) { if (/minimap\.js/.test(new Error().stack)) mark(); return read.apply(this, a); };
       CanvasRenderingContext2D.prototype.fillRect = function (...a) { if (this.canvas.id !== "minimap-view") mark(); return fill.apply(this, a); };
     } });
