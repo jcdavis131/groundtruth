@@ -223,7 +223,7 @@ async function odd(browser, port, made, stars, b64) {
     for (const { a, u: b } of sweep) await step(`sun at ${a.toFixed(3)}`, () => { const m = shot({ u: floats(b) }); notes.push(`${a.toFixed(2)}:${m.toFixed(0)}`); return m > 12 && m < 215 ? "" : `brightness ${m}`; });
     await step("sun overhead, rounded up", () => { const b = floats(sweep[13].u); b[20] = b[21] = 0; b[22] = 1.0000001; const m = shot({ u: b }); return m > 40 && m < 215 ? "" : `brightness ${m}`; });
     // Seen from above. Left out, `street` changes nothing; each of its two halves changes the paint, and nothing beside the road.
-    const above = (street) => { look.addCell("a", street ? { ...mesh, street } : mesh); shot({ u: floats(over), movers: null, moverCount: 0 }); return px.slice(); };
+    const above = (street, m = mesh) => { look.addCell("a", street ? { ...m, street } : m); shot({ u: floats(over), movers: null, moverCount: 0 }); return px.slice(); };
     /** Where two pictures differ: how many pixels, how far to the right those lie that are brighter in the first and in the second, and how yellow each picture is there. */
     const compare = (a, b) => {
       const r = { n: 0, x: [0, 0], yellow: [0, 0] }, count = [0, 0], light = (p, i) => p[i] + p[i + 1] + p[i + 2], warm = (p, i) => (p[i] + p[i + 1] - 2 * p[i + 2]) / (light(p, i) + 1);
@@ -240,6 +240,14 @@ async function odd(browser, port, made, stars, b64) {
       // The camera looks north along the middle of the street, the stop line lies before the crossing in the lanes that lead there.
       if (!(side.n > 20 && side.x[0] > side.x[1] + 15)) return `the stop line is not on the other side: ${JSON.stringify(side)}`;
       return line.n > 20 && line.yellow[0] > 0.1 && line.yellow[1] < 0 ? "" : `the line between the directions: ${JSON.stringify(line)}`;
+    });
+    await step("the edge lines of a one-way main road", () => {
+      // The same street, told to be one: class 1, open along its points only.
+      const vertices = mesh.vertices.slice(), view = new DataView(vertices.buffer), main = { ...mesh, vertices };
+      for (let o = 0; o < vertices.length; o += 36) if (vertices[o + 23] === 1) { view.setUint16(o + 24, 1, true); view.setUint16(o + 28, 2, true); }
+      // The line to the left of the drivers is yellow and the other one white, so white is where yellow was.
+      const got = compare(above({ left: false, white: false }, main), above({ left: true, white: false }, main)); look.addCell("a", mesh); notes.push(`edges ${JSON.stringify(got)}`);
+      return got.n > 20 && got.x[0] > got.x[1] + 15 ? "" : `the edge lines have not changed places: ${JSON.stringify(got)}`;
     });
     await step("a bus has its doors at the kerb", () => {
       const one = (kind) => { const m = models[0], v = raw(m.v); return { kind, vertices: v, indices: new Uint32Array(raw(m.i).buffer).slice(0, kind === 4 ? 3 : 6) }; };
