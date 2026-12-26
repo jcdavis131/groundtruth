@@ -4,7 +4,7 @@
 //          keep: false gives a cell's vertices back once the graphics card has them; after a lost context the caller then adds its cells again;
 //          onRestored(keys) after a lost context came back: geometry returns by itself, aerial photos at full size must be set again.
 import { createSky, SKY_W, SKY_H } from "./look/sky.js";
-import { GRID, streets, roofs, tile } from "./look/mesh.js";
+import { GRID, streets, roofs, tile, whole } from "./look/mesh.js";
 import { createCityMap, createLampMap, noisePixels, CITY, LAMPS, LAMP_M, LAMP_HEIGHT, NOISE } from "./look/maps.js";
 import { start, ready, texture, seen } from "./look/gl.js";
 import { lampModel } from "./look/lamp.js";
@@ -202,19 +202,35 @@ export function createLook(gl, options = {}) {
     measure();
   }
 
-  function maps(x, y) {
-    if (mapsDirty || !mapAt || Math.max(Math.abs(x - mapAt[0]), Math.abs(y - mapAt[1])) > 120) {
-      mapAt = [x, y]; cityMap.build(x, y, cellList);
+  /** The two small maps follow the eye and the cells, in steps; what is drawn meanwhile uses them as they were. */
+  let following = null;
+  const beyond = (at, x, y, most) => !at || Math.max(Math.abs(x - at[0]), Math.abs(y - at[1])) > most;
+  function* follow(x, y) {
+    const all = mapsDirty; mapsDirty = false;
+    if (all || beyond(mapAt, x, y, 120)) {
+      mapAt = [x, y]; yield* cityMap.build(x, y, cellList);
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, g.city); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CITY, CITY, gl.RGBA, gl.UNSIGNED_BYTE, cityMap.pixels);
+      yield;
     }
-    if (mapsDirty || !lampAt || Math.max(Math.abs(x - lampAt[0]), Math.abs(y - lampAt[1])) > 24) {
-      lampAt = [x, y]; lampMap.build(x, y, cellList, arm);
+    if (all || beyond(lampAt, x, y, 24)) {
+      lampAt = [x, y]; yield* lampMap.build(x, y, cellList, arm);
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, g.lamps); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LAMPS, LAMPS, gl.RGBA, gl.UNSIGNED_BYTE, lampMap.pixels);
-      const reach = quality.lampReach, all = [];
-      for (const { lamps, mapped } of cellList) if (!mapped) for (let l = 0; l < lamps.length; l += 4) if (Math.hypot(lamps[l] - x, lamps[l + 1] - y) < reach) all.push(lamps[l], lamps[l + 1], lamps[l + 2], lamps[l + 3], 0, 20, 0, 0);
-      lampCount = all.length / 8; gl.bindBuffer(gl.ARRAY_BUFFER, g.lampPosts); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(all), gl.DYNAMIC_DRAW); measure();
+      const reach = quality.lampReach, posts = [];
+      for (const { lamps, mapped } of cellList) if (!mapped) for (let l = 0; l < lamps.length; l += 4) if (Math.hypot(lamps[l] - x, lamps[l + 1] - y) < reach) posts.push(lamps[l], lamps[l + 1], lamps[l + 2], lamps[l + 3], 0, 20, 0, 0);
+      lampCount = posts.length / 8; gl.bindBuffer(gl.ARRAY_BUFFER, g.lampPosts); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(posts), gl.DYNAMIC_DRAW); measure();
     }
-    mapsDirty = false;
+  }
+  /** `ms`: how long the maps may take in this picture. Without it, and the first time, they are made at once. */
+  function maps(x, y, ms = Infinity) {
+    if (!mapAt || !lampAt || ms === Infinity) {
+      if (following) whole(following);
+      following = null;
+      return whole(follow(x, y));
+    }
+    if (!following && !mapsDirty && !beyond(mapAt, x, y, 120) && !beyond(lampAt, x, y, 24)) return;
+    const end = performance.now() + ms;
+    following ??= follow(x, y);
+    do if (following.next().done) { following = null; return; } while (performance.now() < end);
   }
 
   /** Picks the trees near enough to be drawn whole, at most `quality.most` of them, and sorts them by kind. */
@@ -371,12 +387,12 @@ export function createLook(gl, options = {}) {
   }
 
   /** `detail` 0..1: how much the machine manages (fewer far trees below 1); `calm`: less motion. Both may be left out. */
-  function draw({ u, movers: bytes, moverCount = 0, weather, width, height, detail = 1, calm = options.reducedMotion ?? false }) {
+  function draw({ u, movers: bytes, moverCount = 0, weather, width, height, detail = 1, calm = options.reducedMotion ?? false, spare }) {
     if (lost || disposed || gl.isContextLost() || !(width > 0 && height > 0)) return;
     if (!g) build();
     counts.drawCalls = counts.triangles = counts.trees = counts.wholeTrees = counts.signals = 0; detail = Math.min(1, Math.max(0.2, number(detail, 1)));
     targets(Math.max(2, Math.round(width * quality.scale)), Math.max(2, Math.round(height * quality.scale)));
-    maps(u[16], u[17]); gather(u[16], u[17], u[18], detail);
+    maps(u[16], u[17], spare); gather(u[16], u[17], u[18], detail);
     const shadows = light(u, weather, detail, calm), P = g.prog, sm = SM, vp = VP;
     sortMovers(bytes, moverCount);
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.STENCIL_TEST); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.colorMask(true, true, true, true);
@@ -417,30 +433,41 @@ export function createLook(gl, options = {}) {
   }
 
   const onLost = (e) => { e.preventDefault(); lost = true; };
-  const onBack = () => { if (disposed) return; lost = false; g = null; mapAt = lampAt = null; const keys = [...cells.keys()]; for (const c of cells.values()) { c.photo = c.wild = c.crowns = null; if (!c.bytes) cells.delete(c.key); } cellList = [...cells.values()]; build(); options.onRestored?.(keys); };
+  const onBack = () => { if (disposed) return; lost = false; g = null; mapAt = lampAt = following = null; const keys = [...cells.keys()]; for (const c of cells.values()) { c.photo = c.wild = c.crowns = null; if (!c.bytes) cells.delete(c.key); } cellList = [...cells.values()]; build(); options.onRestored?.(keys); };
   canvas?.addEventListener?.("webglcontextlost", onLost); canvas?.addEventListener?.("webglcontextrestored", onBack);
   if (!lost) build();
 
+  function* take(key, { vertices, indices, box, props = null, cover = null }) {
+    if (vertices.byteLength % stride) throw new Error(`cell ${key}: ${vertices.byteLength} vertex bytes are not a whole number of ${stride}-byte vertices`);
+    if (indices.length % 3) throw new Error(`cell ${key}: ${indices.length} indices are not whole triangles`);
+    const bytes = vertices.slice(), f = new Float32Array(bytes.buffer), u16 = new Uint16Array(bytes.buffer), i8 = new Int8Array(bytes.buffer), n = f.length / step, ix = indices.slice(), given = props?.slice();
+    // An empty cover picture means nothing is mapped: then it is not kept at all.
+    const ground = cover?.side > 0 && cover.pixels.length === cover.side ** 2 * 4 && cover.pixels.some((v) => v) ? { side: cover.side, pixels: cover.pixels.slice() } : null;
+    yield;
+    for (let v = 0; v < n; v++) { if (v % 60_000 === 59_999) yield; for (let k = 0; k < 5; k++) if (!Number.isFinite(f[v * step + k])) throw new Error(`cell ${key}: vertex ${v} has no finite place`); }
+    yield;
+    for (let i = 0; i < ix.length; i++) if (ix[i] >= n) throw new Error(`cell ${key}: index ${ix[i]} of ${n} vertices`);
+    const roof = yield* roofs(f, u16, i8, step, ix), under = (x, y) => { const i = Math.floor(x / GRID) - roof.x, j = Math.floor(y / GRID) - roof.y; return i >= 0 && j >= 0 && i < roof.w && j < roof.h && roof.z[j * roof.w + i] > 0; };
+    const lamps = yield* streets(f, u16, i8, step, ix, under), cut = yield* tile(f, i8, step, ix), bounds = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const { box: b } of cut.tiles) { bounds[0] = Math.min(bounds[0], b[0]); bounds[1] = Math.min(bounds[1], b[1]); bounds[2] = Math.max(bounds[2], b[3]); bounds[3] = Math.max(bounds[3], b[4]); }
+    const c = { key, bytes, indices: cut.indices, size: bytes.byteLength + cut.indices.byteLength, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), roof, lamps, mapped: false, bounds, far: 0, props: null, cover: ground, shade: null, wild: null, crowns: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
+    yield;
+    c.props = sortProps(given, c.box);
+    yield;
+    if (c.props?.trees) c.shade = crownPixels(c.props, c.box);
+    if (c.props?.lamps) { const f = c.props.f, first = c.props.trees + c.props.signals; c.mapped = true; c.lamps = new Float32Array(c.props.lamps * 4); for (let k = 0; k < c.props.lamps; k++) for (let q = 0; q < 4; q++) c.lamps[k * 4 + q] = f[(first + k) * 8 + q]; }
+    yield;
+    look.removeCell(key);
+    cells.set(key, c); nearAt = null; cellList = [...cells.values()]; mapsDirty = true;
+    if (g && !lost) { sendCell(c); measure(); }
+  }
+
   const look = {
-    addCell(key, { vertices, indices, box, props = null, cover = null }) {
-      if (vertices.byteLength % stride) throw new Error(`cell ${key}: ${vertices.byteLength} vertex bytes are not a whole number of ${stride}-byte vertices`);
-      const bytes = vertices.slice(), f = new Float32Array(bytes.buffer), u16 = new Uint16Array(bytes.buffer), i8 = new Int8Array(bytes.buffer), n = f.length / step;
-      if (indices.length % 3) throw new Error(`cell ${key}: ${indices.length} indices are not whole triangles`);
-      for (let v = 0; v < n; v++) for (let k = 0; k < 5; k++) if (!Number.isFinite(f[v * step + k])) throw new Error(`cell ${key}: vertex ${v} has no finite place`);
-      for (let i = 0; i < indices.length; i++) if (indices[i] >= n) throw new Error(`cell ${key}: index ${indices[i]} of ${n} vertices`);
-      look.removeCell(key);
-      const roof = roofs(f, u16, i8, step, indices), under = (x, y) => { const i = Math.floor(x / GRID) - roof.x, j = Math.floor(y / GRID) - roof.y; return i >= 0 && j >= 0 && i < roof.w && j < roof.h && roof.z[j * roof.w + i] > 0; };
-      const lamps = streets(f, u16, i8, step, indices, under), cut = tile(f, i8, step, indices), bounds = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const { box: b } of cut.tiles) { bounds[0] = Math.min(bounds[0], b[0]); bounds[1] = Math.min(bounds[1], b[1]); bounds[2] = Math.max(bounds[2], b[3]); bounds[3] = Math.max(bounds[3], b[4]); }
-      const c = { key, bytes, indices: cut.indices, size: bytes.byteLength + cut.indices.byteLength, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), roof, lamps, mapped: false, bounds, far: 0, props: null, cover: null, shade: null, wild: null, crowns: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
-      // An empty cover picture means nothing is mapped: then it is not kept at all.
-      if (cover?.side > 0 && cover.pixels.length === cover.side ** 2 * 4 && cover.pixels.some((v) => v)) c.cover = { side: cover.side, pixels: cover.pixels.slice() };
-      c.props = sortProps(props, c.box);
-      if (c.props?.trees) c.shade = crownPixels(c.props, c.box);
-      if (c.props?.lamps) { const f = c.props.f, first = c.props.trees + c.props.signals; c.mapped = true; c.lamps = new Float32Array(c.props.lamps * 4); for (let k = 0; k < c.props.lamps; k++) for (let q = 0; q < 4; q++) c.lamps[k * 4 + q] = f[(first + k) * 8 + q]; }
-      cells.set(key, c); nearAt = null; cellList = [...cells.values()]; mapsDirty = true;
-      if (g && !lost) { sendCell(c); measure(); }
-    },
+    /** Takes in a cell, in place of the one with its key. */
+    addCell(key, cell) { whole(take(key, cell)); },
+    /** The same in steps, for a page that goes on drawing: call `next()` until it is done. Only the first step reads what is given;
+     *  the cell is drawn, and the one before it gone, after the last. Leaving off in the middle leaves nothing behind. */
+    takeCell: (key, cell) => take(key, cell),
     setAerial(key, image) {
       const c = cells.get(key); if (!c || !image?.width) return false;
       const fit = (n) => { const k = new OffscreenCanvas(n, n); k.getContext("2d").drawImage(image, 0, 0, n, n); return k; };

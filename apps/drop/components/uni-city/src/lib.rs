@@ -16,8 +16,8 @@ mod water;
 pub use city::{City, RoadHit};
 pub use cover::COVER;
 pub use ground::Grid;
-pub use mesh::{Mesh, Vertex, mesh_cell};
-pub use parse::{estimate_height, parse_cell, road_kind};
+pub use mesh::{Mesh, Meshing, Vertex, mesh_cell};
+pub use parse::{Reading, estimate_height, parse_cell, road_kind};
 pub use poly::{ring_area, triangulate};
 pub use props::{Crossing, Prop, kind};
 
@@ -130,6 +130,8 @@ pub struct Cell {
     pub crossings: Vec<Crossing>,
     /// `COVER` by `COVER` pixels RGBA over the cell's box, north row first: share of grass, wood, sand and paving. None when nothing is mapped.
     pub cover: Option<Vec<u8>>,
+    /// Triangles of each building's roof, found while its outline was checked. Only the mesh needs them: a placed cell has none.
+    pub(crate) roofs: Vec<Vec<[u32; 3]>>,
 }
 impl Cell {
     /// A flat cell with nothing on it.
@@ -147,6 +149,7 @@ impl Cell {
             props: Vec::new(),
             crossings: Vec::new(),
             cover: None,
+            roofs: Vec::new(),
         }
     }
     /// Ground height, held at the border value outside the cell.

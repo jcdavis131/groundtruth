@@ -25,9 +25,9 @@ pub const TICK: f32 = 1.0 / 30.0;
 /// A jump longer than this in one step is a new place, not a movement.
 const ELSEWHERE: f32 = 200.0;
 /// A block's streets join the network when the player is this near, and may leave it when this far away, metres. Cars are
-/// about for 350 m around the player and people for 210. Making the next network takes a second or two; the difference is
-/// what a fast flight covers meanwhile. A block that arrives late, or while another network is being made, can come nearer
-/// than 350 m before it has traffic.
+/// about for 350 m around the player and people for 210. Making the next network took about 2 s over Austin and 3.5 at
+/// most; the difference is what the fastest flight covers in 4. A block that arrives late, or while another network is
+/// being made, can come nearer than 350 m before it has traffic.
 const JOIN: f32 = 600.0;
 const LEAVE: f32 = 900.0;
 

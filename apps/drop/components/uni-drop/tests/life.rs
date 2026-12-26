@@ -71,6 +71,7 @@ fn a_fast_flight_never_leaves_the_traffic_behind() {
         let dt = 1.0 / rate as f32;
         d.step(dt, button::FLY, 0.0, 0.0, 0.0, 0.0, 0.0);
         let from = d.player().pos;
+        let mut empty = 0;
         for picture in 1..=60 * rate {
             d.step(dt, button::RUN, 1.0, 0.0, 0.0, 0.0, 0.0);
             // A block every second and a half, as the map service sends them.
@@ -84,8 +85,11 @@ fn a_fast_flight_never_leaves_the_traffic_behind() {
                 (120.0..350.0).contains(&(e * heading.sin() + n * heading.cos()))
             };
             let seen = d.movers().iter().filter(ahead).count();
-            assert!(picture < 10 * rate || seen > 0, "nobody about ahead after {} s at {rate} pictures a second", picture / rate);
+            empty += usize::from(picture >= 10 * rate && seen == 0);
         }
+        // Who is about hangs on chance, so a picture may be empty now and then. Without a network ahead nearly half of them are.
+        println!("{rate} pictures a second: nobody about ahead in {empty} of {}", 50 * rate + 1);
+        assert!(empty < 5 * rate, "nobody about ahead in {empty} of {} pictures at {rate} a second", 50 * rate + 1);
         assert!((d.player().pos[0] - from[0]).hypot(d.player().pos[1] - from[1]) > 2500.0, "hardly moved");
     }
 }

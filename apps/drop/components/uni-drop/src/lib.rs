@@ -5,7 +5,7 @@ mod abi;
 mod view;
 
 use std::collections::HashMap;
-use uni_city::{COVER, Cell, CellKey, City, Frame, Mesh, Prop, kind, mesh_cell, parse_cell};
+use uni_city::{COVER, Cell, CellKey, City, Frame, Mesh, Meshing, Prop, Reading, kind};
 use uni_frames::{AU_M, Instant, Site, V3, dot, norm, scale, sub, unit};
 use uni_life::{Life, Mover};
 use uni_play::{Car, Eye, Input, Mode, Player, World};
@@ -115,6 +115,14 @@ pub fn sky(site: Site, at: Instant) -> Result<Sky, String> {
     Ok(Sky { sun: look(sun), moon: look(moon), moon_lit: 0.5 * (1.0 + dot(to_sun, to_earth)), stars })
 }
 
+/// A cell on its way in. The city knows nothing of it before it is whole, so nobody walks into a wall that is not drawn.
+enum Coming {
+    Replies { scene: Vec<u8>, terrain: Option<Vec<u8>> },
+    Reading(Box<Reading>),
+    Shaping(Box<Cell>, Box<Meshing>),
+    Whole(Box<Cell>, Mesh),
+}
+
 pub struct Drop {
     frame: Frame,
     city: City,
@@ -130,6 +138,7 @@ pub struct Drop {
     sky: Sky,
     sky_at: f64,
     movers: Vec<Mover>,
+    coming: Option<(CellKey, Coming)>,
     props: Vec<Prop>,
     cover: Vec<u8>,
     pub uniforms: [f32; UNIFORMS],
@@ -157,6 +166,7 @@ impl Drop {
             sky: sky(site, Instant::from_unix(unix_s))?,
             sky_at: 0.0,
             movers: Vec::with_capacity(256),
+            coming: None,
             props: Vec::new(),
             cover: Vec::new(),
             uniforms: [0.0; UNIFORMS],
@@ -215,18 +225,46 @@ impl Drop {
         self.city.cells().map(|c| c.key).filter(|&k| self.away(k, p[0], p[1]) > KEEP_M).collect()
     }
 
-    /// Adds a cell and returns its mesh. `props` and `cover` then speak of this cell.
+    /// Adds a cell in one go and returns its mesh. `props` and `cover` then speak of this cell.
     pub fn cell_add(&mut self, key: CellKey, scene: &[u8], terrain: Option<&[u8]>) -> Result<Mesh, String> {
-        let first = self.city.cells().next().is_none();
-        let mut cell = parse_cell(&mut self.frame, key, scene, terrain)?;
-        // A quarter of a megabyte that only the page needs, and only once.
-        self.cover = cell.cover.take().unwrap_or_else(|| vec![0; COVER * COVER * 4]);
-        self.city.add(cell);
-        let cell = self.city.cell(key).ok_or("the cell was not kept")?;
-        self.props.clone_from(&cell.props);
-        let mesh = mesh_cell(cell, &self.city);
-        if first || !self.placed { self.land(); }
-        Ok(mesh)
+        self.cell_begin(key, scene, terrain);
+        loop {
+            if let Some(mesh) = self.cell_step()? { return Ok(mesh); }
+        }
+    }
+    /// Takes the replies for a cell that `cell_step` then makes, in place of any that was still being made.
+    pub fn cell_begin(&mut self, key: CellKey, scene: &[u8], terrain: Option<&[u8]>) {
+        self.coming = Some((key, Coming::Replies { scene: scene.to_vec(), terrain: terrain.map(<[u8]>::to_vec) }));
+    }
+    /// A few milliseconds of work on the cell begun. Its mesh comes with the last step, which also puts it in the city,
+    /// in place of the one with its key. After an error there is no cell being made any more.
+    pub fn cell_step(&mut self) -> Result<Option<Mesh>, String> {
+        let (key, stage) = self.coming.take().ok_or("no block is being made")?;
+        let next = match stage {
+            Coming::Replies { scene, terrain } => Coming::Reading(Box::new(Reading::open(&mut self.frame, key, &scene, terrain.as_deref())?)),
+            Coming::Reading(mut reading) => match reading.step() {
+                None => Coming::Reading(reading),
+                Some(cell) => {
+                    let cell = Box::new(self.city.meet(cell));
+                    let mesh = Box::new(Meshing::new(&cell));
+                    Coming::Shaping(cell, mesh)
+                }
+            },
+            Coming::Shaping(cell, mut mesh) => {
+                if mesh.step(&cell, &self.city) { Coming::Whole(cell, mesh.into_mesh()) } else { Coming::Shaping(cell, mesh) }
+            }
+            Coming::Whole(mut cell, mesh) => {
+                let first = self.city.cells().next().is_none();
+                // A quarter of a megabyte that only the page needs, and only once.
+                self.cover = cell.cover.take().unwrap_or_else(|| vec![0; COVER * COVER * 4]);
+                self.city.place(*cell);
+                self.props.clone_from(&self.city.cell(key).ok_or("the cell was not kept")?.props);
+                if first || !self.placed { self.land(); }
+                return Ok(Some(mesh));
+            }
+        };
+        self.coming = Some((key, next));
+        Ok(None)
     }
     /// Trees, signals and lamps of the last cell added.
     pub fn props(&self) -> &[Prop] { &self.props }
@@ -234,7 +272,9 @@ impl Drop {
     pub fn cover(&self) -> &[u8] { &self.cover }
     /// Gives back the memory of both.
     pub fn layers_done(&mut self) { (self.props, self.cover) = Default::default(); }
+    /// Takes a cell out, and gives up on it if it is being made.
     pub fn cell_remove(&mut self, key: CellKey) {
+        self.coming.take_if(|c| c.0 == key);
         self.city.remove(key);
     }
 

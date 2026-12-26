@@ -1314,7 +1314,8 @@ pub(crate) enum Stage {
 /// How much is done in a sixtieth of a second: about a millisecond. The weights below are what a point, a turn and so on
 /// took in Austin, in fortieths of a microsecond on one machine; only their proportions matter.
 const WORK: f32 = 40_000.0;
-/// Weight of what cannot be divided, which takes up to some milliseconds: at 60 pictures a second nothing else is done in the same one.
+/// Weight of what cannot be divided, which takes up to some milliseconds: at 60 pictures a second nothing
+/// more is begun in the same one.
 const ALL: usize = WORK as usize;
 
 impl Making {

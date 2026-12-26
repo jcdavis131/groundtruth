@@ -283,8 +283,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     }
     return { ...v, line, turn };
   }
-  /** Stops the clock and lets one second of it pass. */
-  const standing = async (page) => { await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100)); await page.clock.runFor(1000); await page.waitForTimeout(300); };
+  /** Stops the clock and lets one second of it pass. Two seconds ahead: a slow machine needs a while between reading the clock and stopping it. */
+  const standing = async (page) => { await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000)); await page.clock.runFor(1000); await page.waitForTimeout(300); };
   /** Every cell has failed three times, so its own next try is a minute away; after four times it is two minutes, after five four. The clock then stands, and in one second of it nothing is sent. */
   async function givenUp({ page, line }, times = 3) {
     await passes(page, () => line.failed === 5 * times, "five cells to fail so often", 3000);
@@ -653,7 +653,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     const { page } = v;
     await five(page);
     await page.evaluate(() => { window.log.fail = 1; window.fakeJump = 5000; });
-    await until(async () => (await notes(page))[0] === NOT_BUILT, "the sentence");
+    // The nearest cell is made first, and that is the one the player stands in.
+    await until(async () => (await notes(page))[0] === "This part of the city could not be built. Trying again.", "the sentence");
     assert.ok(!(await tryNow(page).isVisible()));
     await page.waitForFunction(() => window.page.stats().cells === 4);
     assert.ok(v.trouble.length === 1 && /bad cell/.test(v.trouble[0]), "the engine's own words are for the console");

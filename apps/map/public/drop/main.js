@@ -3,7 +3,11 @@ import { createNet, loadWasm, NetError } from "./net.js";
 import { createInput } from "./input.js";
 import { createMinimap, mapFeatures } from "./minimap.js";
 
-const ABI = 2;
+const ABI = 3;
+/** Milliseconds of loading work in one picture while playing. A piece is only begun within them, so it can take a little longer. */
+const PIECE_MS = 4;
+/** And for the renderer's two small maps of the surroundings, which follow the player. */
+const MAPS_MS = 2;
 /** Cars and people, then broad, needle and palm trees, a signal and a street lamp. */
 const MODELS = [0, 1, 2, 3, 10, 30, 31, 32, 40, 41];
 const WORDS = ["Walking", "Driving", "Flying"];
@@ -61,8 +65,11 @@ export function createScaler({ min = 0.5, max = 1, slowMs = 21, fineMs = 17.8 } 
   let [limit, before, averageBefore] = [slowMs, 0, 0];
   return {
     get scale() { return scale; },
-    feed(ms) {
-      if (!(ms > 0) || ms > 250) return scale;
+    /** `ms` from picture to picture, `work` of it spent on loading. That is not the drawing's fault: such a picture counts only when it was slow without it too. */
+    feed(ms, work = 0) {
+      ms -= work;
+      // 34 ms is more than one missed turn of a common screen.
+      if (!(ms > 0) || ms > 250 || (work && ms <= 34)) return scale;
       average += (ms - average) * 0.1;
       if (ceilingLeft > 0 && (ceilingLeft -= ms) <= 0) ceiling = Infinity;
       slow = average > limit ? slow + ms : 0;
@@ -129,16 +136,22 @@ export function createEngine(wasm) {
       const v = Array.from(f64.subarray(at, at + 11));
       return { lat: v[0], lon: v[1], radius: v[2], bounds: v.slice(3, 7), box: v.slice(7, 11) };
     },
-    /** `use` gets views into the engine's memory; they are only good until it returns. */
-    addCell(cx, cy, scene, terrain, use) {
+    /** Hands over the replies for a cell that `stepCell` then makes; one still being made is given up. */
+    beginCell(cx, cy, scene, terrain) {
       const a = put(scene);
       const b = terrain ? put(terrain) : 0;
-      const failed = wasm.cell_add(cx, cy, a, scene.length, b, terrain ? terrain.length : 0);
-      const why = failed ? message() : "";
+      wasm.cell_begin(cx, cy, a, scene.length, b, terrain ? terrain.length : 0);
       wasm.release(a, scene.length);
       if (terrain) wasm.release(b, terrain.length);
-      if (failed) throw new Error(why);
-      try { use(layers()); } finally { wasm.mesh_done?.(); }
+    },
+    /** A few milliseconds of that work. True once the cell stands, in place of the one before it.
+     *  `use` gets views into the engine's memory then; they are only good until it returns. */
+    stepCell(use) {
+      const state = wasm.cell_step();
+      if (state < 0) throw new Error(message());
+      if (!state) return false;
+      try { use(layers()); } finally { wasm.mesh_done(); }
+      return true;
     },
     removeCell: (cx, cy) => wasm.cell_remove(cx, cy),
     models: () => MODELS.map((kind) => { const m = mesh(wasm.model(kind)); return { kind, vertices: m.vertices.slice(), indices: m.indices.slice() }; }),
@@ -405,50 +418,72 @@ export async function start({ search = location.search, wasm = null, createLook 
     }
   }
 
-  /** At most one of these a frame: they are the only long calls. */
+  /** The cell being made and the way it goes on. One at a time; it is not drawn before it is whole. */
+  let making = null;
+  /** First in the engine, then in the renderer, which copies what it is given in its first step. */
+  function* make(cell) {
+    engine.beginCell(cell.cx, cell.cy, cell.reply.scene, cell.reply.terrain);
+    let taking = null;
+    const take = (mesh) => {
+      [cell.standing, cell.map] = [true, null];
+      taking = look.takeCell(cell.key, { ...mesh, box: cell.box });
+      taking.next();
+    };
+    while (!engine.stepCell(take)) yield;
+    do yield; while (!taking.next().done);
+    if (cell.photo === "in") [cell.photo, cell.photoSize] = ["none", 0];
+  }
+  /** Goes on with the cell being made, for `ms` or to its end. */
+  function goOn(ms = Infinity) {
+    const { cell, steps } = making;
+    const end = performance.now() + ms;
+    try {
+      while (!steps.next().done) if (performance.now() >= end) return;
+      making = null;
+      cell.reply.keep?.();
+      cell.state = "in";
+      cell.lacking = Boolean(cell.reply.about.buildingsFailed || cell.reply.about.plain);
+      cell.again = performance.now() + later(cell.tries);
+      learn(cell.reply.about);
+      if (cell === centre && !arrival.over) land(cell);
+    } catch (error) {
+      making = null;
+      console.error(error);
+      cell.reply = null;
+      // The reply may be in the cache by now: the next try must not get it from there.
+      cell.fresh = true;
+      if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
+      if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
+      else {
+        putOff(cell, 0, false);
+        cell.why = inside(cell.box) ? "This part of the city could not be built. Trying again." : "Part of the city ahead could not be built. Trying again.";
+        notice(cell.why, true);
+      }
+    }
+  }
+  /** The loading work of one picture: "piece" for one that was kept short, "whole" for a long call, or none. */
   function heavyWork() {
     if (redo.length) {
       const cell = redo.pop();
-      if (cell.state === "in") put(cell);
-      return true;
+      if (cell.state === "in") for (const steps = make(cell); !steps.next().done;);
+      return "whole";
     }
-    for (const cell of cells.values()) {
+    if (!making) for (const cell of cells.values()) {
       if (cell.state !== "ready" || (!arrival.over && cell !== centre)) continue;
-      try {
-        put(cell);
-        cell.reply.keep?.();
-        cell.state = "in";
-        cell.standing = true;
-        cell.lacking = Boolean(cell.reply.about.buildingsFailed || cell.reply.about.plain);
-        cell.again = performance.now() + later(cell.tries);
-        learn(cell.reply.about);
-        if (cell === centre && !arrival.over) land(cell);
-      } catch (error) {
-        console.error(error);
-        cell.reply = null;
-        // The reply may be in the cache by now: the next try must not get it from there.
-        cell.fresh = true;
-        if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
-        if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
-        else {
-          putOff(cell, 0, false);
-          cell.why = "Part of the city ahead could not be built. Trying again.";
-          notice(cell.why, true);
-        }
-      }
-      return true;
+      cell.state = "making";
+      making = { cell, steps: make(cell) };
+      break;
+    }
+    if (making) {
+      // Nobody sees a picture yet: the first cell may take its time once.
+      const whole = !arrival.over;
+      goOn(whole ? Infinity : PIECE_MS);
+      return whole ? "whole" : "piece";
     }
     for (const cell of cells.values()) {
-      if (cell.photo === "ready" && cell.state === "in") { showPhoto(cell); return true; }
+      if (cell.photo === "ready" && cell.state === "in") { showPhoto(cell); return "whole"; }
     }
-    return false;
-  }
-  function put(cell) {
-    cell.map = null;
-    // Replacing a cell: take the old one out, but never down to none, or the engine lands the player again.
-    if (cell.standing && [...cells.values()].some((c) => c !== cell && c.standing)) engine.removeCell(cell.cx, cell.cy);
-    engine.addCell(cell.cx, cell.cy, cell.reply.scene, cell.reply.terrain, (mesh) => look.addCell(cell.key, { ...mesh, box: cell.box }));
-    if (cell.photo === "in") [cell.photo, cell.photoSize] = ["none", 0];
+    return "";
   }
   function showPhoto(cell) {
     look.setAerial(cell.key, cell.picture.bitmap);
@@ -458,6 +493,7 @@ export async function start({ search = location.search, wasm = null, createLook 
   }
 
   function forget(cell) {
+    if (making?.cell === cell) making = null;
     cell.stop?.abort();
     cell.photoStop?.abort();
     cell.picture?.bitmap.close?.();
@@ -473,7 +509,10 @@ export async function start({ search = location.search, wasm = null, createLook 
     }
     const wanted = engine.wanted();
     const names = new Set(wanted.map(([cx, cy]) => `${cx},${cy}`));
-    for (const cell of [...cells.values()]) if (!cell.standing && cell !== centre && !names.has(cell.key)) forget(cell);
+    for (const cell of [...cells.values()]) if (!cell.standing && cell !== centre && !names.has(cell.key)) {
+      if (making?.cell === cell) engine.removeCell(cell.cx, cell.cy);
+      forget(cell);
+    }
     // Streets that came without their buildings, or without water and trees: ask again, and swap the cell when they arrive.
     for (const cell of cells.values()) if (arrival.over && cell.state === "in" && cell.lacking && !cell.renewing && now >= cell.again && count("asking") < 2) renew(cell);
     for (const [cx, cy] of wanted) {
@@ -557,7 +596,7 @@ export async function start({ search = location.search, wasm = null, createLook 
 
   // The engine lets nobody off the loaded city. On foot, by car and in the air one is stopped within 3 cm of its edge; on foot one may still slide along it.
   const EDGE_M = 0.5;
-  let [pushing, atEdge, edgeWords, toldStreets] = [false, 0, "", false];
+  let [pushing, atEdge, edgeGap, edgeWords, toldStreets] = [false, 0, 0, "", false];
   /** Tells whoever tries to go on why they cannot, for as long as they try. */
   function tellEdge() {
     const gap = ([w, s, e, n]) => Math.hypot(Math.max(w - scene.x, 0, scene.x - e), Math.max(s - scene.y, 0, scene.y - n));
@@ -566,7 +605,10 @@ export async function start({ search = location.search, wasm = null, createLook 
     const other = !box.classList.contains("gone") && box.firstElementChild.textContent !== edgeWords;
     const shown = !box.classList.contains("gone") && !other;
     if (!cell && shown) box.classList.add("gone");
-    atEdge = cell && pushing ? atEdge + 1 : 0;
+    // Not to somebody who has turned round and walks away.
+    const left = cell ? gap(cell.box) : 0;
+    atEdge = cell && pushing && left <= edgeGap + 0.01 ? atEdge + 1 : 0;
+    edgeGap = left;
     // Taken out of the spoken line, or the next edge would be a silent one: unchanged words are not read out again.
     if (!atEdge && !shown && edgeWords && $("live").textContent === edgeWords) tell("");
     // Another hint, such as the keys at the landing, is read first.
@@ -668,7 +710,8 @@ export async function start({ search = location.search, wasm = null, createLook 
     skyAgain = skyAt + 600_000;
     try {
       const sky = await net.weather(here.lat, here.lon, undefined, skyTries ? 1 : 2);
-      [skyTries, skyCut] = [0, false];
+      // Set again: a line that came back meanwhile may have shortened the wait.
+      [skyTries, skyCut, skyAgain] = [0, false, skyAt + 600_000];
       facts.sky = sky;
       Object.assign(scene.weather, { cloud: sky.cloud, wet: sky.wet, visibilityM: sky.visibilityM, wind: sky.wind });
       say($("sky"), `${sky.words}${sky.tempC == null ? "" : `, ${Math.round(sky.tempC * 1.8 + 32)} °F (${Math.round(sky.tempC)} °C)`}`);
@@ -787,7 +830,7 @@ export async function start({ search = location.search, wasm = null, createLook 
   const still = { buttons: 0, ahead: 0, side: 0, yaw: 0, pitch: 0, up: 0 };
   const scene = { u: null, x: NaN, y: NaN, mode: 0, movers: null, moverCount: 0, weather: { cloud: 0.3, wet: 0, visibilityM: 30_000, wind: 0 }, width: 0, height: 0, detail: 1, calm: false };
   const scaler = createScaler({ min: small ? 0.45 : 0.4 });
-  let [last, streamAt, skip, handle, frames, lost, faults, dead] = [performance.now(), 0, 0, 0, 0, false, 0, false];
+  let [last, streamAt, skip, spent, handle, frames, lost, faults, dead] = [performance.now(), 0, 0, 0, 0, 0, false, 0, false];
   /** `gone`: the picture stayed away and the visitor has been told so. */
   let [gone, lostTimer] = [false, 0];
 
@@ -837,18 +880,21 @@ export async function start({ search = location.search, wasm = null, createLook 
     const ms = now - last;
     last = now;
     const dt = Math.min(0.1, Math.max(0, ms / 1000));
-    if (skip > 0) skip--; else scaler.feed(ms);
+    if (skip > 0) skip--; else scaler.feed(ms, spent);
+    spent = 0;
     fit();
     // Read while waiting too, so that keys pressed then are not acted on at landing.
     const given = input.read(dt);
     engine.advance(dt, arrival.over ? given : still, wide / Math.max(1, high), scene);
     pushing = Boolean(given.ahead || given.side);
+    scene.spare = arrival.over ? MAPS_MS : Infinity;
     // Drawn before any other engine call: those may grow the memory and empty the views in `scene`.
     look.draw(scene);
-    // Loading work is not the drawing's fault: those frames do not count against the scale.
     if (arrival.over) { turnCompass(); showHud(now); if (drawMap(now)) skip = 2; }
     frames++;
-    if (heavyWork()) skip = 2;
+    const before = performance.now();
+    const work = heavyWork();
+    if (work === "whole") skip = 2; else if (work) spent = performance.now() - before;
     if (now - streamAt > 250) { streamAt = now; stream(now); }
     if (now > skyAgain) loadSky();
     if (hintLeft > 0 && (hintLeft -= dt) <= 0) $("hint").classList.add("gone");
@@ -895,6 +941,8 @@ export async function start({ search = location.search, wasm = null, createLook 
       tell("The picture is back.");
     }
     // The engine still has every cell; only the graphics copies are gone. They return one a frame, the one underfoot first.
+    // The one that was being made begins again: part of it was meant for the lost picture.
+    if (making) { making.cell.state = "ready"; making = null; }
     redo = [...cells.values()].filter((c) => c.state === "in").sort((a, b) => inside(a.box) - inside(b.box));
     for (const c of cells.values()) if (c.photo === "in") { c.photo = "none"; c.photoSize = 0; }
     lost = false;
