@@ -457,23 +457,24 @@ export async function start({ search = location.search, wasm = null, createLook 
       if (cell === centre && !arrival.over) land(cell);
     } catch (error) {
       making = null;
+      if (!cell.newer) return notBuilt(cell, error);
       console.error(error);
-      // The reply may be in the cache by now: the next try must not get it from there.
-      cell.fresh = true;
-      if (cell.newer) {
-        // The engine did not take the better reply, so the block it was meant for still stands, and stays.
-        [cell.newer, cell.state, cell.again] = [null, "in", performance.now() + later(cell.tries++)];
-        return;
-      }
-      cell.reply = null;
-      if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
-      if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
-      else {
-        putOff(cell, 0, false);
-        cell.why = NOT_BUILT;
-        notice(whyNot(cell), true);
-      }
+      // The engine did not take the better reply, so the block it was meant for still stands, and stays.
+      [cell.fresh, cell.newer, cell.state, cell.again] = [true, null, "in", performance.now() + later(cell.tries++)];
     }
+  }
+  /** The engine or the renderer did not take a block: it leaves both, and is tried again later. */
+  function notBuilt(cell, error) {
+    console.error(error);
+    // A better reply may be on its way for it.
+    cell.stop?.abort();
+    // The reply may be in the cache by now: the next try must not get it from there.
+    [cell.fresh, cell.reply, cell.newer] = [true, null, null];
+    if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
+    if (cell === centre && !arrival.over) return stopCentre(cell, `This place could not be built. ${error.message}`, false);
+    putOff(cell, 0, false);
+    cell.why = NOT_BUILT;
+    notice(whyNot(cell), true);
   }
   /** The cell to make next: of those whose reply is there the one the engine wants most, and what stands already and comes anew after them. */
   function nextToMake() {
@@ -486,7 +487,9 @@ export async function start({ search = location.search, wasm = null, createLook 
   function heavyWork(ms) {
     if (redo.length) {
       const cell = redo.pop();
-      if (cell.standing) for (const steps = make(cell, cell.reply); !steps.next().done;);
+      try {
+        if (cell.standing) for (const steps = make(cell, cell.reply); !steps.next().done;);
+      } catch (error) { notBuilt(cell, error); }
       return "whole";
     }
     if (!making) {

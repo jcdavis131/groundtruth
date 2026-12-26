@@ -499,8 +499,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     const early = asked.slice(news).filter(([url, at], i) => {
       if (!isStreets(url)) return false;
       const before = asked.slice(from, news + i).filter(([u]) => u === url);
-      // Three requests make one try. After the third try a block waits for a minute.
-      return before.length % 3 === 0 && at - before.at(-1)[1] < 60_000;
+      // Three requests make one try. A block waits for a quarter of a minute after its first, and twice as long after each that follows.
+      return before.length > 0 && before.length % 3 === 0 && at - before.at(-1)[1] < 15_000 * 2 ** (before.length / 3 - 1);
     });
     assert.deepEqual(early, [], "asked before their own time");
     await v.close();

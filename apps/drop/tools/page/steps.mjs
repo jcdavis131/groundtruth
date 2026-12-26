@@ -53,6 +53,31 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
     await v.close();
   });
 
+  /** Runs in the page: every picture takes `window.turnMs` there, and between two of them its clock moves with its own work alone. A busy machine makes no difference then. */
+  const told = () => {
+    const real = window.requestAnimationFrame.bind(window);
+    let [seen, picture, clock] = [-1, 0, performance.now()];
+    performance.now = () => (clock += 0.01);
+    window.requestAnimationFrame = (f) => real((now) => {
+      if (now !== seen) [seen, picture] = [now, picture ? picture + window.turnMs : clock];
+      clock = Math.max(clock, picture);
+      f(picture);
+    });
+  };
+
+  test("the work on a block does not make its own share of the next picture larger", async () => {
+    const v = await visit({ before: `window.turnMs = 80; window.fakeSteps = 120; window.fakeSlow = 1; (${told})()` });
+    await all(v.page);
+    const done = await v.log(() => window.log.done);
+    const steps = done.slice(1).map((n, i) => n - done[i]);
+    // The first block is made in one go. A step takes a millisecond, so a picture's steps are its milliseconds too.
+    const later = steps.slice(steps.findIndex((n) => n > 100) + 1);
+    assert.ok(later.filter((n) => n >= 15).length > 10, `pictures with a full share: ${later}`);
+    later.forEach((n, i) => { const before = later[i - 1] ?? 0; assert.ok(n <= Math.ceil(pieceMs(80 - before)), `${n} steps after ${before}: ${later}`); });
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+
   test("who draws slowly gets more of a block with each picture", async () => {
     const v = await visit({ before: `window.fakeSteps = 30; window.fakeSlow = 3; window.fakeDraw = 60; (${watch})()` });
     const { page } = v;
@@ -64,14 +89,7 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
   });
 
   test("once nothing is loading any more, slow drawing makes the picture coarser again", async () => {
-    // The page is told the time from picture to picture by the test, so that a busy machine makes no difference.
-    const v = await visit({ before: () => {
-      window.fakeSlow = 3;
-      window.turnMs = 1000 / 60;
-      const real = window.requestAnimationFrame.bind(window);
-      let [seen, told] = [-1, 0];
-      window.requestAnimationFrame = (f) => real((now) => { if (now !== seen) { seen = now; told = told ? told + window.turnMs : now; } f(told); });
-    } });
+    const v = await visit({ before: `window.fakeSlow = 3; window.turnMs = 1000 / 60; (${told})()` });
     const { page } = v;
     await all(page);
     assert.equal(await page.evaluate(() => window.page.stats().scale), 1);
@@ -203,6 +221,31 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
     await v.close();
   });
 
+  test("a better reply waits until every missing block is made", async () => {
+    const poor = replies.scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
+    let [n, open] = [0, null];
+    const gate = new Promise((ok) => { open = ok; });
+    // The first block comes without its buildings. The sixth question is for a better reply, which takes its time.
+    const v = await clocked({ answer: (url) => (!isStreets(url.href) || ![1, 6].includes(++n) ? null : n === 1 ? { status: 200, body: poor } : gate.then(() => null)) });
+    const { page } = v;
+    await all(page);
+    const key = await page.evaluate(() => { const [first] = window.log.added; window.log.added.length = 0; return first.key; });
+    await passes(page, () => n === 6, "the better reply to be asked for");
+    // One block on: three are missing now, and the poor one still stands. No jumps of the clock from here on, or the block that is held would never let go.
+    await page.evaluate(() => { window.fakeHold = true; });
+    await jump(page, AWAY / 3);
+    await until(() => n === 9, "the missing ones to be asked for");
+    await page.waitForFunction(() => window.log.stepped > 0);
+    open();
+    await pictures(page, 40);
+    await page.evaluate(() => { window.fakeHold = false; });
+    await page.waitForFunction(() => window.log.added.length === 4);
+    const made = await v.log(() => window.log.added.map((a) => a.key));
+    assert.equal(made.indexOf(key), 3, `${key} after the missing ones: ${made}`);
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+
   test("a better reply that the engine does not take leaves the block as it is, and is asked for once more", async () => {
     const poor = replies.scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
     let n = 0;
@@ -300,6 +343,40 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
     assert.equal(v.seen.filter(isStreets).length, 0, "all from the store");
     await passes(page, () => page.evaluate(() => window.page.stats().cells === 5), "the block");
     assert.equal(v.seen.filter(isStreets).length, 1);
+    await v.close();
+  });
+
+  test("a block that the renderer cannot take again after a lost picture is taken out, said and tried once more", async () => {
+    const v = await clocked();
+    const { page } = v;
+    await all(page);
+    // The one underfoot comes first.
+    const key = await page.evaluate(() => { window.log.removed.length = 0; window.fakeBreak = 1; return window.log.added[0].key; });
+    await lose(page);
+    await page.waitForFunction(() => window.log.cells.size === 4);
+    await until(async () => (await page.locator("#notice").innerText()).startsWith("This part of the city could not be built. Trying again."), "the message", 5000);
+    assert.deepEqual(await page.evaluate(() => [window.log.removed, window.page.status().cells]), [[key], 4], "not solid either");
+    await passes(page, () => page.evaluate((k) => window.log.cells.has(k), key), "it to be made again");
+    await all(page);
+    await until(async () => !(await page.locator("#notice").isVisible()), "the message to go");
+    assert.ok(v.trouble.length === 1 && /no room on the card/.test(v.trouble[0]), `in the console for whoever looks for it: ${v.trouble}`);
+    await v.close();
+  });
+
+  test("a better reply that the renderer cannot take: the old block goes too, and both come back as one", async () => {
+    const poor = replies.scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
+    let n = 0;
+    const v = await clocked({ answer: (url) => (isStreets(url.href) && n++ < 1 ? { status: 200, body: poor } : null) });
+    const { page } = v;
+    await all(page);
+    const key = await page.evaluate(() => { window.log.removed.length = 0; window.fakeBreak = 1; return window.log.added[0].key; });
+    await passes(page, () => v.trouble.length, "the renderer to fail");
+    assert.deepEqual(await page.evaluate((k) => [window.log.cells.has(k), window.log.removed, window.page.status().cells], key), [false, [key], 4], "neither drawn nor solid");
+    assert.match(await page.locator("#notice").innerText(), /could not be built/);
+    await passes(page, () => page.evaluate((k) => window.log.cells.has(k), key), "it to be made again");
+    assert.equal(await page.evaluate((k) => window.log.added.findLast((a) => a.key === k).scene, key), replies.scene.length, "the better one");
+    await all(page);
+    assert.ok(v.trouble.length === 1 && /no room on the card/.test(v.trouble[0]), `${v.trouble}`);
     await v.close();
   });
 
