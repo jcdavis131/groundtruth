@@ -43,7 +43,7 @@ Water: vertex kind 6 in the cell mesh: uv = local x,y; data = [distance to shore
 
 ## Page
 `net.cell({cx,cy,lat,lon,radius,...})`: streets from the new route; when it fails for another reason than 400/429/503, once from the old scene route, marked `about.plain`, not kept. 429/503 are waited for as asked. Two cells may be asked at once.
-Ground: ONE source per visit, fixed by the first cell: USGS (then the site's terrain route) when the drop point is in HEIGHTS_BOX and USGS has heights there; `part=ground` for every cell otherwise. Never both in one visit.
+Ground: ONE source per visit, fixed by the first cell: USGS (in the lower 48 states also the site's terrain route) when the drop point is in one of USGS_BOXES and USGS has heights there and answers; `part=ground` for every cell otherwise. Never both in one visit.
 Kept cells: new CACHE_FORM, so no old copies come back. NAIP only inside its area. "What is real" names the ground source actually used and says trees' shapes and signal timing are invented.
 
 ## Globe

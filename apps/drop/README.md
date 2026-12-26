@@ -1,10 +1,10 @@
 # Drop in
 
 A page that puts you on the pavement of a mapped place: streets, building outlines, water, green areas, trees and traffic signals
-from OpenStreetMap, the weather there now, and the sun, moon and stars worked out for the minute. Ground heights and aerial photos come from USGS and USDA in
-the lower 48 states; elsewhere heights come from the open Terrain Tiles, good to a few metres, and there are no photos. It works anywhere between 80 degrees
-north and south. You can walk, take a car, and fly. Building fronts, unmapped heights, road widths, the shapes of trees, signal timing, traffic and people are
-invented, and the page says so.
+from OpenStreetMap, the weather there now, and the sun, moon and stars worked out for the minute. Ground heights come from USGS in
+the United States, and from the open Terrain Tiles, good to a few metres, elsewhere or when USGS does not answer as a visit begins. Aerial photos come from
+USDA and cover the lower 48 states. It works anywhere between 80 degrees north and south. You can walk, take a car, and fly. Building fronts, unmapped
+heights, road widths, the shapes of trees, signal timing, traffic and people are invented, and the page says so.
 
 - `components/`: the engine, Rust to one plain wasm file. No bindings generator and no JavaScript libraries.
   `uni-frames` (time and coordinates), `uni-bodies` (sun, moon, planets, satellites), `uni-city` (reading a cell, streets, meshes),

@@ -16,6 +16,26 @@ export default ({ test, visit, isTiles }) => {
     assert.equal(v.seen.filter((p) => isTiles(p)).length, 5);
     await v.close();
   });
+  test("the visitor's own line away at the start: the visit stands on USGS all the same, and nobody is blamed", async () => {
+    // Nothing gets out until the page asks for the worldwide heights the second time.
+    const v = await visit({ wait: false, before: () => {
+      const ask = window.fetch;
+      [window.away, window.asked] = [true, 0];
+      window.fetch = (...a) => {
+        const url = String(a[0]);
+        if (url.includes("part=ground") && ++window.asked === 2) window.away = false;
+        return window.away && /\/api\/|nationalmap/.test(url) ? Promise.reject(new TypeError("no line")) : ask(...a);
+      };
+    } });
+    await v.page.locator("#retry").waitFor({ state: "visible" });
+    await v.page.waitForFunction(() => !window.away);
+    await v.page.locator("#retry").click();
+    await v.page.waitForFunction(() => window.page.stats().cells === 5);
+    assert.match(await v.page.locator("#credit").textContent(), /Ground: USGS 3DEP/);
+    await v.page.keyboard.press("KeyI");
+    assert.doesNotMatch(await v.page.locator("#info").innerText(), /did not answer|Terrain Tiles \(AWS/);
+    await v.close();
+  });
   test("Honolulu asks USGS for its heights, and nobody for a photo", async () => {
     const v = await visit({ search: "?lat=21.3069&lon=-157.8583", before: () => { const ask = window.fetch; window.usgs = 0; window.fetch = (...a) => { if (String(a[0]).includes("elevation.nationalmap.gov")) window.usgs++; return ask(...a); }; } });
     await v.page.waitForFunction(() => window.page.stats().cells === 5);

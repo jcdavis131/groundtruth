@@ -19,8 +19,8 @@ Ground heights: one of these two for a whole visit; the page names the one in us
   U.S. Geological Survey, 3D Elevation Program (3DEP). Public domain. Bare earth, metres: NAVD88 in the lower 48
   states, the vertical datum in use there elsewhere.
   https://www.usgs.gov/3d-elevation-program
-  Used where the visit begins in the United States (the lower 48 states, Alaska, Hawaii, Puerto Rico, the U.S. Virgin
-  Islands) and USGS has heights there. Read from USGS, or, in the lower 48 states, through this site's
+  Used where the visit begins in the United States (the lower 48 states, Alaska but for Hyder, Hawaii, Puerto Rico, the
+  U.S. Virgin Islands) or just across the border, and USGS has heights there. Read from USGS, or, in the lower 48 states, through this site's
   /api/world/terrain when USGS does not answer. Survey dates are not published with the heights. Where USGS
   has none, as over open water, the ground is drawn flat, level with the lowest ground measured nearby, or at sea level
   when none was measured yet.

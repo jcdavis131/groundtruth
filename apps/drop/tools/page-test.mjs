@@ -402,12 +402,13 @@ test("net", "heights: two sources that hang end at one deadline", async () => {
   } finally { s.close(); }
 });
 test("net", "heights: when USGS hangs the site still gets its turn, and the next cells do not wait for USGS", async () => {
-  const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, "", {}, 5000] : [...normal(path), {}, 100]));
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, "", {}, 5000] : [...normal(path), {}, 50]));
   try {
-    const { net, time } = quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 1000 });
+    const { net, time } = quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 1600 });
     const usgs = () => s.seen.filter((p) => p.startsWith("/usgs")).length;
     const began = Date.now();
-    assert.equal((await net.cell(spot)).about.heights, "ready");
+    const first = await net.cell(spot);
+    assert.deepEqual([first.about.heights, first.about.ground], ["ready", "usgs"]);
     assert.ok(Date.now() - began < 900);
     assert.equal((await net.cell({ ...spot, lat: 30.28 })).about.heights, "ready");
     assert.equal(usgs(), 1);
@@ -504,14 +505,15 @@ test("net", "one ground source a visit: begun abroad it stays worldwide, also wh
   } finally { s.close(); }
 });
 test("net", "one ground source a visit: begun on USGS it never takes the other, not even over the border or in trouble", async () => {
-  let down = false;
-  const s = await fakeServer((path) => (path.startsWith("/usgs") ? (down ? [502, ""] : [200, tiff(spot.lat, spot.lon, reach, (x) => 100 + x)]) : path.includes("/terrain") && path.includes("lat=51") ? [200, gone] : path.includes("/terrain") && down ? [502, ""] : normal(path)));
+  let [down, over] = [false, false];
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? (down ? [502, ""] : over ? [200, tiff(51, -97, reach, () => -9999)] : [200, tiff(spot.lat, spot.lon, reach, (x) => 100 + x)]) : path.includes("/terrain") && down ? [502, ""] : normal(path)));
   try {
     const { net, events } = quick(s.api, { heightsUrl: `${s.api}/usgs` });
     assert.deepEqual([(await net.cell(spot)).about.ground, events.find((e) => e.step === "heights").source], ["usgs", "usgs"]);
-    const over = await net.cell({ lat: 51, lon: -97, radius: 560 });
-    assert.deepEqual([over.about.heights, over.about.ground], ["none", "usgs"]);
-    assert.equal(JSON.parse(Buffer.from(over.terrain)).data.grid.elevationsM[0], 100, "level with the lowest ground measured nearby");
+    over = true;
+    const abroad = await net.cell({ lat: 51, lon: -97, radius: 560 });
+    assert.deepEqual([abroad.about.heights, abroad.about.ground], ["none", "usgs"]);
+    assert.equal(JSON.parse(Buffer.from(abroad.terrain)).data.grid.elevationsM[0], 100, "level with the lowest ground measured nearby");
     down = true;
     assert.equal((await net.cell({ ...spot, lat: 30.2805 })).about.heights, "failed");
     assert.equal(s.seen.filter(isTiles).length, 0);
@@ -558,8 +560,66 @@ test("net", "arrival: with no heights from either source it is told once, and th
     assert.equal(events.filter((e) => e.step === "heights" && e.state === "failed").length, 1);
   } finally { s.close(); }
 });
+test("net", "arrival: a visitor's own line that was away is not taken for a USGS that is down", async () => {
+  // The line goes with the first question to USGS, or before anything was asked, and is back at the second one for the worldwide heights.
+  for (const [name, lat, lon] of [["Austin", spot.lat, spot.lon], ["Honolulu", 21.3069, -157.8583]]) for (const early of [true, false]) for (const well of [true, false]) {
+    const s = await fakeServer((path) => (path.startsWith("/usgs") ? (well ? [200, tiff(lat, lon, reach, () => 7)] : [502, ""]) : path.includes("/terrain") ? [502, ""] : normal(path)));
+    let [away, asked] = [early, 0];
+    const line = async (url, init) => {
+      if (url.includes("/usgs") && !asked) away = true;
+      if (isTiles(url) && ++asked === 2) away = false;
+      if (away && (early || !isStreets(url))) throw new TypeError("no line");
+      return fetch(url, init);
+    };
+    try {
+      const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs`, fetch: line });
+      let got = null;
+      for (let i = 0; !got && i < 50; i++) got = await net.cell({ lat, lon, radius: 560 }).catch((e) => { if (e.kind !== "offline") throw e; return null; });
+      assert.deepEqual([got?.about.ground, got?.about.heights, got?.about.usgsDown], well ? ["usgs", "ready", false] : ["tiles", "ready", true], `${name}, ${early ? "from the start" : "later"}, USGS ${well ? "well" : "down"}`);
+    } finally { s.close(); }
+  }
+});
+test("net", "arrival: USGS has three quarters of the time at the start, and all of it once the visit stands on it", async () => {
+  let slow = 2150;
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(spot.lat, spot.lon, reach, () => 7), {}, slow] : path.includes("/terrain") ? (slow === 2150 ? [502, ""] : [200, terrain, {}, 600]) : normal(path)));
+  try {
+    const first = await quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 8000 }).net.cell(spot);
+    assert.deepEqual([first.about.ground, first.about.heights], ["usgs", "ready"]);
+    const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 2000 });
+    slow = 0;
+    await net.cell(spot);
+    slow = 5000;
+    const later = await net.cell({ ...spot, lat: 30.2805 });
+    assert.deepEqual([later.about.ground, later.about.heights], ["usgs", "ready"], "0.8 s for USGS and then 0.6 s for the site's route");
+  } finally { s.close(); }
+});
+test("net", "outside the lower 48 states USGS gets a second turn after a refusal, and none after it hangs", async () => {
+  const [lat, lon] = [21.3069, -157.8583];
+  let bad = [502, ""];
+  const s = await fakeServer((path, n) => (path.startsWith("/usgs") ? (n <= 3 ? bad : [200, tiff(lat, lon, reach, () => 7)]) : normal(path)));
+  const visit = async () => { s.seen.length = 0; const got = await quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 4000 }).net.cell({ lat, lon, radius: 560 }); return [got.about.ground, s.seen.filter((p) => p.startsWith("/usgs")).length]; };
+  try {
+    assert.deepEqual(await visit(), ["usgs", 4]);
+    bad = [200, "", {}, 5000];
+    assert.deepEqual(await visit(), ["tiles", 1]);
+  } finally { s.close(); }
+});
+test("net", "a visit on USGS asks USGS itself for the blocks across the border", async () => {
+  for (const [name, here, there] of [["Alaska to Yukon", [62.6147, -141.0075], [62.6175, -140.998]], ["over 50 N", [49.995, -97.2], [50.005, -97.2]]]) {
+    let at = here;
+    const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(...at, reach, () => 7)] : normal(path)));
+    try {
+      const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs` });
+      assert.equal((await net.cell({ lat: here[0], lon: here[1], radius: 560 })).about.ground, "usgs", name);
+      at = there;
+      const got = await net.cell({ lat: there[0], lon: there[1], radius: 560 });
+      assert.deepEqual([got.about.ground, got.about.heights], ["usgs", "ready"], name);
+      assert.deepEqual([s.seen.filter((p) => p.startsWith("/usgs")).length, s.seen.filter((p) => p.includes("/terrain")).length], [2, 0], name);
+    } finally { s.close(); }
+  }
+});
 test("net", "Hawaii, Alaska and Puerto Rico get their heights from USGS, and the worldwide ones when it is down", async () => {
-  for (const [name, lat, lon] of [["Honolulu", 21.3069, -157.8583], ["Hilo", 19.7241, -155.0868], ["Anchorage", 61.2176, -149.8997], ["Juneau", 58.3019, -134.4197], ["Unalaska", 53.874, -166.534], ["San Juan", 18.4655, -66.1057]]) {
+  for (const [name, lat, lon] of [["Honolulu", 21.3069, -157.8583], ["Hilo", 19.7241, -155.0868], ["Anchorage", 61.2176, -149.8997], ["Juneau", 58.3019, -134.4197], ["Unalaska", 53.874, -166.534], ["Ketchikan", 55.3422, -131.6461], ["Shemya", 52.7236, 174.1007], ["San Juan", 18.4655, -66.1057], ["Charlotte Amalie", 18.3419, -64.9307]]) {
     let down = false;
     const s = await fakeServer((path) => (path.startsWith("/usgs") ? (down ? [502, ""] : [200, tiff(lat, lon, reach, () => 7)]) : normal(path)));
     try {
@@ -568,17 +628,23 @@ test("net", "Hawaii, Alaska and Puerto Rico get their heights from USGS, and the
       assert.deepEqual([got.about.ground, got.about.heights], ["usgs", "ready"], name);
       assert.equal(s.seen.filter((p) => p.startsWith("/usgs")).length, 1, name);
       down = true;
-      const second = await quick(s.api, { heightsUrl: `${s.api}/usgs` }).net.cell(place);
+      const cache = memoryCache();
+      const second = await quick(s.api, { heightsUrl: `${s.api}/usgs`, cache }).net.cell(place);
       assert.deepEqual([second.about.ground, second.about.heights], ["tiles", "ready"], name);
+      await second.keep();
+      down = false;
+      const third = await quick(s.api, { heightsUrl: `${s.api}/usgs`, cache }).net.cell(place);
+      assert.deepEqual([third.about.ground, third.about.cached], ["usgs", true], `${name}: kept worldwide heights do not decide the next visit`);
       assert.equal(s.seen.filter((p) => p.includes("/terrain")).length, 0, `${name}: the site's own way to USGS covers only the lower 48 states`);
     } finally { s.close(); }
   }
 });
-test("net", "London, Honolulu's sea and Tokyo do not ask USGS; Toronto and Tijuana ask as before", async () => {
+test("net", "London, Honolulu's sea, Tokyo and Hyder do not ask USGS; Toronto and Tijuana ask as before", async () => {
   const s = await fakeServer((path) => (path.startsWith("/usgs") ? [502, ""] : normal(path)));
   const first = async (lat, lon) => { const from = s.seen.length; await quick(s.api, { heightsUrl: `${s.api}/usgs` }).net.cell({ lat, lon, radius: 560 }); return s.seen.slice(from).some((p) => p.startsWith("/usgs")); };
   try {
     assert.deepEqual([await first(51.5, -0.1), await first(15, -157.8), await first(35.68, 139.76)], [false, false, false]);
+    assert.equal(await first(55.9167, -130.025), false, "Hyder: USGS has nothing for the town it belongs to, across the line");
     assert.deepEqual([await first(43.6532, -79.3832), await first(32.5149, -117.0382)], [true, true]);
   } finally { s.close(); }
 });
