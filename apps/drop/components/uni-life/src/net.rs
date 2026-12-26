@@ -152,6 +152,7 @@ pub struct Net {
     pub shut: u32,
 }
 
+#[derive(Clone, Debug)]
 struct Piece {
     points: Vec<P3>,
     a: u32,
@@ -406,7 +407,7 @@ impl Net {
     /// The streets of all blocks in one go. `Making` does the same in steps.
     pub fn build(city: &City, seed: u32) -> Net {
         let mut making = Making::new(city.cells().map(|c| c.key).collect(), seed);
-        while !making.step(city) {}
+        while !making.step(city, f32::INFINITY) {}
         making.net
     }
 
@@ -519,73 +520,72 @@ impl Net {
         Some(light.phase(light.group(heading(self.along(e.centre, s))), time))
     }
 
-    /// Finds the room each crossing needs and joins crossings that are too close together.
-    /// Returns the crossing that each node has become part of.
-    fn cross(&mut self, open: &[bool]) -> Vec<u32> {
-        let mut up: Vec<u32> = (0..self.junctions.len() as u32).collect();
+    /// Finds the room each crossing needs and joins crossings that are too close together: `up` leads to the one that each node
+    /// has become part of. True when some were joined, and the rest have to be looked at once more.
+    fn cross(&mut self, up: &mut [u32], open: &[bool]) -> bool {
         let nodes = self.junctions.len();
-        for _ in 0..12 {
-            let mut ends: Vec<Vec<End>> = vec![vec![]; nodes];
-            for (i, e) in self.edges.iter().enumerate().filter(|(_, e)| !e.inner) {
-                ends[find(&mut up, e.a) as usize].push(End { edge: i as u32, at_b: false, heading: 0.0 });
-                ends[find(&mut up, e.b) as usize].push(End { edge: i as u32, at_b: true, heading: 0.0 });
-            }
-            for list in &ends {
-                for (i, x) in list.iter().enumerate() {
-                    let e = &self.edges[x.edge as usize];
-                    let l = self.paths[e.centre as usize].len;
-                    let t = match list.len() {
-                        1 => {
-                            if e.oneway == 0 && !open[if x.at_b { e.b } else { e.a } as usize] {
-                                10.0
-                            } else {
-                                0.0
-                            }
-                        }
-                        2 if self.joint(list) => 2.0,
-                        _ => {
-                            let mut need: f32 = 4.0;
-                            for (_, y) in list.iter().enumerate().filter(|(k, _)| *k != i) {
-                                let f = &self.edges[y.edge as usize];
-                                let (apart, lf) = (reach(e) + reach(f), self.paths[f.centre as usize].len);
-                                let mut d: f32 = 2.0;
-                                while d < 45.0 && dist(self.place_in(x.edge, x.at_b, d), self.place_in(y.edge, y.at_b, d.min(lf))) < apart {
-                                    d += 1.0;
-                                }
-                                need = need.max(d);
-                            }
-                            need + 1.5
-                        }
-                    };
-                    self.edges[x.edge as usize].trim[x.at_b as usize] = t.min(l);
-                }
-            }
-            let mut again = false;
-            for i in 0..self.edges.len() {
-                let e = &self.edges[i];
+        let mut ends: Vec<Vec<End>> = vec![vec![]; nodes];
+        for (i, e) in self.edges.iter().enumerate().filter(|(_, e)| !e.inner) {
+            ends[find(up, e.a) as usize].push(End { edge: i as u32, at_b: false, heading: 0.0 });
+            ends[find(up, e.b) as usize].push(End { edge: i as u32, at_b: true, heading: 0.0 });
+        }
+        for list in &ends {
+            for (i, x) in list.iter().enumerate() {
+                let e = &self.edges[x.edge as usize];
                 let l = self.paths[e.centre as usize].len;
-                if e.inner || l - e.trim[0] - e.trim[1] >= SHORTEST {
-                    continue;
-                }
-                let (a, b) = (find(&mut up, e.a), find(&mut up, e.b));
-                let lone = |n: u32| ends[n as usize].len() == 1;
-                if a != b && (lone(a) || lone(b)) && l >= SHORTEST {
-                    // A short dead end keeps its lane and loses its turning place.
-                    let k = usize::from(lone(b));
-                    let left = l - e.trim[1 - k] - SHORTEST;
-                    if left >= 0.0 {
-                        self.edges[i].trim[k] = left.min(self.edges[i].trim[k]);
-                        continue;
+                let t = match list.len() {
+                    1 => {
+                        if e.oneway == 0 && !open[if x.at_b { e.b } else { e.a } as usize] {
+                            10.0
+                        } else {
+                            0.0
+                        }
                     }
-                }
-                self.edges[i].inner = true;
-                up[a as usize] = b;
-                again = true;
-            }
-            if !again {
-                break;
+                    2 if self.joint(list) => 2.0,
+                    _ => {
+                        let mut need: f32 = 4.0;
+                        for (_, y) in list.iter().enumerate().filter(|(k, _)| *k != i) {
+                            let f = &self.edges[y.edge as usize];
+                            let (apart, lf) = (reach(e) + reach(f), self.paths[f.centre as usize].len);
+                            let mut d: f32 = 2.0;
+                            while d < 45.0 && dist(self.place_in(x.edge, x.at_b, d), self.place_in(y.edge, y.at_b, d.min(lf))) < apart {
+                                d += 1.0;
+                            }
+                            need = need.max(d);
+                        }
+                        need + 1.5
+                    }
+                };
+                self.edges[x.edge as usize].trim[x.at_b as usize] = t.min(l);
             }
         }
+        let mut again = false;
+        for i in 0..self.edges.len() {
+            let e = &self.edges[i];
+            let l = self.paths[e.centre as usize].len;
+            if e.inner || l - e.trim[0] - e.trim[1] >= SHORTEST {
+                continue;
+            }
+            let (a, b) = (find(up, e.a), find(up, e.b));
+            let lone = |n: u32| ends[n as usize].len() == 1;
+            if a != b && (lone(a) || lone(b)) && l >= SHORTEST {
+                // A short dead end keeps its lane and loses its turning place.
+                let k = usize::from(lone(b));
+                let left = l - e.trim[1 - k] - SHORTEST;
+                if left >= 0.0 {
+                    self.edges[i].trim[k] = left.min(self.edges[i].trim[k]);
+                    continue;
+                }
+            }
+            self.edges[i].inner = true;
+            up[a as usize] = b;
+            again = true;
+        }
+        again
+    }
+    /// Gives the crossings their streets, once `cross` has nothing more to join. Returns the crossing of each node.
+    fn ends(&mut self, mut up: Vec<u32>, open: &[bool]) -> Vec<u32> {
+        let nodes = self.junctions.len();
         // Whatever is still too short after the last round is not driven on.
         for e in &mut self.edges {
             if self.paths[e.centre as usize].len - e.trim[0] - e.trim[1] < SHORTEST - 0.01 {
@@ -1280,11 +1280,12 @@ impl Hasher for Quick {
 pub struct Making {
     blocks: Vec<CellKey>,
     seed: u32,
-    stage: Stage,
+    pub(crate) stage: Stage,
     /// The next street, crossing or path of the stage.
     next: usize,
     pub net: Net,
     gather: Gather,
+    joined: Joined,
     ways: Ways,
     near: Near,
     hits: Vec<(u32, u32)>,
@@ -1292,9 +1293,12 @@ pub struct Making {
     kept: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Stage {
+pub(crate) enum Stage {
     Gather,
-    Join,
+    Pieces,
+    Chain,
+    Cross,
+    Ends,
     Lanes,
     Turns,
     Squares,
@@ -1307,9 +1311,11 @@ enum Stage {
     Clear,
     Whole,
 }
-/// How much is done in a step: about a millisecond. The weights below are what a point, a turn and so on took in Austin,
-/// in fortieths of a microsecond on one machine; only their proportions matter.
-const WORK: usize = 40_000;
+/// How much is done in a sixtieth of a second: about a millisecond. The weights below are what a point, a turn and so on
+/// took in Austin, in fortieths of a microsecond on one machine; only their proportions matter.
+const WORK: f32 = 40_000.0;
+/// Weight of what cannot be divided, which takes up to some milliseconds: at 60 pictures a second nothing else is done in the same one.
+const ALL: usize = WORK as usize;
 
 impl Making {
     pub fn new(mut blocks: Vec<CellKey>, seed: u32) -> Self {
@@ -1322,15 +1328,16 @@ impl Making {
             next: 0,
             net: Net::default(),
             gather: Gather::default(),
+            joined: Joined::default(),
             ways: Ways::default(),
             near: Near::default(),
             hits: vec![],
             kept: 0,
         }
     }
-    /// True when the network is whole. The blocks must be the same at every step.
-    pub fn step(&mut self, city: &City) -> bool {
-        let mut left = WORK as isize;
+    /// Does the work of that many seconds, and says when the network is whole. The blocks must be the same at every step.
+    pub fn step(&mut self, city: &City, seconds: f32) -> bool {
+        let mut left = (WORK * 60.0 * seconds) as isize;
         while left > 0 && self.stage != Stage::Whole {
             left -= self.one(city) as isize;
         }
@@ -1346,14 +1353,32 @@ impl Making {
                 if let Some(n) = self.gather.road(city, &self.blocks, i) {
                     return 8 * n;
                 }
-                Stage::Join
+                Stage::Pieces
             }
-            Stage::Join => {
-                let (pieces, open, ids) = std::mem::take(&mut self.gather).pieces(city, &self.blocks);
-                net.chain(pieces, open.len());
-                let home = net.cross(&open);
+            // These few go over everything at once, so each gets a step of its own.
+            Stage::Pieces => {
+                self.joined = std::mem::take(&mut self.gather).pieces(city, &self.blocks);
+                self.go_on(Stage::Chain);
+                return ALL;
+            }
+            Stage::Chain => {
+                let Joined { pieces, up, .. } = &mut self.joined;
+                net.chain(std::mem::take(pieces), up.len());
+                self.go_on(Stage::Cross);
+                return ALL;
+            }
+            Stage::Cross => {
+                if !net.cross(&mut self.joined.up, &self.joined.open) || i == 11 {
+                    self.go_on(Stage::Ends);
+                }
+                return ALL;
+            }
+            Stage::Ends => {
+                let Joined { open, ids, up, .. } = std::mem::take(&mut self.joined);
+                let home = net.ends(up, &open);
                 net.lights(city, &ids, &home);
-                Stage::Lanes
+                self.go_on(Stage::Lanes);
+                return ALL;
             }
             Stage::Lanes if i < net.edges.len() => {
                 net.lanes(city, i);
@@ -1422,8 +1447,11 @@ impl Making {
             }
             Stage::Whole => Stage::Whole,
         };
-        (self.stage, self.next) = (then, 0);
+        self.go_on(then);
         1
+    }
+    fn go_on(&mut self, stage: Stage) {
+        (self.stage, self.next) = (stage, 0);
     }
 }
 
@@ -1539,6 +1567,16 @@ fn bend_once(line: &[P3]) -> Vec<P3> {
     out
 }
 
+/// The pieces of street between two nodes that matter, until they are joined.
+#[derive(Clone, Debug, Default)]
+struct Joined {
+    pieces: Vec<Piece>,
+    /// Does the street go on at this node, outside the blocks?
+    open: Vec<bool>,
+    ids: HashMap<i64, u32>,
+    /// Leads to the crossing that a node has become part of.
+    up: Vec<u32>,
+}
 /// The roads of the blocks, with a number for each node, whichever block it was read from.
 #[derive(Clone, Debug, Default)]
 struct Gather {
@@ -1620,7 +1658,7 @@ impl Gather {
 
     /// Cuts roads at every node that more than two half-streets share. Returns the pieces, which nodes
     /// are cut ends of the loaded area, and the number of each OSM node.
-    fn pieces(self, city: &City, blocks: &[CellKey]) -> (Vec<Piece>, Vec<bool>, HashMap<i64, u32>) {
+    fn pieces(self, city: &City, blocks: &[CellKey]) -> Joined {
         let Self { ids, mut open, roads, .. } = self;
         let mut uses = vec![0u32; open.len()];
         let mut end = vec![false; open.len()];
@@ -1658,6 +1696,6 @@ impl Gather {
         for (o, u) in open.iter_mut().zip(&uses) {
             *o &= *u == 1;
         }
-        (out, open, ids)
+        Joined { pieces: out, up: (0..open.len() as u32).collect(), open, ids }
     }
 }

@@ -1,7 +1,7 @@
 //! Checks of the network itself on real streets: every path open to cars is smooth, on tarmac and clear of strangers.
 
 use crate::math::*;
-use crate::net::{Near, Net, Path, Slot, Way};
+use crate::net::{Making, Near, Net, Path, Slot, Stage, Way};
 use uni_city::{CellKey, City, Frame};
 
 fn austin() -> City {
@@ -125,4 +125,27 @@ fn looking_in_squares_finds_what_asking_every_path_finds() {
         }
     }
     assert!(free > 100 && tried > 2 * free, "{free} of {tried} free");
+}
+
+/// Steps in which that much of the network is made at 60 pictures a second.
+#[test]
+fn no_long_stage_is_done_in_one_go() {
+    let city = austin();
+    let mut making = Making::new(city.cells().map(|c| c.key).collect(), 1);
+    let mut begun_in = vec![making.stage];
+    while !making.step(&city, 1.0 / 60.0) {
+        begun_in.push(making.stage);
+    }
+    // About two thirds of what each takes today: a stage whose work is forgotten in the count falls far below.
+    let least = [(Stage::Lanes, 3), (Stage::Turns, 9), (Stage::Overlaps, 8), (Stage::Buses, 2), (Stage::Pavements, 5), (Stage::Clear, 2)];
+    for (stage, least) in least {
+        let steps = begun_in.iter().filter(|s| **s == stage).count();
+        assert!(steps >= least, "{stage:?} in {steps} steps");
+    }
+    // Crossings that were joined need more room: all are looked at again.
+    assert!(begun_in.iter().filter(|s| **s == Stage::Cross).count() >= 2);
+    // What cannot be divided comes one at a time.
+    for whole in [Stage::Chain, Stage::Cross, Stage::Ends] {
+        assert!(begun_in.contains(&whole), "{whole:?} shares its step");
+    }
 }

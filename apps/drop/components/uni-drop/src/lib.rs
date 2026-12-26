@@ -288,7 +288,7 @@ impl Drop {
         self.player.arrive(260.0);
         self.placed = true;
         // Nobody sees a picture yet: the traffic may take its time once.
-        while !self.life.tend(&self.city, self.player.pos) {}
+        while !self.life.tend(&self.city, self.player.pos, f32::INFINITY) {}
     }
 
     fn velocity(&self) -> [f32; 2] {
@@ -340,7 +340,7 @@ impl Drop {
         }
         // The signals run by the clock the page draws them with.
         self.life.set_clock(self.clock - dt as f64);
-        self.life.tend(&self.city, self.player.pos);
+        self.life.tend(&self.city, self.player.pos, dt);
         self.life.step(&self.city, self.player.pos, self.velocity(), self.player.car.is_some(), dt);
         self.gather();
     }
