@@ -965,7 +965,7 @@ test("net", "drawing scale: a screen held to 30 a second stays sharp, real slown
 /** Runs in the page: an engine with the real export names, whose memory grows at the worst moments, and a plain renderer. */
 function fakes() {
   const memory = new WebAssembly.Memory({ initial: 4 });
-  const log = { steps: [], added: [], removed: [], givenUp: [], stepped: 0, pieces: 0, done: [], times: [], opened: 0, wanted: [], spares: [], looked: 0, swayed: 0, fail: window.fakeFail ?? 0, looks: 0, cells: new Map(), photos: [], photoAfter: [], freed: 0, stars: 0, models: 0, bad: 0 };
+  const log = { steps: [], added: [], removed: [], givenUp: [], stepped: 0, pieces: 0, done: [], times: [], opened: 0, wanted: [], spares: [], looked: 0, swayed: 0, fail: window.fakeFail ?? 0, looks: 0, cells: new Map(), side: "right", streets: new Map(), photos: [], photoAfter: [], freed: 0, stars: 0, models: 0, bad: 0 };
   /** A step that takes time, as the real ones do. */
   const toil = () => { for (const end = performance.now() + (window.fakeSlow ?? 0); performance.now() < end;); };
   let [top, given] = [1024, 0];
@@ -991,10 +991,12 @@ function fakes() {
     wanted: () => { const [cx, cy] = cell(); const list = []; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) if (!loaded.has(`${cx + i},${cy + j}`)) list.push([cx + i, cy + j]); if (window.fakeBack) list.reverse(); log.wanted = list.map(String); return ints([list.length, ...list.flat()]); },
     to_drop: () => { const [cx, cy] = cell(); const far = [...loaded].map((k) => k.split(",").map(Number)).filter(([a, b]) => Math.abs(a - cx) > 2 || Math.abs(b - cy) > 2); return ints([far.length, ...far.flat()]); },
     request: (cx, cy) => { const r = (v) => Math.round(v * 1e5) / 1e5; new Float64Array(memory.buffer).set([r((cy + 0.5) * DY), r((cx + 0.5) * DX), 560, cx * DX, cy * DY, (cx + 1) * DX, (cy + 1) * DY, ...box(cx, cy)], WORDS >> 3); return WORDS; },
+    // For every block begun from then on.
+    keep_left: (left) => { log.side = left ? "left" : "right"; },
     // As in the engine: the city knows nothing of the block being made, and a second one takes its place.
     cell_begin: (cx, cy, s, sn, t, tn) => {
       const u8 = new Uint8Array(memory.buffer);
-      coming = { key: `${cx},${cy}`, left: window.fakeSteps ?? 3, scene: sn, terrain: tn, ends: [u8[s], u8[s + sn - 1], tn ? u8[t + tn - 1] : 0] };
+      coming = { key: `${cx},${cy}`, side: log.side, left: window.fakeSteps ?? 3, scene: sn, terrain: tn, ends: [u8[s], u8[s + sn - 1], tn ? u8[t + tn - 1] : 0] };
     },
     cell_step: () => {
       if (!coming) { say("no block is being made"); return -1; }
@@ -1049,7 +1051,7 @@ function fakes() {
     gl.linkProgram(p);
     const at = gl.getUniformLocation(p, "v");
     return {
-      setModels: (m) => { log.models = m.length; if (m.some((q) => q.vertices.length !== 84)) log.bad++; }, setStars: (s) => { log.stars = s.length; },
+      setModels: (m) => { log.models = m.length; log.kinds = m.map((q) => q.kind); if (m.some((q) => q.vertices.length !== 84)) log.bad++; }, setStars: (s) => { log.stars = s.length; },
       // Only the first step may read what it is given; the block is drawn after the last.
       *takeCell(key, m) {
         if (m.vertices.length !== 108 || m.indices.length !== 3 || m.indices[2] !== 2 || m.box.length !== 4) log.bad++; if (m.props.length !== 128 || new Float32Array(m.props.slice().buffer)[8 + 5] !== 31 || m.cover?.side !== 256 || m.cover.pixels.length !== 262144 || m.cover.pixels[262143] !== 200) log.bad++;
@@ -1061,7 +1063,7 @@ function fakes() {
           if (window.fakeBreak > 0) { window.fakeBreak--; throw new Error("no room on the card"); }
           if (no) throw new Error("no room on the card");
         }
-        log.cells.set(key, true);
+        log.cells.set(key, true); log.streets.set(key, m.street);
       },
       setAerial: (key, picture) => { if (!log.cells.has(key)) log.bad++; log.photos.push([key, picture.width]); log.photoAfter.push(log.added.length); }, removeCell: (key) => log.cells.delete(key),
       draw: (s) => {
@@ -1139,7 +1141,7 @@ test("page", "arrives, streams the neighbours, hands over exact bytes and surviv
   await v.page.waitForFunction(() => window.log.photos.length >= 5 && window.page.stats().cells === 5, null, { timeout: 20_000 });
   const got = await v.log(() => ({ added: window.log.added, bad: window.log.bad, photos: window.log.photos, freed: window.log.freed, stars: window.log.stars, models: window.log.models, weather: window.log.weather }));
   assert.equal(got.bad, 0);
-  assert.deepEqual([got.stars, got.models, got.freed], [10, 10, 10]);
+  assert.deepEqual([got.stars, got.models, got.freed], [10, 11, 10]);
   for (const a of got.added) assert.deepEqual([a.scene, a.terrain, a.ends], [scene.length, terrain.length, [scene[0], scene.at(-1), terrain.at(-1)]]);
   assert.equal(new Set(got.added.map((a) => a.key)).size, 5);
   assert.deepEqual(got.photos[0], [got.added[0].key, 2048], "the cell underfoot first, and sharp");

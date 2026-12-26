@@ -24,6 +24,7 @@ const VIEWS = [0, 1, 2].map((k) => { const s = Math.sin(k * Math.PI / 4), c = Ma
 const REGATHER = 6;                               // metres the eye may move before the whole trees are chosen again
 const TREES = 144;                                // where `trees` lies in the frame block, in numbers
 const MAX_MOVERS = 1024, LEVELS = 4, SMALL = 256;
+const BUS = 3, BUS_LEFT = 4;
 const number = (v, otherwise) => (typeof v === "number" && v === v ? v : otherwise);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -358,7 +359,15 @@ export function createLook(gl, options = {}) {
     }
   }
 
-  const kindStart = new Int32Array(33), kindCount = new Int32Array(33), kindOf = (f, i) => { const k = Math.round(f[i * 8 + 5]); return k >= 0 && k < 32 ? k : 32; };
+  const kindStart = new Int32Array(33), kindCount = new Int32Array(33), kinds = new Uint8Array(MAX_MOVERS), kindOf = (f, i) => { const k = Math.round(f[i * 8 + 5]); return k >= 0 && k < 32 ? k : 32; };
+  /** Which shape a mover gets, 32 for none. A bus has its doors at the kerb: where everybody drives on the left it is another shape, by the block it is in. */
+  const shapeOf = (f, i) => {
+    const k = kindOf(f, i); if (!models.has(k) || k === 20) return 32;
+    if (k !== BUS || !models.has(BUS_LEFT)) return k;
+    const x = f[i * 8], y = f[i * 8 + 1];
+    for (const c of cellList) if (c.left && x >= c.box[0] && y >= c.box[1] && x < c.box[2] && y < c.box[3]) return BUS_LEFT;
+    return k;
+  };
   function sortMovers(bytes, n) {
     n = Math.min(n | 0, MAX_MOVERS, bytes ? (bytes.byteLength / 32) | 0 : 0); movers = 0; kindCount.fill(0);
     if (!n) return;
@@ -366,9 +375,9 @@ export function createLook(gl, options = {}) {
     // Colours are not numbers: whole words are copied, because a float copy may change bits that look like NaN.
     if (from?.buffer !== bytes.buffer || from.byteOffset !== bytes.byteOffset || from.byteLength !== bytes.byteLength) { from = bytes; fromF = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2); from32 = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2); }
     const f = fromF;
-    for (let i = 0; i < n; i++) { const k = kindOf(f, i); if (models.has(k) && k !== 20) { kindCount[k]++; movers++; } }
+    for (let i = 0; i < n; i++) { const k = kinds[i] = shapeOf(f, i); if (k < 32) { kindCount[k]++; movers++; } }
     for (let k = 0, at = 0; k < 32; k++) { kindStart[k] = at; at += kindCount[k]; kindCount[k] = 0; }
-    for (let i = 0; i < n; i++) { const k = kindOf(f, i); if (!models.has(k) || k === 20) continue; const to = (kindStart[k] + kindCount[k]++) * 8; for (let q = 0; q < 8; q++) sorted32[to + q] = from32[i * 8 + q]; }
+    for (let i = 0; i < n; i++) { const k = kinds[i]; if (k > 31) continue; const to = (kindStart[k] + kindCount[k]++) * 8; for (let q = 0; q < 8; q++) sorted32[to + q] = from32[i * 8 + q]; }
     gl.bindBuffer(gl.ARRAY_BUFFER, g.movers); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sorted, 0, movers * 32);
   }
   function drawMovers(prog) {
@@ -412,7 +421,7 @@ export function createLook(gl, options = {}) {
     for (const c of cellList) { const b = c.bounds, dx = Math.max(b[0] - u[16], 0, u[16] - b[2]), dy = Math.max(b[1] - u[17], 0, u[17] - b[3]); c.far = dx * dx + dy * dy; }
     for (let i = 1; i < cellList.length; i++) { const c = cellList[i]; let k = i; while (k > 0 && cellList[k - 1].far > c.far) { cellList[k] = cellList[k - 1]; k--; } cellList[k] = c; }
     for (const c of cellList) {
-      bind(5, c.photo ?? g.none); gl.uniform4fv(P.surface.at.uBox, c.box); gl.uniform2f(P.surface.at.uPhoto, c.photo ? 1 : 0, c.photoSize || 1);
+      bind(5, c.photo ?? g.none); gl.uniform4fv(P.surface.at.uBox, c.box); gl.uniform2f(P.surface.at.uPhoto, c.photo ? 1 : 0, c.photoSize || 1); gl.uniform2f(P.surface.at.uStreet, c.left ? 1 : 0, c.white ? 1 : 0);
       bind(8, c.wild ?? g.black); bind(9, c.crowns ?? g.black); gl.uniform2f(P.surface.at.uWild, c.wild ? 1 : 0, c.crowns ? 1 : 0);
       gl.bindVertexArray(c.vao); tiles(c, vp, false, u[16], u[17]);
     }
@@ -438,7 +447,7 @@ export function createLook(gl, options = {}) {
   canvas?.addEventListener?.("webglcontextlost", onLost); canvas?.addEventListener?.("webglcontextrestored", onBack);
   if (!lost) build();
 
-  function* take(key, { vertices, indices, box, props = null, cover = null }) {
+  function* take(key, { vertices, indices, box, props = null, cover = null, street = null }) {
     if (vertices.byteLength % stride) throw new Error(`cell ${key}: ${vertices.byteLength} vertex bytes are not a whole number of ${stride}-byte vertices`);
     if (indices.length % 3) throw new Error(`cell ${key}: ${indices.length} indices are not whole triangles`);
     const bytes = vertices.slice(), f = new Float32Array(bytes.buffer), u16 = new Uint16Array(bytes.buffer), i8 = new Int8Array(bytes.buffer), n = f.length / step, ix = indices.slice(), given = props?.slice();
@@ -451,7 +460,7 @@ export function createLook(gl, options = {}) {
     const roof = yield* roofs(f, u16, i8, step, ix), under = (x, y) => { const i = Math.floor(x / GRID) - roof.x, j = Math.floor(y / GRID) - roof.y; return i >= 0 && j >= 0 && i < roof.w && j < roof.h && roof.z[j * roof.w + i] > 0; };
     const lamps = yield* streets(f, u16, i8, step, ix, under), cut = yield* tile(f, i8, step, ix), bounds = [Infinity, Infinity, -Infinity, -Infinity];
     for (const { box: b } of cut.tiles) { bounds[0] = Math.min(bounds[0], b[0]); bounds[1] = Math.min(bounds[1], b[1]); bounds[2] = Math.max(bounds[2], b[3]); bounds[3] = Math.max(bounds[3], b[4]); }
-    const c = { key, bytes, indices: cut.indices, size: bytes.byteLength + cut.indices.byteLength, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), roof, lamps, mapped: false, bounds, far: 0, props: null, cover: ground, shade: null, wild: null, crowns: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
+    const c = { key, bytes, indices: cut.indices, size: bytes.byteLength + cut.indices.byteLength, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), left: !!street?.left, white: !!street?.white, roof, lamps, mapped: false, bounds, far: 0, props: null, cover: ground, shade: null, wild: null, crowns: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
     yield;
     c.props = sortProps(given, c.box);
     yield;

@@ -15,7 +15,7 @@ export const DEPTH_VS = FRAME + `layout(location = 0) in vec3 aPos; void main() 
 export const DEPTH_FS = `void main() {}`;
 export const SURFACE_FS = FRAME + COMMON + LIGHT + `
 in vec3 vP; in vec2 vUv; in vec3 vN; in float vEnd; flat in int vKind; flat in vec4 vF;
-uniform sampler2D tAerial; uniform vec4 uBox; uniform vec2 uPhoto;   // uPhoto: strength, texels a side
+uniform sampler2D tAerial; uniform vec4 uBox; uniform vec2 uPhoto, uStreet;   // uPhoto: strength, texels a side; uStreet: traffic on the left, no yellow line
 out vec4 oC;
 ` + FACADE + GROUND + `
 vec3 photo(vec2 p, vec2 dx, vec2 dy, out float green, out float have) {
@@ -75,19 +75,21 @@ Surf road(vec3 P, vec3 N) {
   c *= 1.0 - 0.35 * smoothstep(hw - 0.7, hw, abs(t)) * step(cls, 3.5) * (inside ? 0.0 : 1.0);   // gutter
   // Paint, worn by the traffic.
   float wear = mix(0.35, 1.0, smoothstep(0.30, 0.55, mid.g * 0.6 + tiny.g * 0.4)) * 0.92;
-  float white = 0.0, yellow = 0.0;
+  // Traffic on the left mirrors the paint; where no line is yellow, one white line parts the directions: broken, or unbroken between two lanes and more each way.
+  float white = 0.0, yellow = 0.0, side = 1.0 - 2.0 * uStreet.x; bool plain = uStreet.y > 0.5;
   if (!inside && cls < 3.5) {
     float open = band(d, cls < 0.5 ? -99.0 : 5.6, 999.0, dw), dash = cls < 0.5 ? bars(a, 0.0, 3.0, 12.0, w.x) : bars(a, 0.0, 3.0, 9.0, w.x);
     if (dir == 0.0) {
-      if (cls < 2.5) yellow = max(line(t, 0.12, 0.055, w.y), line(t, -0.12, 0.055, w.y));
+      if (plain) white = cls < 2.5 || hw > 4.2 ? line(t, 0.0, 0.055, w.y) * (lanes > 1.5 ? 1.0 : dash) : 0.0;
+      else if (cls < 2.5) yellow = max(line(t, 0.12, 0.055, w.y), line(t, -0.12, 0.055, w.y));
       else if (hw > 4.2) yellow = line(t, 0.0, 0.055, w.y) * dash;
-      if (lanes > 1.5 && cls < 2.5) white = line(lt, lw * floor(lt / lw + 0.5), 0.055, w.y) * dash * step(0.5, floor(lt / lw + 0.5)) * step(floor(lt / lw + 0.5), lanes - 0.5);
+      if (lanes > 1.5 && cls < 2.5) white += line(lt, lw * floor(lt / lw + 0.5), 0.055, w.y) * dash * step(0.5, floor(lt / lw + 0.5)) * step(floor(lt / lw + 0.5), lanes - 0.5);
     } else if (lanes > 1.5) {
       float k = floor(lt / lw + 0.5); white = line(lt, lw * k, 0.055, w.y) * dash * step(0.5, k) * step(k, lanes - 0.5);
     }
     if (cls < 1.5) {
-      float left = dir * -1.0 * (hw - 0.3);
-      if (dir != 0.0) { yellow = max(yellow, line(t, left, 0.06, w.y)); white = max(white, line(t, -left, 0.06, w.y)); }
+      float left = dir * -side * (hw - 0.3), edge = line(t, left, 0.06, w.y);
+      if (dir != 0.0) { if (plain) white = max(white, edge); else yellow = max(yellow, edge); white = max(white, line(t, -left, 0.06, w.y)); }
       else white = max(white, line(abs(t), hw - 0.3, 0.06, w.y));
     }
     white *= open; yellow *= open;
@@ -96,7 +98,7 @@ Surf road(vec3 P, vec3 N) {
       if (cls < 2.5) white = max(white, bars(t + 20.0, 0.0, 0.5, 1.05, w.y) * band(d, 0.7, 3.5, dw) * kerb1);
       else white = max(white, (band(d, 0.7, 0.95, dw) + band(d, 3.0, 3.25, dw)) * kerb1);
       vec2 gd = vec2(dFdx(vEnd), dFdy(vEnd)), ga = vec2(dFdx(vUv.x), dFdy(vUv.x)); float away = sign(dot(gd, ga));
-      float mine = dir == 0.0 ? step(0.0, -away * t) : step(0.0, -away * dir);
+      float mine = dir == 0.0 ? step(0.0, -away * side * t) : step(0.0, -away * dir);
       white = max(white, band(d, 4.7, 5.15, dw) * mine * kerb1);
     }
   }
