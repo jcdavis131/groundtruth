@@ -18,7 +18,7 @@ use net::{Making, Net};
 use people::{Other, People};
 use uni_city::{CellKey, City};
 
-pub use model::{HIP, ModelVertex, SHOULDER, model};
+pub use model::{HIP, LEFT_BUS, ModelVertex, SHOULDER, model};
 pub use people::STRIDE;
 
 /// Seconds between decisions. What is drawn moves smoothly between them.
