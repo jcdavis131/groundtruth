@@ -336,7 +336,7 @@ export function createNet({
   let usgsHangs = 0;
   /** USGS did not answer when this visit began, so the visit stands on the other source. */
   let usgsDown = false;
-  /** When this site was last out of reach. Then it is the visitor's own line that is away, and silence says nothing about USGS. */
+  /** When this site was last out of reach. Then it is the visitor's own line that is away, and silence says nothing about USGS. Another host may be blocked, so only this site tells. */
   let lineAway = 0;
 
   async function once(url, signal, within = timeoutMs) {
@@ -388,7 +388,7 @@ export function createNet({
       } catch (error) {
         if (!(error instanceof NetError)) throw error;
         failure = error;
-        if (failure.kind === "offline" && source !== "usgs") lineAway = now();
+        if (failure.kind === "offline" && url.startsWith(`${api}/api/`)) lineAway = now();
       } finally { leave(); }
       // The street source rests for up to a minute after a refusal but does not say so: every cell waits, not only this one.
       if (step === "streets" && failure.status === 503) failure.retryAfterMs ||= 8000 * attempt;
@@ -462,11 +462,10 @@ export function createNet({
     }
   }
 
-  /** USGS, wherever the visit goes, and in the lower 48 states the site's own route to it as the second way. State none: nothing measured here. */
-  function usgsHeights({ lat, lon, radius, query }, key, signal) {
+  /** USGS, wherever the visit goes, and in the lower 48 states the site's own route to it as the second way. State none: nothing measured here. `share`: how much of the time it has. */
+  function usgsHeights({ lat, lon, radius, query }, key, signal, share) {
     const covered = inBox(LOWER_48, lon, lat);
-    // At the start of a visit there is another source to turn to, and somebody waiting for the first picture.
-    const within = visitGround.source ? heightsMs : heightsMs * 0.4;
+    const within = heightsMs * share;
     const read = (bytes) => {
       const got = readTerrain(bytes);
       if (got.state === "unavailable" && covered && !got.notCovered) throw new NetError("server", "USGS heights are not answering right now.");
@@ -524,15 +523,16 @@ export function createNet({
       /** Nothing at all came back at the last try, not even a refusal. */
       let silent = false;
       /** What USGS has. At the start of a visit null, when it does not answer: then there is the other source. */
-      const fromUsgs = async () => {
-        try { return await usgsHeights(place, key, signal); } catch (error) {
+      const fromUsgs = async (share) => {
+        try { return await usgsHeights(place, key, signal, share); } catch (error) {
           if (fixed || !(error instanceof NetError)) throw error;
           silent = error.kind === "offline" || error.kind === "timeout";
           return null;
         }
       };
       try {
-        let got = source === "usgs" ? await fromUsgs() : null;
+        // At the start of a visit there is another source to turn to, and somebody waiting for the first picture.
+        let got = source === "usgs" ? await fromUsgs(fixed ? 1 : 0.4) : null;
         let usgsNone = got?.state === "none" && !fixed;
         // USGS has nothing where the visit begins, or does not answer: the whole visit uses the other source.
         if (source === "usgs" && (!got || usgsNone)) {
@@ -540,11 +540,11 @@ export function createNet({
           source = "tiles";
           start();
           got = await tileHeights(place, key, signal);
-          // The site was out of reach meanwhile, and is not any more: it was the visitor's line, so USGS is asked again.
+          // The site was out of reach meanwhile, and is not any more: it was the visitor's line, so USGS is asked again. Shortly: there is ground to stand on now.
           if (down && silent && lineAway >= began) {
             [source, usgsHangs] = ["usgs", 0];
             start();
-            const again = await fromUsgs();
+            const again = await fromUsgs(0.12);
             [down, usgsNone] = [!again, again?.state === "none"];
             if (down || usgsNone) source = "tiles"; else got = again;
           }

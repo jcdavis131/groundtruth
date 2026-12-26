@@ -579,6 +579,55 @@ test("net", "arrival: a visitor's own line that was away is not taken for a USGS
     } finally { s.close(); }
   }
 });
+test("net", "arrival: a second look at USGS only when this site was away too, and then a short one", async () => {
+  const [lat, lon] = [21.3069, -157.8583];
+  /** `first`, `then`: what USGS does, "off" (no connection), "hangs" or "well". `site`: does this site drop the first question for heights? `photo`: does the photo host refuse to connect meanwhile? */
+  const visit = async ({ first, then, site, photo, at = [lat, lon] }) => {
+    const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(...at, reach, () => 7)] : path.startsWith("/api/terrain") ? [200, JSON.stringify({ data: { years: [{ year: 2022, items: [{ id: "x" }] }] } })] : path.includes("/terrain") ? [200, terrain, {}, 5000] : normal(path)));
+    const [order, spans] = [[], []];
+    let [dropped, tilesDone] = [false, false];
+    const line = async (url, init) => {
+      if (url.includes("/usgs")) {
+        order.push("usgs");
+        const does = tilesDone ? then : first;
+        if (does === "off") throw new TypeError("no line");
+        if (does === "hangs") {
+          const from = performance.now();
+          await new Promise((_, no) => init.signal.addEventListener("abort", () => { spans.push(performance.now() - from); no(init.signal.reason); }, { once: true }));
+        }
+      }
+      if (/^https:/.test(url)) { order.push("photo"); throw new TypeError("blocked"); }
+      if (isTiles(url)) {
+        order.push("tiles");
+        if (site && !dropped) { dropped = true; throw new TypeError("no line"); }
+        const reply = await fetch(url, init);
+        tilesDone = true;
+        return reply;
+      }
+      return fetch(url, init);
+    };
+    try {
+      const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 4000, fetch: line });
+      const cell = net.cell({ lat: at[0], lon: at[1], radius: 560 });
+      if (photo) {
+        globalThis.OffscreenCanvas = class { getContext() { return {}; } };
+        try { await assert.rejects(net.aerial([at[1] - 0.001, at[0] - 0.001, at[1] + 0.001, at[0] + 0.001])); } finally { delete globalThis.OffscreenCanvas; }
+        assert.ok(order.includes("photo") && !order.includes("tiles"), "the photo was refused while USGS hung");
+      }
+      const { about } = await cell;
+      return { got: [about.ground, about.heights, about.usgsDown], after: order.slice(order.lastIndexOf("tiles") + 1).filter((what) => what === "usgs").length, spans };
+    } finally { s.close(); }
+  };
+  const off = await visit({ first: "off", then: "well" });
+  assert.deepEqual([off.got, off.after], [["tiles", "ready", true], 0], "no connection to USGS alone is not the visitor's line");
+  const blocked = await visit({ first: "hangs", then: "well", photo: true, at: [spot.lat, spot.lon] });
+  assert.deepEqual([blocked.got, blocked.after], [["tiles", "ready", true], 0], "nor is a photo host that is blocked");
+  const back = await visit({ first: "hangs", then: "well", site: true });
+  assert.deepEqual([back.got, back.after], [["usgs", "ready", false], 1], "it hung with the line, and is asked again at once");
+  const gone = await visit({ first: "hangs", then: "hangs", site: true });
+  assert.deepEqual([gone.got, gone.spans.length], [["tiles", "ready", true], 2]);
+  assert.ok(gone.spans[1] < gone.spans[0] / 2, `the second look is short: ${gone.spans.map(Math.round)}`);
+});
 test("net", "arrival: USGS has three quarters of the time at the start, and all of it once the visit stands on it", async () => {
   let slow = 2150;
   const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, tiff(spot.lat, spot.lon, reach, () => 7), {}, slow] : path.includes("/terrain") ? (slow === 2150 ? [502, ""] : [200, terrain, {}, 600]) : normal(path)));
