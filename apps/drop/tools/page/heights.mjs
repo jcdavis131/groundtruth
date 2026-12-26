@@ -11,7 +11,7 @@ export default ({ test, visit, isTiles }) => {
     await v.page.keyboard.press("KeyI");
     const info = await v.page.locator("#info").innerText();
     assert.match(info, /Terrain Tiles \(AWS Open Data/);
-    assert.match(info, /USGS did not answer when this visit began, so the whole visit uses these/);
+    assert.match(info, /No heights came from USGS in time when this visit began, so the whole visit uses these/);
     assert.ok(!info.includes("USGS 3DEP"), "no credit for what is not there");
     assert.equal(v.seen.filter((p) => isTiles(p)).length, 5);
     await v.close();
@@ -33,7 +33,7 @@ export default ({ test, visit, isTiles }) => {
     await v.page.waitForFunction(() => window.page.stats().cells === 5);
     assert.match(await v.page.locator("#credit").textContent(), /Ground: USGS 3DEP/);
     await v.page.keyboard.press("KeyI");
-    assert.doesNotMatch(await v.page.locator("#info").innerText(), /did not answer|Terrain Tiles \(AWS/);
+    assert.doesNotMatch(await v.page.locator("#info").innerText(), /No heights came|Terrain Tiles \(AWS/);
     await v.close();
   });
   test("Honolulu asks USGS for its heights, and nobody for a photo", async () => {

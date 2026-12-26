@@ -354,7 +354,7 @@ export default ({ test, visit, until, replies, isStreets }) => {
       let [at, seen, busy] = [0, 0, false];
       window.busy = 0;
       const mark = () => { if (!busy) window.busy++; busy = true; };
-      window.requestAnimationFrame = (f) => ask((t) => { if (t !== seen) { at = (at || t) + (busy ? 120 : 16); busy = false; seen = t; } f(at); });
+      window.requestAnimationFrame = (f) => ask((t) => { if (t !== seen) { at = (at || t) + (busy || window.slow ? 120 : 16); busy = false; seen = t; } f(at); });
       JSON.parse = function (...a) { if (/minimap\.js/.test(new Error().stack)) mark(); return read.apply(this, a); };
       CanvasRenderingContext2D.prototype.fillRect = function (...a) { if (this.canvas.id !== "minimap-view") mark(); return fill.apply(this, a); };
     } });
@@ -363,6 +363,10 @@ export default ({ test, visit, until, replies, isStreets }) => {
     await pictures(v.page, 40);
     assert.ok(await v.log(() => window.busy) >= 8, `busy pictures: ${await v.log(() => window.busy)}`);
     assert.equal(await v.log(() => window.page.stats().scale), 1);
+    // Drawing a map on which nothing is new does count: a computer that is slow by itself gets a smaller picture.
+    const before = await v.page.evaluate(() => { window.slow = true; return window.busy; });
+    await v.page.waitForFunction(() => window.page.stats().scale < 1);
+    assert.ok(await v.log(() => window.busy) - before < 5, "hardly anything was read or painted meanwhile");
     await v.close();
   });
 };

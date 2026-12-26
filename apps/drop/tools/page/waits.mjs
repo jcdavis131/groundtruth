@@ -42,6 +42,14 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     await page.keyboard.down("w");
     await until(async () => (await notes(page))[1] === LOADING, "the sentence");
     assert.equal(await page.locator("#live").textContent(), LOADING, "said aloud too");
+    // Longer than the four seconds a hint stays up, of which each picture counts a tenth at most: it must not go and come back, and be read out again each time.
+    await page.evaluate(() => {
+      window.went = 0;
+      const box = document.getElementById("hint");
+      new MutationObserver(() => { window.went += box.classList.contains("gone") ? 1 : 0; }).observe(box, { attributes: true, attributeFilter: ["class"] });
+    });
+    for (let i = 0; i < 60; i++) { await page.clock.fastForward(200); await pictures(page, 1); }
+    assert.equal(await page.evaluate(() => window.went), 0, "steady as long as somebody tries to go on");
     await page.clock.fastForward(20_000);
     await pictures(page, 30);
     assert.equal((await notes(page))[1], LOADING, "as long as somebody tries to go on");
@@ -126,6 +134,9 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     const none = await visitAt({ answer: send(() => ({ roads: [], buildings: [] })) });
     await pictures(none.page, 20);
     assert.notEqual((await notes(none.page))[0], NO_STREETS, "nor where there are no houses either");
+    await none.page.evaluate(() => { document.querySelector("#notice").hidden = true; });
+    await pictures(none.page, 30);
+    assert.deepEqual(await notes(none.page), ["", ""], "also when the notice about that is closed");
     await none.close();
   });
   test("weather that only the lost line kept away comes soon after the line is back", async () => {
@@ -149,7 +160,7 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
   });
   test("weather that fails is asked for again after growing waits, at most six times in the first hour, and as before once it answers", async () => {
     let well = false;
-    let rest = "240";
+    let rest = "600";
     const refuse = () => { const headers = rest ? { "retry-after": rest } : {}; rest = ""; return { status: 503, headers, contentType: "application/json", body: "{}" }; };
     const v = await visitAt({ answer: (url) => (url.pathname === "/api/weather" ? (well ? null : refuse()) : null) });
     const { page, seen } = v;
@@ -169,7 +180,7 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     const during = async (minutes) => upTo(await minute() + minutes);
     await until(() => asked() === 1, "the first question");
     const first = await upTo(60);
-    assert.ok(first[0] >= 4, `the service asked for four minutes of peace, got ${first[0]}`);
+    assert.ok(first[0] >= 10 && first[0] < 12, `the service asked for ten minutes of peace, and is asked again soon after: at minute ${first[0]}`);
     assert.ok(first.length >= 3, `asked again at ${first.map((m) => m.toFixed(1))} minutes`);
     assert.ok(asked() <= 7, `${asked() - 1} times again in the first hour`);
     for (let i = 2; i < first.length; i++) assert.ok(first[i] - first[i - 1] > 1.5 * (first[i - 1] - first[i - 2]), `growing waits: ${first}`);

@@ -727,6 +727,18 @@ test("net", "a visit on USGS asks USGS itself for the blocks across the border",
     } finally { s.close(); }
   }
 });
+test("net", "a USGS that hangs just inside the border is left alone just outside it, too", async () => {
+  const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, "", {}, 5000] : normal(path)));
+  try {
+    const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 3000 });
+    const asked = () => s.seen.filter((p) => p.startsWith("/usgs")).length;
+    assert.deepEqual([(await net.cell({ lat: 49.995, lon: -97, radius: 560 })).about.ground, asked()], ["usgs", 1], "by way of the site");
+    const began = Date.now();
+    assert.equal((await net.cell({ lat: 50.005, lon: -97, radius: 560 })).about.heights, "failed", "the site has no way to USGS there");
+    assert.ok(Date.now() - began < 1000, `${Date.now() - began} ms`);
+    assert.equal(asked(), 1);
+  } finally { s.close(); }
+});
 test("net", "Hawaii, Alaska and Puerto Rico get their heights from USGS, and the worldwide ones when it is down", async () => {
   for (const [name, lat, lon] of [["Honolulu", 21.3069, -157.8583], ["Hilo", 19.7241, -155.0868], ["Lihue", 21.9811, -159.3711], ["Utqiagvik", 71.2906, -156.7887], ["Anchorage", 61.2176, -149.8997], ["Juneau", 58.3019, -134.4197], ["Unalaska", 53.874, -166.534], ["Ketchikan", 55.3422, -131.6461], ["Shemya", 52.7236, 174.1007], ["San Juan", 18.4655, -66.1057], ["Charlotte Amalie", 18.3419, -64.9307]]) {
     let down = false;

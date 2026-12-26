@@ -546,7 +546,7 @@ export function createNet({
           if (down && silent && lineAway >= began) {
             [source, usgsHangs] = ["usgs", 0];
             start();
-            const again = await fromUsgs(0.12);
+            const again = await fromUsgs(0.16);
             [down, usgsNone] = [!again, again?.state === "none"];
             if (down || usgsNone) source = "tiles"; else got = again;
           }

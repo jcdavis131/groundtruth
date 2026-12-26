@@ -27,7 +27,7 @@ Ground heights: one of these two for a whole visit; the page names the one in us
   measured nearby, or at sea level when none was measured yet.
 
   Terrain Tiles on AWS Open Data, put together by Tilezen Joerd (Mapzen). Used everywhere else on Earth,
-  and for a whole visit when USGS did not answer at its start.
+  and for a whole visit when no heights came from USGS in time at its start.
   https://registry.opendata.aws/terrain-tiles/
   The surveys behind them, each with its own credit: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
   Read through this site's /api/world/cell?part=ground, which mends gaps and takes out false hills over dense building.
