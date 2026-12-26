@@ -155,6 +155,18 @@ fn a_block_given_up_leaves_nothing_behind() {
     d.cell_remove(EAST);
     assert!(d.cell_step().is_err());
     assert_eq!(blocks(&d), [HOME]);
+    // A renewal that something else takes the place of leaves the old block; taken away by name, both go.
+    let before = d.city().cell(HOME).unwrap().ground(0.0, 0.0);
+    d.cell_begin(HOME, &read("scene"), None);
+    for _ in 0..20 { assert!(d.cell_step().unwrap().is_none()); }
+    d.cell_begin(EAST, &read("scene"), Some(&read("terrain")));
+    finish(&mut d, |_| ());
+    assert_eq!(d.city().cell(HOME).unwrap().ground(0.0, 0.0), before);
+    d.cell_begin(HOME, &read("scene"), None);
+    assert!(d.cell_step().unwrap().is_none());
+    d.cell_remove(HOME);
+    assert!(d.cell_step().is_err());
+    assert_eq!(blocks(&d), [EAST]);
 }
 
 #[test]

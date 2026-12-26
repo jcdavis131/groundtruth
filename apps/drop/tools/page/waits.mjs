@@ -21,14 +21,15 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options.context });
     await ctx.clock.install();
     const v = await visit({ search: "?lat=30.2672&lon=-97.7431&heading=90", ...options, share: ctx });
-    await until(async () => { await v.page.clock.fastForward(1000); return !(await notes(v.page))[1]; }, "the words of the landing to go");
+    await until(async () => { await v.page.clock.fastForward(1000); return !(await notes(v.page))[1]; }, "the words of the landing to go", 30_000);
     return v;
   };
 
   test("at the edge of what has loaded the page says so to whoever wants to go on, and stops when the next part stands", async () => {
     let open = null;
     const gate = new Promise((ok) => { open = ok; });
-    const v = await visitAt({ answer: (url) => (east(url) ? gate.then(() => null) : null) });
+    // Whoever walks against the edge is moved to and fro by a few millimetres there.
+    const v = await visitAt({ before: () => { window.fakeWobble = true; }, answer: (url) => (east(url) ? gate.then(() => null) : null) });
     const { page } = v;
     await page.waitForFunction(() => window.page.stats().cells >= 4);
     await toEdge(page, 40);

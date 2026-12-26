@@ -1,7 +1,8 @@
 // A block of the city is made in short pieces between the pictures, and nothing of it is seen before it is whole.
 import assert from "node:assert/strict";
+import { pieceMs } from "../../../map/public/drop/main.js";
 
-export default ({ test, visit, until, replies, isStreets }) => {
+export default ({ test, browser, visit, until, replies, isStreets }) => {
   const all = (page) => page.waitForFunction(() => window.page.stats().cells === 5 && window.log.cells.size === 5);
   /** Three blocks east and back again, in metres. */
   const AWAY = 3 * 0.0104 * 96_000;
@@ -14,17 +15,90 @@ export default ({ test, visit, until, replies, isStreets }) => {
     await page.waitForFunction(() => window.log.looks === 2);
   };
 
+  /** Runs in the page: the time of every picture as the page itself is told it, and how many steps were done by then. */
+  const watch = () => {
+    window.turns = [];
+    const turn = (now) => { requestAnimationFrame(turn); if (window.log) window.turns.push([now, window.log.stepped + window.log.pieces]); };
+    requestAnimationFrame(turn);
+  };
+  /** From picture to picture: how long it took, and the steps that were done after it. */
+  const between = async (page) => {
+    const turns = await page.evaluate(() => window.turns);
+    return turns.slice(1, -1).map(([now, steps], i) => ({ ms: now - turns[i][0], steps: turns[i + 2][1] - steps, before: steps - turns[i][1] }));
+  };
+
   test("the first block is made at once, the others a little between two pictures", async () => {
-    const v = await visit({ before: () => { window.fakeSteps = 12; window.fakeTakes = 6; window.fakeSlow = 3; } });
+    const v = await visit({ before: `window.fakeSteps = 12; window.fakeTakes = 6; window.fakeSlow = 3; (${watch})()` });
     await all(v.page);
     await pictures(v.page, 3);
-    const done = await v.log(() => window.log.done);
-    const each = done.map((n, i) => n - (done[i - 1] ?? 0)).filter((n) => n > 0);
+    const each = await between(v.page), busy = each.filter((e) => e.steps > 0);
     // Thirteen steps in the engine and six in the renderer a block.
-    assert.equal(each[0], 19, "nobody sees a picture yet: the first block in one go");
-    assert.equal(each.reduce((a, b) => a + b, 0), 5 * 19);
-    // Four milliseconds a picture at steps of three.
-    assert.ok(Math.max(...each.slice(1)) <= 2, `steps from picture to picture: ${each}`);
+    assert.equal(busy[0].steps, 19, "nobody sees a picture yet: the first block in one go");
+    assert.equal(busy.reduce((sum, e) => sum + e.steps, 0), 5 * 19);
+    // Three milliseconds a step or more. A step may begin as long as the time of its picture is not over; one more, as the page may see a picture sooner than `watch` or later.
+    for (const e of busy.slice(1)) assert.ok(e.steps <= Math.floor(pieceMs(e.ms - 3 * e.before) / 3) + 2, JSON.stringify(busy));
+    // Before the landing the renderer's small maps are made in one go, afterwards in pieces too.
+    const spares = await v.log(() => window.log.spares);
+    assert.deepEqual([spares[0], spares.at(-1), new Set(spares).size], [Infinity, 2, 2]);
+    assert.equal(await v.log(() => window.log.bad), 0);
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+
+  test("who draws slowly gets more of a block with each picture, and is not slow for ever because of it", async () => {
+    const v = await visit({ before: `window.fakeSteps = 30; window.fakeSlow = 3; window.fakeDraw = 60; (${watch})()` });
+    const { page } = v;
+    await all(page);
+    const busy = (await between(page)).filter((e) => e.steps > 0).slice(1);
+    assert.ok(Math.max(...busy.map((e) => e.steps)) >= 4, `15 ms at 3 ms a step: ${busy.map((e) => e.steps)}`);
+    // Nothing is loading any more, so slow drawing counts again: 26 ms are few enough to pass for loading work.
+    await page.evaluate(() => { window.fakeDraw = 26; });
+    await page.waitForFunction(() => window.page.stats().scale < 1, null, { timeout: 15_000 });
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+
+  test("the block the engine wants most is made first, whichever reply came first", async () => {
+    const v = await visit();
+    const { page } = v;
+    await all(page);
+    await page.evaluate(() => { window.fakeHold = true; });
+    const before = v.seen.filter(isStreets).length;
+    await jump(page, AWAY);
+    await until(() => v.seen.filter(isStreets).length === before + 5, "five replies");
+    await page.waitForFunction(() => window.log.stepped > 0);
+    await pictures(page, 40);
+    // The player has turned round: what was wanted last is now wanted first.
+    await page.evaluate(() => { window.log.added.length = 0; window.fakeBack = true; });
+    await page.waitForFunction((was) => window.log.wanted.length === 5 && window.log.wanted[0] !== was, await v.log(() => window.log.wanted[0]));
+    const order = await v.log(() => { const now = window.log.wanted; window.fakeHold = false; return now; });
+    await page.waitForFunction(() => window.log.added.length === 5);
+    const made = await v.log(() => window.log.added.map((a) => a.key));
+    // One was half made already, and is finished.
+    assert.deepEqual(made.slice(1), order.filter((k) => k !== made[0]));
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+
+  test("the replies of the last six blocks given up half made are not asked for again", async () => {
+    const v = await visit();
+    const { page } = v;
+    await all(page);
+    await page.evaluate(() => { window.fakeHold = true; });
+    const asked = () => v.seen.filter(isStreets).length;
+    /** Goes there and stays until the replies have come, with none of the blocks made. */
+    const go = async (metres, sum, what) => {
+      await jump(page, metres);
+      await until(() => asked() >= sum, `${sum} questions ${what}, not ${asked()}`);
+      await pictures(page, 60);
+      assert.equal(asked(), sum, what);
+    };
+    await go(AWAY, 10, "for a new place");
+    await go(AWAY, 15, "for the next");
+    // Ten were given up by now, and the last six are held: one of them is from there.
+    await go(-AWAY, 19, "back at the first");
+    await page.evaluate(() => { window.fakeHold = false; });
+    await all(page);
     assert.equal(await v.log(() => window.log.bad), 0);
     assert.deepEqual(v.trouble, []);
     await v.close();
@@ -68,6 +142,19 @@ export default ({ test, visit, until, replies, isStreets }) => {
     });
   }
 
+  test("who travels on while the blocks come back after a lost picture leaves none of the old ones behind", async () => {
+    const v = await visit();
+    const { page } = v;
+    await all(page);
+    const home = await v.log(() => window.log.added.map((a) => a.key));
+    // Slow enough for the page to notice the way travelled between one block and the next.
+    await page.evaluate((m) => { window.fakeDraw = 200; const cells = window.log.cells; const set = cells.set.bind(cells); cells.set = (k, v) => { if (!window.gone) { window.gone = true; window.fakeJump = m; } return set(k, v); }; }, 2 * AWAY);
+    await lose(page);
+    await page.waitForFunction((keys) => window.page.status().cells === 5 && keys.every((k) => !window.log.cells.has(k)) && window.log.cells.size === 5, home, { timeout: 20_000 });
+    assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+
   test("a block that is loaded again stays as it is until the new one is whole", async () => {
     const poor = replies.scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
     let n = 0;
@@ -82,6 +169,65 @@ export default ({ test, visit, until, replies, isStreets }) => {
     await page.waitForFunction((k) => window.log.added.filter((a) => a.key === k).length === 2, key);
     await all(page);
     assert.deepEqual(v.trouble, []);
+    await v.close();
+  });
+
+  /** Its clock is the test's: what the page tries again after a quarter of a minute comes at once. */
+  const clocked = async (options = {}) => {
+    const ctx = options.share ?? await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    await ctx.clock.install();
+    return visit({ ...options, share: ctx });
+  };
+  const passes = (page, ok, what) => until(async () => { if (await ok()) return true; await page.clock.fastForward(1000); return false; }, what, 30_000);
+
+  test("a better reply that the engine does not take leaves the block as it is, and is asked for once more", async () => {
+    const poor = replies.scene.toString().replace("Building coverage is partial.", "Building footprints are unavailable for this scene; the road network is retained.");
+    let n = 0;
+    const v = await clocked({ answer: (url) => (isStreets(url.href) && n++ < 1 ? { status: 200, body: poor } : null) });
+    const { page } = v;
+    await all(page);
+    const key = await page.evaluate(() => { window.log.fail = 1; return window.log.added[0].key; });
+    const times = () => page.evaluate((k) => window.log.added.filter((a) => a.key === k).length, key);
+    await passes(page, () => v.trouble.length, "the engine to refuse it");
+    await pictures(page, 5);
+    assert.deepEqual(await page.evaluate((k) => [window.log.cells.has(k), window.log.removed, window.page.status().cells, window.page.stats().cells], key), [true, [], 5, 5], "the old one stands");
+    assert.doesNotMatch(await page.locator("#notice").innerText(), /could not be built/, "nothing is missing");
+    assert.equal(await times(), 1);
+    // The picture is lost now: the old block has to come back with the reply it was made of.
+    await lose(page);
+    await all(page);
+    assert.equal(await page.evaluate((k) => window.log.added.findLast((a) => a.key === k).scene, key), Buffer.byteLength(poor));
+    await passes(page, async () => (await page.evaluate((k) => window.log.added.findLast((a) => a.key === k).scene, key)) === replies.scene.length, "the better one");
+    assert.deepEqual(await v.log(() => window.log.removed), []);
+    assert.ok(v.trouble.length === 1 && /bad cell/.test(v.trouble[0]));
+    await v.close();
+  });
+
+  test("a block that could not be built is told by where one stands now, not by where one stood then", async () => {
+    const v = await clocked({ search: "?lat=30.2672&lon=-97.7431&heading=90" });
+    const { page } = v;
+    await all(page);
+    // The nearest one east of the player's own.
+    await page.evaluate(() => { window.log.fail = 1; window.fakeSpare = true; window.fakeJump = 998; });
+    await until(async () => /^Part of the city ahead could not be built/.test(await page.locator("#notice").innerText()), "the message");
+    const [cx, cy] = await page.evaluate(() => window.log.wanted[0].split(",").map(Number));
+    await page.locator("#notice button", { hasText: "Close" }).click();
+    await page.evaluate(([lat, lon]) => { const s = window.page.status(); window.fakeJump = (lon - s.lon) * 96_000; window.fakeNorth = (lat - s.lat) * 111_000; }, [(cy + 0.5) * 0.009, (cx + 0.5) * 0.0104]);
+    await page.keyboard.down("w");
+    await until(async () => /This part of the city could not be built/.test(await page.locator("#hint").innerText()), "the sentence for somebody inside");
+    await page.keyboard.up("w");
+    await v.close();
+  });
+
+  test("a kept reply that the engine does not take is asked for past the store", async () => {
+    const first = await visit();
+    await all(first.page);
+    const v = await clocked({ share: first.ctx, before: () => { window.fakeFail = 1; window.fakeSpare = true; } });
+    const { page } = v;
+    await page.waitForFunction(() => window.page.stats().cells === 4 && window.log.fail === 0);
+    assert.equal(v.seen.filter(isStreets).length, 0, "all from the store");
+    await passes(page, () => page.evaluate(() => window.page.stats().cells === 5), "the block");
+    assert.equal(v.seen.filter(isStreets).length, 1);
     await v.close();
   });
 

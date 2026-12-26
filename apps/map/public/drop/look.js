@@ -206,17 +206,18 @@ export function createLook(gl, options = {}) {
   let following = null;
   const beyond = (at, x, y, most) => !at || Math.max(Math.abs(x - at[0]), Math.abs(y - at[1])) > most;
   function* follow(x, y) {
-    const all = mapsDirty; mapsDirty = false;
+    // A list of its own: draw() sorts `cellList` anew in every picture, and one cell would be taken twice and another left out.
+    const all = mapsDirty, list = [...cellList]; mapsDirty = false;
     if (all || beyond(mapAt, x, y, 120)) {
-      mapAt = [x, y]; yield* cityMap.build(x, y, cellList);
+      mapAt = [x, y]; yield* cityMap.build(x, y, list);
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, g.city); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CITY, CITY, gl.RGBA, gl.UNSIGNED_BYTE, cityMap.pixels);
       yield;
     }
     if (all || beyond(lampAt, x, y, 24)) {
-      lampAt = [x, y]; yield* lampMap.build(x, y, cellList, arm);
+      lampAt = [x, y]; yield* lampMap.build(x, y, list, arm);
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, g.lamps); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LAMPS, LAMPS, gl.RGBA, gl.UNSIGNED_BYTE, lampMap.pixels);
       const reach = quality.lampReach, posts = [];
-      for (const { lamps, mapped } of cellList) if (!mapped) for (let l = 0; l < lamps.length; l += 4) if (Math.hypot(lamps[l] - x, lamps[l + 1] - y) < reach) posts.push(lamps[l], lamps[l + 1], lamps[l + 2], lamps[l + 3], 0, 20, 0, 0);
+      for (const { lamps, mapped } of list) if (!mapped) for (let l = 0; l < lamps.length; l += 4) if (Math.hypot(lamps[l] - x, lamps[l + 1] - y) < reach) posts.push(lamps[l], lamps[l + 1], lamps[l + 2], lamps[l + 3], 0, 20, 0, 0);
       lampCount = posts.length / 8; gl.bindBuffer(gl.ARRAY_BUFFER, g.lampPosts); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(posts), gl.DYNAMIC_DRAW); measure();
     }
   }
