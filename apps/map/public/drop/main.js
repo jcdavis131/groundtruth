@@ -721,15 +721,17 @@ export async function start({ search = location.search, wasm = null, createLook 
     view.focus({ preventScroll: true });
   };
   const showMap = createMinimap($("minimap-view"));
+  /** True after loading work: a block read or a piece of the map painted. */
   function drawMap(now) {
     // Not offsetParent: that is null for everything that is placed "fixed", shown or not.
-    if (now < minimapAt || touching || !minimap.clientWidth) return;
+    if (now < minimapAt || touching || !minimap.clientWidth) return false;
     // Read only where the map is shown, and one cell a picture.
     const unread = [...cells.values()].find((c) => c.standing && c.reply && !c.map);
-    if (unread) { unread.map = mapFeatures(unread.reply.scene); return; }
+    if (unread) { unread.map = mapFeatures(unread.reply.scene); return true; }
     const wide = minimap.getAttribute("aria-expanded") === "true";
-    const behind = showMap({ lat: here.lat, lon: here.lon, facing, radiusM: wide ? 500 : 250, cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map) });
+    const { painted, behind } = showMap({ lat: here.lat, lon: here.lon, facing, radiusM: wide ? 500 : 250, cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map) });
     minimapAt = behind ? 0 : now + 100;
+    return painted > 0;
   }
 
   // Frame loop
@@ -793,9 +795,9 @@ export async function start({ search = location.search, wasm = null, createLook 
     engine.advance(dt, arrival.over ? given : still, wide / Math.max(1, high), scene);
     // Drawn before any other engine call: those may grow the memory and empty the views in `scene`.
     look.draw(scene);
-    if (arrival.over) { turnCompass(); showHud(now); drawMap(now); }
-    frames++;
     // Loading work is not the drawing's fault: those frames do not count against the scale.
+    if (arrival.over) { turnCompass(); showHud(now); if (drawMap(now)) skip = 2; }
+    frames++;
     if (heavyWork()) skip = 2;
     if (now - streamAt > 250) { streamAt = now; stream(now); }
     if (now - skyAt > 600_000) loadSky();

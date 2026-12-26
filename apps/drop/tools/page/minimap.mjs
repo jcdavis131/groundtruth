@@ -5,10 +5,12 @@ export default ({ test, visit, until, replies, isStreets }) => {
   const desktop = { width: 1366, height: 768 };
   /** Counts the work, because the box may be hidden while work goes on behind it: blocks read (and in which picture), the map put on the screen, tiles painted. */
   const counted = () => {
-    window.work = { reads: 0, drawings: 0, painted: 0 };
+    window.work = { reads: 0, drawings: 0, painted: 0, lines: 0 };
     window.readIn = [];
     const [read, fill] = [JSON.parse, CanvasRenderingContext2D.prototype.fillRect];
     JSON.parse = function (...a) { if (/minimap\.js/.test(new Error().stack)) { window.work.reads++; window.readIn.push(window.page?.stats().frames); } return read.apply(this, a); };
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    CanvasRenderingContext2D.prototype.stroke = function (...a) { window.work.lines++; return stroke.apply(this, a); };
     CanvasRenderingContext2D.prototype.fillRect = function (...a) { window.work[this.canvas.id === "minimap-view" ? "drawings" : "painted"]++; return fill.apply(this, a); };
   };
   const work = (page) => page.evaluate(() => ({ ...window.work }));
@@ -97,14 +99,14 @@ export default ({ test, visit, until, replies, isStreets }) => {
     await phone.page.waitForFunction(() => window.page.stats().cells === 5);
     await pictures(phone.page, 20);
     assert.ok(!await phone.page.locator("#minimap").isVisible());
-    assert.deepEqual(await work(phone.page), { reads: 0, drawings: 0, painted: 0 });
+    assert.deepEqual(await work(phone.page), { reads: 0, drawings: 0, painted: 0, lines: 0 });
     assert.equal((await map(phone.page)).blank, 352 * 352);
     await phone.close();
     // A narrow window on a desktop. Made wide, the map is there.
     const both = await visit({ size: { width: 700, height: 768 }, before: counted });
     await both.page.waitForFunction(() => window.page.stats().cells === 5);
     await pictures(both.page, 20);
-    assert.deepEqual(await work(both.page), { reads: 0, drawings: 0, painted: 0 }, "nothing behind a narrow window");
+    assert.deepEqual(await work(both.page), { reads: 0, drawings: 0, painted: 0, lines: 0 }, "nothing behind a narrow window");
     await both.page.setViewportSize(desktop);
     await shown(both.page);
     // A laptop with a touch screen: the first touch brings the controls for the thumbs, and the map makes way.
@@ -132,9 +134,9 @@ export default ({ test, visit, until, replies, isStreets }) => {
     const quiet = await v.page.evaluate(async () => {
       const [from, began] = [{ ...window.work }, performance.now()];
       while (window.work.drawings < from.drawings + 5) await new Promise(requestAnimationFrame);
-      return { painted: window.work.painted - from.painted, reads: window.work.reads - from.reads, each: (performance.now() - began) / 5 };
+      return { painted: window.work.painted - from.painted, reads: window.work.reads - from.reads, lines: (window.work.lines - from.lines) / (window.work.drawings - from.drawings), each: (performance.now() - began) / 5 };
     });
-    assert.deepEqual([quiet.painted, quiet.reads], [0, 0]);
+    assert.deepEqual([quiet.painted, quiet.reads, quiet.lines], [0, 0, 1], "only the arrow is drawn again");
     assert.ok(quiet.each > 75, `ten times a second at most: every ${quiet.each} ms`);
     better = true;
     await v.page.waitForFunction(() => window.log.added.length > 5, null, { timeout: 60_000 });
@@ -161,7 +163,7 @@ export default ({ test, visit, until, replies, isStreets }) => {
         const canvas = Object.assign(document.createElement("canvas"), { width: 352, height: 352 });
         const draw = createMinimap(canvas);
         const cells = blocks.map((data) => mapFeatures(new TextEncoder().encode(typeof data === "string" ? data : JSON.stringify({ data }))));
-        for (let i = 0; i < 99 && draw({ lat: 30, lon: -97, facing: 0, radiusM: 250, cells }); i++);
+        for (let i = 0; i < 99 && draw({ lat: 30, lon: -97, facing: 0, radiusM: 250, cells }).behind; i++);
         const ctx = canvas.getContext("2d");
         out[name] = { at: (places ?? []).map(([x, y]) => ctx.getImageData(x, y, 1, 1).data.join()), all: ctx.getImageData(0, 0, 352, 352).data.reduce((sum, c) => (sum * 31 + c) >>> 0, 0), corner: [...ctx.getImageData(312, 8, 36, 28).data].filter((c, i) => i % 4 === 0).sort((a, b) => a - b) };
       }
@@ -192,7 +194,7 @@ export default ({ test, visit, until, replies, isStreets }) => {
     assert.deepEqual(seen.island.at, [green, water], "a park on the island");
   });
   test("what only crosses the map is drawn, what lies beside it is not, and streets stand out", async () => {
-    const seen = await paint([["bare", [{}], [NEAR]], ["street", [{ roads: [road(across)] }], [WEST, NEAR]], ["lake", [{ areas: [{ kind: "water", rings: [square(0.02)] }] }], [NEAR]], ["river", [{ lines: [{ kind: "river", coordinates: across }] }], [WEST]],
+    const seen = await paint([["bare", [{}], [NEAR]], ["street", [{ roads: [road(across)] }], [WEST, NEAR]], ["lake", [{ areas: [{ kind: "water", rings: [square(0.02)] }] }], [NEAR]], ["river", [{ lines: [{ kind: "river", coordinates: across }] }], [WEST]], ["bridge", [{ roads: [road([[lon - 0.001, lat - 0.02], [lon - 0.001, lat + 0.02]])], lines: [{ kind: "river", coordinates: across }] }], [[108, 176]]],
       ["house", [{ roads: [road(across)], buildings: [{ rings: [square(0.02)] }] }], [WEST, NEAR]], ["beside", [{ roads: [road(across.map(([x, y]) => [x, y + 0.02]))], areas: [{ kind: "water", rings: [square(0.02, 0.06)] }] }]]]);
     const rgb = (text) => text.split(",").map(Number);
     const [ground, street, wall, wet] = [seen.bare.at[0], seen.street.at[0], seen.house.at[1], seen.lake.at[0]].map(rgb);
@@ -201,6 +203,7 @@ export default ({ test, visit, until, replies, isStreets }) => {
     assert.ok(wall[0] > ground[0] + 30 && wall[0] < street[0] - 100, `a quiet house: ${wall}, on ground ${ground}`);
     assert.ok(wet[2] > wet[0] + 40, `blue water: ${wet}`);
     assert.equal(seen.river.at[0], seen.lake.at[0], "a river that is mapped as a line");
+    assert.equal(seen.bridge.at[0], seen.street.at[0], "a street goes over the river");
     assert.equal(seen.beside.all, seen.bare.all);
   });
   test("a street under the ground is left out, as in the 3D view", async () => {
@@ -209,11 +212,15 @@ export default ({ test, visit, until, replies, isStreets }) => {
     assert.notEqual(seen.over.all, seen.bare.all);
   });
   test("one broken shape does not take the others with it, and a broken reply is an empty map", async () => {
-    const good = road(across);
-    const seen = await paint([["bare", [{}]], ["good", [{ roads: [good] }]], ["bad", [{ roads: [good, null, road(null), road([null, null]), road([[lon, null], [lon, lat]]), road([[lon, lat]]), road([])], buildings: [null, {}, { rings: [null] }, { rings: [[]] }, { rings: [square(0.02), [null, null, null]] }], areas: 7, lines: [{ coordinates: "x" }] }]],
+    const [good, house, brook] = [road(across), { rings: [square(0.0005, 0.001)] }, { kind: "stream", coordinates: [[lon - 0.02, lat + 0.001], [lon + 0.02, lat + 0.001]] }];
+    const odd = { toString: 1 };
+    const seen = await paint([["bare", [{}]], ["good", [{ roads: [good], buildings: [house], lines: [brook] }]], ["bad", [{ roads: [good, null, road(null), road([null, null]), road([[lon, null], [lon, lat]]), road([[lon, lat]]), road([])], buildings: [house, null, {}, { rings: [null] }, { rings: [[]] }, { rings: [square(0.02), [null, null, null]] }], areas: 7, lines: [brook, { coordinates: "x" }] }]],
+      ["names", [{ roads: [good, road(across, { highway: odd }), road(across.map(([x, y]) => ({ 0: x, 1: y + 0.0005 })))], buildings: [house], lines: [brook, { ...brook, kind: undefined, highway: odd }] }]], ["area", [{ areas: [{ kind: "grass", rings: [square(0.001)] }] }]], ["odd area", [{ areas: [{ kind: odd, rings: [square(0.001)] }] }]],
       ["html", ["<html>"]], ["null", ["null"]], ["number", ["7"]]]);
     assert.equal(seen.bad.all, seen.good.all);
     assert.notEqual(seen.good.all, seen.bare.all);
+    assert.equal(seen.names.all, seen.good.all, "a name that is no word");
+    assert.equal(seen["odd area"].all, seen.area.all);
     for (const name of ["html", "null", "number"]) assert.equal(seen[name].all, seen.bare.all, name);
   });
   test("the N can be read on a light street", async () => {
@@ -221,5 +228,124 @@ export default ({ test, visit, until, replies, isStreets }) => {
     const seen = await paint([["bare", [{}]], ["light", [{ roads: wide }]]]);
     assert.ok(seen.bare.corner.at(-1) > 200, `a light letter: ${seen.bare.corner.at(-1)}`);
     assert.ok(seen.light.corner[0] < 80, `a dark edge around it: ${seen.light.corner[0]}`);
+  });
+
+  /** Runs `make` in the page with the map's own code and a few helpers: `blocks` of streets around 30° north, 97° west or elsewhere, a `map` to draw on, and `look`, which draws until nothing is missing and gives the picture as a number. */
+  const bench = async (make, before) => {
+    const v = await visit({ size: desktop, before });
+    const seen = await v.page.evaluate(`(async () => {
+      const { createMinimap, mapFeatures } = await import("./minimap.js");
+      const map = () => { const canvas = Object.assign(document.createElement("canvas"), { width: 352, height: 352 }); return { canvas, draw: createMinimap(canvas) }; };
+      const read = (data) => mapFeatures(new TextEncoder().encode(JSON.stringify({ data })));
+      /** Streets every 0.0007 degrees both ways, so that every place looks a little different, and a lake. */
+      const blocks = (lat, lon, more = 0) => [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x) => { const [w, s] = [lon + x * 0.01, lat + y * 0.009]; return read({ roads: Array.from({ length: 13 }, (_, i) => [{ highway: ["primary", "service", "residential"][(i + x + 3 + more) % 3], coordinates: [[w + i * 0.0007, s], [w + i * 0.0007 + 0.0002, s + 0.009]] }, { highway: "tertiary", coordinates: [[w, s + i * 0.0007], [w + 0.01, s + i * 0.0007 + 0.0001 * y]] }]).flat(), areas: [{ kind: "water", rings: [[[w + 0.002, s + 0.002], [w + 0.005, s + 0.002], [w + 0.004, s + 0.005], [w + 0.002, s + 0.002]]] }] }); }));
+      const pixels = (m) => m.canvas.getContext("2d").getImageData(0, 0, 352, 352).data;
+      const sum = (m) => pixels(m).reduce((all, c) => (all * 31 + c) >>> 0, 0);
+      const look = (m, at) => { let calls = 0; while (m.draw({ facing: 0, radiusM: 250, ...at }).behind) if (++calls > 99) throw new Error("it never ends"); return sum(m); };
+      return (${make})({ map, read, blocks, pixels, sum, look });
+    })()`);
+    await v.close();
+    return seen;
+  };
+  test("a map that has been about for a while shows what a new one would show", async () => {
+    const seen = await bench(({ map, blocks, look }) => {
+      const old = map();
+      const out = [];
+      // Near 0 degrees east one step of latitude, or the other size, asks for tiles of the same numbers.
+      for (const [lat, lon] of [[30.0245, 0.5], [0.001, 0.001]]) {
+        const [cells, others] = [blocks(lat, lon), blocks(lat, lon, 1)];
+        for (const [name, at] of [["at first", { lat, lon, cells }], ["100 m north", { lat: lat + 0.0009, lon, cells }], ["200 m east", { lat, lon: lon + 0.002, cells }], ["opened", { lat, lon, cells, radiusM: 500 }], ["small again", { lat, lon, cells }], ["other blocks", { lat, lon, cells: others }], ["one gone", { lat, lon, cells: others.slice(1) }], ["other blocks, opened", { lat, lon, cells: others, radiusM: 500 }]]) out.push([`${lat}: ${name}`, look(old, at), look(map(), at)]);
+      }
+      return out;
+    });
+    for (const [name, old, fresh] of seen) assert.equal(old, fresh, name);
+    assert.ok(new Set(seen.map(([, , fresh]) => fresh)).size >= 14, "the places differ");
+  });
+  test("over a step of latitude the old map stays until the new one is there", async () => {
+    const seen = await bench(({ map, blocks, look, pixels, sum }) => {
+      const [m, cells, out] = [map(), blocks(30.0249, -97), []];
+      look(m, { lat: 30.0249, lon: -97, cells, radiusM: 500 });
+      const dark = () => { const data = pixels(m); let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] === 26 && data[i + 1] === 27 && data[i + 2] === 29) n++; return n / (data.length / 4); };
+      out.push(dark());
+      // A clock on which every tile takes long: one tile in a call.
+      let t = 0;
+      performance.now = () => (t += 3);
+      for (let i = 0; i < 99; i++) { const { behind } = m.draw({ lat: 30.0251, lon: -97, facing: 0, radiusM: 500, cells }); out.push(dark()); if (!behind) break; }
+      delete performance.now;
+      const same = sum(m) === look(map(), { lat: 30.0251, lon: -97, cells, radiusM: 500 });
+      // Opened in the same moment: there is no old map of that size, so the new tiles show as they come.
+      const both = map();
+      look(both, { lat: 30.0249, lon: -97, cells });
+      performance.now = () => (t += 3);
+      both.draw({ lat: 30.0251, lon: -97, facing: 0, radiusM: 500, cells });
+      delete performance.now;
+      const light = () => { const data = pixels(both); let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 2] > 180) n++; return n; };
+      return { dark: out, same, opened: light() };
+    });
+    assert.ok(seen.opened > 200, `streets on the first tile: ${seen.opened}`);
+    assert.ok(seen.dark.length > 9, `it takes several calls: ${seen.dark.length}`);
+    for (const d of seen.dark) assert.ok(Math.abs(d - seen.dark[0]) < 0.02, `bare ground: ${seen.dark.map((x) => x.toFixed(2))}`);
+    assert.ok(seen.same);
+  });
+  test("one tile in a call where painting is slow, and tiles left far behind are given up", async () => {
+    const seen = await bench(({ map, blocks, look }) => {
+      const cells = blocks(30, -97);
+      const at = { lat: 30, lon: -97, facing: 0, radiusM: 250, cells };
+      const out = {};
+      for (const [name, step] of [["slow", 3], ["quick", 0]]) {
+        let [t, m, calls] = [0, map(), []];
+        performance.now = () => (t += step);
+        for (let i = 0; i < 99; i++) { calls.push(m.draw(at)); if (!calls.at(-1).behind) break; }
+        delete performance.now;
+        out[name] = calls;
+      }
+      const m = map();
+      look(m, at);
+      const quiet = m.draw(at);
+      for (let i = 0; i < 60; i++) look(m, { ...at, lon: -97 + i * 0.004 });
+      out.back = [quiet, m.draw(at)].map((r) => r.painted + r.behind);
+      return out;
+    });
+    assert.ok(seen.slow.length >= 9 && seen.slow.every((r) => r.painted === 1), JSON.stringify(seen.slow));
+    assert.equal(seen.quick[0].painted, seen.slow.length, "all in one call");
+    assert.deepEqual([seen.back[0], seen.back[1] >= 9], [0, true], `painted anew after 23 km: ${seen.back[1]}`);
+  });
+  test("a street lies where it belongs far north, and on both sides of a tile's edge", async () => {
+    const seen = await bench(({ map, read, look, pixels }) => {
+      const at = (m, x, y) => pixels(m)[4 * (y * 352 + x)];
+      // 60.49 north, 240 m east of the player: 169 pixels from the middle.
+      const [lat, m] = [60.49, map()];
+      const lon = 25 + 240 / (111_320 * Math.cos((lat * Math.PI) / 180));
+      look(m, { lat, lon: 25, cells: [read({ roads: [{ highway: "primary", coordinates: [[lon, lat - 0.01], [lon, lat + 0.01]] }] })] });
+      const north = [340, 343, 346, 350].map((x) => at(m, x, 100));
+      // The middle of a wide street one and a half pixels west of where a tile begins.
+      const kx = 111_320 * Math.cos((30 * Math.PI) / 180) * 0.704;
+      const edge = Math.round((-97 * kx) / 128) * 128;
+      const left = Math.round(-97 * kx - 176);
+      const street = (edge - 1.5) / kx;
+      const e = map();
+      look(e, { lat: 30, lon: -97, cells: [read({ roads: [{ highway: "motorway", coordinates: [[street, 29.99], [street, 30.01]] }] })] });
+      return { north, edge: [-5, -2, 0, 3].map((x) => at(e, edge - left + x, 100)) };
+    });
+    assert.deepEqual(seen.north.map((c) => c > 185), [false, true, true, false], `${seen.north}`);
+    assert.deepEqual(seen.edge.map((c) => c > 185), [false, true, true, false], `${seen.edge}`);
+  });
+  test("reading and painting the map does not blur the city", async () => {
+    // Pictures 16 ms apart by their own clock, and 120 ms after one in which the map read a block or painted a tile.
+    const v = await visit({ size: desktop, before: () => {
+      const [ask, read, fill] = [window.requestAnimationFrame.bind(window), JSON.parse, CanvasRenderingContext2D.prototype.fillRect];
+      let [at, busy] = [0, false];
+      window.busy = 0;
+      const mark = () => { if (!busy) window.busy++; busy = true; };
+      window.requestAnimationFrame = (f) => ask((t) => { at = (at || t) + (busy ? 120 : 16); busy = false; f(at); });
+      JSON.parse = function (...a) { if (/minimap\.js/.test(new Error().stack)) mark(); return read.apply(this, a); };
+      CanvasRenderingContext2D.prototype.fillRect = function (...a) { if (this.canvas.id !== "minimap-view") mark(); return fill.apply(this, a); };
+    } });
+    await shown(v.page);
+    await v.page.waitForFunction(() => window.page.stats().cells === 5);
+    await pictures(v.page, 40);
+    assert.ok(await v.log(() => window.busy) >= 8, `busy pictures: ${await v.log(() => window.busy)}`);
+    assert.equal(await v.log(() => window.page.stats().scale), 1);
+    await v.close();
   });
 };
