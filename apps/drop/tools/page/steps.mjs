@@ -9,10 +9,11 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
   const jump = (page, metres) => page.evaluate((m) => { window.fakeJump = m; }, metres);
   const pictures = async (page, n) => { const from = await page.evaluate(() => window.page.stats().frames); await page.waitForFunction((to) => window.page.stats().frames >= to, from + n); };
   const lose = async (page) => {
+    const looks = await page.evaluate(() => window.log.looks);
     await page.evaluate(() => { window.ext = document.querySelector("#view").getContext("webgl2").getExtension("WEBGL_lose_context"); window.log.cells.clear(); window.ext.loseContext(); });
     await until(async () => /Bringing it back/.test(await page.locator("#notice").innerText()), "the message about the lost picture");
     await page.evaluate(() => { window.fakeHold = window.fakeHoldLook = false; window.ext.restoreContext(); });
-    await page.waitForFunction(() => window.log.looks === 2);
+    await page.waitForFunction((n) => window.log.looks === n + 1, looks);
   };
 
   /** Its clock is the test's: what the page tries again after a quarter of a minute comes at once. */
@@ -360,6 +361,55 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
     await all(page);
     await until(async () => !(await page.locator("#notice").isVisible()), "the message to go");
     assert.ok(v.trouble.length === 1 && /no room on the card/.test(v.trouble[0]), `in the console for whoever looks for it: ${v.trouble}`);
+    await v.close();
+  });
+
+  test("two blocks that the renderer cannot take again: the words are about the one underfoot", async () => {
+    const v = await clocked();
+    const { page } = v;
+    await all(page);
+    await page.evaluate(() => { window.fakeBreak = 2; });
+    await lose(page);
+    await page.waitForFunction(() => window.log.cells.size === 3 && !window.fakeBreak);
+    assert.match(await page.locator("#notice").innerText(), /^This part of the city could not be built\. Trying again\./, "not only something ahead");
+    // Then the one underfoot is built, and the other one is refused once more.
+    await page.evaluate(() => { window.fakeBreaks = [0, 1]; });
+    await passes(page, async () => /^Part of the city .*could not be built/.test(await page.locator("#notice").innerText()), "words about the other one");
+    assert.equal(await page.evaluate(() => window.log.cells.size), 4);
+    await v.close();
+  });
+
+  test("three blocks that the renderer cannot take again, but not in a row: the page goes on", async () => {
+    const v = await clocked();
+    const { page } = v;
+    const goesOn = async (left, why) => {
+      await page.waitForFunction((n) => window.log.cells.size === n && !window.fakeBreaks.length, left);
+      await pictures(page, 3);
+      assert.ok(!await page.getByRole("button", { name: "Reload" }).isVisible(), why);
+    };
+    await all(page);
+    await page.evaluate(() => { window.fakeBreaks = [1, 0, 1, 0, 1]; });
+    await lose(page);
+    await goesOn(2, "others were built in between");
+    await passes(page, () => page.evaluate(() => window.log.cells.size === 5), "all of them to be made again");
+    // The last two of one round and the first of the next.
+    await page.evaluate(() => { window.fakeBreaks = [0, 0, 0, 1, 1]; });
+    await lose(page);
+    await goesOn(3, "two in a row");
+    await page.evaluate(() => { window.fakeBreaks = [1, 0, 0]; });
+    await lose(page);
+    await goesOn(2, "the picture was lost in between");
+    await v.close();
+  });
+
+  test("three blocks in a row that the renderer cannot take again: the page says that it has stopped, with a Reload", async () => {
+    const v = await clocked();
+    const { page } = v;
+    await all(page);
+    await page.evaluate(() => { window.fakeBreak = 3; });
+    await lose(page);
+    await page.getByRole("button", { name: "Reload" }).waitFor({ state: "visible", timeout: 5000 });
+    assert.match(await page.locator("#hint").innerText(), /The city engine stopped/);
     await v.close();
   });
 

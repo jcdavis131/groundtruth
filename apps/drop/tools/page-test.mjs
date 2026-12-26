@@ -1053,10 +1053,13 @@ function fakes() {
       // Only the first step may read what it is given; the block is drawn after the last.
       *takeCell(key, m) {
         if (m.vertices.length !== 108 || m.indices.length !== 3 || m.indices[2] !== 2 || m.box.length !== 4) log.bad++; if (m.props.length !== 128 || new Float32Array(m.props.slice().buffer)[8 + 5] !== 31 || m.cover?.side !== 256 || m.cover.pixels.length !== 262144 || m.cover.pixels[262143] !== 200) log.bad++;
+        // One entry for each block that comes: whether it is refused.
+        const no = window.fakeBreaks?.shift();
         for (let i = window.fakeTakes ?? 2; i > 0 || window.fakeHoldLook; i--) {
           yield;
           log.pieces++; toil();
           if (window.fakeBreak > 0) { window.fakeBreak--; throw new Error("no room on the card"); }
+          if (no) throw new Error("no room on the card");
         }
         log.cells.set(key, true);
       },

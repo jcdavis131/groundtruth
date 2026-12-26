@@ -9,6 +9,7 @@ const AHEAD = "Part of the city ahead did not load. Trying again.";
 const NO_HEIGHTS = "Some ground heights are not answering, so part of the city is missing. Trying again.";
 const NO_MAP = "There is no map of part of the area ahead.";
 const NOT_BUILT = "Part of the city ahead could not be built. Trying again.";
+const NOT_BUILT_HERE = "This part of the city could not be built. Trying again.";
 const NOT_DRAWN = "The city could not be drawn here. Try again, or open the page in another browser.";
 const CANNOT_RUN = "This browser cannot run the city. Update it, or open this page in another browser.";
 const NOT_LOADED = "The city engine did not load. Check the connection and try again.";
@@ -25,6 +26,13 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     for (const over of ["requestfinished", "requestfailed"]) v.page.on(over, (r) => open.delete(r));
     return v;
   }
+  /** Until the page has dealt with what has reached it, and begun the wait that follows from it: a few turns of its own, however long they take there. */
+  const heard = (page) => page.evaluate(() => new Promise((done) => {
+    const { port1, port2 } = new MessageChannel();
+    let turns = 0;
+    port1.onmessage = () => { if (++turns < 5) port2.postMessage(0); else { port1.close(); done(); } };
+    port2.postMessage(0);
+  }));
   /** For each clocked page the requests that have no answer yet, and since when. */
   const away = new WeakMap();
   /** Requests that a test never answers. */
@@ -252,16 +260,23 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   async function cutOff(only = () => true, underWay = 0, late = false) {
     const v = await clocked();
     const { page, ctx } = v;
-    const line = { up: false, sick: false, silent: false, lateMs: 0, sent: 0, failed: 0, asked: 0, open: 0, most: 0 };
+    const line = { up: false, sick: false, silent: false, lateMs: 0, ranOn: null, sent: 0, failed: 0, asked: 0, open: 0, most: 0 };
     const unanswered = new Set();
     await five(page);
     await page.route((url) => (url.pathname.startsWith("/api/world/") || url.hostname === "elevation.nationalmap.gov") && only(url.href), async (route) => {
+      const others = line.failed;
       if (isStreets(route.request().url())) line.sent++;
       // The older route is the last thing a cell tries, and it never has an answer here.
       if (isOld(route.request().url())) line.failed++;
       if (!line.up) {
         // One answer that takes its time, in a round that is nearly over: the others' waits must not run on meanwhile.
-        if (line.lateMs && line.failed === 14) await new Promise((r) => setTimeout(r, line.lateMs));
+        if (line.lateMs && others === 14) {
+          const [ms, clock] = [line.lateMs, () => page.evaluate(() => Date.now())];
+          line.lateMs = 0;
+          const from = await clock();
+          await new Promise((r) => setTimeout(r, ms));
+          line.ranOn = await clock() - from;
+        }
         return route.abort("internetdisconnected");
       }
       if (isStreets(route.request().url())) line.asked++;
@@ -296,11 +311,18 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     }
     return { ...v, line, turn };
   }
-  /** Stops the clock and lets one second of it pass. Two seconds ahead: a slow machine needs a while between reading the clock and stopping it. */
-  const standing = async (page) => { await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000)); await page.clock.runFor(1000); await page.waitForTimeout(300); };
-  /** Every cell has failed three times, so its own next try is a minute away; after four times it is two minutes, after five four. The clock then stands, and in one second of it nothing is sent. */
+  /** Stops the clock. Two seconds ahead: a slow machine needs a while between reading the clock and stopping it. */
+  const stand = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000));
+  /** Stops the clock and lets one second of it pass. */
+  const standing = async (page) => { await stand(page); await page.clock.runFor(1000); await page.waitForTimeout(300); };
+  /**
+   * Every cell has failed three times, so its own next try is a minute away; after four times it is two minutes, after five four. The clock then stands, and in one second of it nothing is sent.
+   * It stands before that, too, and only goes on in steps: the first cell's minute is running while the last one still fails, and a slow computer took most of it.
+   */
   async function givenUp({ page, line }, times = 3) {
-    await passes(page, () => line.failed === 5 * times, "five cells to fail so often", 3000);
+    await stand(page);
+    await passes(page, () => line.failed > 5 * (times - 1), "the last round to begin", 3000);
+    await passes(page, () => line.failed === 5 * times, "five cells to fail so often");
     await until(async () => (await notes(page))[0] === NO_LINE, "the sentence about the connection");
     const { sent } = line;
     await standing(page);
@@ -308,12 +330,13 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   }
   /**
    * Moves the clock on in small steps until `ok`: the page has things to do between its waits. It stands while an answer is
-   * on its way, however late, or one cell's own minute is over before the last one has failed. Only a request that is never
+   * on its way, for up to 15 seconds, or one cell's own minute is over before the last one has failed. A request that is never
    * answered holds it up for no more than one second.
    */
   const passes = async (page, ok, what, stepMs = 1000) => until(async () => {
     while ([...away.get(page) ?? []].some(([request, since]) => Date.now() - since < (silent.has(request) ? 1000 : 15_000))) await page.waitForTimeout(5);
     if (await ok()) return true;
+    await heard(page);
     await page.clock.fastForward(stepMs);
     return false;
   }, what, 30_000);
@@ -408,8 +431,9 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   test("the sentence about the connection, once closed, comes back with its button at the next loss", async () => {
     const v = await cutOff();
     const { page, line } = v;
-    line.lateMs = 2500;
+    line.lateMs = 2000;
     await givenUp(v);
+    assert.equal(line.ranOn, 0, "the clock stood while an answer was on its way");
     await page.locator("#notice-close").click();
     assert.equal((await notes(page))[0], "");
     await page.clock.resume();
@@ -542,7 +566,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     await ownPace({ answer: { status: 502, body: "{}" }, words: NO_HEIGHTS, each: 2 * 2, counts: (u) => u.startsWith("/api/world/terrain") });
   });
   test("nor a cell that the engine refuses, and a place without a map is never asked for again", async () => {
-    await ownPace({ engine: true, words: NOT_BUILT, each: 5 });
+    // All five new cells fail, and one of them is underfoot.
+    await ownPace({ engine: true, words: NOT_BUILT_HERE, each: 5 });
     assert.equal(await flickers({ answer: { status: 400, body: "{}" }, words: NO_MAP, each: 2 }), 2);
   });
   test("no connection is also the reason when only the ground heights are still missing", async () => {
