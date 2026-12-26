@@ -990,9 +990,9 @@ function fakes() {
       if (!coming) { say("no block is being made"); return -1; }
       log.stepped++; toil();
       if (window.fakeHold || coming.left-- > 0) return 0;
-      const { left, ...cell } = coming; coming = null;
-      if (log.fail-- > 0) { say("bad cell"); return -1; }
-      log.added.push(cell); loaded.add(cell.key);
+      const { left, ...made } = coming; coming = null;
+      if (log.fail > 0 && !(window.fakeSpare && made.key === cell().join(","))) { log.fail--; say("bad cell"); return -1; }
+      log.added.push(made); loaded.add(made.key);
       return 1;
     },
     mesh: () => { top = Math.min(top, 1 << 24); return triangle(108); }, mesh_done: () => {}, cell_remove: (cx, cy) => { const key = `${cx},${cy}`; log.removed.push(key); loaded.delete(key); if (coming?.key === key) { coming = null; log.givenUp.push(key); } }, model: () => triangle(84),
@@ -1590,7 +1590,7 @@ test("page", "a lost graphics context comes back with every cell", async () => {
   await page.waitForFunction(() => window.log.looks === 2 && window.log.cells.size === 5 && window.log.photos.length >= 5);
   assert.equal(await v.log(() => window.log.bad), 0);
   assert.equal(await v.log(() => window.log.disposed), 1, "the old renderer does not come back beside the new one");
-  assert.equal(await v.log(() => window.log.removed.length), 5, "never more cells in the engine than on the ground");
+  assert.deepEqual(await v.log(() => [window.log.removed.length, window.page.status().cells]), [0, 5], "each cell stands until its new self does, and there is never more than one of it");
   assert.deepEqual(v.trouble, []);
   await v.close();
 });
@@ -1603,7 +1603,8 @@ test("page", "buildings that failed are asked for again and the cell is swapped"
   const key = await v.log(() => window.log.added[0].key);
   await v.page.waitForFunction((k) => window.log.added.filter((a) => a.key === k).length === 2, key, { timeout: 25_000 });
   await v.page.waitForFunction((k) => window.log.photos.filter((p) => p[0] === k).length === 2, key);
-  assert.deepEqual(await v.log(() => [window.log.removed, window.log.bad]), [[key], 0]);
+  // The poor one stood until the full one did, so nothing was ever taken away.
+  assert.deepEqual(await v.log(() => [window.log.removed, window.page.status().cells, window.log.bad]), [[], 5, 0]);
   assert.ok(!(await v.page.locator("#notice").isVisible()));
   await v.close();
 });

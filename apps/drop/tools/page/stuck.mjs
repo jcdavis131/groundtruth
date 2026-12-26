@@ -18,8 +18,15 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
   async function clocked(options = {}) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options.context });
     await ctx.clock.install();
-    return visit({ ...options, share: ctx });
+    const v = await visit({ ...options, share: ctx });
+    const open = new Map();
+    away.set(v.page, open);
+    v.page.on("request", (r) => open.set(r, Date.now()));
+    for (const over of ["requestfinished", "requestfailed"]) v.page.on(over, (r) => open.delete(r));
+    return v;
   }
+  /** For each clocked page the requests that have no answer yet, and since when. */
+  const away = new WeakMap();
   const five = (page) => page.waitForFunction(() => window.page.stats().cells === 5);
   /** Takes the picture away, and is back when the page has heard of it. The browser tells it a moment later: whoever moves the clock on in between moves it before the page's 8 seconds begin. */
   const lose = (page) => page.evaluate(() => new Promise((told) => {
@@ -293,8 +300,17 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     await standing(page);
     assert.equal(line.sent, sent, "no cell tries by itself in this very second");
   }
-  /** Moves the clock on in small steps until `ok`: the page has things to do between its waits. */
-  const passes = async (page, ok, what, stepMs = 1000) => until(async () => { if (await ok()) return true; await page.clock.fastForward(stepMs); return false; }, what, 30_000);
+  /**
+   * Moves the clock on in small steps until `ok`: the page has things to do between its waits. It stands while an answer is
+   * on its way, or on a slow machine one cell's own minute is over before the last one has failed. A request that is
+   * never answered holds it up for one second.
+   */
+  const passes = async (page, ok, what, stepMs = 1000) => until(async () => {
+    while ([...away.get(page)?.values() ?? []].some((since) => Date.now() - since < 1000)) await page.waitForTimeout(5);
+    if (await ok()) return true;
+    await page.clock.fastForward(stepMs);
+    return false;
+  }, what, 30_000);
 
   test("no connection is told, and once it is back the cells that failed are asked for within a second, two at a time", async () => {
     const v = await cutOff();
@@ -652,9 +668,9 @@ export default ({ test, browser, origin, visit, until, isStreets, isTiles, isOld
     const v = await clocked();
     const { page } = v;
     await five(page);
-    await page.evaluate(() => { window.log.fail = 1; window.fakeJump = 5000; });
-    // The nearest cell is made first, and that is the one the player stands in.
-    await until(async () => (await notes(page))[0] === "This part of the city could not be built. Trying again.", "the sentence");
+    // Not the cell the player stands in: that one has a sentence of its own.
+    await page.evaluate(() => { window.log.fail = 1; window.fakeSpare = true; window.fakeJump = 5000; });
+    await until(async () => (await notes(page))[0] === NOT_BUILT, "the sentence");
     assert.ok(!(await tryNow(page).isVisible()));
     await page.waitForFunction(() => window.page.stats().cells === 4);
     assert.ok(v.trouble.length === 1 && /bad cell/.test(v.trouble[0]), "the engine's own words are for the console");
