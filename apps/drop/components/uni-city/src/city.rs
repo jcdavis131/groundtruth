@@ -3,8 +3,10 @@ use crate::ground::{Grid, SIDE};
 use crate::index::{Bins, F2, closest, dist2};
 use crate::poly::inside;
 use crate::props::Crossing;
+use crate::streets::Way;
 use crate::water::{Bank, FREEBOARD, banks};
-use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT};
+use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road};
+use std::collections::HashMap;
 
 /// How far inside a new cell its ground is bent to meet a neighbour already loaded, metres.
 const BLEND: f32 = 64.0;
@@ -12,6 +14,8 @@ const BLEND: f32 = 64.0;
 const SLACK: f32 = 5e-4;
 /// A wall lower than this above the feet does not stop anyone.
 const STEP: f32 = 0.5;
+/// How far above the feet the deck of a foot bridge may lie to be stepped on to.
+const STEP_UP: f32 = 0.34;
 
 /// Feet this far above the bank are over the water, not in it.
 const OVER: f32 = 2.5;
@@ -52,6 +56,10 @@ struct Slot {
     /// Road and point index of each street piece; tunnels are left out.
     pieces: Vec<(u32, u32)>,
     piece_bins: Bins,
+    /// The same for the streets for people on foot, and the widest half of one.
+    paths: Vec<(u32, u32)>,
+    path_bins: Bins,
+    widest: f32,
     banks: Vec<Bank>,
     bank_bins: Bins,
 }
@@ -70,20 +78,26 @@ impl Slot {
             }
             bodies.push((lo, hi));
         }
-        let mut pieces = Vec::new();
-        let mut lines = Vec::new();
-        for (r, road) in cell.roads.iter().enumerate().filter(|r| !r.1.tunnel) {
-            for (i, w) in road.points.windows(2).enumerate() {
-                pieces.push((r as u32, i as u32));
-                lines.push(([w[0][0], w[0][1]], [w[1][0], w[1][1]]));
+        let index = |roads: &[Road]| {
+            let (mut pieces, mut lines) = (Vec::new(), Vec::new());
+            for (r, road) in roads.iter().enumerate().filter(|r| !r.1.tunnel) {
+                for (i, w) in road.points.windows(2).enumerate() {
+                    pieces.push((r as u32, i as u32));
+                    lines.push(([w[0][0], w[0][1]], [w[1][0], w[1][1]]));
+                }
             }
-        }
+            (pieces, Bins::build(&lines, false))
+        };
+        let ((pieces, piece_bins), (paths, path_bins)) = (index(&cell.roads), index(&cell.paths));
         let (banks, bank_bins) = cell.area.water.as_ref().map_or_else(Default::default, |w| banks(w, cell.area.bounds, |x, y| cell.ground(x, y)));
         let wall_lines: Vec<(F2, F2)> = walls.iter().map(|w| (w.a, w.b)).collect();
         Self {
             wall_bins: Bins::build(&wall_lines, false),
             body_bins: Bins::build(&bodies, true),
-            piece_bins: Bins::build(&lines, false),
+            widest: cell.paths.iter().map(|p| p.half_width).fold(0.0, f32::max),
+            piece_bins,
+            paths,
+            path_bins,
             cell,
             number,
             walls,
@@ -208,8 +222,15 @@ impl City {
         self.cells().flat_map(|c| &c.crossings)
     }
 
-    /// What a foot or tyre at height `z` stands on: terrain, road, pavement, water, or the deck of a bridge it can step on to.
+    /// What a foot at height `z` stands on: terrain, road, pavement, water, or the deck of a bridge it can step on to.
     pub fn surface(&self, x: f32, y: f32, z: f32) -> Option<f32> {
+        self.stood_upon(x, y, z, true)
+    }
+    /// The same for a tyre: it finds no deck that is for people on foot.
+    pub fn under_wheels(&self, x: f32, y: f32, z: f32) -> Option<f32> {
+        self.stood_upon(x, y, z, false)
+    }
+    fn stood_upon(&self, x: f32, y: f32, z: f32, on_foot: bool) -> Option<f32> {
         let ground = self.ground(x, y)?;
         let reach = 22.0;
         let mut best = ground;
@@ -238,6 +259,31 @@ impl City {
                 } else if on {
                     on_road = true;
                 } else {
+                    on_kerb = true;
+                }
+                true
+            });
+        }
+        // As drawn: what is for people on foot gives way to the other streets.
+        let street = deck.max(end);
+        for s in &self.slots {
+            let reach = s.widest;
+            s.path_bins.near([x - reach, y - reach], [x + reach, y + reach], |k| {
+                let (r, i) = s.paths[k as usize];
+                let path = &s.cell.paths[r as usize];
+                let (a, b) = (path.points[i as usize], path.points[i as usize + 1]);
+                let (q, t) = closest([x, y], [a[0], a[1]], [b[0], b[1]]);
+                if dist2(q, [x, y]) > path.half_width * path.half_width {
+                    return true;
+                }
+                if path.bridge && path.level > 0 {
+                    let top = a[2] + (b[2] - a[2]) * t + ROAD_LIFT + KERB_HEIGHT;
+                    // One a little higher than feet can step would only be in the way, where two flights part.
+                    if on_foot && top <= z + STEP_UP && (top - street).abs() > 0.5 {
+                        let to = if t > 0.0 && t < 1.0 { &mut deck } else { &mut end };
+                        *to = to.max(top);
+                    }
+                } else if (street - ground).abs() > 0.5 {
                     on_kerb = true;
                 }
                 true
@@ -358,10 +404,11 @@ impl City {
         let reach = 22.0 + 2.0 * r;
         let mut found = Deck::Off;
         let mut best: Option<(f32, F2)> = None;
-        for s in &self.slots {
-            s.piece_bins.near([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach], |k| {
-                let (road, i) = s.pieces[k as usize];
-                let road = &s.cell.roads[road as usize];
+        let lists = self.slots.iter().flat_map(|s| [(&s.piece_bins, &s.pieces, &s.cell.roads), (&s.path_bins, &s.paths, &s.cell.paths)]);
+        for (bins, pieces, roads) in lists {
+            bins.near([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach], |k| {
+                let (road, i) = pieces[k as usize];
+                let road = &roads[road as usize];
                 if !(road.bridge && road.level > 0) {
                     return true;
                 }
@@ -736,47 +783,57 @@ impl City {
 
     /// Two replies can disagree about how high a long bridge is; the new cell gives way near the border.
     fn join_decks(&self, cell: &mut Cell) {
-        for r in 0..cell.roads.len() {
-            if !(cell.roads[r].bridge && cell.roads[r].level > 0) {
-                continue;
-            }
-            let Some(&(way, from)) = cell.area.origin.get(r) else { continue };
-            let road = &cell.roads[r];
-            for last in [false, true] {
-                let at = if last { road.points.len() - 1 } else { 0 };
-                let (node, z) = (road.nodes[at], road.points[at][2]);
-                let there = self.cells().filter(|c| c.key != cell.key).flat_map(|c| &c.roads).find_map(|o| {
-                    let k = if o.nodes.first() == Some(&node) {
-                        0
-                    } else if o.nodes.last() == Some(&node) {
-                        o.nodes.len() - 1
-                    } else {
-                        return None;
-                    };
-                    Some(o.points[k][2])
-                });
-                let Some(gap) = there.map(|t| t - z).filter(|g| g.abs() > 1e-4) else { continue };
-                let length = |k: usize| road.points[..=k].windows(2).map(|w| ((w[1][0] - w[0][0]) as f64).hypot((w[1][1] - w[0][1]) as f64)).sum::<f64>();
-                let s0 = from + length(at);
-                let way = &mut cell.area.ways[way as usize];
-                for (z, s) in way.z.iter_mut().zip(&way.s) {
-                    *z += gap * fade((s - s0).abs() as f32);
-                }
+        let Cell { key, roads, paths, area, .. } = cell;
+        let others = || self.cells().filter(|c| c.key != *key);
+        join(roads, &mut area.ways, &area.origin, others().flat_map(|c| &c.roads));
+        join(paths, &mut area.foot, &area.foot_origin, others().flat_map(|c| &c.paths));
+    }
+}
+
+/// For the streets of a cell with their uncut ways; `others` are those of the cells it meets.
+fn join<'a>(roads: &mut [Road], ways: &mut [Way], origin: &[(u32, f64)], others: impl Iterator<Item = &'a Road>) {
+    // Where the others end that have an end in common with one of these bridges: a town of canals has hundreds of them.
+    let raised = roads.iter().filter(|r| r.bridge && r.level > 0);
+    let mut there: HashMap<i64, Option<f32>> = raised.flat_map(|r| [r.nodes.first(), r.nodes.last()]).flatten().map(|n| (*n, None)).collect();
+    if there.is_empty() {
+        return;
+    }
+    for o in others {
+        for (node, p) in [(o.nodes.first(), o.points.first()), (o.nodes.last(), o.points.last())] {
+            if let (Some(z), Some(p)) = (node.and_then(|n| there.get_mut(n)), p) {
+                z.get_or_insert(p[2]);
             }
         }
-        for (road, &(way, from)) in cell.roads.iter_mut().zip(&cell.area.origin) {
-            if !(road.bridge && road.level > 0) {
-                continue;
+    }
+    for (r, road) in roads.iter().enumerate() {
+        if !(road.bridge && road.level > 0) {
+            continue;
+        }
+        let Some(&(way, from)) = origin.get(r) else { continue };
+        for last in [false, true] {
+            let at = if last { road.points.len() - 1 } else { 0 };
+            let (node, z) = (road.nodes[at], road.points[at][2]);
+            let Some(gap) = there.get(&node).copied().flatten().map(|t| t - z).filter(|g| g.abs() > 1e-4) else { continue };
+            let length = |k: usize| road.points[..=k].windows(2).map(|w| ((w[1][0] - w[0][0]) as f64).hypot((w[1][1] - w[0][1]) as f64)).sum::<f64>();
+            let s0 = from + length(at);
+            let way = &mut ways[way as usize];
+            for (z, s) in way.z.iter_mut().zip(&way.s) {
+                *z += gap * fade((s - s0).abs() as f32);
             }
-            let way = &cell.area.ways[way as usize];
-            let mut s = from;
-            for k in 0..road.points.len() {
-                if k > 0 {
-                    let (a, b) = (road.points[k - 1], road.points[k]);
-                    s += ((b[0] - a[0]) as f64).hypot((b[1] - a[1]) as f64);
-                }
-                road.points[k][2] = way.height(s);
+        }
+    }
+    for (road, &(way, from)) in roads.iter_mut().zip(origin) {
+        if !(road.bridge && road.level > 0) {
+            continue;
+        }
+        let way = &ways[way as usize];
+        let mut s = from;
+        for k in 0..road.points.len() {
+            if k > 0 {
+                let (a, b) = (road.points[k - 1], road.points[k]);
+                s += ((b[0] - a[0]) as f64).hypot((b[1] - a[1]) as f64);
             }
+            road.points[k][2] = way.height(s);
         }
     }
 }
@@ -803,12 +860,12 @@ fn settle(cell: &mut Cell, before: &Grid, after: &Grid) {
     for b in &mut cell.buildings {
         b.base += b.rings.iter().flatten().map(|p| shift(p[0], p[1])).fold(f32::MAX, f32::min);
     }
-    for r in &mut cell.roads {
+    for r in cell.roads.iter_mut().chain(&mut cell.paths) {
         for p in &mut r.points {
             p[2] += shift(p[0], p[1]);
         }
     }
-    for w in &mut cell.area.ways {
+    for w in cell.area.ways.iter_mut().chain(&mut cell.area.foot) {
         for (z, p) in w.z.iter_mut().zip(&w.points) {
             *z += shift(p[0] as f32, p[1] as f32);
         }

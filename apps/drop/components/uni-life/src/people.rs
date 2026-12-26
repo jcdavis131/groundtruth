@@ -1,4 +1,4 @@
-//! People on foot. They keep to the pavements, turn at corners, look before they cross, step round
+//! People on foot. They keep to the pavements and to the streets that are theirs alone, turn at corners, look before they cross, step round
 //! each other and the player, and run from a car that comes at them.
 //!
 //! Written afresh; the walking graph and the rule that legs never outrun a held-back body follow
@@ -16,6 +16,8 @@ const SWING: f32 = 0.52;
 pub const STRIDE: f32 = 4.0 * crate::model::HIP * 0.4969;
 const FAR: f32 = 210.0;
 const BODY: f32 = 0.27;
+/// How many of those who pass the mouth of a foot street turn into it.
+const TURN_IN: f32 = 0.4;
 
 /// Where on the pavements someone is heading: the end `at_b` of an edge, on its right (1) or left (-1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +37,8 @@ enum Leg {
     Wait { from: Corner },
     /// Over the road to the far kerb.
     Over { to: Corner },
+    /// Along a street for people on foot, from its start to its end (1) or back (-1).
+    Path { lane: u32, way: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +47,8 @@ pub struct Person {
     pub paint: u32,
     leg: Leg,
     s: f32,
+    /// The mouth of a foot street last passed: its lane, and which end.
+    mouth: Option<(u32, bool)>,
     /// Where on the width of the pavement, metres from the kerb.
     inset: f32,
     pub pace: f32,
@@ -170,6 +176,19 @@ impl People {
                     }
                 }
             }
+            for (i, l) in net.foot.lanes.iter().enumerate().filter(|(_, l)| l.open) {
+                let b = &net.paths[l.path as usize].bounds;
+                if q[0] < b[0] - 14.0 || q[0] > b[2] + 14.0 || q[1] < b[1] - 14.0 || q[1] > b[3] + 14.0 {
+                    continue;
+                }
+                let s = net.nearest(l.path, q).0.clamp(l.end(net, false), l.end(net, true));
+                let way = if dot(facing(p.now.heading), net.along(l.path, s)) >= 0.0 { 1.0 } else { -1.0 };
+                let off = dist(q, net.on_foot(i as u32, s, way, p.inset));
+                if best.is_none_or(|b| off < b.0) {
+                    best = Some((off, Leg::Path { lane: i as u32, way }, s));
+                }
+            }
+            p.mouth = None;
             p.astray = p.in_road();
             if let Some((_, leg, s)) = best {
                 p.leg = leg;
@@ -228,9 +247,66 @@ impl People {
     fn enter(p: &mut Person, net: &Net, leg: Leg) {
         p.leg = leg;
         p.waited = 0.0;
+        p.mouth = None;
         if let Leg::Along { edge, way, .. } = leg {
             p.s = net.corner(edge, way < 0.0);
+        } else if let Leg::Path { lane, way } = leg {
+            p.s = net.foot.lanes[lane as usize].end(net, way < 0.0);
         }
+    }
+
+    /// At the end of a foot street: onto the pavement there, along another that meets it, or back.
+    fn leave(p: &mut Person, net: &Net, lane: u32, at_b: bool, rng: &mut Rng) {
+        let l = &net.foot.lanes[lane as usize];
+        if let Some(m) = l.mouth[usize::from(at_b)] {
+            let way = if rng.unit() < 0.5 { 1.0 } else { -1.0 };
+            Self::enter(p, net, Leg::Along { edge: m.edge, side: m.side, way });
+            (p.s, p.mouth) = (m.s, Some((lane, at_b)));
+            return;
+        }
+        let back = Leg::Path { lane, way: if at_b { -1.0 } else { 1.0 } };
+        if l.trim[usize::from(at_b)] > 0.0 {
+            return Self::enter(p, net, back);
+        }
+        let out = |lane: u32, at_b: bool| {
+            let l = &net.foot.lanes[lane as usize];
+            mul(net.along(l.path, l.end(net, at_b)), if at_b { -1.0 } else { 1.0 })
+        };
+        let came = out(lane, at_b);
+        let on = |&&(k, b): &&(u32, bool)| {
+            let o = &net.foot.lanes[k as usize];
+            (k, b) != (lane, at_b) && o.open && o.trim[usize::from(b)] == 0.0
+        };
+        let weight = |&(k, b): &(u32, bool)| 1.0 + 1.5 * (-dot(came, out(k, b))).max(-0.5);
+        let ways = &net.foot.nodes[l.nodes[usize::from(at_b)] as usize];
+        let total: f32 = ways.iter().filter(on).map(weight).sum();
+        let mut x = rng.unit() * total;
+        let mut next = back;
+        for w in ways.iter().filter(on) {
+            next = Leg::Path { lane: w.0, way: if w.1 { -1.0 } else { 1.0 } };
+            x -= weight(w);
+            if x < 0.0 {
+                break;
+            }
+        }
+        Self::enter(p, net, next);
+    }
+
+    /// Passing the mouth of a foot street on the way from `was` to where they are now: some turn into it.
+    fn turn_in(p: &mut Person, net: &Net, edge: u32, side: f32, was: f32, rng: &mut Rng) -> bool {
+        let Some(mouths) = net.foot.mouths.get(&edge) else { return false };
+        for (m, lane, at_b) in mouths {
+            let passed = (m.s - was) * (m.s - p.s) <= 0.0 && was != p.s;
+            if m.side != side || !passed || p.mouth == Some((*lane, *at_b)) {
+                continue;
+            }
+            p.mouth = Some((*lane, *at_b));
+            if rng.unit() < TURN_IN {
+                Self::enter(p, net, Leg::Path { lane: *lane, way: if *at_b { -1.0 } else { 1.0 } });
+                return true;
+            }
+        }
+        false
     }
 
     /// Follows the way, and says where to aim and how fast.
@@ -242,7 +318,11 @@ impl People {
                     let Some(e) = net.edges.get(edge as usize) else { return (q, 0.0) };
                     let d = net.along(e.centre, p.s);
                     let l = net.paths[e.centre as usize].len;
+                    let was = p.s;
                     p.s = (p.s + dot(sub(q, flat(net.at(e.centre, p.s))), d)).clamp(0.0, l);
+                    if Self::turn_in(p, net, edge, side, was, rng) {
+                        continue;
+                    }
                     let end = net.corner(edge, way > 0.0);
                     if (end - p.s) * way < 0.4 {
                         let next = Self::choose(net, Corner { edge, at_b: way > 0.0, side }, false, rng);
@@ -286,6 +366,19 @@ impl People {
                         continue;
                     }
                     return (q, 0.0);
+                }
+                Leg::Path { lane, way } => {
+                    let Some(l) = net.foot.lanes.get(lane as usize) else { return (q, 0.0) };
+                    let (from, to) = (l.end(net, false), l.end(net, true));
+                    let d = net.along(l.path, p.s);
+                    p.s = (p.s + dot(sub(q, flat(net.at(l.path, p.s))), d)).clamp(from, to);
+                    let end = if way > 0.0 { to } else { from };
+                    if (end - p.s) * way < 0.4 {
+                        Self::leave(p, net, lane, way > 0.0, rng);
+                        continue;
+                    }
+                    let to = if way > 0.0 { (p.s + 1.8).min(end) } else { (p.s - 1.8).max(end) };
+                    return (net.on_foot(lane, to, way, p.inset), p.pace);
                 }
                 Leg::Over { to } => {
                     let g = spot(net, to, KERB);
@@ -431,6 +524,18 @@ impl People {
                     to = sub(to, mul(out, (off - PAVEMENT + 0.2).min(0.6 * dt)));
                 }
             }
+            // A foot street holds them by its edges.
+            if p.fright <= 0.0
+                && let Leg::Path { lane, .. } = p.leg
+                && let Some(l) = net.foot.lanes.get(lane as usize)
+            {
+                let out = right(net.along(l.path, p.s));
+                let off = dot(sub(to, flat(net.at(l.path, p.s))), out);
+                let over = off.abs() - (l.half - 0.2).max(0.2);
+                if over > 0.0 {
+                    to = sub(to, mul(out, off.signum() * over.min(1.2 * dt)));
+                }
+            }
             // Round cars rather than through them.
             let cars = traffic.cars.iter().map(|c| (c.body(), c.now.pos[2])).chain(traffic.parked.iter().map(|c| (c.body(), c.pose.pos[2])));
             for (b, z) in cars.chain(other.body().map(|b| (b, other.at[2]))) {
@@ -484,6 +589,10 @@ impl People {
                 if let Leg::Along { edge, side, way } = p.leg {
                     if rng.unit() < 0.6 {
                         p.leg = Leg::Along { edge, side, way: -way };
+                    }
+                } else if let Leg::Path { lane, way } = p.leg {
+                    if rng.unit() < 0.6 {
+                        p.leg = Leg::Path { lane, way: -way };
                     }
                 } else if let Leg::Over { to } = p.leg {
                     // Cannot get there: back to the kerb it came from.
@@ -567,6 +676,16 @@ impl People {
                     self.near.push((i as u32, sum));
                 }
             }
+            // After all pavements, which are drawn as ever where there are no such streets.
+            for (i, l) in net.foot.lanes.iter().enumerate().filter(|(_, l)| l.open) {
+                let p = &net.paths[l.path as usize];
+                let [w, s, a, n] = p.bounds;
+                let d = [(w - self.near_at[0]).max(self.near_at[0] - a).max(0.0), (s - self.near_at[1]).max(self.near_at[1] - n).max(0.0)];
+                if len(d) < FAR {
+                    sum += p.len * if l.half > 2.0 { 2.0 } else { 0.8 };
+                    self.near.push(((net.edges.len() + i) as u32, sum));
+                }
+            }
             self.metres = sum;
         }
         let want = ((self.metres / 28.0) as usize).min(MOST);
@@ -588,14 +707,20 @@ impl People {
         }
         let x = rng.unit() * self.metres;
         let edge = self.near[self.near.partition_point(|l| l.1 <= x).min(self.near.len() - 1)].0;
-        let e = &net.edges[edge as usize];
-        let side = if e.walk[0] && (!e.walk[1] || rng.unit() < 0.5) { 1.0 } else { -1.0 };
-        let (a, b) = (net.corner(edge, false), net.corner(edge, true));
+        let lane = (edge as usize).checked_sub(net.edges.len());
+        let (centre, side, a, b) = if let Some(lane) = lane {
+            let l = &net.foot.lanes[lane];
+            (l.path, 1.0, l.end(net, false), l.end(net, true))
+        } else {
+            let e = &net.edges[edge as usize];
+            let side = if e.walk[0] && (!e.walk[1] || rng.unit() < 0.5) { 1.0 } else { -1.0 };
+            (e.centre, side, net.corner(edge, false), net.corner(edge, true))
+        };
         let (s, inset) = (rng.range(a, b.max(a + 0.1)), rng.range(0.5, PAVEMENT - 0.4));
         let way = if rng.unit() < 0.5 { 1.0 } else { -1.0 };
-        let at = net.beside(edge, s, side, inset);
+        let at = if let Some(lane) = lane { net.on_foot(lane as u32, s, way, inset) } else { net.beside(edge, s, side, inset) };
         // From the street's own height, so that a pavement on a bridge is found up there.
-        let Some(top) = city.surface(at[0], at[1], net.at(e.centre, s)[2]) else { return };
+        let Some(top) = city.surface(at[0], at[1], net.at(centre, s)[2]) else { return };
         let pos = [at[0], at[1], top];
         let d = sight.far(pos);
         if d > FAR || d < if first { 7.0 } else { 15.0 } {
@@ -628,14 +753,14 @@ impl People {
             [150, 152, 158],
         ];
         let [r, gr, b] = CLOTHES[rng.below(CLOTHES.len())];
-        let f = mul(net.along(e.centre, s), way);
+        let f = mul(net.along(centre, s), way);
         let pace = (1.34 + 0.13 * (rng.unit() + rng.unit() + rng.unit() - 1.5) * 1.6).clamp(1.1, 1.6);
         let now = Pose { pos, heading: heading(f), pitch: 0.0 };
         let phase = rng.unit();
         self.list.push(Person {
             id: self.next_id,
             paint: u32::from_le_bytes([r, gr, b, 255]),
-            leg: Leg::Along { edge, side, way },
+            leg: if let Some(lane) = lane { Leg::Path { lane: lane as u32, way } } else { Leg::Along { edge, side, way } },
             s,
             inset,
             pace,
@@ -662,6 +787,7 @@ fn blank() -> Person {
         paint: 0,
         leg: Leg::Along { edge: NONE, side: 1.0, way: 1.0 },
         s: 0.0,
+        mouth: None,
         inset: 1.0,
         pace: 1.3,
         vel: [0.0; 2],

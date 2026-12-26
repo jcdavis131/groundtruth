@@ -27,6 +27,8 @@ pub(crate) use mesh::circle;
 pub const ROAD_LIFT: f32 = 0.06;
 pub const KERB_HEIGHT: f32 = 0.14;
 pub const PAVEMENT_WIDTH: f32 = 2.2;
+/// Class of a street for people on foot. It is paved and as high as a pavement.
+pub const FOOT: u8 = 5;
 const ROW: f64 = 0.009;
 
 /// Local metres around the drop point. `z0` is unset while it is 0 or NaN; the first cell with terrain sets it.
@@ -93,7 +95,7 @@ pub struct Road {
     pub nodes: Vec<i64>,
     pub half_width: f32,
     pub width_known: bool,
-    /// 0 motorway, 1 primary/trunk, 2 secondary/tertiary, 3 residential/unclassified, 4 service/other.
+    /// 0 motorway, 1 primary/trunk, 2 secondary/tertiary, 3 residential/unclassified, 4 service/other; `FOOT` among a cell's `paths`.
     pub class: u8,
     pub oneway: i8,
     pub bridge: bool,
@@ -117,6 +119,8 @@ pub struct Building {
 pub struct Cell {
     pub key: CellKey,
     pub roads: Vec<Road>,
+    /// Streets, ways, steps and bridges for people on foot, apart from the others: no car ever finds them.
+    pub paths: Vec<Road>,
     pub buildings: Vec<Building>,
     /// None where there is no terrain: the ground is then flat at 0.
     pub grid: Option<Grid>,
@@ -140,6 +144,7 @@ impl Cell {
         Self {
             key,
             roads: Vec::new(),
+            paths: Vec::new(),
             buildings: Vec::new(),
             grid: None,
             notes: Vec::new(),
@@ -174,6 +179,9 @@ pub struct Area {
     pub(crate) ways: Vec<streets::Way>,
     /// For each of the cell's roads: its way and where on it the road starts, metres.
     pub(crate) origin: Vec<(u32, f64)>,
+    /// The same for the cell's `paths`.
+    pub(crate) foot: Vec<streets::Way>,
+    pub(crate) foot_origin: Vec<(u32, f64)>,
     pub(crate) water: Option<water::Water>,
 }
 impl Area {
@@ -185,6 +193,8 @@ impl Area {
             exact: [a[0], a[1], b[0], b[1]],
             ways: Vec::new(),
             origin: Vec::new(),
+            foot: Vec::new(),
+            foot_origin: Vec::new(),
             water: None,
         }
     }

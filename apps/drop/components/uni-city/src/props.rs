@@ -80,6 +80,9 @@ pub(crate) struct Site<'a> {
     ways: &'a [Way],
     pieces: Vec<(u32, u32)>,
     piece_bins: Bins,
+    /// Pieces of the streets for people on foot, each with its half width.
+    paths: Vec<(F2, F2, f32)>,
+    path_bins: Bins,
     water: Option<&'a Water>,
 }
 /// Widest half of a street, with its pavement and room to spare.
@@ -103,7 +106,7 @@ fn part_within(a: P2, b: P2, [w, s, e, n]: [f64; 4], more: f64) -> Option<(F2, F
     (from <= to).then(|| (at(from), if to == 1.0 { b.map(|v| v as f32) } else { at(to) }))
 }
 impl<'a> Site<'a> {
-    pub fn new(bounds: [f64; 4], walls: &'a [(F2, F2)], bodies: Vec<&'a [Vec<F2>]>, ways: &'a [Way], water: Option<&'a Water>) -> Self {
+    pub fn new(bounds: [f64; 4], walls: &'a [(F2, F2)], bodies: Vec<&'a [Vec<F2>]>, [ways, paths]: [&'a [Way]; 2], water: Option<&'a Water>) -> Self {
         let boxes: Vec<(F2, F2)> = bodies
             .iter()
             .map(|r| r[0].iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])))
@@ -118,6 +121,11 @@ impl<'a> Site<'a> {
                 }
             }
         }
+        let paths: Vec<(F2, F2, f32)> = paths
+            .iter()
+            .filter(|w| !w.tunnel && !w.raised())
+            .flat_map(|w| w.points.windows(2).filter_map(|p| part_within(p[0], p[1], bounds, f64::from(2.0 * REACH)).map(|(a, b)| (a, b, w.half))))
+            .collect();
         Self {
             bounds,
             walls,
@@ -127,6 +135,8 @@ impl<'a> Site<'a> {
             ways,
             pieces,
             piece_bins: Bins::build(&lines, false),
+            path_bins: Bins::build(&paths.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), false),
+            paths,
             water,
         }
     }
@@ -168,6 +178,15 @@ impl<'a> Site<'a> {
             true
         });
         best
+    }
+    /// Within `gap` of a street for people on foot, or on it.
+    fn trodden(&self, p: F2, gap: f32) -> bool {
+        const WIDEST: f32 = 10.0;
+        let r = WIDEST + gap;
+        !self.path_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
+            let (a, b, half) = self.paths[k as usize];
+            dist2(p, closest(p, a, b).0) >= (half + gap) * (half + gap)
+        })
     }
     /// A place for something `gap` wide near `p` that is clear of carriageways, buildings and water.
     fn stand(&self, p: F2, gap: f32) -> Option<F2> {
@@ -307,7 +326,7 @@ pub(crate) fn trees(site: &Site, key: CellKey, mapped: &[RawTree], cover: Option
                 continue;
             }
             let at = [(w + (e - w) * fx) as f32, (s + (n - s) * fy) as f32];
-            if site.street(at).is_some_and(|s| s.0 > -2.5) || site.built(at, 2.0) || site.wet(at, 1.5) {
+            if site.street(at).is_some_and(|s| s.0 > -2.5) || site.built(at, 2.0) || site.wet(at, 1.5) || site.trodden(at, 0.8) {
                 continue;
             }
             // Places are given up in an order that leaves the rest evenly spread.

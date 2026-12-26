@@ -5,6 +5,7 @@
 //! that overlap are either turns at one crossing, which take turns, or one of them is closed.
 
 use crate::cars::{GAP, SIZE};
+use crate::foot::Foot;
 use crate::math::*;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -150,6 +151,7 @@ pub struct Net {
     pub slots: Vec<Slot>,
     /// Lanes or turns closed because they would run through another path.
     pub shut: u32,
+    pub foot: Foot,
 }
 
 #[derive(Clone, Debug)]
@@ -389,7 +391,7 @@ impl Net {
         s > j.until[p.slot as usize * j.turns.len() + q.slot as usize] + 2.0
     }
 
-    fn push(&mut self, line: &[P3], from: f32, to: f32, mut path: Path) -> u32 {
+    pub(crate) fn push(&mut self, line: &[P3], from: f32, to: f32, mut path: Path) -> u32 {
         let (points, ds) = resample(line, from, to);
         path.start = self.points.len() as u32;
         path.n = points.len() as u32;
@@ -1291,6 +1293,8 @@ pub struct Making {
     hits: Vec<(u32, u32)>,
     /// How many places for parked cars have been found clear; they stand first, in their order.
     kept: usize,
+    /// The number of each node of the streets for people on foot.
+    foot: HashMap<i64, u32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Stage {
@@ -1309,6 +1313,8 @@ pub(crate) enum Stage {
     Crossings,
     Kerbs,
     Clear,
+    OnFoot,
+    Mouths,
     Whole,
 }
 /// How much is done in a sixtieth of a second: about a millisecond. The weights below are what a point, a turn and so on
@@ -1334,6 +1340,7 @@ impl Making {
             near: Near::default(),
             hits: vec![],
             kept: 0,
+            foot: HashMap::new(),
         }
     }
     /// Does the work of that many seconds, and says when the network is whole. The blocks must be the same at every step.
@@ -1444,8 +1451,20 @@ impl Making {
             }
             Stage::Clear => {
                 net.slots.truncate(self.kept);
-                Stage::Whole
+                if self.blocks.iter().filter_map(|&b| city.cell(b)).all(|c| c.paths.is_empty()) { Stage::Whole } else { Stage::OnFoot }
             }
+            // Last, so that nothing before can tell whether there are any.
+            Stage::OnFoot => {
+                if let Some(n) = net.foot_street(city, &self.blocks, &mut self.foot, i) {
+                    return 8 * n;
+                }
+                Stage::Mouths
+            }
+            Stage::Mouths if i < net.foot.lanes.len() => {
+                net.foot_mouths(city, i);
+                return 250 + net.edges.len() / 4;
+            }
+            Stage::Mouths => Stage::Whole,
             Stage::Whole => Stage::Whole,
         };
         self.go_on(then);
@@ -1462,7 +1481,7 @@ pub fn in_street(city: &City, p: P2, z: f32) -> bool {
     (0.01..0.1).contains(&(top - ground))
 }
 
-fn blank(way: Way) -> Path {
+pub(crate) fn blank(way: Way) -> Path {
     Path {
         way,
         start: 0,
