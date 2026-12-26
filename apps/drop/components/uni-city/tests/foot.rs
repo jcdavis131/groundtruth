@@ -768,6 +768,13 @@ fn steps_of_any_length_lead_over_the_street() {
             let way = walk(&city, &line, ground(&city, line[0]) + 0.2);
             let over = way.iter().filter(|p| p[0].abs() < 1.0).map(|p| p[2] - ground(&city, [p[0].into(), p[1].into()])).fold(f32::MAX, f32::min);
             assert!(over > 4.4, "comes past {over} m up: {what}");
+            // The steps do the climbing, not the deck between them.
+            let deck = city.cells().flat_map(|c| &c.paths).filter(|p| p.bridge && [3, 13].iter().all(|n| p.nodes.contains(n)));
+            let steepest = deck
+                .flat_map(|p| p.points.windows(2))
+                .map(|w| (w[1][2] - w[0][2]).abs() / (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]).max(0.1))
+                .fold(0.0, f32::max);
+            assert!(flight < 8.0 || steepest < 0.17, "rises by {steepest}: {what}");
             led += 1;
         }
     }
