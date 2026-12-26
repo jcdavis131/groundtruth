@@ -110,6 +110,30 @@ export default ({ test, visit, until, replies }) => {
     await shown(v.page);
     await v.close();
   });
+  test("an island stays land, a yard stays open, and a lake is not under the park around it", async () => {
+    const v = await visit({ size: desktop });
+    const seen = await v.page.evaluate(async () => {
+      const { drawMinimap, mapFeatures } = await import("./minimap.js");
+      const ctx = Object.assign(document.createElement("canvas"), { width: 352, height: 352 }).getContext("2d");
+      const [lat, lon] = [30, -97];
+      const square = (d) => [[lon - d, lat - d], [lon + d, lat - d], [lon + d, lat + d], [lon - d, lat + d], [lon - d, lat - d]];
+      // North of the arrow (the island, the yard) and near the corner of the map (around it).
+      const draw = (...cells) => {
+        drawMinimap(ctx, { width: 352, height: 352, lat, lon, cells: cells.map((data) => mapFeatures(new TextEncoder().encode(JSON.stringify({ data })))) });
+        return [[176, 130], [20, 320]].map(([x, y]) => ctx.getImageData(x, y, 1, 1).data.join());
+      };
+      const [sea, park, lake] = [{ areas: [{ kind: "water", rings: [square(0.02), square(0.001)] }] }, { areas: [{ kind: "grass", rings: [square(0.02)] }] }, { areas: [{ kind: "water", rings: [square(0.001)] }] }];
+      return { bare: draw({}), sea: draw(sea), park: draw(park), yard: draw({ buildings: [{ rings: [square(0.02), square(0.001)] }] }), one: draw({ areas: [...lake.areas, ...park.areas] }), two: draw(lake, park), island: draw(sea, park) };
+    });
+    const [ground, water, green] = [seen.bare[0], seen.sea[1], seen.park[0]];
+    assert.equal(new Set([ground, water, green]).size, 3);
+    assert.equal(seen.sea[0], ground, "the island is land");
+    assert.equal(seen.yard[0], ground, "the yard is open");
+    assert.notEqual(seen.yard[1], ground);
+    assert.deepEqual([seen.one, seen.two], [[water, green], [water, green]], "the lake lies on the park, whichever is sent first");
+    assert.deepEqual(seen.island, [green, water], "a park on the island");
+    await v.close();
+  });
   test("a street, a lake or a house that only crosses the map is drawn, one beside it is not, and streets stand out", async () => {
     const v = await visit({ size: desktop });
     const drew = await v.page.evaluate(async () => {

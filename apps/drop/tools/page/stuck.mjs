@@ -266,7 +266,8 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
       if (late) {
         await page.evaluate((on) => Object.defineProperty(navigator, "onLine", { value: on, configurable: true }), up);
         if (!up) { await breaks(); await page.waitForTimeout(60); }
-        return page.evaluate((on) => { dispatchEvent(new Event(on ? "online" : "offline")); }, up);
+        if (up || late !== "never") await page.evaluate((on) => { dispatchEvent(new Event(on ? "online" : "offline")); }, up);
+        return;
       }
       await ctx.setOffline(!up);
       await page.waitForFunction((on) => navigator.onLine === on, up);
@@ -381,6 +382,7 @@ export default ({ test, browser, origin, visit, until, isStreets, isOld }) => {
   };
   test("a connection that comes and goes does not hurry a service that stays silent again and again, and the page says what is missing", silent(false));
   test("nor when its requests break a moment before the page hears that the connection is gone", silent(true));
+  test("nor when the page never hears that the connection is gone", silent("never"));
   test("the sentence about the connection, once closed, comes back with its button at the next loss", async () => {
     const v = await cutOff();
     const { page, line } = v;

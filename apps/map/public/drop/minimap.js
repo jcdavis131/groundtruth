@@ -7,26 +7,27 @@ const text = new TextDecoder();
 const ROAD_W = { motorway: 5, trunk: 4.5, primary: 4.5, secondary: 3.5, tertiary: 3, residential: 2.5, unclassified: 2.5, living_street: 2 };
 // All solid: neighbouring cells both send what lies on their edge, and twice the same must look like once.
 const [STREET, WATER, BUILDING, GREEN] = ["#e4dfd2", "#4a7fa8", "#57544d", "#33452e"];
-const AREA = { water: WATER, sand: "#57503c", paved: "#2e2f33" };
+const LAND = { sand: "#57503c", paved: "#2e2f33" };
 
 /** Roads, water, areas and buildings from one cell reply (the same bytes the engine reads), each with the box around it. A reply that cannot be read is an empty map. */
 export function mapFeatures(bytes) {
   try {
     const parsed = JSON.parse(text.decode(bytes));
     const scene = parsed?.data ?? parsed;
-    const boxed = (kind, pts) => {
+    const boxed = (kind, parts) => {
       let [west, south, east, north] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const [x, y] of pts) [west, south, east, north] = [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)];
-      return { kind, pts, west, south, east, north };
+      for (const pts of parts) for (const [x, y] of pts) [west, south, east, north] = [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)];
+      return { kind, parts, west, south, east, north };
     };
     const lines = (list) => (Array.isArray(list) ? list : [])
       .filter((r) => Array.isArray(r?.coordinates) && r.coordinates.length > 1)
-      .map((r) => boxed((r.highway ?? r.kind ?? "").replace("_link", ""), r.coordinates));
+      .map((r) => boxed((r.highway ?? r.kind ?? "").replace("_link", ""), [r.coordinates]));
     const rings = (list) => (Array.isArray(list) ? list : [])
-      .flatMap((b) => (Array.isArray(b?.rings) ? b.rings.filter((pts) => pts.length > 2).map((pts) => boxed(b.kind, pts)) : []));
-    return { roads: lines(scene.roads), water: lines(scene.lines), areas: rings(scene.areas), buildings: rings(scene.buildings) };
+      .filter((b) => Array.isArray(b?.rings)).map((b) => boxed(b.kind, b.rings.filter((pts) => pts.length > 2)));
+    const areas = rings(scene.areas);
+    return { roads: lines(scene.roads), rivers: lines(scene.lines), water: areas.filter((a) => a.kind === "water"), land: areas.filter((a) => a.kind !== "water"), buildings: rings(scene.buildings) };
   } catch {
-    return { roads: [], water: [], areas: [], buildings: [] };
+    return { roads: [], rivers: [], water: [], land: [], buildings: [] };
   }
 }
 
@@ -46,7 +47,10 @@ export function drawMinimap(ctx, { width, height, lat, lon, facing = 0, radiusM 
     for (const cell of cells) for (const f of cell[name]) {
       if (f.east < lon - spanX || f.west > lon + spanX || f.north < lat - spanY || f.south > lat + spanY) continue;
       ctx.beginPath();
-      for (const p of f.pts) ctx.lineTo(px(p), py(p));
+      for (const pts of f.parts) {
+        ctx.moveTo(px(pts[0]), py(pts[0]));
+        for (const p of pts) ctx.lineTo(px(p), py(p));
+      }
       paint(f);
       drew++;
     }
@@ -54,13 +58,16 @@ export function drawMinimap(ctx, { width, height, lat, lon, facing = 0, radiusM 
 
   ctx.fillStyle = "#1a1b1d";
   ctx.fillRect(0, 0, width, height);
-  each("areas", (f) => { ctx.fillStyle = AREA[f.kind] ?? GREEN; ctx.fill(); });
+  // "evenodd": an inner ring is an island in the water or the yard of a house.
+  each("land", (f) => { ctx.fillStyle = LAND[f.kind] ?? GREEN; ctx.fill("evenodd"); });
+  ctx.fillStyle = WATER;
+  each("water", () => ctx.fill("evenodd"));
   ctx.fillStyle = BUILDING;
-  each("buildings", () => ctx.fill());
+  each("buildings", () => ctx.fill("evenodd"));
   ctx.lineCap = ctx.lineJoin = "round";
   ctx.strokeStyle = WATER;
   ctx.lineWidth = 3;
-  each("water", () => ctx.stroke());
+  each("rivers", () => ctx.stroke());
   // Streets last: they are what one looks for.
   ctx.strokeStyle = STREET;
   each("roads", (f) => { ctx.lineWidth = ROAD_W[f.kind] ?? 1.6; ctx.stroke(); });

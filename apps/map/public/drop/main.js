@@ -724,7 +724,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     // Not offsetParent: that is null for everything that is placed "fixed", shown or not.
     if (now - minimapAt < 100 || touching || !minimap.clientWidth) return;
     // Read only where the map is shown, and one cell a picture: reading takes longer than drawing.
-    const unread = [...cells.values()].find((c) => c.standing && !c.map);
+    const unread = [...cells.values()].find((c) => c.standing && c.reply && !c.map);
     if (unread) { unread.map = mapFeatures(unread.reply.scene); return; }
     minimapAt = now;
     const canvas = $("minimap-view");
@@ -732,7 +732,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     drawMinimap(canvas.getContext("2d"), {
       width: canvas.width, height: canvas.height, lat: here.lat, lon: here.lon, facing,
       radiusM: wide ? 500 : 250,
-      cells: [...cells.values()].filter((c) => c.standing).map((c) => c.map),
+      cells: [...cells.values()].filter((c) => c.standing && c.map).map((c) => c.map),
     });
   }
 
