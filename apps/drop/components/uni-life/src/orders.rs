@@ -745,3 +745,59 @@ fn whoever_goes_round_twice_is_not_overlooked_the_second_time() {
     }
     assert!(met > 1000, "{met}");
 }
+
+/// One street with a side street, all of it `aside` metres to the north; `half` is half its width.
+fn moved_aside(aside: f32, half: f32) -> (City, Net) {
+    town(&[(vec![(1, -200.0, aside), (2, 0.0, aside), (3, 200.0, aside)], 0), (vec![(2, 0.0, aside), (4, 0.0, 200.0 + aside)], 0)], half)
+}
+/// A car on its own on the lane that leads east to the crossing, `s` metres along it.
+fn eastward(net: &Net, kind: usize, s: f32, v: f32) -> Car {
+    let turn =
+        (0..net.paths.len() as u32).find(|t| net.paths[*t as usize].way == Way::Turn && net.at(*t, 0.0)[0] < -1.0 && net.at(*t, f32::MAX)[0] > 1.0).unwrap();
+    let mut c = car(net, 1, turn, -20.0, v);
+    (c.kind, c.s) = (kind as u8, s);
+    c.settle(net);
+    c
+}
+
+/// A street is drawn narrower or wider when the houses of the next block arrive, and its lanes move with it.
+#[test]
+fn whoever_finds_their_lane_moved_aside_goes_with_it() {
+    let (_, before) = moved_aside(0.0, 3.0);
+    for aside in [-6.0f32, -4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0, 6.0] {
+        let (_, net) = moved_aside(aside, 3.0);
+        for kind in 0..KINDS {
+            for (s, v) in [(30.0, 0.0), (100.0, 0.0), (100.0, 8.0)] {
+                let c = eastward(&before, kind, s, v);
+                let was = c.now;
+                let mut t = only(&before, vec![c]);
+                t.rebuilt(&before, &net, &mut Rng::new(1));
+                let c = &t.cars[0];
+                assert!(!c.lost, "a car of kind {kind} is lost when its lane moves by {aside} m");
+                assert!(net.along(c.route[0], c.s)[0] > 0.9, "it drives against the others after {aside} m");
+                assert!(dist(flat(c.now.pos), flat(was.pos)) < 0.01, "nobody jumps");
+            }
+        }
+    }
+}
+
+/// What is left of a change fades while a car drives. One that has to wait stood where its lane had been, often enough on the
+/// other side of the road, and everybody drove through it.
+#[test]
+fn whoever_waits_beside_their_lane_comes_back_to_it() {
+    let (_, before) = moved_aside(0.0, 3.0);
+    let (city, mut net) = moved_aside(2.0, 3.0);
+    let mut t = only(&before, vec![eastward(&before, 0, 100.0, 0.0)]);
+    t.rebuilt(&before, &net, &mut Rng::new(1));
+    let off = |t: &Traffic, net: &Net| net.nearest(t.cars[0].route[0], flat(t.cars[0].now.pos)).1;
+    assert!(off(&t, &net) > 1.9, "it starts beside its lane");
+    let nose = t.cars[0].at(&net, t.cars[0].front() + 1.0);
+    let (mut rng, mut last) = (Rng::new(1), t.cars[0].now.pos);
+    for _ in 0..12 * 30 {
+        t.step(&mut net, &city, Sight { at: [0.0, 100.0, 0.0] }, &[Block { at: flat(nose), z: nose[2], r: 0.3, vel: P2::default() }], &mut rng, 1.0 / 30.0);
+        assert!(dist(flat(t.cars[0].now.pos), flat(last)) < 0.03, "it does not jump");
+        last = t.cars[0].now.pos;
+    }
+    assert!(t.cars[0].v < 0.1 && t.cars[0].still > 10.0, "somebody stands in front of it");
+    assert!(off(&t, &net) < 0.15, "{} m beside its lane", off(&t, &net));
+}

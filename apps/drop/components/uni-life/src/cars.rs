@@ -29,6 +29,8 @@ const LOOK: f32 = 75.0;
 const ROUTE: usize = 8;
 /// Braking a driver is ready for when a light changes, m/s^2.
 const FIRM: f32 = 3.0;
+/// How far a lane may move when the houses of the next block make its street narrower or wider, metres.
+const ASIDE: f32 = 7.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pose {
@@ -331,12 +333,12 @@ impl Traffic {
             let mut best: (f32, [u32; ROUTE], usize, f32, usize) = (f32::MAX, [NONE; ROUTE], 0, 0.0, 0);
             for (i, p) in net.paths.iter().enumerate() {
                 let b = &p.bounds;
-                if p.way == Way::Centre || back[0] < b[0] - 4.0 || back[0] > b[2] + 4.0 || back[1] < b[1] - 4.0 || back[1] > b[3] + 4.0 {
+                if p.way == Way::Centre || back[0] < b[0] - ASIDE || back[0] > b[2] + ASIDE || back[1] < b[1] - ASIDE || back[1] > b[3] + ASIDE {
                     continue;
                 }
                 let i = i as u32;
                 let (s, off) = net.nearest(i, flat(back));
-                if off > 3.0 || (net.at(i, s)[2] - back[2]).abs() > 4.0 || dot(net.along(i, s), f) < 0.2 {
+                if off > ASIDE || (net.at(i, s)[2] - back[2]).abs() > 4.0 || dot(net.along(i, s), f) < 0.2 {
                     continue;
                 }
                 let mut route = [NONE; ROUTE];
@@ -385,7 +387,8 @@ impl Traffic {
                     best = (score, route, n, s, used);
                 }
             }
-            c.lost = best.0 > 5.0;
+            // As far off at both ends.
+            c.lost = best.0 > 2.0 * ASIDE;
             if c.lost {
                 c.v = 0.0;
                 continue;
@@ -939,7 +942,8 @@ impl Traffic {
             c.s += ds;
             c.spin = (c.spin + ds / SIZE[c.kind as usize][3]).rem_euclid(std::f32::consts::TAU);
             (c.still, c.waited) = if c.v < 0.1 { (c.still + dt, c.waited + dt) } else { (0.0, 0.0) };
-            let keep = (-ds / 7.0).exp();
+            // Over some metres on the way, over some seconds where it stands: beside its lane it is in the way of others.
+            let keep = (-ds / 7.0 - dt / 4.0).exp();
             c.shift = c.shift.map(|x| x * keep);
             c.twist *= keep;
             while c.n > 1 && c.s >= net.paths[c.route[0] as usize].len {
