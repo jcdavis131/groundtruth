@@ -827,12 +827,24 @@ fn a_car_right_ahead_hides_who_is_further_on() {
         if own == other || net.paths[own as usize].from != net.paths[other as usize].from || net.paths[own as usize].len < 24.0 {
             continue;
         }
-        let far = Car { id: 4, ..car(&net, 4, own, net.paths[own as usize].len + 8.0, 0.0) };
+        // The third stands so near that it would slow 1 down more than 2 does, who drives.
+        let end = net.paths[own as usize].len;
+        let far = car(&net, 4, own, end + SIZE[0][0] + 0.5, 0.0);
         let cars = |more: Option<Car>| {
-            [Some(let_in(car(&net, 1, own, 1.0, 6.0))), Some(let_in(car(&net, 2, own, 18.0, 6.0))), Some(let_in(car(&net, 3, other, 16.0, 6.0))), more]
+            [
+                Some(let_in(car(&net, 1, own, end - 20.0, 6.0))),
+                Some(let_in(car(&net, 2, own, end - 3.0, 6.0))),
+                Some(let_in(car(&net, 3, other, end - 5.0, 6.0))),
+                more,
+            ]
         };
         let [with, without] = [Some(far), None].map(|f| {
             let mut t = only(&net, cars(f).into_iter().flatten().collect());
+            // Whoever is off the lane is no longer on it: else 1 would find 2 there already, and never look at the other ways.
+            for c in t.cars.iter_mut().filter(|c| c.s >= net.paths[c.route[0] as usize].len) {
+                (c.s, c.n, c.granted) = (c.s - net.paths[c.route[0] as usize].len, c.n - 1, c.granted >> 1);
+                c.route.copy_within(1.., 0);
+            }
             t.sit(&net);
             t.drive(&net, 0, Sight { at: [0.0, 100.0, 0.0] }, &[])
         });
