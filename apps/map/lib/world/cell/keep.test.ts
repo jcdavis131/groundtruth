@@ -47,7 +47,7 @@ beforeEach(() => {
 it("files a cell under a name that no build can change", async () => {
   await both();
   // Whoever has to change these lines empties the store at the next deploy.
-  expect([...store.files.keys()]).toEqual(["world-cell-world-cell-1,scene/-9399/3363-[]", "world-cell-world-cell-1,ground/-9399/3363-[]"]);
+  expect([...store.files.keys()]).toEqual(["world-cell-world-cell-2,scene/-9399/3363-[]", "world-cell-world-cell-1,ground/-9399/3363-[]"]);
 });
 
 it("marks every cell with 'world-cell' and its own key, so that it can be thrown away", async () => {

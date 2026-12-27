@@ -120,7 +120,7 @@ function keep(key: string, value: unknown, bytes: number, ms: number) {
   }
 }
 
-interface Keeper<T> { /** False: too raw to share, kept by this process alone. */ shared: boolean; bytes: (v: T) => number; /** How long the value may stand, in ms; only KEEP_S is shared between processes. */ life: (v: T) => number; pack: (v: T) => Promise<string>; unpack: (s: string) => Promise<T> }
+interface Keeper<T> { /** Its name in the store all processes share; null: too raw to share, kept by this process alone. */ store: string | null; bytes: (v: T) => number; /** How long the value may stand, in ms; only KEEP_S is shared between processes. */ life: (v: T) => number; pack: (v: T) => Promise<string>; unpack: (s: string) => Promise<T> }
 class NotKept<T> extends Error {
   constructor(readonly value: T) {
     super("not kept");
@@ -156,16 +156,16 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
   }
   const run = (async () => {
     let value: T;
-    if (k.shared && process.env.VERCEL === "1") {
+    if (k.store && process.env.VERCEL === "1") {
       // What the closure holds is not part of Next's key, so the key itself is named beside the version. The text of
       // the function is part of it, and a new build may print that with other names: a text that never changes keeps
-      // the cells through releases. So only the number empties the store. Raise it when what is kept changes.
+      // the cells through releases. So only the number in the name empties the store. Raise it when what is kept changes.
       const shared = unstable_cache(Object.assign(async () => {
         const made = await make();
         const packed = k.life(made) === KEEP_MS ? await k.pack(made) : "";
         if (!packed || packed.length > PACKED_MOST) throw new NotKept(made);
         return packed;
-      }, { toString: () => "world-cell" }), ["world-cell-1", key], { revalidate: KEEP_S, tags: ["world-cell", key] });
+      }, { toString: () => "world-cell" }), [k.store, key], { revalidate: KEEP_S, tags: ["world-cell", key] });
       try {
         value = await k.unpack(await shared());
       } catch (error) {
@@ -208,10 +208,10 @@ const vouched = (p: MapAnswer) => p.sure || (p.old && p.elements.length > 0);
 const packed = async (v: unknown) => (await zip(JSON.stringify(v))).toString("base64");
 const unpacked = async (s: string) => JSON.parse((await unzip(Buffer.from(s, "base64"))).toString()) as unknown;
 
-const sceneKeeper: Keeper<Built> = { shared: true, bytes: (v) => v.text.length * 2 + 500, life: lifeOf, pack: packed, unpack: async (s) => (await unpacked(s)) as Built };
+const sceneKeeper: Keeper<Built> = { store: "world-cell-2", bytes: (v) => v.text.length * 2 + 500, life: lifeOf, pack: packed, unpack: async (s) => (await unpacked(s)) as Built };
 /** One quarter of a full cell, so that a second request only asks for what is still missing. Some 100 bytes a point. */
 const quarterKeeper: Keeper<MapAnswer> = {
-  shared: false, life: (v) => Math.min(lifeOf({ sure: vouched(v), old: v.old }), BRIEF_MS), pack: packed, unpack: async (s) => (await unpacked(s)) as MapAnswer,
+  store: null, life: (v) => Math.min(lifeOf({ sure: vouched(v), old: v.old }), BRIEF_MS), pack: packed, unpack: async (s) => (await unpacked(s)) as MapAnswer,
   bytes: (v) => v.elements.reduce((sum, e) => sum + 200 + 100 * (e.type === "way" ? e.line.length : e.type === "node" ? 1 : e.members.reduce((n, m) => n + m.line.length, 0)), 0),
 };
 
@@ -253,7 +253,7 @@ async function sceneOf(c: CellId, who: Visitor, endsAt: number): Promise<Built> 
   const text = fitScene(scene);
   if (!text) throw new CellError(502, "The streets, buildings and water of this cell are too much for one reply.", 600);
   const receipts = new Map(parts.map((p) => [`${p.url} ${p.observedAt}`, { observedAt: p.observedAt, service: p.service, url: p.url, at: p.at }]));
-  return { text, receipts: [...receipts.values()], sure, old, levels: scene.buildings.some((b) => b.heightSource === "levels"), sea: scene.areas.some((a) => a.id === "osm:coastline") };
+  return { text, receipts: [...receipts.values()], sure, old, levels: scene.buildings.some((b) => [b, ...(b.parts ?? [])].some((q) => q.heightSource === "levels" || q.fromM)), sea: scene.areas.some((a) => a.id === "osm:coastline") };
 }
 
 // ------------------------------------------------------------------------------------- the reply
@@ -272,12 +272,12 @@ function sceneReceipts(v: Built): Provenance[] {
       kind: "published", upstreamUrl: p.url, retrievedAt: iso(p.at), releasedAt: p.observedAt,
       notes: [`Read through ${p.service}. Roads and buildings that touch the window, whole; areas and waterways cut to it. Names, addresses and uses are left out.`],
     })),
-    ...(v.levels ? [estimate(`Building heights marked "levels": building:levels x ${METRES_PER_LEVEL} m.`)] : []),
+    ...(v.levels ? [estimate(`Building heights marked "levels": building:levels x ${METRES_PER_LEVEL} m. Lower edges (fromM) where no min_height is mapped: building:min_level x ${METRES_PER_LEVEL} m.`)] : []),
     ...(v.sea ? [estimate("The area osm:coastline: coastline ways, land on their left, closed along the window.")] : []),
   ];
 }
 
-const groundKeeper: Keeper<GroundAnswer> = { shared: true, bytes: (v) => v.ground.elevationsM.length * 8 + 500, life: () => KEEP_MS, pack: packed, unpack: async (s) => (await unpacked(s)) as GroundAnswer };
+const groundKeeper: Keeper<GroundAnswer> = { store: "world-cell-1", bytes: (v) => v.ground.elevationsM.length * 8 + 500, life: () => KEEP_MS, pack: packed, unpack: async (s) => (await unpacked(s)) as GroundAnswer };
 
 function groundReply(cell: CellId, { ground, at, url, zooms }: GroundAnswer): CellReply {
   const src = SOURCES.ground;

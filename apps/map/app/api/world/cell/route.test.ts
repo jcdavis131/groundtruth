@@ -100,6 +100,22 @@ describe("GET /api/world/cell", () => {
     expect(calls("terrarium")).toBe(0);
   });
 
+  it("says that heights and lower edges worked out from storeys are estimates, on parts of a building too", async () => {
+    const receipts = async (...parts: object[]) => {
+      forgetCells();
+      shared.clear();
+      mapReply = async () => map({ ...house(), tags: { building: "yes" } }, road, ...parts.map((tags, i) => ({ type: "way", id: 50 + i, nodes: [1, 2, 3, 4, 1], tags: { "building:part": "yes", ...tags }, geometry: ring(0.1, 0.1, 0.1) })));
+      const { data, provenance } = await (await get(HERE)).json();
+      expect(data.buildings[0].parts).toHaveLength(parts.length);
+      return provenance.filter((q: { method?: string }) => q.method?.includes("building:min_level")).length;
+    };
+    expect(await receipts({ height: "20" })).toBe(0);
+    expect(await receipts({ height: "20" }, { "building:levels": "3" })).toBe(1);
+    expect(await receipts({ height: "20", "building:min_level": "3" })).toBe(1);
+    // The reply does not say of an edge whether it is mapped in metres, so it is told how the others came about.
+    expect(await receipts({ height: "20", min_height: "9" })).toBe(1);
+  });
+
   it("has no name, shop, office, use, address or contact in any reply", async () => {
     for (const q of [HERE, `${HERE}&part=ground`]) {
       const text = await (await get(q)).text();

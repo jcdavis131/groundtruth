@@ -3,7 +3,7 @@ Drop in: where the picture comes from
 
 REAL
 
-Streets, building outlines, water, green, wooded, sandy and paved areas, where mapped trees and street lamps stand,
+Streets, building outlines and parts, water, green, wooded, sandy and paved areas, where mapped trees and street lamps stand,
 which crossings have mapped traffic signals, and building heights where they are mapped
   OpenStreetMap contributors. Open Database License (ODbL) 1.0.
   https://www.openstreetmap.org/copyright

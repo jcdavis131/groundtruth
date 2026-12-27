@@ -31,15 +31,15 @@ export function within([x, y]: ScenePoint, rings: readonly Line[]): boolean {
   return inside;
 }
 
-/** A point inside a closed ring and not on its edge: the middle of the widest part on a level between two corners. */
-export function pointInside(ring: Line): ScenePoint | null {
+/** A point inside a closed ring, in none of its holes and not on an edge: the middle of the widest part on a level between two corners. */
+export function pointInside(ring: Line, holes: readonly Line[] = []): ScenePoint | null {
   const levels = [...new Set(ring.map((p) => p[1]))].sort((a, b) => a - b);
   const m = levels.length >> 1;
   if (!m) return null;
   const y = (levels[m - 1] + levels[m]) / 2;
   const xs: number[] = [];
-  for (let i = 1; i < ring.length; i++) {
-    const [a, b] = [ring[i - 1], ring[i]];
+  for (const r of [ring, ...holes]) for (let i = 1; i < r.length; i++) {
+    const [a, b] = [r[i - 1], r[i]];
     if (a[1] > y !== b[1] > y) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
   }
   xs.sort((a, b) => a - b);
