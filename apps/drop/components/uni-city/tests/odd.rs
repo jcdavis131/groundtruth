@@ -520,11 +520,14 @@ fn a_street_is_as_wide_as_its_narrowest_gap() {
         assert!((half - 2.6).abs() < 0.02, "{half}");
         assert_eq!(told, [narrowed.clone()]);
     }
-    for width in [3.0, 4.8, 9.0] {
+    for width in [3.0, 4.0, 4.8, 9.0] {
         let (half, told) = look(Some(width), vec![square(10, 40.0, [-10.0, 10.0])]);
         assert!((half - (width as f32 / 2.0).min(2.4)).abs() < 1e-3, "{half}");
         assert_eq!(told, [narrowed.clone(), tight.clone()], "{width} m wide");
     }
+    // A very wide street, and a house 12 m from its middle.
+    let (half, _) = look(Some(30.0), vec![square(10, 40.0, [12.0, 30.0])]);
+    assert!((half - 11.9).abs() < 0.02, "{half}");
 }
 
 /// Twenty bridges over a hundred streets each are left out. Ten over one street elsewhere stay.

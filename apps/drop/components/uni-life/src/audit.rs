@@ -2,7 +2,7 @@
 
 use crate::math::*;
 use crate::net::{Making, Near, Net, Path, Slot, Stage, Way};
-use uni_city::{CellKey, City, Frame};
+use uni_city::{Cell, CellKey, City, Frame, Road};
 
 fn austin() -> City {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests-data/austin/");
@@ -423,5 +423,61 @@ fn a_corner_leads_nobody_along_a_side_without_a_pavement() {
         assert!(net.edges.iter().any(|e| !e.inner && e.walk != [true; 2]), "{what}: every side has a pavement");
         let (all, closed) = crate::people::led_along(&net);
         assert!(all > least && closed.is_empty(), "{what}: {} of {all} were led along a side without a pavement, first {:?}", closed.len(), closed.first());
+    }
+}
+
+/// Streets without houses, each by the numbers and places of its nodes, metres east and north.
+fn streets(all: &[Vec<(i64, P2)>]) -> City {
+    let key = CellKey::at(30.2672, -97.7431);
+    let [lat, lon] = key.centre();
+    let mut cell = Cell::empty(&Frame::new(lat, lon), key);
+    cell.roads.extend(all.iter().map(|s| Road {
+        points: s.iter().map(|(_, p)| [p[0], p[1], 0.0]).collect(),
+        nodes: s.iter().map(|(n, _)| *n).collect(),
+        half_width: 3.0,
+        width_known: true,
+        class: 3,
+        oneway: 0,
+        bridge: false,
+        tunnel: false,
+        level: 0,
+    }));
+    let mut city = City::default();
+    city.add(cell);
+    city
+}
+
+/// Before there was a limit, 150 such streets never came to an end and 200 used up the memory.
+#[test]
+fn a_tangle_of_streets_gets_no_turns_and_is_soon_done() {
+    for many in [150, 200, 300] {
+        let mut rng = Rng::new(7);
+        let nodes: Vec<P2> = (0..60).map(|_| [rng.range(-100.0, 100.0), rng.range(-100.0, 100.0)]).collect();
+        let mut pick = || (rng.unit() * 59.99) as usize;
+        let all: Vec<_> = (0..many).map(|_| (pick(), pick())).filter(|(a, b)| a != b).map(|(a, b)| vec![(a as i64, nodes[a]), (b as i64, nodes[b])]).collect();
+        let city = streets(&all);
+        let start = std::time::Instant::now();
+        let net = Net::build(&city, 1);
+        let widest = net.junctions.iter().max_by_key(|j| j.ends.len()).unwrap();
+        println!("{many} streets: {} arms, {} turns, {:.2} s", widest.ends.len(), widest.turns.len(), start.elapsed().as_secs_f64());
+        assert!(widest.ends.len() > 40 && widest.turns.is_empty(), "{} arms, {} turns", widest.ends.len(), widest.turns.len());
+        let mut life = crate::Life::new(1);
+        life.cells_changed(&city);
+        for _ in 0..600 {
+            life.step(&city, [0.0; 3], [0.0; 2], false, crate::TICK);
+        }
+        assert!(life.drivers().all(|c| c.pos.iter().all(|v| v.is_finite())));
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+}
+
+/// A star keeps its turns up to 31 streets, each with one way in and one out: far more than any real crossing has.
+#[test]
+fn a_crossing_of_thirty_one_streets_keeps_its_turns() {
+    for (arms, kept) in [(31, true), (32, false)] {
+        let ray = |k: i64| (k, mul(facing(k as f32 / arms as f32 * std::f32::consts::TAU), 200.0));
+        let net = Net::build(&streets(&(1..=arms).map(|k| vec![(0, [0.0; 2]), ray(k)]).collect::<Vec<_>>()), 1);
+        let widest = net.junctions.iter().max_by_key(|j| j.ends.len()).unwrap();
+        assert_eq!((widest.ends.len(), !widest.turns.is_empty()), (arms as usize, kept));
     }
 }
