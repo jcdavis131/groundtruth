@@ -644,6 +644,66 @@ fn everybody_stays_on_their_way_when_nothing_has_changed() {
     assert!(tried > 1000 && astray.is_empty());
 }
 
+/// Whoever left the same stop line and is far ahead on another way does not hide who stands on this one.
+#[test]
+fn a_car_ahead_on_another_way_hides_nobody() {
+    let (city, net) = square();
+    let turns: Vec<u32> = (0..net.paths.len() as u32).filter(|t| net.paths[*t as usize].way == Way::Turn && !net.paths[*t as usize].closed).collect();
+    let (mut tried, mut touched, mut worst) = (0, 0, 0.0f32);
+    for (turn, other) in turns.iter().flat_map(|a| turns.iter().map(move |b| (*a, *b))) {
+        let (p, q) = (&net.paths[turn as usize], &net.paths[other as usize]);
+        let long = SIZE[0][0];
+        if turn == other || p.from != q.from || q.len < p.len + long + 4.0 {
+            continue;
+        }
+        // One creeps along the other way, one creeps in the lane this way leads to, and one comes at a good pace.
+        let mut ahead = car(&net, 1, other, q.len - 1.0, 0.0);
+        let mut stands = car(&net, 2, turn, p.len + long + 1.0, 0.0);
+        (ahead.care, stands.care) = (0.02, 0.02);
+        let mut t = only(&net, vec![ahead, stands, car(&net, 3, turn, 1.0, 6.0)]);
+        let deep = run(&mut t, &mut net.clone(), &city, 6.0, |_| ());
+        tried += 1;
+        touched += u32::from(deep > 0.05);
+        worst = worst.max(deep);
+    }
+    println!("{tried} times, touched {touched}, by up to {worst:.2} m");
+    assert!(tried >= 8 && touched == 0);
+}
+
+/// In a tight turn the line from one bumper to the other points somewhere else than the way beneath the rear one. Whoever is not
+/// found on the new streets is left standing in the middle of the road, and everybody drives through them.
+#[test]
+fn nobody_is_lost_in_a_tight_turn_when_nothing_has_changed() {
+    let (mut tried, mut lost, mut astray) = (0, vec![], 0);
+    for way in [15.0f32, 30.0, 45.0, 60.0, 90.0] {
+        let (sin, cos) = way.to_radians().sin_cos();
+        let end = |far: f32| (far * cos, far * sin);
+        let sharp = vec![(1, 200.0, 0.0), (2, 0.0, 0.0), (3, end(200.0).0, end(200.0).1)];
+        let (_, net) = town(&[(sharp, 0), (vec![(2, 0.0, 0.0), (4, -200.0, 0.0)], 0)], 3.0);
+        for turn in (0..net.paths.len() as u32).filter(|t| net.paths[*t as usize].way == Way::Turn && !net.paths[*t as usize].closed) {
+            for kind in 0..KINDS {
+                let long = SIZE[kind][0];
+                for nose in (1..(net.paths[turn as usize].len + long) as u32).map(|m| m as f32) {
+                    let mut c = car(&net, 1, turn, nose, 3.0);
+                    (c.kind, c.s) = (kind as u8, c.s + SIZE[0][0] - long);
+                    let mut t = only(&net, vec![c]);
+                    t.cars[0].settle(&net);
+                    t.rebuilt(&net, &net.clone(), &mut Rng::new(1));
+                    let c = &t.cars[0];
+                    tried += 1;
+                    if c.lost {
+                        lost.push((way, kind, turn, nose));
+                    } else if front(&net, c, turn).is_none_or(|f| (f - nose).abs() > 0.1) {
+                        astray += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("{tried} places, lost at {}: {:?}, led astray at {astray}", lost.len(), &lost[..lost.len().min(6)]);
+    assert!(tried > 1000 && lost.is_empty() && astray == 0);
+}
+
 #[test]
 fn whoever_goes_round_twice_is_not_overlooked_the_second_time() {
     // A piece of street that leaves a crossing and comes back to it, so that one may drive round and round.

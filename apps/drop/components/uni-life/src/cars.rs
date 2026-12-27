@@ -313,7 +313,9 @@ impl Traffic {
             let l = c.len();
             // Without what is left of an earlier change, so that errors do not add up.
             let (back, front) = (c.at(before, c.s), c.at(before, c.front()));
-            let f = unit(sub(flat(front), flat(back)));
+            // The way beneath the rear bumper. In a tight turn the front one lies somewhere else altogether.
+            let (on, s) = c.place(before, c.s);
+            let f = before.along(on, s);
             // Where each chosen turn comes out, whether the car was let into it, its old number, and where it sets out.
             let mut goals = [(P2::default(), false, NONE, P2::default()); ROUTE];
             let mut n = 0;
@@ -818,12 +820,12 @@ impl Traffic {
                 }
             }
             if !led {
-                // Cars that left the same stop line count as ahead until they are clear of the crossing.
+                // Cars that left the same stop line count as ahead until they are clear of the crossing. But only who is ahead on
+                // this very way hides whoever is further on.
                 let own = [c.route[k]];
                 let group = if p.way == Way::Turn { net.turns_from(p.from) } else { 0..0 };
-                let list = own.iter().copied().chain(group.filter(|t| *t != own[0]));
-                let mut lead: Option<(f32, f32)> = None;
-                for path in list {
+                for path in own.iter().copied().chain(group.filter(|t| *t != own[0])) {
+                    let mut lead: Option<(f32, f32)> = None;
                     for s in self.seated(path) {
                         let rear = begin + s.rear;
                         if s.car == i as u32 || rear < c.s || (rear == c.s && s.car > i as u32) {
@@ -834,11 +836,11 @@ impl Traffic {
                             lead = Some((gap, self.cars[s.car as usize].v));
                         }
                     }
-                }
-                if let Some((gap, v)) = lead {
-                    a = a.min(follow(c.v, want, gap, v, GAP, pull));
-                    hard = hard.min(gap - 0.3);
-                    led = true;
+                    if let Some((gap, v)) = lead {
+                        a = a.min(follow(c.v, want, gap, v, GAP, pull));
+                        hard = hard.min(gap - 0.3);
+                        led |= path == own[0];
+                    }
                 }
             }
             if p.way == Way::Turn {
