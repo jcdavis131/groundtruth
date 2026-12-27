@@ -571,3 +571,45 @@ fn a_crossing_of_thirty_one_streets_keeps_its_turns() {
         assert_eq!((widest.ends.len(), !widest.turns.is_empty()), (arms as usize, kept));
     }
 }
+
+#[test]
+fn no_turn_leaves_or_reaches_its_lane_by_turning_on_the_spot() {
+    let bend = |u: P2, d: P2| cross(u, d).atan2(dot(u, d)).abs();
+    for city in [austin(), before_the_mirror("hongkong", false)] {
+        let net = Net::build(&city, 1);
+        let turns: Vec<_> = open(&net).into_iter().filter(|(_, p)| p.way == Way::Turn && p.n > 1).collect();
+        assert!(turns.len() > 300);
+        for (i, p) in turns {
+            let line = points(&net, p);
+            let leg = |k: usize| sub(flat(line[k + 1]), flat(line[k]));
+            let off = [bend(net.along(p.from, net.paths[p.from as usize].len), leg(0)), bend(leg(line.len() - 2), net.along(p.to, 0.0))];
+            assert!(off.iter().all(|b| *b < 1.25), "turn {i} at {:?} points {off:?} rad aside of its lanes", line[0]);
+        }
+    }
+}
+
+#[test]
+fn turns_out_of_one_lane_that_cross_again_are_not_used_together() {
+    let net = Net::build(&before_the_mirror("hongkong", false), 1);
+    // Those closed to cars as well: the only two that meet again here are.
+    let turns: Vec<_> = net.paths.iter().enumerate().map(|(i, p)| (i as u32, p)).filter(|(_, p)| p.way == Way::Turn).collect();
+    let (mut again, mut apart) = (0, 0);
+    for (a, p) in &turns {
+        for (b, q) in turns.iter().filter(|(b, q)| b > a && q.from == p.from) {
+            // Room between the two at every metre of the first: they begin as one, part, and may come near each other again.
+            let room: Vec<f32> = points(&net, p).iter().map(|x| points(&net, q).iter().map(|y| dist(flat(*x), flat(*y))).fold(f32::MAX, f32::min)).collect();
+            let Some(parted) = room.iter().position(|d| *d > 4.9) else { continue };
+            let least = room[parted..].iter().copied().fold(f32::MAX, f32::min);
+            if least < 2.4 {
+                assert!(net.clash(*a, *b, false), "turns {a} and {b} come within {least} m of each other");
+                let (s, _) = net.shared(*a, *b);
+                assert!(s > parted as f32 * p.ds - 3.0, "what they share begins at {s} m, where they part");
+                again += 1;
+            } else if least > 4.9 {
+                assert!(!net.clash(*a, *b, true), "turns {a} and {b} stay {least} m apart");
+                apart += 1;
+            }
+        }
+    }
+    assert!(again > 0 && apart > 50, "{again} meet again, {apart} do not");
+}
