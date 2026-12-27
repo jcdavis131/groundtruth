@@ -79,6 +79,41 @@ expectFail("currents.json", currents(BASE_ASOF), currents(HEAD_ASOF, { sst: [1, 
 expectFail("currents.json", currents(BASE_ASOF), currents(HEAD_ASOF, { u: [0.12, 0, -0.3, 0.05, 0, 1.1] }), "nulls", "land filled with 0");
 expectFail("currents.json", currents(BASE_ASOF), currents(HEAD_ASOF, { sst: [27.1, null, null, -1.2, null, 30] }), "nulls", "an ocean cell went null");
 expectFail("currents.json", currents(BASE_ASOF), currents(HEAD_ASOF, { u: [null, 0.1, -0.3, 0.05, null, 1.1] }), "mask", "same count, land moved");
+// Bounded mask churn: small, identical across every array -> pass, printed.
+{
+  // index 0 ocean->null, index 1 null->ocean in u/v/sst alike (net count same)
+  const h = currents(HEAD_ASOF, {
+    u: [null, 0.1, -0.3, 0.05, null, 1.1],
+    v: [null, -0.1, 0.4, -0.01, null, 0.9],
+    sst: [null, 20.0, 18.4, -1.2, null, 30.0],
+  });
+  const r = compare("currents.json", currents(BASE_ASOF), h, { now: NOW });
+  check(r.ok && /mask churn 2 indices/.test(r.summary), `small identical churn passes + printed: ${r.ok ? r.summary : r.reasons.join("; ")}`);
+}
+{
+  // net churn: one ocean cell -> null in every array (non-null 4 -> 3)
+  const h = currents(HEAD_ASOF, {
+    u: [null, null, -0.3, 0.05, null, 1.1],
+    v: [null, null, 0.4, -0.01, null, 0.9],
+    sst: [null, null, 18.4, -1.2, null, 30.0],
+  });
+  expectPass("currents.json", currents(BASE_ASOF), h, "net identical churn");
+}
+// Churn in only one array still fails (sets differ).
+expectFail("currents.json", currents(BASE_ASOF), currents(HEAD_ASOF, { sst: [null, 20.0, 18.4, -1.2, null, 30.0] }), "mask", "churn only in sst");
+// Large identical churn (zero-fill scale) still fails.
+{
+  const n = 40;
+  const mk = (asof, fill) => ({
+    asof, source: "Open-Meteo Marine (ocean currents + SST)",
+    grid: { lat0: -80, lon0: -180, dlat: 4, dlon: 4, nlat: 4, nlon: 10 },
+    u: Array.from({ length: n }, (_, i) => (i % 2 ? null : 0.1)),
+    v: Array.from({ length: n }, (_, i) => (i % 2 ? null : 0.1)),
+    sst: Array.from({ length: n }, (_, i) => (i % 2 ? null : 20)),
+    ...(fill ? { u: Array(n).fill(0), v: Array(n).fill(0), sst: Array(n).fill(0) } : {}),
+  });
+  expectFail("currents.json", mk(BASE_ASOF, false), mk(HEAD_ASOF, true), "mask", "zero fill every array (20 churn)");
+}
 expectFail("wind.json", wind(BASE_ASOF), wind("2026-10-18T14:00:00Z"), "asof", "older as-of");
 expectFail("wind.json", wind(BASE_ASOF), wind(BASE_ASOF, { u: [2, 2, 2, 2, 2, 2] }), "asof", "same as-of");
 expectFail("wind.json", wind(BASE_ASOF), wind("2026-10-19T05:00:00Z"), "asof", "as-of two hours ahead of now");

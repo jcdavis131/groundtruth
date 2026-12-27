@@ -8,9 +8,15 @@
 //   keys     the top-level keys are the same set
 //   grid     every field of `grid` is identical (lat0, lon0, dlat, dlon, nlat, nlon)
 //   length   u, v (and sst for currents) are arrays of the same length as the base
-//   nulls    each array has the same count of non-null entries. Land is null and
-//            stays null: a zero fill would read as calm water
-//   mask     with equal counts, the null entries sit at the same indices
+//   nulls    each array has the same count of non-null entries, except for the
+//            bounded mask churn below. Land is null and stays null: a zero
+//            fill would read as calm water
+//   mask     the null entries sit at the same indices, except upstream
+//            coastal/ice-edge churn: at most MASK_CHURN_MAX indices may flip
+//            null<->value, only when every array flips at identical indices
+//            (2026-12-27: Open-Meteo moved 10 indices identically in u/v/sst).
+//            Churn is printed in the PASS summary; larger or per-array churn
+//            (e.g. a zero fill) still fails
 //   source   `source` is the same string
 //   asof     `asof` parses, is strictly newer than the base's, and is not in the
 //            future. Open-Meteo's `current.time` is a 15-minute slot, so an hour
@@ -39,6 +45,7 @@ import { fileURLToPath } from "node:url";
 
 export const DATA_DIR = "apps/map/lib/flows/data";
 export const FUTURE_SLACK_MS = 60 * 60_000;
+export const MASK_CHURN_MAX = 16;
 
 /** What each bundle must hold: its arrays, and each one's [low, high, unit]. */
 export const SPECS = {
@@ -89,30 +96,36 @@ export function compare(name, base, head, { now = Date.now() } = {}) {
     if (diff.length) reasons.push(`grid: ${diff.join(", ")}`);
   }
 
-  // length, nulls, mask, range: per array
+  // length, nulls, mask, range: per array; mask churn judged across arrays
   const counts = [];
   const spans = [];
+  const churn = {}; // array -> indices where null-ness flipped
+  const have = {}; // array -> [base non-null, head non-null]
+  let arraysOk = true;
   for (const k of Object.keys(spec)) {
     const b = base[k];
     const h = head[k];
     if (!Array.isArray(h)) {
       reasons.push(`length: ${k} is ${h === undefined ? "missing" : "not an array"}`);
+      arraysOk = false;
       continue;
     }
     if (!Array.isArray(b)) {
       reasons.push(`length: ${k} is not an array in the base`);
+      arraysOk = false;
       continue;
     }
-    if (h.length !== b.length) reasons.push(`length: ${k} ${b.length} -> ${h.length}`);
+    if (h.length !== b.length) {
+      reasons.push(`length: ${k} ${b.length} -> ${h.length}`);
+      arraysOk = false;
+    }
 
     const bHave = b.filter((x) => x != null).length;
     const hHave = h.filter((x) => x != null).length;
-    if (hHave !== bHave) {
-      reasons.push(`nulls: ${k} non-null ${bHave} -> ${hHave}`);
-    } else if (h.length === b.length) {
-      let moved = 0;
-      for (let i = 0; i < h.length; i++) if ((b[i] == null) !== (h[i] == null)) moved++;
-      if (moved) reasons.push(`mask: ${k} null entries moved at ${moved} ${moved === 1 ? "index" : "indices"}`);
+    have[k] = [bHave, hHave];
+    churn[k] = [];
+    if (h.length === b.length) {
+      for (let i = 0; i < h.length; i++) if ((b[i] == null) !== (h[i] == null)) churn[k].push(i);
     }
     counts.push(`${k} ${h.length} long, ${hHave} non-null`);
 
@@ -141,6 +154,27 @@ export function compare(name, base, head, { now = Date.now() } = {}) {
     }
   }
 
+  // mask churn: tolerated only when small and identical across every array
+  let churnNote = "";
+  if (arraysOk) {
+    const keys = Object.keys(spec);
+    const first = churn[keys[0]];
+    const identical = keys.every((k) => churn[k].length === first.length && churn[k].every((v, i) => v === first[i]));
+    if (first.length === 0 && identical) {
+      // no churn; counts necessarily equal
+    } else if (identical && first.length <= MASK_CHURN_MAX) {
+      churnNote = `mask churn ${first.length} ${first.length === 1 ? "index" : "indices"} (<=${MASK_CHURN_MAX} tolerated, identical across ${keys.join("/")}); `;
+    } else {
+      for (const k of keys) {
+        const [bHave, hHave] = have[k];
+        if (hHave !== bHave) reasons.push(`nulls: ${k} non-null ${bHave} -> ${hHave}`);
+        else if (churn[k].length) reasons.push(`mask: ${k} null entries moved at ${churn[k].length} ${churn[k].length === 1 ? "index" : "indices"}`);
+      }
+      if (!identical) reasons.push(`mask: churn indices differ across arrays (${keys.map((k) => `${k} ${churn[k].length}`).join(", ")})`);
+      else reasons.push(`mask: churn ${first.length} indices exceeds tolerance ${MASK_CHURN_MAX}`);
+    }
+  }
+
   // source
   if (head.source !== base.source) {
     reasons.push(`source: ${JSON.stringify(base.source)} -> ${JSON.stringify(head.source)}`);
@@ -163,7 +197,7 @@ export function compare(name, base, head, { now = Date.now() } = {}) {
   const summary = reasons.length
     ? ""
     : `asof ${base.asof} -> ${head.asof}; keys, grid ${head.grid.nlat}x${head.grid.nlon}, source unchanged; ` +
-      `${counts.join("; ")}; ${spans.join(", ")}`;
+      `${churnNote}${counts.join("; ")}; ${spans.join(", ")}`;
   return { ok: reasons.length === 0, reasons, summary };
 }
 
