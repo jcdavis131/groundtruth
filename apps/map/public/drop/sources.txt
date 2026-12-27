@@ -74,7 +74,8 @@ INVENTED
   How wide rivers, canals and streams are where they are mapped only as a line without a width.
   Street lamps where none are mapped, and how all lamps look.
   Waves, and how deep the water looks. Its level is taken from the ground around it.
-  The colour of the ground where there is no aerial photo.
+  The colour of the ground where there is no aerial photo. Where the map names no surface either, it is mostly paving
+  between many houses and otherwise mostly earth and thin grass.
   Traffic, parked cars and people. None of them is a real person or vehicle.
   Everyone drives on the side that is usual in the country, block by block: on a block that a border cuts, all on one side.
   Whether the line between the two directions is yellow or white goes by country, though many countries have both. Where

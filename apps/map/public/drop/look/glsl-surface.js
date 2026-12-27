@@ -140,7 +140,10 @@ Surf ground(vec3 P, vec3 N) {
   float lawn = mix(green * have, max(map.r, map.g), known * mix(0.75, 1.0, bare)), floor1 = map.g, sandy = map.b * (1.0 - map.a), paving = map.a;
   // Neither photo nor map: yards and lots. Paved near walls, worn earth and thin grass where nothing stands.
   float blank = bare * (1.0 - known), built = cityAt(p).z, worn = grain(p * 0.0072 + 0.4, dx * 0.0072, dy * 0.0072).r * 0.62 + mix(mid.r, big.r, smoothstep(0.08, 0.5, fine)) * 0.20 + big.g * 0.18;
-  float scrub = bare * smoothstep(0.44, 0.56, worn - built * 0.22 + 0.02), dirt = bare * smoothstep(0.36, 0.46, worn - built * 0.22 + 0.02);
+  // Between many houses what is left over is mostly paved: the more of the ground around lies under roofs, the more often the dice say so.
+  // Few roofs weigh nothing. They can mean gardens, or that nobody has mapped the houses yet.
+  worn += 0.02 - built * 0.22 - 0.28 * smoothstep(0.18, 0.42, roofedAt(p));
+  float scrub = bare * smoothstep(0.44, 0.56, worn), dirt = bare * smoothstep(0.36, 0.46, worn);
   // A mapped lawn, wood or beach ends in earth, not in a seam of paving.
   dirt = max(dirt, have * smoothstep(0.0, 0.2, known - paving) * (1.0 - paving));
   vec3 slab = mix(vec3(0.25, 0.24, 0.215), vec3(0.35, 0.335, 0.30), big.r) * mix(1.0, clamp(lum(shot) / 0.19, 0.72, 1.25), have * 0.7);
@@ -163,6 +166,9 @@ Surf ground(vec3 P, vec3 N) {
   // From afar the photo is the ground; the map only takes out its odd greens and greys.
   vec3 steady = mix(shot, mix(made, shot, 0.6), known);
   s.alb = mix(made, steady, have * far);
+  // Relief and rain follow what is seen: where the map has paving or sand, the dice for earth and grass say nothing. At the soft
+  // edge of a mapped lawn they do, or it would end in a line of wet stone.
+  float laid = bare * max(sandy, paving); scrub *= 1.0 - laid; dirt *= 1.0 - laid;
   float soft = max(lawn, scrub * 0.7);
   s.N = normalize(N + vec3(tiny.b - 0.5, tiny.g - 0.5, 0.0) * close * mix(0.12, 0.5, max(soft, sandy * 0.6)));
   if (soft < 0.5) wetten(s, p, dx, dy, -0.10 * max(sandy, dirt) - 5.0 * (1.0 - N.z)); else s.alb *= 1.0 - 0.3 * tone.w;
