@@ -50,7 +50,10 @@ Sun, moon and stars
 Side of the road, and the colour of the line between the two directions
   Borders on land: Natural Earth, 1:10 million, public domain, https://www.naturalearthdata.com/ , from world-atlas 2.0.2
   (its notice is at the end), made plainer by up to 1 km and kept in this page. Lines through the sea are drawn by hand.
-  Colour: Wikipedia, "Road surface marking", read on 26 December 2026. https://en.wikipedia.org/wiki/Road_surface_marking
+  Colour: which country has which, from the map "Colours of Centre Line" by Ncysea, CC BY-SA 4.0, read on 27 December 2026.
+  https://commons.wikimedia.org/wiki/File:Colours_of_Centre_Line.svg . Nothing is copied out of the picture. Where it says
+  that a country has both colours: Wikipedia, "Road surface marking". https://en.wikipedia.org/wiki/Road_surface_marking
+  The Philippines after their own manual, DPWH, Road Signs and Pavement Markings.
 
 CODE
 
@@ -74,8 +77,8 @@ INVENTED
   The colour of the ground where there is no aerial photo.
   Traffic, parked cars and people. None of them is a real person or vehicle.
   Everyone drives on the side that is usual in the country, block by block: on a block that a border cuts, all on one side.
-  Whether the line between the two directions is yellow or white is a rule for the whole country; where it is not
-  known, the line is white. The rest of the road paint is American.
+  Whether the line between the two directions is yellow or white goes by country, though many countries have both. Where
+  it is not known, the line is white, but yellow in the Americas. The rest of the road paint is American.
   How far you can see in fog, rain or snow, which is estimated from the weather code.
   The clock is sun time from longitude, not the legal time there.
 
