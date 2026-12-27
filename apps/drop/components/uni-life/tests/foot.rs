@@ -201,6 +201,48 @@ fn nobody_crosses_a_street_for_cars_at_the_mouth_of_an_alley() {
     assert!(seen > 100 && astray * 100 < seen, "{astray} of {seen}");
 }
 
+/// Two narrow streets that bend just before their end, where a foot street goes on and folds back beside them, as on the map in Hong
+/// Kong and in Lisbon. Cars turn round there in a loop wider than the street, across whoever comes.
+#[test]
+fn drivers_look_out_where_a_foot_street_goes_on_from_a_dead_end() {
+    let (frame, key) = frame();
+    let mut cell = Cell::empty(&frame, key);
+    let hongkong = [(1, -46.7, -136.8), (2, -43.9, -135.5), (3, -41.1, -133.6), (4, -38.2, -130.3), (5, -33.9, -120.7), (6, -26.5, -107.1), (7, -10.5, -88.3)];
+    let beside = [(8, 4.3, -102.5), (9, -16.6, -124.4), (10, -27.1, -135.4), (11, -34.6, -138.2), (12, -41.4, -138.7), (1, -46.7, -136.8)];
+    let lisbon = [(21, 96.2, 60.2), (22, 94.9, 56.1), (23, 93.5, 52.1), (24, 90.0, 43.3), (25, 86.4, 34.6), (26, 70.0, -10.0)];
+    let through = [(27, 79.7, 54.3), (28, 82.8, 52.8), (29, 91.0, 53.2), (30, 91.0, 57.3), (31, 93.6, 57.2), (23, 93.5, 52.1)];
+    cell.roads.extend([&hongkong[..], &lisbon[..]].map(|line| road(line, 3, 2.4, 0)));
+    cell.paths.extend([&beside[..], &through[..]].map(|line| path(line, 1.0)));
+    let mut city = City::default();
+    city.add(cell);
+    let ends = [[-42.0, -136.0], [95.0, 55.0]];
+    let (mut hit, mut loops, mut people) = ([0u32; 2], [0u32; 2], [0u32; 2]);
+    for seed in 0..100 {
+        let mut life = Life::new(70 + seed);
+        life.cells_changed(&city);
+        let mut touching = std::collections::HashSet::new();
+        for t in 0..30 * 120 {
+            life.step(&city, [0.0, 0.0, 0.2], [0.0; 2], false, TICK);
+            let cars: Vec<_> = life.drivers().collect();
+            for (k, end) in ends.into_iter().enumerate() {
+                loops[k] += cars.iter().filter(|c| t % 30 == 0 && dist(flat(c.pos), end) < 8.0).count() as u32;
+                for w in life.walkers().filter(|w| dist(flat(w.pos), end) < 8.0) {
+                    people[k] += u32::from(t % 30 == 0);
+                    for c in &cars {
+                        let [long, wide] = uni_life::car_size(c.kind).expect("a size");
+                        let (d, f) = (sub(flat(w.pos), flat(c.pos)), facing(c.heading));
+                        let deep = (wide * 0.5 - dot(d, right(f)).abs()).min(long * 0.5 - dot(d, f).abs());
+                        hit[k] += u32::from(deep > 0.0 && c.speed > 0.5 && touching.insert((w.id, c.id)));
+                    }
+                }
+            }
+        }
+    }
+    println!("{hit:?} hit, {loops:?} seconds of cars in the loops, {people:?} seconds of people there");
+    assert!(loops.iter().chain(&people).all(|n| *n > 100), "{loops:?} seconds of cars, {people:?} of people");
+    assert_eq!(hit, [0, 0]);
+}
+
 #[test]
 fn made_in_steps_it_is_the_same_and_changes_move_nobody() {
     for city in [old_town(), with_alleys(true)] {
