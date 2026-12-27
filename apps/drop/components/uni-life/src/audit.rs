@@ -444,6 +444,30 @@ fn the_crossing_at_the_end_of_a_bridge_closes_no_pavement() {
     }
 }
 
+/// Cars that drive metres beneath a kerb, wherever the tunnel lies, pass over nobody who waits there.
+#[test]
+fn a_tunnel_beneath_a_crossing_keeps_nobody_from_crossing() {
+    let crosses = |beneath: Option<f32>| {
+        let y = beneath.unwrap_or(0.0);
+        let tunnel = [(6, -400.0, y), (7, 400.0, y)];
+        let mut streets: Vec<Plan> = vec![
+            (&[(1, 0.0, 0.0), (2, 0.0, 150.0)], 3, 4.0, false, false, 0),
+            (&[(1, 0.0, 0.0), (3, 0.0, -150.0)], 3, 4.0, false, false, 0),
+            (&[(1, 0.0, 0.0), (4, 150.0, 0.0)], 3, 4.0, false, false, 0),
+            (&[(1, 0.0, 0.0), (5, -150.0, 0.0)], 3, 4.0, false, false, 0),
+        ];
+        if beneath.is_some() {
+            streets.push((&tunnel, 3, 4.0, false, true, -1));
+        }
+        Net::build(&town(&streets), 1).edges.iter().filter(|e| !e.tunnel).map(|e| e.cross).collect::<Vec<_>>()
+    };
+    let without = crosses(None);
+    assert!(without.len() == 4 && without.iter().all(|c| c[0]), "{without:?}");
+    for y in -15..=15 {
+        assert_eq!(crosses(Some(y as f32)), without, "with a tunnel {y} m to the north");
+    }
+}
+
 /// Where a road on stilts forks and its arms go on side by side, the pavement of one would lie on the carriageway of the other.
 #[test]
 fn nobody_walks_between_the_arms_of_a_fork_of_bridges() {
