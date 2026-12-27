@@ -145,9 +145,10 @@ fn on_a_street_over_the_border_the_side_changes_at_the_border() {
     cells[1].left = true;
     let mut city = City::default();
     cells.into_iter().for_each(|c| city.add(c));
-    let mut both = [[0; 2]; 2];
+    let (mut both, mut askew) = ([[0; 2]; 2], 0.0_f32);
     for seed in 1..13 {
         watch(&city, [border, 30.0], seed, 300.0, 75.0, |life| {
+            askew = life.drivers().filter(|c| dist(flat(c.pos), [border, 0.0]) < 20.0).map(|c| c.heading.cos().abs()).fold(askew, f32::max);
             for (k, sum) in both.iter_mut().enumerate() {
                 let [n, right] = sides(life, &city, |p| (20.0..200.0).contains(&((p[0] - border) * [-1.0, 1.0][k])));
                 *sum = [sum[0] + n, sum[1] + right];
@@ -157,4 +158,136 @@ fn on_a_street_over_the_border_the_side_changes_at_the_border() {
     let [[here, here_right], [there, there_right]] = both;
     assert!(here > 500 && here_right == here, "{here_right} of {here} on the right on this side");
     assert!(there > 500 && there_right == 0, "{there_right} of {there} on the right beyond");
+    println!("the most a car is askew where it changes sides: {askew:.2}");
+    assert!((0.05..0.35).contains(&askew), "a car changes sides at a slant of {askew}");
+}
+
+/// A round trip over the border and back, 500 m by 150 m, bent by `bend` degrees where it crosses the first time.
+/// `oneway`: on this side of the border and beyond, 1 where all go round the same way, 0 where some come the other way.
+/// `sides`: who drives on the left there. With it the place where it crosses.
+fn round_trip(class: u8, half: f32, bend: f32, oneway: [i8; 2], sides: [bool; 2]) -> (City, P2) {
+    let (frame, home) = frame();
+    let mut cells = [Cell::empty(&frame, home), Cell::empty(&frame, uni_city::CellKey { cx: home.cx + 1, ..home })];
+    let border = cells[0].area.bounds[2];
+    let (y, back) = (250.0 * bend.to_radians().tan(), if bend < 0.0 { 150.0 } else { -150.0 });
+    cells[0].roads.push(road(&[(1, border - 250.0, 0.0), (2, border, 0.0)], class, half, oneway[0]));
+    cells[1].roads.push(road(&[(2, border, 0.0), (3, border + 250.0, y)], class, half, oneway[1]));
+    cells[0].roads.push(road(&[(1, border - 250.0, 0.0), (11, border - 250.0, back), (13, border, back)], class, half, -oneway[0]));
+    cells[1].roads.push(road(&[(13, border, back), (12, border + 250.0, back), (3, border + 250.0, y)], class, half, -oneway[1]));
+    let mut city = City::default();
+    for (mut c, left) in cells.into_iter().zip(sides) {
+        c.left = left;
+        city.add(c);
+    }
+    (city, [border, 0.0])
+}
+
+/// People on the pavement walk on round the bend and not straight across the street, where they and the cars would wait for each other.
+#[test]
+fn nobody_waits_for_ever_in_a_bend_at_the_border() {
+    let (mut longest, mut cars, mut people) = ((0.0, String::new()), 0, 0);
+    for sides in [[false, true], [true, false]] {
+        for (half, bend) in [(2.6, 25.0), (2.6, -25.0), (3.0, 35.0), (3.6, 25.0), (3.6, -25.0)] {
+            let (city, at) = round_trip(3, half, bend, [0, 0], sides);
+            let player = [at[0], at[1] - 30.0_f32.copysign(bend), 0.0];
+            for seed in 1..9 {
+                let mut life = Life::new(seed);
+                life.cells_changed(&city);
+                for _ in 0..(200.0 / TICK) as usize {
+                    life.step(&city, player, [0.0; 2], false, TICK);
+                    cars += life.drivers().filter(|c| dist(flat(c.pos), at) < 14.0).count();
+                    people += life.walkers().filter(|w| dist(flat(w.pos), at) < 14.0).count();
+                    let here = life.drivers().filter(|c| dist(flat(c.pos), at) < 25.0).map(|c| c.still).fold(0.0, f32::max);
+                    if here > longest.0 {
+                        longest = (here, format!("half {half} bend {bend} left {sides:?} seed {seed}"));
+                    }
+                }
+            }
+        }
+    }
+    let [cars, people] = [cars, people].map(|n| n as f32 * TICK);
+    println!("longest wait at the border: {:.1} s, {}; {cars:.0} s with a car there, {people:.0} s with somebody on foot", longest.0, longest.1);
+    assert!(cars > 1000.0 && people > 1000.0, "too few to tell: {cars} s, {people} s");
+    assert!(longest.0 < 9.0, "a car stood for {} s: {}", longest.0, longest.1);
+}
+
+/// Where all go one way nobody has to cross over: the cars take the bend as they do anywhere, and leave the pavement to the people.
+#[test]
+fn no_car_cuts_a_one_way_bend_at_the_border() {
+    for sides in [[false, true], [true, false]] {
+        for bend in [25.0, 35.0, -35.0] {
+            let (city, at) = round_trip(2, 5.0, bend, [1, 1], sides);
+            let player = [at[0], at[1] - 30.0_f32.copysign(bend), 0.0];
+            let (mut seen, mut people) = (Seen::new(), 0);
+            for seed in 1..5 {
+                let mut life = Life::new(seed);
+                life.cells_changed(&city);
+                for t in 0..(150.0 / TICK) as usize {
+                    life.step(&city, player, [0.0; 2], false, TICK);
+                    seen.look(&life, &city, player, t % 10 == 0);
+                    people += life.walkers().filter(|w| dist(flat(w.pos), at) < 14.0).count();
+                }
+            }
+            let people = people as f32 * TICK;
+            println!("bend {bend}, left {sides:?}: person {:.2} m, longest wait {:.1} s, {people:.0} s with somebody on foot", seen.hit, seen.standing);
+            assert!(people > 100.0, "too few to tell: {people} s");
+            assert!(seen.hit <= 0.05, "bend {bend}, left {sides:?}: a car runs {} m into someone: {}", seen.hit, seen.struck);
+        }
+    }
+}
+
+/// On a one-way street with three lanes each car stays in its own, though the lanes are counted from the other side beyond the border.
+/// Also in a sharp bend, where only the outermost lanes have one that suits them best. (There the last corner of the round trip leaves one lane in use.)
+#[test]
+fn no_car_changes_lanes_at_the_border_of_a_one_way_street() {
+    for (bend, sides) in [0.0, 45.0].iter().flat_map(|b| [[false, true], [true, false], [false, false], [true, true]].map(|s| (*b, s))) {
+        let (city, at) = round_trip(2, 5.0, bend, [1, 1], sides);
+        let (sin, cos) = f32::to_radians(bend).sin_cos();
+        let (mut seen, mut over, mut lanes) = (std::collections::HashMap::new(), 0, [0; 3]);
+        for seed in 1..5 {
+            let mut life = Life::new(seed);
+            life.cells_changed(&city);
+            for _ in 0..(200.0 / TICK) as usize {
+                life.step(&city, [at[0], -30.0, 0.0], [0.0; 2], false, TICK);
+                for c in life.drivers() {
+                    // How far along the street beyond the border, and how far to its left there.
+                    let [x, y] = sub(flat(c.pos), at);
+                    let (far, side) = (x * cos + y * sin, y * cos - x * sin);
+                    if (-40.0..-20.0).contains(&x) && y.abs() < 5.0 {
+                        seen.insert((seed, c.id), y);
+                    } else if (25.0..60.0).contains(&far)
+                        && side.abs() < 5.0
+                        && let Some(before) = seen.remove(&(seed, c.id))
+                    {
+                        over += 1;
+                        lanes[((before + 5.0) / 3.4) as usize] += 1;
+                        assert!((side - before).abs() < 0.5, "bend {bend}, left {sides:?}, seed {seed}: from {before} to {side}");
+                    }
+                }
+            }
+        }
+        println!("bend {bend}, left {sides:?}: {over} cars over the border, by lane {lanes:?}");
+        assert!(over > 20 && (bend > 0.0 || lanes.iter().all(|n| *n > 0)), "bend {bend}, left {sides:?}: only {over} cars, by lane {lanes:?}");
+    }
+}
+
+/// Where a street with one way goes on with two beyond the border, or the other way round, the cars get over to their side.
+#[test]
+fn from_one_way_into_two_ways_the_side_changes_too() {
+    for (oneway, left) in [[1, 0], [0, 1]].into_iter().flat_map(|o| [[false, true], [true, false]].map(|s| (o, s))) {
+        let (city, at) = round_trip(3, 3.0, 0.0, oneway, left);
+        let mut both = [[0; 2]; 2];
+        for seed in 1..5 {
+            watch(&city, [at[0], 20.0], seed, 200.0, 75.0, |life| {
+                for (k, sum) in both.iter_mut().enumerate().filter(|(k, _)| oneway[*k] == 0) {
+                    let [n, right] = sides(life, &city, |p| (20.0..200.0).contains(&((p[0] - at[0]) * [-1.0, 1.0][k])));
+                    *sum = [sum[0] + n, sum[1] + right];
+                }
+            });
+        }
+        println!("one way {oneway:?}, left {left:?}: {both:?}");
+        let k = usize::from(oneway[0] != 0);
+        assert!(both[k][0] > 200, "too few to tell: {both:?}");
+        assert_eq!(both[k][1], if left[k] { 0 } else { both[k][0] }, "one way {oneway:?}, left {left:?}: {both:?}");
+    }
 }

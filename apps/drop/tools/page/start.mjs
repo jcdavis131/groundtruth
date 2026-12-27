@@ -101,7 +101,7 @@ export default ({ test, browser, until, shot, isTiles, isStreets, replies }) => 
   }
   const atOnce = (v) => v.button.waitFor({ timeout: 5000 }).catch(async () => assert.fail(`the sheet still says: ${(await v.sheet()).replace(/\s+/g, " ")}`));
 
-  for (const file of ["main.js", "net.js", "minimap.js"]) {
+  for (const file of ["main.js", "net.js", "minimap.js", "side.js"]) {
     for (const [what, fault] of [["answers 404", missing], ["breaks off half way", broken], ["comes cut in half", short]]) {
       test(`${file} ${what}: told at once, and Reload helps`, async () => {
         const v = await open({ lose: { [file]: fault } });
@@ -115,7 +115,7 @@ export default ({ test, browser, until, shot, isTiles, isStreets, replies }) => 
       });
     }
   }
-  for (const [file, others] of [["main.js", ["style.css"]], ["minimap.js", ["style.css", "main.js", "net.js", "input.js"]], ["look.js", ["style.css", "main.js", "net.js", "input.js", "minimap.js", "drop.wasm"]]]) {
+  for (const [file, others] of [["main.js", ["style.css"]], ["minimap.js", ["style.css", "main.js", "net.js", "input.js"]], ["look.js", ["style.css", "main.js", "net.js", "input.js", "minimap.js", "side.js", "drop.wasm"]]]) {
     test(`${file} never comes: told within 30 s, and Reload helps`, async () => {
       const v = await open({ lose: { [file]: silent } });
       await v.have(others);
@@ -125,7 +125,7 @@ export default ({ test, browser, until, shot, isTiles, isStreets, replies }) => 
       await v.close();
     });
   }
-  const scripts = ["style.css", "main.js", "net.js", "input.js", "minimap.js", ...LOOK];
+  const scripts = ["style.css", "main.js", "net.js", "input.js", "minimap.js", "side.js", ...LOOK];
   for (const [what, fault, pieces] of [["hangs without a byte", silent, false], ["stops half way", halfThenSilent, true]]) {
     test(`drop.wasm ${what}: told within 30 s, and Reload helps`, async () => {
       const v = await open({ lose: { "drop.wasm": fault } });

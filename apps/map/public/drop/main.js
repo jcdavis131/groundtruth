@@ -2,6 +2,7 @@
 import { createNet, loadWasm, NetError } from "./net.js";
 import { createInput } from "./input.js";
 import { createMinimap, mapFeatures } from "./minimap.js";
+import { drivesLeft, paintsYellow } from "./side.js";
 
 const ABI = 3;
 /** Milliseconds of loading work in one picture while playing: a quarter of what the picture took without it, so that a slow device
@@ -12,7 +13,7 @@ const HELD = 6;
 /** Milliseconds of a picture for the renderer's two small maps of the surroundings, which follow the player. */
 const MAPS_MS = 2;
 /** Cars and people, then broad, needle and palm trees, a signal and a street lamp. */
-const MODELS = [0, 1, 2, 3, 10, 30, 31, 32, 40, 41];
+const MODELS = [0, 1, 2, 3, 4, 10, 30, 31, 32, 40, 41];
 const WORDS = ["Walking", "Driving", "Flying"];
 const MPH = 2.236936;
 const EXAMPLE = "?lat=30.2672&lon=-97.7431";
@@ -141,7 +142,8 @@ export function createEngine(wasm) {
       return { lat: v[0], lon: v[1], radius: v[2], bounds: v.slice(3, 7), box: v.slice(7, 11) };
     },
     /** Hands over the replies for a cell that `stepCell` then makes; one still being made is given up. */
-    beginCell(cx, cy, scene, terrain) {
+    beginCell(cx, cy, scene, terrain, left) {
+      wasm.keep_left?.(left ? 1 : 0);
       const a = put(scene);
       const b = terrain ? put(terrain) : 0;
       wasm.cell_begin(cx, cy, a, scene.length, b, terrain ? terrain.length : 0);
@@ -431,13 +433,13 @@ export async function start({ search = location.search, wasm = null, createLook 
   let making = null;
   /** First in the engine, then in the renderer, which copies what it is given in its first step. */
   function* make(cell, reply = cell.newer ?? cell.reply) {
-    engine.beginCell(cell.cx, cell.cy, reply.scene, reply.terrain);
+    engine.beginCell(cell.cx, cell.cy, reply.scene, reply.terrain, cell.street.left);
     let taking = null;
     const take = (mesh) => {
       // The engine has it now, in place of the one before.
       [cell.standing, cell.map] = [true, null];
       if (reply === cell.newer) [cell.reply, cell.newer] = [reply, null];
-      taking = look.takeCell(cell.key, { ...mesh, box: cell.box });
+      taking = look.takeCell(cell.key, { ...mesh, box: cell.box, street: cell.street });
       taking.next();
     };
     while (!engine.stepCell(take)) yield;
@@ -560,7 +562,9 @@ export async function start({ search = location.search, wasm = null, createLook 
       let cell = cells.get(key);
       if (!cell) {
         const r = engine.request(cx, cy);
-        cell = { key, cx, cy, ...r, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, line: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, why: "", standing: false, lacking: false, renewing: false, fresh: false, newer: null };
+        // No reply says on which side everybody drives, nor how the road is painted: the place does.
+        const street = { left: drivesLeft(r.lat, r.lon), white: !paintsYellow(r.lat, r.lon) };
+        cell = { key, cx, cy, ...r, street, state: "new", tries: 0, again: 0, held: 0, own: 0, met: false, spent: 0, began: 0, line: false, photo: "none", photoTries: 0, photoAgain: 0, photoSize: 0, why: "", standing: false, lacking: false, renewing: false, fresh: false, newer: null };
         cells.set(key, cell);
         centre ??= cell;
       }

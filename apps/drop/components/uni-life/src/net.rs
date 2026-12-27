@@ -93,6 +93,8 @@ pub struct Edge {
     pub tunnel: bool,
     /// Metres taken by the crossing at each end.
     pub trim: [f32; 2],
+    /// Whether the cars change sides at each end, with no crossing there: `trim` is then the room they need for it.
+    pub swap: [bool; 2],
     /// Swallowed by a crossing.
     pub inner: bool,
     /// Pavement usable: right of a to b, left.
@@ -202,7 +204,7 @@ struct Plan {
 }
 
 /// Width a parked car takes from the street.
-const PARKED: f32 = 2.0;
+pub(crate) const PARKED: f32 = 2.0;
 
 fn plan(half: f32, class: u8, oneway: i8, left: bool) -> Plan {
     let mut plan = plan_right(half, class, oneway);
@@ -498,6 +500,7 @@ impl Net {
                     bridge: p.bridge,
                     tunnel: p.tunnel,
                     trim: [0.0; 2],
+                    swap: [false; 2],
                     inner: false,
                     walk: [false; 2],
                     cross: [false; 2],
@@ -616,6 +619,7 @@ impl Net {
             for (i, x) in list.iter().enumerate() {
                 let e = &self.edges[x.edge as usize];
                 let l = self.paths[e.centre as usize].len;
+                let mut swap = false;
                 let t = match list.len() {
                     1 => {
                         if e.oneway == 0 && !open[if x.at_b { e.b } else { e.a } as usize] {
@@ -624,10 +628,11 @@ impl Net {
                             0.0
                         }
                     }
-                    // Where the side changes, both ways cross over each other.
+                    // Where the side changes, both ways cross over each other. Where all go one way there is nobody to make room for.
                     2 if self.joint(list) => {
-                        let [a, b] = [0, 1].map(|k| self.edges[list[k].edge as usize].left);
-                        if a == b { 2.0 } else { 14.0 }
+                        let [a, b] = [0, 1].map(|k| &self.edges[list[k].edge as usize]);
+                        swap = a.left != b.left && (a.oneway == 0 || b.oneway == 0);
+                        if swap { 14.0 } else { 2.0 }
                     }
                     _ => {
                         let mut need: f32 = 4.0;
@@ -644,6 +649,7 @@ impl Net {
                     }
                 };
                 self.edges[x.edge as usize].trim[x.at_b as usize] = t.min(l);
+                self.edges[x.edge as usize].swap[x.at_b as usize] = swap;
             }
         }
         let mut again = false;
@@ -877,6 +883,11 @@ impl Net {
         Ways { into, out, inner, ends }
     }
 
+    /// The number of lane `b` for somebody who comes from a street where everybody drives on the `left` or not: they are counted
+    /// from the middle to the kerb, so beyond a border between two sides from the other end.
+    fn seen_from(left: bool, there: bool, b: &Path) -> u8 {
+        if left == there { b.index } else { b.lanes - 1 - b.index }
+    }
     /// The turns through one crossing.
     fn connect(&mut self, city: &City, Ways { into, out, inner, ends }: &Ways, j: usize) {
         {
@@ -893,7 +904,7 @@ impl Net {
             for &from in &into[j] {
                 let a = self.paths[from as usize].clone();
                 let node = self.place_in(a.from, a.forward, 0.0);
-                let hand = self.edges[a.from as usize].hand();
+                let (hand, left) = (self.edges[a.from as usize].hand(), self.edges[a.from as usize].left);
                 let (pa, da) = (self.at(from, a.len), self.along(from, a.len));
                 let mut choices: Vec<(u32, f32, bool)> = vec![];
                 let mut routes: HashMap<u32, Vec<(u32, bool)>> = HashMap::new();
@@ -908,7 +919,8 @@ impl Net {
                         v.insert(r);
                     }
                     let bend = turn(heading(da), heading(self.along(to, 0.0)));
-                    let (i, n, k, m) = (a.index as i32, a.lanes as i32, b.index as i32, b.lanes as i32);
+                    let (i, n, m) = (a.index as i32, a.lanes as i32, b.lanes as i32);
+                    let k = Self::seen_from(left, self.edges[b.from as usize].left, b) as i32;
                     // Towards the kerb from the lane by the kerb, across the street from the lane by its middle.
                     let fits = if bend * hand > 0.6 {
                         i == n - 1 && k == m - 1
@@ -924,7 +936,8 @@ impl Net {
                 let gentle = choices.iter().any(|c| c.1.abs() < 2.6);
                 for (to, bend, fits) in choices {
                     let b = self.paths[to as usize].clone();
-                    if (any && !fits) || (!any && b.index != a.index.min(b.lanes - 1)) || (gentle && bend.abs() >= 2.6) {
+                    let k = Self::seen_from(left, self.edges[b.from as usize].left, &b);
+                    if (any && !fits) || (!any && k != a.index.min(b.lanes - 1)) || (gentle && bend.abs() >= 2.6) {
                         continue;
                     }
                     let (pb, db) = (self.at(to, 0.0), self.along(to, 0.0));
@@ -1282,13 +1295,15 @@ impl Net {
             }
             for at_b in [false, true] {
                 let s = self.corner(i as u32, at_b);
-                self.edges[i].cross[at_b as usize] = [1.0, -1.0].iter().all(|side| {
-                    let p = self.beside(i as u32, s, *side, KERB);
-                    let z = city.ground(p[0], p[1]).unwrap_or(0.0);
-                    city.inside_building(p[0], p[1]).is_none()
-                        && !in_street(city, p, self.at(self.edges[i].centre, s)[2])
-                        && dist(city.push_out(p[0], p[1], z, 0.35), p) < 0.02
-                });
+                // Not where the cars change sides: they are in the middle of it there.
+                self.edges[i].cross[at_b as usize] = !self.edges[i].swap[at_b as usize]
+                    && [1.0, -1.0].iter().all(|side| {
+                        let p = self.beside(i as u32, s, *side, KERB);
+                        let z = city.ground(p[0], p[1]).unwrap_or(0.0);
+                        city.inside_building(p[0], p[1]).is_none()
+                            && !in_street(city, p, self.at(self.edges[i].centre, s)[2])
+                            && dist(city.push_out(p[0], p[1], z, 0.35), p) < 0.02
+                    });
             }
         }
     }
@@ -1298,10 +1313,10 @@ impl Net {
         let e = &self.edges[edge as usize];
         add(flat(self.at(e.centre, s)), mul(right(self.along(e.centre, s)), side * (e.half + inset)))
     }
-    /// Where walkers turn off or cross at one end of an edge, metres from a.
+    /// Where walkers turn off or cross at one end of an edge, metres from a. Where only the cars change sides the pavement goes on.
     pub fn corner(&self, edge: u32, at_b: bool) -> f32 {
         let e = &self.edges[edge as usize];
-        let (l, t) = (self.paths[e.centre as usize].len, (e.trim[at_b as usize] - CROSSWALK).max(0.5));
+        let (l, t) = (self.paths[e.centre as usize].len, if e.swap[at_b as usize] { 0.5 } else { (e.trim[at_b as usize] - CROSSWALK).max(0.5) });
         if at_b { l - t } else { t }
     }
 
