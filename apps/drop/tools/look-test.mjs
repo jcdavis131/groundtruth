@@ -346,28 +346,51 @@ async function nature(browser, port, stars, b64) {
       const sum = (x, y) => { let s = 0; for (let b = -4; b < 5; b++) for (let a = -4; a < 5; a++) { const k = ((Math.round(y * H) + b) * W + Math.round(x * W) + a) * 4; s += p[k] + p[k + 1] + p[k + 2]; } return s / 243; }, q = [sum(0.4, 0.7), sum(0.6, 0.7), sum(0.4, 0.3), sum(0.6, 0.3)];
       return q[0] > Math.max(q[1], q[2], q[3]) * 1.4 ? "" : `${q}`;
     });
-    // Bare ground from above once more, nothing mapped on it. Only the middle of the picture counts, 80 m each way: no roof stands there.
-    await step("between many houses bare ground is paved, by a farm it stays as it is", () => {
-      const add = (key, dx, roofs) => {
-        const boxes = [[-200, -200, 200, 200, 0, 0], ...roofs.map(([x, y]) => [x, y, x + 20, y + 20, 6, 4])], f = new Float32Array(boxes.length * 36), marks = new Int8Array(f.buffer), data = new Uint16Array(f.buffer), order = [];
-        boxes.forEach(([x0, y0, x1, y1, z, kind], b) => { [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].forEach(([x, y], k) => { const v = b * 4 + k; f.set([x + dx, y, z, x + dx, y], v * 9); marks.set([0, 0, 127, kind], v * 36 + 20); if (kind) data.set([b, z * 10, 0, 0], v * 18 + 12); }); order.push(b * 4, b * 4 + 1, b * 4 + 2, b * 4, b * 4 + 2, b * 4 + 3); });
-        look.addCell(key, { vertices: new Uint8Array(f.buffer), indices: new Uint32Array(order), box: [dx - 200, -200, dx + 200, 200], props: null, cover: null });
-      }, open = ({ roofs = [], beside = null, photo = null, from = "down", at: [x, y] = [0, 0], reach = 24 }) => {
-        look.removeCell("a"); add("flat", 0, roofs); if (beside) add("beside", 400, beside); if (photo) look.setAerial("flat", photo);
-        const p = shot(from); look.removeCell("flat"); look.removeCell("beside"); const metre = H / (520 * Math.tan(0.525)), i0 = Math.round(W / 2 + x * metre), j0 = Math.round(H / 2 + y * metre); let n = 0;   // rows from the bottom, the south
-        for (let j = j0 - reach; j < j0 + reach; j++) for (let i = i0 - reach; i < i0 + reach; i++) { const k = (j * W + i) * 4; if (p[k + 2] < 0.84 * Math.max(p[k], p[k + 1])) n++; }
-        return n / (2 * reach) ** 2;
-      }, sheet = (colour) => { const c = new OffscreenCanvas(256, 256), pen = c.getContext("2d"); pen.fillStyle = colour; pen.fillRect(0, 0, 256, 256); return c; }, town = [];
-      for (let y = -200; y < 200; y += 25) for (let x = -200; x < 200; x += 25) if (x > 44 || x < -64 || y > 44 || y < -64) town.push([x, y]);
-      const none = open({}), farm = open({ roofs: [[90, 90]] }), many = open({ roofs: town }), next = open({ beside: town });
-      // What a photo shows is not weighed: earth stays earth and paving stays paving, however many or few houses stand around, from afar and close by.
-      const earth = open({ roofs: town, photo: sheet("#8a7850") }), slabs = open({ photo: sheet("#777") }), near = [open({ from: "feet" }), open({ from: "feet", photo: sheet("#777") })];
-      // The right way round: houses in the north alone, then in the east alone, each time with a clear square of 68 m among them.
-      const half = (east) => Array.from({ length: 256 }, (_, k) => [(k % 16) * 25 - 200, Math.floor(k / 16) * 25 - 200]).filter(([x, y]) => { const [u, v] = east ? [x + 10, y + 10] : [y + 10, x + 10]; return u > 40 && (Math.abs(u - 115) > 44 || Math.abs(v) > 44); });
-      const sides = [open({ roofs: half(false), at: [0, 115], reach: 12 }), open({ roofs: half(false), at: [0, -115], reach: 12 }), open({ roofs: half(true), at: [115, 0], reach: 12 }), open({ roofs: half(true), at: [-115, 0], reach: 12 })];
-      notes.sides = sides;
-      notes.yards = [none, farm, many, next, earth, slabs, ...near];
-      return none > 0.4 && Math.abs(farm - none) < 0.02 && many < none * 0.4 && Math.abs(next - none) < 0.02 && earth > 0.9 && slabs < 0.1 && near[0] > 0.9 && near[1] < 0.1 && sides[0] < 0.1 && sides[1] > 0.6 && sides[2] < 0.1 && sides[3] > 0.6 ? "" : `${notes.yards} | ${sides}`;
+    // Bare ground from above once more. Houses are 20 m wide and 6 m high; a picture is 530 by 300 m, and what is counted lies clear of them.
+    const metre = H / (520 * Math.tan(0.525)), flat = (key, [x0, y0, x1, y1], houses, cover = null) => {
+      const boxes = [[x0, y0, x1, y1, 0, 0], ...houses.filter(([x, y]) => x >= x0 && x < x1 && y >= y0 && y < y1).map(([x, y]) => [x, y, x + 20, y + 20, 6, 4])], f = new Float32Array(boxes.length * 36), marks = new Int8Array(f.buffer), data = new Uint16Array(f.buffer), order = [];
+      boxes.forEach(([w, s, e, n, z, kind], b) => { [[w, s], [e, s], [e, n], [w, n]].forEach(([x, y], k) => { const v = b * 4 + k; f.set([x, y, z, x, y], v * 9); marks.set([0, 0, 127, kind], v * 36 + 20); if (kind) data.set([(w + 700) * 40 + s + 700, z * 10, 0, 0], v * 18 + 12); }); order.push(b * 4, b * 4 + 1, b * 4 + 2, b * 4, b * 4 + 2, b * 4 + 3); });
+      look.addCell(key, { vertices: new Uint8Array(f.buffer), indices: new Uint32Array(order), box: [x0, y0, x1, y1], props: null, cover });
+    }, HOME = [-200, -200, 200, 200], see = ({ houses = [], blocks = [HOME], photo = null, cover = null, from = "down", weather = {} }) => {
+      look.removeCell("a"); blocks.forEach((box, k) => flat(`flat ${k}`, box, houses, cover)); if (photo) look.setAerial("flat 0", photo);
+      const p = shot(from, { weather }); blocks.forEach((_, k) => look.removeCell(`flat ${k}`)); return p;
+    }, square = (visit, [x, y] = [0, 0], reach = 40) => { const r = Math.round(reach * metre), i0 = Math.round(W / 2 + x * metre), j0 = Math.round(H / 2 + y * metre); for (let j = j0 - r; j < j0 + r; j++) for (let i = i0 - r; i < i0 + r; i++) visit((j * W + i) * 4); };   // rows from the bottom, the south
+    /** The part of a square that is earth or grass and not paving. */
+    const open = (p, at, reach) => { let n = 0, all = 0; square((k) => { all++; if (p[k + 2] < 0.84 * Math.max(p[k], p[k + 1])) n++; }, at, reach); return n / all; };
+    const grid = (pitch, on = () => true) => { const list = []; for (let y = -600; y < 600; y += pitch) for (let x = -600; x < 600; x += pitch) if (on(x + 10, y + 10)) list.push([x, y]); return list; }, thick = grid(25, (x, y) => Math.max(Math.abs(x), Math.abs(y)) > 54), sheet = (colour) => { const c = new OffscreenCanvas(256, 256), pen = c.getContext("2d"); pen.fillStyle = colour; pen.fillRect(0, 0, 256, 256); return c; };
+    await step("between many houses bare ground is paved, by a farm and between few it stays as it is", () => {
+      const empty = see({}), none = open(empty), farm = open(see({ houses: [[90, 90]] })), many = open(see({ houses: thick }));
+      // One house to 52 m each way, a seventh of the ground: just below where the dice begin to turn.
+      const few = see({ houses: grid(52) }), spots = [-96, -44, 8, 60, 112].flatMap((x) => [-96, -44, 8, 60].map((y) => [x + 2, y + 2])), thin = spots.map((at) => [open(few, at, 7), open(empty, at, 7)]), off = Math.max(...thin.map(([a, b]) => Math.abs(a - b)));
+      notes.yards = [none, farm, many, off]; notes.thin = thin.reduce((a, [, b]) => a + b, 0) / thin.length;
+      return none > 0.4 && Math.abs(farm - none) < 0.02 && many < none * 0.4 && off < 0.03 && notes.thin > 0.3 ? "" : `${notes.yards} ${notes.thin}`;
+    });
+    await step("what a photo shows is not weighed, from afar and close by", () => {
+      const earth = open(see({ houses: thick, photo: sheet("#8a7850") })), slabs = open(see({ photo: sheet("#777") })), near = [open(see({ from: "feet" })), open(see({ from: "feet", photo: sheet("#777") }))];
+      notes.photo = [earth, slabs, ...near]; return earth > 0.9 && slabs < 0.1 && near[0] > 0.9 && near[1] < 0.1 ? "" : `${notes.photo}`;
+    });
+    // The right way round: houses in the north alone, then in the east alone, each time with a clear square of 68 m among them.
+    await step("houses pave the ground on their own side", () => {
+      const half = (east) => grid(25, (x, y) => { const [u, v] = east ? [x, y] : [y, x]; return u > 40 && (Math.abs(u - 115) > 44 || Math.abs(v) > 44); }), north = see({ houses: half(false) }), east = see({ houses: half(true) });
+      notes.sides = [open(north, [0, 115], 20), open(north, [0, -115], 20), open(east, [115, 0], 20), open(east, [-115, 0], 20)];
+      return notes.sides[0] < 0.1 && notes.sides[1] > 0.6 && notes.sides[2] < 0.1 && notes.sides[3] > 0.6 ? "" : `${notes.sides}`;
+    });
+    // The same ground and houses, once as one block and once cut in two or four through the middle of the picture: nobody may see the cut.
+    await step("where blocks meet the ground does not change", () => {
+      const ways = { east: (x) => x > 20, west: (x) => x < -20, north: (x, y) => y > 20, south: (x, y) => y < -20, corner: (x, y) => x > 20 && y > 20 };
+      const cuts = { "side by side": [[-300, -300, 0, 300], [0, -300, 300, 300]], "one above the other": [[-300, -300, 300, 0], [-300, 0, 300, 300]], "four, of other widths": [[-300, -300, 40, 0], [40, -300, 300, 0], [-300, 0, -30, 300], [-30, 0, 300, 300]] };
+      notes.cuts = {}; let worst = 0, least = 1;
+      for (const [way, on] of Object.entries(ways)) {
+        const houses = grid(25, on), one = see({ houses, blocks: [[-300, -300, 300, 300]] }), bare = see({ blocks: [[-300, -300, 300, 300]] });
+        const strip = (a, b) => share(a, b, 12, (i) => Math.abs((i / 4 % W - W / 2) / metre) < 18 || Math.abs((Math.floor(i / 4 / W) - H / 2) / metre) < 18); least = Math.min(least, strip(one, bare));
+        for (const [cut, blocks] of Object.entries(cuts)) { const s = strip(see({ houses, blocks }), one); worst = Math.max(worst, s); notes.cuts[`${way}, ${cut}`] = s; }
+      }
+      notes.cuts.houses = least; return worst < 0.01 && least > 0.1 ? "" : JSON.stringify(notes.cuts);
+    });
+    await step("mapped paving and sand look the same among houses and alone, in rain as well", () => {
+      const all = (k) => { const pixels = new Uint8Array(256 * 256 * 4); for (let i = k; i < pixels.length; i += 4) pixels[i] = 255; return { side: 256, pixels }; }, off = [];
+      for (const k of [2, 3]) for (const wet of [0, 1]) { const [a, b] = [thick, []].map((houses) => see({ houses, cover: all(k), weather: { cloud: 1, wet } })); let n = 0, m = 0; square((i) => { m++; if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 6) n++; }, [0, 0], 30); off.push(n / m); }
+      notes.mapped = off; return Math.max(...off) < 0.01 ? "" : `${off}`;
     });
     await step("signals keep the clock", () => {
       const wrong = [];

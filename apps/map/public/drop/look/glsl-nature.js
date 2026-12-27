@@ -16,8 +16,8 @@ vec4 coverAt(vec2 p, float fine, vec4 mid, vec4 tiny) {
   float w = 0.10 + min(fine * 0.05, 0.4);
   return smoothstep(0.46 - w, 0.46 + w, c + ((tiny.b - 0.5) * 0.24 + (mid.b - 0.5) * 0.10) * vec4(1.0, 1.0, 1.0, 0.35)) * uWild.x;
 }
-// How much of the ground some 150 m around lies under roofs.
-float roofedAt(vec2 p) { return textureLod(tTown, cellUv(p), 0.0).r; }
+// How much of the ground some 150 m around lies under roofs. The outer spots of the picture lie on the edges of the block.
+float roofedAt(vec2 p) { return textureLod(tTown, (cellUv(p) * 63.0 + 0.5) / 64.0, 0.0).r; }
 float crownOver(vec2 p) {
   if (uWild.y <= 0.0) return 0.0;
   vec2 u = cellUv(p); return textureLod(tCrown, u, 0.0).r * step(0.0, min(min(u.x, u.y), min(1.0 - u.x, 1.0 - u.y)));

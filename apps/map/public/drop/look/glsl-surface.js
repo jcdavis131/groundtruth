@@ -166,6 +166,8 @@ Surf ground(vec3 P, vec3 N) {
   // From afar the photo is the ground; the map only takes out its odd greens and greys.
   vec3 steady = mix(shot, mix(made, shot, 0.6), known);
   s.alb = mix(made, steady, have * far);
+  // Relief and rain follow what is seen: the dice for earth and grass say nothing where the map names the ground.
+  scrub *= 1.0 - known; dirt *= 1.0 - known * bare;
   float soft = max(lawn, scrub * 0.7);
   s.N = normalize(N + vec3(tiny.b - 0.5, tiny.g - 0.5, 0.0) * close * mix(0.12, 0.5, max(soft, sandy * 0.6)));
   if (soft < 0.5) wetten(s, p, dx, dy, -0.10 * max(sandy, dirt) - 5.0 * (1.0 - N.z)); else s.alb *= 1.0 - 0.3 * tone.w;

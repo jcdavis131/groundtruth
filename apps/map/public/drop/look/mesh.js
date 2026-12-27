@@ -2,7 +2,9 @@
 // the triangles into tiles so that only what is in view is drawn. Each is done in steps of about a millisecond on a computer.
 const LAMP_EVERY = 32, PLAIN = 100;               // metres; dm from an end that is no crossing
 const SOME = 30_000;                              // indices looked at in one step
-export const TILES = 8, GRID = 2, TOWN = 64;      // tiles a side; metres per roof-map square; squares a side of a block's share of roofs
+export const TILES = 8, GRID = 2, TOWN = 64;      // tiles a side; metres per roof-map square; spots a side of a block's share of roofs
+const LOT = 16, WHOLE = (LOT / GRID) ** 2;        // metres a side of a lot; roof-map squares in it
+const REACH = 192;                                // metres beyond a block that can weigh in its share
 
 /** Goes through all steps at once and gives what they lead to. */
 export const whole = (steps) => { for (;;) { const { done, value } = steps.next(); if (done) return value; } };
@@ -102,25 +104,56 @@ export function* roofs(f, u16, i8, step, indices) {
   return { x: gx, y: gy, w, h, z };
 }
 
-/** How much of the ground some 150 m around lies under roofs, 255 for all of it: TOWN squares a side over the block, row 0 at the
-    north edge. Only the block's own roofs and ground count, so the share does not fall off at its border. Null without a roof. */
-export function* roofed(roof, box) {
-  const N = TOWN, sx = N / (box[2] - box[0]), sy = N / (box[3] - box[1]), one = GRID * GRID * sx * sy; let a = new Float32Array(N * N), any = false;
-  if (!(sx > 0 && sy > 0 && one < Infinity)) return null;
+/** The same, coarser and small enough to keep: how many roof-map squares lie under a roof in each lot of LOT metres, aligned to the world. */
+export function* lots(roof) {
+  const k = LOT / GRID, x = Math.floor(roof.x / k), y = Math.floor(roof.y / k), w = Math.ceil((roof.x + roof.w) / k) - x, h = Math.ceil((roof.y + roof.h) / k) - y, n = new Uint8Array(w * h);
   for (let j = 0; j < roof.h; j++) {
     if (j % 128 === 127) yield;
-    const y = Math.floor((box[3] - (roof.y + j + 0.5) * GRID) * sy); if (y < 0 || y >= N) continue;
-    for (let i = 0; i < roof.w; i++) if (roof.z[j * roof.w + i]) { const x = Math.floor(((roof.x + i + 0.5) * GRID - box[0]) * sx); if (x >= 0 && x < N) { a[y * N + x] += one; any = true; } }
+    const row = (Math.floor((roof.y + j) / k) - y) * w - x;
+    for (let i = 0; i < roof.w; i++) if (roof.z[j * roof.w + i]) n[row + Math.floor((roof.x + i) / k)]++;
   }
+  return { x, y, w, h, n };
+}
+
+/** The value of a picture of width w between the four squares from k on. */
+const between = (a, k, w, u, v) => (a[k] * (1 - u) + a[k + 1] * u) * (1 - v) + (a[k + w] * (1 - u) + a[k + w + 1] * u) * v;
+
+/** Does a block lie near enough to another to count in its share of roofs? */
+export const beside = (a, b) => a[0] - b[2] < REACH && b[0] - a[2] < REACH && a[1] - b[3] < REACH && b[1] - a[3] < REACH;
+
+/** How much of the ground some 150 m around lies under roofs, 255 for all of it: TOWN spots a side, the outer ones on the very edges
+    of the block, the first row in the north. All blocks that stand count, and only the ground that they cover, so what is said of a
+    place does not depend on which block says it: where two meet, both say the same. Null without a roof near. */
+export function roofed(box, blocks) {
+  const [west, south, east, north] = box, x0 = Math.floor((west - REACH) / LOT), y0 = Math.floor((south - REACH) / LOT), w = Math.ceil((east + REACH) / LOT) - x0, h = Math.ceil((north + REACH) / LOT) - y0;
+  if (!(east > west && north > south && w * h < 1e6)) return null;
+  let ground = new Float64Array(w * h), under = new Float64Array(w * h), any = 0;
+  // Of each lot in a row, the part between two places.
+  const part = (n, first, from, to) => Float64Array.from({ length: n }, (_, i) => Math.max(0, Math.min((first + i + 1) * LOT, to) - Math.max((first + i) * LOT, from)) / LOT);
+  for (const { box: b, lots: l } of blocks) if (beside(box, b)) {
+    const across = part(w, x0, b[0], b[2]), along = part(h, y0, b[1], b[3]), i0 = Math.max(0, x0 - l.x), i1 = Math.min(l.w, x0 + w - l.x);
+    for (let j = 0; j < h; j++) if (along[j]) for (let i = 0; i < w; i++) ground[j * w + i] += across[i] * along[j];
+    for (let j = Math.max(0, y0 - l.y); j < Math.min(l.h, y0 + h - l.y); j++) for (let i = i0, k = (j + l.y - y0) * w + l.x - x0; i < i1; i++) under[k + i] += l.n[j * l.w + i] / WHOLE;
+  }
+  for (let k = 0; k < under.length; k++) any += under[k] = Math.min(under[k], ground[k], 1);
   if (!any) return null;
-  yield;
-  for (const [m, s] of [[80, sx], [80, sy], [64, sx], [64, sy]]) {   // the mean over so many metres of a row to either side, turned on its side: twice gives both ways
-    const r = Math.min(N, Math.max(1, Math.round(m * s)));
-    const b = new Float32Array(N * N);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const i0 = Math.max(0, i - r), i1 = Math.min(N - 1, i + r); let sum = 0; for (let k = i0; k <= i1; k++) sum += a[j * N + k]; b[i * N + j] = sum / (i1 - i0 + 1); }
-    a = b;
+  // The mean over so many lots to either side, each time turned on its side: twice gives both ways.
+  const mean = (a) => {
+    let [m, n] = [w, h];
+    for (const r of [5, 5, 4, 4]) {
+      const b = new Float64Array(a.length);
+      for (let j = 0; j < n; j++) { let sum = 0; for (let i = -r; i < m; i++) { if (i + r < m) sum += a[j * m + i + r]; if (i > r) sum -= a[j * m + i - r - 1]; if (i >= 0) b[i * n + j] = sum; } }
+      a = b; [m, n] = [n, m];
+    }
+    return a;
+  };
+  ground = mean(ground); under = mean(under);
+  const out = new Uint8Array(TOWN * TOWN);
+  for (let j = 0; j < TOWN; j++) for (let i = 0; i < TOWN; i++) {
+    const x = (west + (east - west) * i / (TOWN - 1)) / LOT - 0.5 - x0, y = (north - (north - south) * j / (TOWN - 1)) / LOT - 0.5 - y0, k = Math.floor(y) * w + Math.floor(x), u = x - Math.floor(x), v = y - Math.floor(y);
+    out[j * TOWN + i] = Math.min(255, Math.round(between(under, k, w, u, v) / between(ground, k, w, u, v) * 255));
   }
-  return Uint8Array.from(a, (v) => Math.min(255, Math.round(v * 255)));
+  return out;
 }
 
 /** Reorders triangles into flat things then casters, each by tile. `tiles` holds per tile: first index, count, box. */
