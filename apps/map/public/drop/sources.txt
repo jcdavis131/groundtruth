@@ -63,7 +63,8 @@ CODE
 INVENTED
 
   Walls, windows and doors.
-  Heights of buildings that have none mapped. The page counts how many are mapped.
+  Heights of buildings that have none mapped: made up from their size and from mapped heights nearby.
+  The page counts how many are mapped.
   Road widths, except the few that are mapped. Roads are drawn narrower where buildings stand close.
   All kerbs, pavements and road paint.
   How high bridges are: 5 m for each mapped level.
