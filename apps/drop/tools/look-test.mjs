@@ -392,6 +392,13 @@ async function nature(browser, port, stars, b64) {
       for (const k of [2, 3]) for (const wet of [0, 1]) { const [a, b] = [thick, []].map((houses) => see({ houses, cover: all(k), weather: { cloud: 1, wet } })); let n = 0, m = 0; square((i) => { m++; if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 6) n++; }, [0, 0], 30); off.push(n / m); }
       notes.mapped = off; return Math.max(...off) < 0.01 ? "" : `${off}`;
     });
+    // Squares of lawn or wood, 12 m wide, from eye height. A mirror of the sky along their edges is a line of pale specks.
+    await step("no pale line runs along the edge of a mapped lawn or wood in rain", () => {
+      const squares = (k) => { const pixels = new Uint8Array(256 * 256 * 4); for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) if ((i >> 3) % 2 !== (j >> 3) % 2) pixels[(j * 256 + i) * 4 + k] = 255; return { side: 256, pixels }; };
+      const specks = (p) => { const lum = (k) => p[k] * 0.3 + p[k + 1] * 0.59 + p[k + 2] * 0.11; let n = 0; for (let j = 4; j < H * 0.45; j++) for (let i = 4; i < W - 4; i++) { const k = (j * W + i) * 4, l = lum(k) - 25; if (l > lum(k + 12) && l > lum(k - 12) && l > lum(k + 12 * W) && l > lum(k - 12 * W)) n++; } return n; };
+      const rain = { cloud: 0.9, wet: 1 }, count = (cover) => [0, 1].reduce((n, k) => n + specks(see({ from: `meadow${k}`, weather: rain, cover })), 0);
+      notes.specks = [null, squares(0), squares(1)].map(count); return Math.max(...notes.specks) < 30 ? "" : `${notes.specks}`;
+    });
     await step("signals keep the clock", () => {
       const wrong = [];
       for (const night of [false, true]) for (const { group, offset, t, want } of clock) {
@@ -460,7 +467,7 @@ async function nature(browser, port, stars, b64) {
     return { bad, notes, ran };
   }, { cell: { v: b64(cell.vertices), i: b64(cell.indices), box: cell.box, props: b64(cell.props), cover: b64(cell.cover.pixels) }, models: models.map((m) => ({ kind: m.kind, v: b64(m.vertices), i: b64(m.indices) })), stars: b64(stars), clock, still, W, H,
     town: (() => { const t = town(); return { v: b64(t.vertices), i: b64(t.indices), box: t.box, crowd: b64(crowded(rand, t.box)) }; })(),
-    views: { park: at(NATURE["park-day"]), parkDusk: at(NATURE["park-dusk"]), parkNight: at(NATURE["park-night"]), bank: at(NATURE["bank-day"]), bankDusk: at(NATURE["bank-dusk"]), bankNight: at(NATURE["bank-night"]), bird: at(NATURE["bird-day"]), down: at({ eye: [0, 0, 260], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), feet: at({ eye: [0, 0, 6], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), signal: at(facing), signalNight: at({ ...facing, sunAlt: -0.5 }), street: at({ ...street, sunAz: 3.35, sunAlt: 0.85 }), streetNight: at({ ...street, sunAz: 5.9, sunAlt: -0.5 }), over: at({ eye: [-40, -290, 60], heading: 0.1, pitch: -0.3, sunAz: 4.2, sunAlt: 0.6 }), away: at({ eye: [0, 330, 10], heading: 0, pitch: 0.1, sunAz: 4.2, sunAlt: 0.6 }) } });
+    views: { park: at(NATURE["park-day"]), parkDusk: at(NATURE["park-dusk"]), parkNight: at(NATURE["park-night"]), bank: at(NATURE["bank-day"]), bankDusk: at(NATURE["bank-dusk"]), bankNight: at(NATURE["bank-night"]), bird: at(NATURE["bird-day"]), down: at({ eye: [0, 0, 260], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), feet: at({ eye: [0, 0, 6], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), ...Object.fromEntries([[40, -20, 1.6], [80, 60, 4.8]].map(([x, y, heading], k) => [`meadow${k}`, at({ eye: [x, y, 1.75], heading, pitch: -0.22, sunAlt: 0.9, sunAz: 3 })])), signal: at(facing), signalNight: at({ ...facing, sunAlt: -0.5 }), street: at({ ...street, sunAz: 3.35, sunAlt: 0.85 }), streetNight: at({ ...street, sunAz: 5.9, sunAlt: -0.5 }), over: at({ eye: [-40, -290, 60], heading: 0.1, pitch: -0.3, sunAz: 4.2, sunAlt: 0.6 }), away: at({ eye: [0, 330, 10], heading: 0, pitch: 0.1, sunAz: 4.2, sunAlt: 0.6 }) } });
   await page.close(); const bad = [...got.bad, ...said.slice(0, 5)];
   console.log(`water, trees and signals: ${JSON.stringify(got.notes, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v))}${bad.length ? `\n  FAILED ${bad.join("\n  FAILED ")}` : ` all ${got.ran} steps passed`}`);
   return bad.length;
