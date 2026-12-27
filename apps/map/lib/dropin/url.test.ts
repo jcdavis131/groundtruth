@@ -15,7 +15,7 @@ describe("dropInUrl", () => {
     expect(url).toBe(`/drop/index.html?lat=40.75856&lon=-73.98553&h=300&hd=45&p=-55&from=${encodeURIComponent(back)}`);
     expect(query(url).get("from")).toBe(back);
     vi.stubEnv("BREAKWATER_DROP_IN", "1");
-    expect(dropInUrl(SPOT, VIEW, back)).toBe(url.replace("/drop/index.html", "/breakwater/"));
+    expect(dropInUrl(SPOT, VIEW, back)).toBe(url.replace("/drop/index.html", "/breakwater/index.html"));
     // The map reads the same names the same way.
     expect(parseShare(new URL(url, "https://map.example").search)).toMatchObject({ ...SPOT, ...VIEW });
   });

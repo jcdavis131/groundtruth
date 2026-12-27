@@ -9,6 +9,8 @@
 
 /** Where the game is served on this site; the origin serves it at the same path. */
 export const GAME_PATH = "/breakwater";
+/** The game's own page. Named in full: Next takes the slash off /breakwater/, and the page's relative links with it. */
+export const GAME_PAGE = `${GAME_PATH}/index.html`;
 /** The page this app serves. Named in full: a folder in public/ has no index of its own. */
 export const PAGE_PATH = "/drop/index.html";
 
@@ -33,6 +35,11 @@ export function breakwaterRewrites(raw: string | undefined): Array<{ source: str
   return [GAME_PATH, `${GAME_PATH}/:path*`].map((source) => ({ source, destination: `${origin}${source}` }));
 }
 
+/** The short address leads to the game's page, for now and not for good. The query goes along. */
+export function breakwaterRedirects(raw: string | undefined): Array<{ source: string; destination: string; permanent: false }> {
+  return breakwaterOrigin(raw) ? [{ source: GAME_PATH, destination: GAME_PAGE, permanent: false }] : [];
+}
+
 /** Whether this build offers "Drop in". Next replaces the variable with its value at build time. */
 export function dropInOn(): boolean {
   return process.env.BREAKWATER_DROP_IN === "1" || process.env.BREAKWATER_DROP_IN === "page";
@@ -50,5 +57,5 @@ export function dropInPage(): boolean {
 
 /** What "Drop in" opens in this build. */
 export function dropInPath(): string {
-  return dropInAnywhere() ? `${GAME_PATH}/` : PAGE_PATH;
+  return dropInAnywhere() ? GAME_PAGE : PAGE_PATH;
 }
