@@ -553,7 +553,12 @@ fn a_corner_leads_nobody_along_a_side_without_a_pavement() {
 fn streets(all: &[Vec<(i64, P2)>]) -> City {
     let key = CellKey::at(30.2672, -97.7431);
     let [lat, lon] = key.centre();
-    let mut cell = Cell::empty(&Frame::new(lat, lon), key);
+    let mut city = City::default();
+    city.add(block(&Frame::new(lat, lon), key, all));
+    city
+}
+fn block(frame: &Frame, key: CellKey, all: &[Vec<(i64, P2)>]) -> Cell {
+    let mut cell = Cell::empty(frame, key);
     cell.roads.extend(all.iter().map(|s| Road {
         points: s.iter().map(|(_, p)| [p[0], p[1], 0.0]).collect(),
         nodes: s.iter().map(|(n, _)| *n).collect(),
@@ -565,9 +570,7 @@ fn streets(all: &[Vec<(i64, P2)>]) -> City {
         tunnel: false,
         level: 0,
     }));
-    let mut city = City::default();
-    city.add(cell);
-    city
+    cell
 }
 
 /// Where the sides change at a border the cars get over to the other one, unless all go one way on both sides of it, and nobody crosses the street in the middle of that.
@@ -621,14 +624,97 @@ fn a_tangle_of_streets_gets_no_turns_and_is_soon_done() {
     }
 }
 
-/// A star keeps its turns up to 31 streets, each with one way in and one out: far more than any real crossing has.
+/// So many streets from one node, all the way round.
+fn star(node: i64, hub: P2, arms: i64, long: f32) -> Vec<Vec<(i64, P2)>> {
+    let ray = |k: i64| add(hub, mul(facing(k as f32 / arms as f32 * std::f32::consts::TAU), long));
+    (1..=arms).map(|k| vec![(node, hub), (node + k, ray(k))]).collect()
+}
+
+/// Far more streets than any real crossing has.
 #[test]
-fn a_crossing_of_thirty_one_streets_keeps_its_turns() {
-    for (arms, kept) in [(31, true), (32, false)] {
-        let ray = |k: i64| (k, mul(facing(k as f32 / arms as f32 * std::f32::consts::TAU), 200.0));
-        let net = Net::build(&streets(&(1..=arms).map(|k| vec![(0, [0.0; 2]), ray(k)]).collect::<Vec<_>>()), 1);
+fn a_crossing_of_twenty_seven_streets_keeps_its_turns() {
+    for (arms, kept) in [(27, true), (28, false)] {
+        let net = Net::build(&streets(&star(0, [0.0; 2], arms, 200.0)), 1);
         let widest = net.junctions.iter().max_by_key(|j| j.ends.len()).unwrap();
         assert_eq!((widest.ends.len(), !widest.turns.is_empty()), (arms as usize, kept));
+    }
+}
+
+/// Together they are over the limit. Whichever of them comes first in the map, the plainer one keeps its turns.
+#[test]
+fn the_plainer_one_of_two_wide_crossings_keeps_its_turns() {
+    for wide_first in [true, false] {
+        let mut both = vec![star(0, [0.0; 2], 27, 60.0), star(-100, [400.0, 0.0], 20, 60.0)];
+        if !wide_first {
+            both.reverse();
+        }
+        let net = Net::build(&streets(&both.concat()), 1);
+        let kept = |ends: usize| net.junctions.iter().find(|j| j.ends.len() == ends).map(|j| !j.turns.is_empty());
+        assert_eq!((kept(20), kept(27)), (Some(true), Some(false)));
+    }
+}
+
+/// So many tiny squares are one single crossing, and each way through is looked for among all their sides. A real one has 13 at most.
+#[test]
+fn a_crossing_that_has_swallowed_a_lattice_gets_no_turns() {
+    for (n, kept) in [(6, true), (44, false)] {
+        let at = |i: i64, j: i64| (1 + i * n + j, [i as f32 * 8.0, j as f32 * 8.0]);
+        let mut all: Vec<Vec<(i64, P2)>> = (0..n).flat_map(|i| [(0..n).map(|j| at(i, j)).collect(), (0..n).map(|j| at(j, i)).collect()]).collect();
+        let far = (n - 1) as f32 * 8.0;
+        all.extend(
+            [(0, 0, [-60.0, 0.0]), (n - 1, 0, [far + 60.0, 0.0]), (0, n - 1, [-60.0, far]), (n - 1, n - 1, [far + 60.0, far])]
+                .map(|(i, j, end)| vec![at(i, j), (-1 - i * n - j, end)]),
+        );
+        let net = Net::build(&streets(&all), 1);
+        let widest = net.junctions.iter().max_by_key(|j| j.ends.len()).unwrap();
+        assert_eq!((widest.ends.len(), !widest.turns.is_empty()), (4, kept), "{n}");
+    }
+}
+
+/// Before all crossings had one limit together, a hundred stars like these, just below the limit of a single one, took 96 s.
+#[test]
+fn a_field_of_wide_crossings_takes_no_turns_from_the_streets_beside_it() {
+    let mut town = austin();
+    let lanes = |net: &Net| {
+        (0..net.paths.len() as u32)
+            .filter(|i| net.paths[*i as usize].way == Way::Lane)
+            .map(|i| (net.at(i, 0.0), net.paths[i as usize].turns))
+            .collect::<Vec<_>>()
+    };
+    let alone = lanes(&Net::build(&town, 1));
+    let field: Vec<_> = (0..40).flat_map(|s| star(-100 * (s + 1), [(s % 8) as f32 * 140.0, 4000.0 + (s / 8) as f32 * 140.0], 25, 60.0)).collect();
+    let key = CellKey::at(30.2672, -97.7431);
+    town.add(block(&Frame::new(30.2672, -97.7431), CellKey { cy: key.cy + 4, ..key }, &field));
+    let net = Net::build(&town, 1);
+    let stars: Vec<_> = net.junctions.iter().filter(|j| j.ends.len() == 25).map(|j| !j.turns.is_empty()).collect();
+    assert_eq!((stars.len(), stars.iter().filter(|kept| **kept).count()), (40, 1));
+    let beside = lanes(&net);
+    assert!(alone.len() > 100 && alone.iter().all(|l| beside.contains(l)));
+}
+
+/// What is thought to be the most turns of a crossing must be that also where one-way streets have several lanes: they were thirty times too few once.
+#[test]
+fn no_crossing_is_more_work_than_was_thought() {
+    let mut towns = vec![austin(), before_the_mirror("hongkong", false)];
+    for (half_width, class) in [(3.0, 3), (5.0, 1), (7.0, 0), (10.0, 0), (14.0, 1)] {
+        // Half of the streets come in from the west, half go on to the east.
+        let way = |k: i64| mul(facing((k % 6) as f32 * 0.17 + if k < 6 { 4.29 } else { 1.15 }), 200.0);
+        let fan: Vec<_> = (0..12).map(|k| if k < 6 { vec![(k + 1, way(k)), (0, [0.0; 2])] } else { vec![(0, [0.0; 2]), (k + 1, way(k))] }).collect();
+        let [lat, lon] = CellKey::at(30.2672, -97.7431).centre();
+        let mut cell = block(&Frame::new(lat, lon), CellKey::at(30.2672, -97.7431), &fan);
+        cell.roads.iter_mut().for_each(|r| (r.half_width, r.class, r.oneway) = (half_width, class, 1));
+        let mut city = City::default();
+        city.add(cell);
+        towns.push(city);
+    }
+    for city in towns {
+        let net = Net::build(&city, 1);
+        let ways = net.ways();
+        for (j, here) in net.junctions.iter().enumerate() {
+            let thought = net.toil(&ways.into[j], &ways.out[j], ways.inner[j].len());
+            assert!((here.turns.len() as u64).pow(2) <= thought, "{} turns, thought {thought}", here.turns.len());
+        }
+        assert!(net.junctions.iter().any(|j| j.turns.len() > 10));
     }
 }
 

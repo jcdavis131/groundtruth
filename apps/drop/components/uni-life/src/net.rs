@@ -349,6 +349,10 @@ fn find(up: &mut [u32], mut i: u32) -> u32 {
     i
 }
 
+/// How much work the crossings of a network may be, all together, see `toil`. The most in nine recorded blocks is 211,000, in Tokyo, and in
+/// one crossing 50,000. A star of 27 streets, each with one way in and one out, is 530,000.
+pub(crate) const TOIL: u64 = 600_000;
+
 impl Net {
     pub fn at(&self, path: u32, s: f32) -> P3 {
         let p = &self.paths[path as usize];
@@ -897,7 +901,7 @@ impl Net {
     }
 
     /// Which lanes and inner streets belong to each crossing.
-    fn ways(&self) -> Ways {
+    pub(crate) fn ways(&self) -> Ways {
         let lanes = self.paths.len() as u32;
         let mut into: Vec<Vec<u32>> = vec![vec![]; self.junctions.len()];
         let mut out: Vec<Vec<u32>> = vec![vec![]; self.junctions.len()];
@@ -916,7 +920,28 @@ impl Net {
             let e = &self.edges[p.from as usize];
             out[if p.forward { e.a } else { e.b } as usize].push(i);
         }
-        Ways { into, out, inner, ends }
+        // The narrowest come first: a tangle takes nothing from the streets around it.
+        let mut toil: Vec<(u64, usize)> = (0..self.junctions.len()).map(|j| (self.toil(&into[j], &out[j], inner[j].len()), j)).collect();
+        toil.sort_unstable();
+        let (mut left, mut barred) = (TOIL, vec![false; toil.len()]);
+        for (work, j) in toil {
+            barred[j] = work > left;
+            left -= if barred[j] { 0 } else { work };
+        }
+        Ways { into, out, inner, ends, barred }
+    }
+
+    /// About how much work the turns of a crossing are: every way in is looked at with every way out, through all the short streets that the
+    /// crossing has swallowed, and every turn with every other. From a lane there is at most one turn into each street, and from the one by the
+    /// middle a second into a wider street, see `connect`.
+    pub(crate) fn toil(&self, into: &[u32], out: &[u32], inner: usize) -> u64 {
+        let first: Vec<&Path> = out.iter().map(|l| &self.paths[*l as usize]).filter(|p| p.index == 0).collect();
+        let turns = |l: &u32| {
+            let from = &self.paths[*l as usize];
+            first.len() + if from.index == 0 { first.iter().filter(|p| p.lanes > from.lanes).count() } else { 0 }
+        };
+        let turns: usize = into.iter().map(turns).sum();
+        (turns as u64).pow(2) + (into.len() * out.len()) as u64 * (inner as u64).pow(2) / 200
     }
 
     /// The number of lane `b` for somebody who comes from a street where everybody drives on the `left` or not: they are counted
@@ -925,7 +950,7 @@ impl Net {
         if left == there { b.index } else { b.lanes - 1 - b.index }
     }
     /// The turns through one crossing.
-    fn connect(&mut self, city: &City, Ways { into, out, inner, ends }: &Ways, j: usize) {
+    fn connect(&mut self, city: &City, Ways { into, out, inner, ends, barred }: &Ways, j: usize) {
         {
             // Where the loaded streets end nobody turns round: more may load at any moment.
             if self.junctions[j].open && self.junctions[j].ends.len() == 1 {
@@ -934,9 +959,7 @@ impl Net {
                 }
                 return;
             }
-            // Every way in is looked at with every way out, and every turn with every other. The most in 63 recorded replies is 462, in Tokyo.
-            const PAIRS: usize = 1_000;
-            let out = if into[j].len() * out[j].len() > PAIRS { &[][..] } else { &out[j][..] };
+            let out = if barred[j] { &[][..] } else { &out[j][..] };
             for &from in &into[j] {
                 let a = self.paths[from as usize].clone();
                 let node = self.place_in(a.from, a.forward, 0.0);
@@ -1444,11 +1467,13 @@ impl Net {
 
 /// The lanes into and out of each crossing, its inner streets, and where those begin and end.
 #[derive(Clone, Debug, Default)]
-struct Ways {
-    into: Vec<Vec<u32>>,
-    out: Vec<Vec<u32>>,
-    inner: Vec<Vec<u32>>,
+pub(crate) struct Ways {
+    pub into: Vec<Vec<u32>>,
+    pub out: Vec<Vec<u32>>,
+    pub inner: Vec<Vec<u32>>,
     ends: HashMap<u32, (P2, P2)>,
+    /// Gets no turns: with it the crossings would be more than `TOIL`.
+    barred: Vec<bool>,
 }
 
 /// Which points of lanes and turns lie in each square of the ground.
