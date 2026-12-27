@@ -76,7 +76,7 @@ describe("next.config", () => {
       vi.stubEnv("BREAKWATER_DROP_IN", v);
       expect(dropInOn()).toBe(false);
     }
-    for (const [v, path] of [["1", "/breakwater/"], ["page", "/drop/index.html"]]) {
+    for (const [v, path] of [["1", "/breakwater/index.html"], ["page", "/drop/index.html"]]) {
       vi.stubEnv("BREAKWATER_DROP_IN", v);
       expect(dropInOn()).toBe(true);
       expect(dropInPath()).toBe(path);

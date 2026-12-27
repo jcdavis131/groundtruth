@@ -222,7 +222,7 @@ describe("dropping in", () => {
     expect(useDropIn.getState().phase).toBe("leaving");
     expect(assign).toHaveBeenCalledOnce();
     const url = new URL(assign.mock.calls[0][0], "https://map.example");
-    expect(url.pathname).toBe("/breakwater/");
+    expect(url.pathname).toBe("/breakwater/index.html");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ lat: "40.75856", lon: "-73.98553", h: "300", hd: "45", p: "-55" });
     expect(url.searchParams.get("from")).toMatch(/^\/\?lat=40\.7000&lon=-74\.0000&h=60000&hd=45&p=-80/);
     // The browser's Back button lands on the same view.

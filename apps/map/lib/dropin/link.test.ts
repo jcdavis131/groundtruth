@@ -26,7 +26,7 @@ describe("a link for others", () => {
     expect(dropLink(spot, -90)).toContain("&hd=270&");
     expect(dropLink(spot, NaN)).toContain("&hd=0&");
     vi.stubEnv("BREAKWATER_DROP_IN", "1");
-    expect(dropLink(spot)).toMatch(/^\/breakwater\/\?lat=1\.00000&lon=2\.00000&/);
+    expect(dropLink(spot)).toMatch(/^\/breakwater\/index\.html\?lat=1\.00000&lon=2\.00000&/);
   });
 
   it("is nothing where Drop in opens nothing", () => {
