@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use uni_city::{Cell, City};
+use uni_city::{Cell, CellKey, City};
 use uni_life::math::*;
 use uni_life::{Life, TICK};
 
@@ -233,6 +233,34 @@ fn rebuilding_in_the_middle_of_a_busy_town_moves_nobody() {
     let mut seen = Seen::new();
     for t in 0..5400 {
         if t % 97 == 96 {
+            life.cells_changed(&city);
+        }
+        life.step(&city, [8.0, 60.0, 0.0], [0.0; 2], false, TICK);
+        seen.look(&life, &city, [8.0, 60.0, 0.0], t % 10 == 0);
+    }
+    println!("{seen:?}");
+    sound(&seen);
+}
+
+/// Every street and every way over a crossing gets another number when a block arrives or leaves.
+#[test]
+fn a_far_block_that_comes_and_goes_moves_nobody() {
+    let mut city = town();
+    let (_, key) = frame();
+    let far = CellKey { cx: key.cx - 1, cy: key.cy - 1 };
+    let mut cell = Cell::empty(&frame().0, far);
+    cell.roads.push(road(&[(1, -900.0, -700.0), (2, -800.0, -700.0), (3, -700.0, -700.0)], 1, 6.0, 0));
+    cell.roads.push(road(&[(4, -800.0, -800.0), (2, -800.0, -700.0), (5, -800.0, -600.0)], 1, 6.0, 0));
+    let mut life = Life::new(11);
+    life.cells_changed(&city);
+    let mut seen = Seen::new();
+    for t in 0..5400 {
+        if t % 97 == 96 {
+            if city.cell(far).is_some() {
+                city.remove(far)
+            } else {
+                city.add(cell.clone())
+            }
             life.cells_changed(&city);
         }
         life.step(&city, [8.0, 60.0, 0.0], [0.0; 2], false, TICK);

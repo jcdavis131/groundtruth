@@ -6,18 +6,24 @@ use uni_city::{Cell, CellKey, Frame, Road};
 /// Two wide streets each way that cross as a square: four crossings so close together that they are one, with ways of up to
 /// sixty metres through it.
 fn square() -> (City, Net) {
+    square_and(&[])
+}
+
+/// The same with more streets, which come before those of the square and so change their numbers.
+fn square_and(more: &[[(i64, f32, f32); 2]]) -> (City, Net) {
     let key = CellKey::at(30.2672, -97.7431);
     let [lat, lon] = key.centre();
     let mut cell = Cell::empty(&Frame::new(lat, lon), key);
-    let mut street = |line: [(i64, f32, f32); 4]| {
+    let mut street = |line: &[(i64, f32, f32)]| {
         let (points, nodes) = line.iter().map(|p| ([p.1, p.2, 0.0], p.0)).unzip();
         cell.roads.push(Road { points, nodes, half_width: 5.5, width_known: true, class: 1, oneway: 1, bridge: false, tunnel: false, level: 0 });
     };
+    more.iter().for_each(|line| street(line));
     const W: f32 = 12.0;
-    street([(1, -200.0, -W), (10, -W, -W), (11, W, -W), (2, 200.0, -W)]);
-    street([(3, 200.0, W), (13, W, W), (12, -W, W), (4, -200.0, W)]);
-    street([(5, W, -200.0), (11, W, -W), (13, W, W), (6, W, 200.0)]);
-    street([(7, -W, 200.0), (12, -W, W), (10, -W, -W), (8, -W, -200.0)]);
+    street(&[(1, -200.0, -W), (10, -W, -W), (11, W, -W), (2, 200.0, -W)]);
+    street(&[(3, 200.0, W), (13, W, W), (12, -W, W), (4, -200.0, W)]);
+    street(&[(5, W, -200.0), (11, W, -W), (13, W, W), (6, W, 200.0)]);
+    street(&[(7, -W, 200.0), (12, -W, W), (10, -W, -W), (8, -W, -200.0)]);
     let mut city = City::default();
     city.add(cell);
     let net = Net::build(&city, 1);
@@ -48,6 +54,7 @@ fn car(net: &Net, id: u32, turn: u32, front: f32, v: f32) -> Car {
         twist: 0.0,
         care: 1.0,
         asked: f32::MAX,
+        before: f32::MAX,
         still: 0.0,
         waited: 0.0,
         full: false,
@@ -200,6 +207,194 @@ fn nobody_ends_up_waiting_in_a_circle() {
 }
 
 #[test]
+fn who_is_behind_another_waits_for_whoever_that_one_waits_for() {
+    let (_, net) = square();
+    let all = pairs(&net);
+    let ends = |t: u32| (net.paths[t as usize].from, net.paths[t as usize].to);
+    let order = |first: u32, then: u32| Order { first, by: all[0].0, then, on: all[0].1, at: 20.0 };
+    // One lane in and two ways on from there: 5 is ahead of 6 as long as both are near the line.
+    let (a, b) = all.iter().find_map(|p| all.iter().map(|q| (p.0, q.0)).find(|(a, b)| ends(*a).0 == ends(*b).0 && ends(*a).1 != ends(*b).1)).unwrap();
+    let t = |cars: Vec<Car>| only(&net, cars);
+    let other = all.iter().map(|p| p.0).find(|t| ends(*t).0 != ends(a).0 && ends(*t).1 != ends(a).1 && ends(*t).1 != ends(b).1).unwrap();
+    let mut one = t(vec![car(&net, 5, a, 9.0, 0.0), car(&net, 6, b, 3.0, 0.0)]);
+    assert!(one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "9 waits for 6, who left the same line behind 5, who is to wait for 9");
+    assert!(!one.goes_round(&net, 9, other, &[order(5, 9), order(9, 6)]));
+    // Two ways into one lane: 5 has less of its way left.
+    let (a, b, ..) = *all.iter().find(|p| ends(p.0).0 != ends(p.1).0 && ends(p.0).1 == ends(p.1).1).unwrap();
+    let other = all.iter().map(|p| p.0).find(|t| ends(*t).1 != ends(a).1 && ends(*t).0 != ends(a).0 && ends(*t).0 != ends(b).0).unwrap();
+    let left = |turn: u32, l: f32| net.paths[turn as usize].len - l;
+    let mut one = t(vec![car(&net, 5, a, left(a, 2.0), 0.0), car(&net, 6, b, left(b, 9.0), 0.0)]);
+    assert!(one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "9 waits for 6, who comes into the lane behind 5, who is to wait for 9");
+    assert!(!one.goes_round(&net, 9, other, &[order(5, 9), order(9, 6)]));
+    // Whoever asks stands behind 7, who was let in from the same lane.
+    let mut one = t(vec![car(&net, 7, a, 3.0, 0.0)]);
+    one.orders = vec![order(8, 7)];
+    assert!(one.goes_round(&net, 9, a, &[order(9, 8)]), "9 is behind 7, who waits for 8, who is to wait for 9");
+    assert!(!one.goes_round(&net, 9, other, &[order(9, 8)]), "from another lane 9 is not behind 7");
+}
+
+#[test]
+fn who_goes_first_is_still_known_when_the_streets_have_new_numbers() {
+    let (_, before) = square();
+    let ends = |net: &Net, t: u32| [net.paths[t as usize].from, net.paths[t as usize].to].map(|l| (net.at(l, 0.0), net.at(l, net.paths[l as usize].len)));
+    let from = |p: &&(u32, u32, (f32, f32), (f32, f32))| before.paths[p.0 as usize].from != before.paths[p.1 as usize].from;
+    let all = pairs(&before);
+    let (first, then, there, place) = *all.iter().filter(from).max_by(|x, y| x.3.0.total_cmp(&y.3.0)).unwrap();
+    // 2 is much nearer to where they meet, but it was agreed that 1 goes first.
+    let traffic = || {
+        let mut t = only(&before, vec![let_in(car(&before, 1, first, there.0 - 10.0, 4.0)), let_in(car(&before, 2, then, place.0 - 0.5, 0.0))]);
+        t.orders.push(Order { first: 1, by: first, then: 2, on: then, at: place.0 });
+        t
+    };
+    // Another street far away.
+    let (_, net) = square_and(&[[(90, -900.0, -700.0), (91, -700.0, -700.0)]]);
+    let mut t = traffic();
+    t.rebuilt(&before, &net, &mut Rng::new(1));
+    let [o] = t.orders[..] else { panic!("one order as before: {:?}", t.orders) };
+    assert_eq!((o.first, o.then), (1, 2));
+    assert_eq!((ends(&net, o.by), ends(&net, o.on)), (ends(&before, first), ends(&before, then)));
+    assert!((o.by, o.on) != (first, then), "the test is worth nothing if the numbers stay");
+    assert_eq!(o.at, net.shared(o.on, o.by).0);
+    t.keep_orders(&net);
+    assert_eq!(t.orders.len(), 1, "and it stays");
+    // Two ways that have nothing to do with each other need no order, whatever was agreed before.
+    let other =
+        all.iter().map(|p| p.0).find(|t| before.paths[*t as usize].from != before.paths[first as usize].from && !before.clash(*t, first, true)).unwrap();
+    let mut t = only(&before, vec![let_in(car(&before, 1, first, -1.0, 0.0)), let_in(car(&before, 2, other, -1.0, 0.0))]);
+    t.orders.push(Order { first: 1, by: first, then: 2, on: other, at: 5.0 });
+    t.rebuilt(&before, &net, &mut Rng::new(1));
+    assert!(t.orders.is_empty() && t.holds.len() == 2, "{:?}", t.orders);
+    // Nothing is left of the streets: nobody waits for anybody.
+    let mut t = traffic();
+    t.rebuilt(&before, &Net::build(&City::default(), 1), &mut Rng::new(1));
+    assert!(t.orders.is_empty());
+}
+
+#[test]
+fn who_waited_at_a_line_that_has_moved_back_lets_the_others_go_first() {
+    let (city, before) = square();
+    // A slanting street more at one corner: the crossing grows, and with it the way from the line.
+    let more = [[(10, -12.0, -12.0), (95, -150.0, -150.0)]];
+    let from = |t: u32| before.paths[t as usize].from;
+    let (mut past, mut deepest) = (0, 0.0f32);
+    for (first, waits, there, _) in pairs(&before).into_iter().filter(|p| from(p.0) != from(p.1)) {
+        for away in [25.0, 15.0, 5.0] {
+            let cars = vec![let_in(car(&before, 1, first, there.0 - away, 6.0)), car(&before, 2, waits, -0.5, 0.0)];
+            let mut t = only(&before, cars);
+            let (_, mut net) = square_and(&more);
+            t.rebuilt(&before, &net, &mut Rng::new(1));
+            if !t.holds.iter().any(|h| h.car == 2) {
+                continue;
+            }
+            past += 1;
+            // While they still wait one more street arrives, far away: nothing here changes but the numbers.
+            deepest = deepest.max(run(&mut t, &mut net, &city, 0.5, |_| ()));
+            let (_, mut last) = square_and(&[more[0], [(90, -900.0, -700.0), (91, -700.0, -700.0)]]);
+            t.rebuilt(&net, &last, &mut Rng::new(1));
+            deepest = deepest.max(run(&mut t, &mut last, &city, 40.0, |_| ()));
+            assert!(t.holds.is_empty(), "both are through: {:?}", t.holds);
+        }
+    }
+    println!("{past} times past the line, {deepest} m deep at the most");
+    assert!(past > 20);
+    assert_eq!(deepest, 0.0);
+}
+
+#[test]
+fn of_any_two_let_in_where_their_ways_meet_one_waits_for_the_other() {
+    let (city, mut net) = square();
+    let (mut tried, mut deepest) = (0, 0.0f32);
+    for (a, b, there, here) in pairs(&net) {
+        for (away, off, v) in [(20.0, 20.0, 6.0), (6.5, 6.5, 6.0), (4.0, 20.0, 6.0), (-2.0, 7.0, 6.0), (9.0, 1.0, 5.0)] {
+            tried += 1;
+            let mut t = only(&net, vec![let_in(car(&net, 1, a, there.0 - away, v)), let_in(car(&net, 2, b, here.0 - off, v))]);
+            t.agree(&net, &[]);
+            assert_eq!(t.orders.len(), 1, "one of them waits: {:?}", t.orders);
+            deepest = deepest.max(run(&mut t, &mut net, &city, 40.0, |_| ()));
+            assert!(t.holds.is_empty(), "both are through: {:?}", t.holds);
+        }
+    }
+    println!("{tried} twos, {deepest} m deep at the most");
+    assert!(tried > 200);
+    assert_eq!(deepest, 0.0);
+}
+
+#[test]
+fn of_any_three_let_in_nobody_waits_for_whoever_waits_for_them() {
+    let (city, mut net) = square();
+    let all = pairs(&net);
+    let lanes: Vec<u32> = net.paths.iter().map(|p| p.from).collect();
+    let from = |t: u32| lanes[t as usize];
+    let (mut tried, mut other, mut deepest) = (0, 0, 0.0f32);
+    for (a, b, there, here) in all.iter().filter(|p| p.0 < p.1 && from(p.0) != from(p.1)) {
+        for (c, _, place, _) in all.iter().filter(|p| p.1 == *a && p.0 > *b && all.iter().any(|q| (q.0, q.1) == (p.0, *b))) {
+            if [from(*a), from(*b)].contains(&from(*c)) {
+                continue;
+            }
+            for off in [[12.0, 14.0, 16.0], [16.0, 12.0, 8.0], [8.0, 20.0, 8.0]] {
+                let cars = [(*a, there.0 - off[0]), (*b, here.0 - off[1]), (*c, place.0 - off[2])];
+                // Of each two, one can still stop before the place they share.
+                let stops = |x: usize, y: usize| cars[x].1 + 25.0 / (2.0 * FIRM) < net.shared(cars[x].0, cars[y].0).0;
+                if (0..3).any(|x| (0..3).any(|y| x != y && !stops(x, y) && !stops(y, x))) {
+                    continue;
+                }
+                let mut t = only(&net, cars.iter().zip(1..).map(|(p, id)| let_in(car(&net, id, p.0, p.1, 5.0))).collect());
+                t.agree(&net, &[]);
+                tried += 1;
+                // Who goes first where each two meet, if only those two counted.
+                let near = |x: usize, y: usize| net.shared(cars[x].0, cars[y].0).0 - cars[x].1 < net.shared(cars[y].0, cars[x].0).0 - cars[y].1;
+                other += usize::from(near(0, 1) == near(1, 2) && near(1, 2) == near(2, 0));
+                deepest = deepest.max(run(&mut t, &mut net, &city, 60.0, |_| ()));
+                assert!(t.holds.is_empty(), "all three are through: {:?} {:?}", t.holds, t.orders);
+            }
+        }
+    }
+    println!("{tried} threes, {other} of them a circle, {deepest} m deep at the most");
+    assert!(tried > 200 && other > 50);
+    assert_eq!(deepest, 0.0);
+}
+
+#[test]
+fn who_is_past_a_line_by_no_fault_of_theirs_holds_up_only_who_can_stop() {
+    let (_, net) = square();
+    let all = pairs(&net);
+    let (from, to) = (|t: u32| net.paths[t as usize].from, |t: u32| net.paths[t as usize].to);
+    // 3 stands in the way of 1, who is still far off, and short of the place that the way of 2 goes over.
+    let mut found = 0;
+    for (one, me, there, here) in all.iter().filter(|p| from(p.0) != from(p.1)) {
+        for (two, _, late, place) in all.iter().filter(|p| p.1 == *me && p.0 != *one && ![from(*me), from(*one)].contains(&from(p.0))) {
+            let nose = here.0.max(0.0) + 1.0;
+            // 1 and 2 have nothing to do with each other, and nobody follows another into one lane.
+            if nose > place.0 - 1.0 || net.clash(*one, *two, false) || to(*one) == to(*two) || [to(*one), to(*two)].contains(&to(*me)) {
+                continue;
+            }
+            found += 1;
+            let agreed = |away: f32, orders: Vec<Order>| {
+                let mut t = only(
+                    &net,
+                    vec![let_in(car(&net, 1, *one, there.0 - away, 6.0)), let_in(car(&net, 2, *two, late.0 - 20.0, 0.0)), car(&net, 3, *me, nose, 0.0)],
+                );
+                t.orders = orders;
+                t.agree(&net, &[3]);
+                t.orders.iter().map(|o| (o.first, o.then)).collect::<Vec<_>>()
+            };
+            assert_eq!(agreed(10.0, vec![]), [(3, 1), (2, 3)], "1 can stop in 6 m and waits, 3 waits for 2");
+            assert_eq!(agreed(5.0, vec![]), [(1, 3), (2, 3)], "1 cannot stop in time, 3 stays where they are");
+            assert_eq!(agreed(there.0 - there.1 - 6.0, vec![]), [(2, 3)], "1 is through");
+            let old = Order { first: 1, by: *one, then: 3, on: *me, at: here.0 };
+            assert_eq!(agreed(10.0, vec![old]), [(3, 1), (2, 3)], "whatever was agreed, 3 is in the way now and 1 can stop");
+        }
+    }
+    println!("{found} threes");
+    assert!(found > 0);
+    // Two of them: only the second waits.
+    let (a, b, ..) = *all.iter().find(|p| from(p.0) != from(p.1)).unwrap();
+    let mut t = only(&net, vec![car(&net, 1, a, 0.5, 0.0), car(&net, 2, b, 0.5, 0.0)]);
+    t.agree(&net, &[1, 2]);
+    assert_eq!(t.orders.len(), 1);
+}
+
+#[test]
 fn nobody_is_let_in_where_all_would_wait_for_each_other() {
     let (_, net) = square();
     let all = pairs(&net);
@@ -295,4 +490,14 @@ fn who_waits_at_a_red_light_keeps_the_place() {
     t.clock = 60.0;
     t.give_way(&net, &[]);
     assert_eq!(t.cars[0].asked, 50.0, "the place is kept");
+    // Let in at green, but still at the line when it turns red.
+    let green = (0..500).map(|k| f64::from(k) * 0.1).find(|t| net.phase(a, *t).unwrap() < 1.0).unwrap();
+    (t.time, t.clock) = (green, 70.0);
+    t.give_way(&net, &[]);
+    assert_eq!(t.holds.len(), 1, "it is let in");
+    (t.time, t.clock) = (red, 90.0);
+    t.stop_at_lights(&net);
+    t.give_way(&net, &[]);
+    assert!(t.holds.is_empty(), "red takes that back");
+    assert_eq!(t.cars[0].asked, 50.0, "and it is still the first");
 }
