@@ -207,6 +207,31 @@ fn nobody_waits_for_ever_in_a_bend_at_the_border() {
     assert!(longest.0 < 45.0, "a car stood for {} s: {}", longest.0, longest.1);
 }
 
+/// Where all go one way nobody has to cross over: the cars take the bend as they do anywhere, and leave the pavement to the people.
+#[test]
+fn no_car_cuts_a_one_way_bend_at_the_border() {
+    for sides in [[false, true], [true, false]] {
+        for bend in [25.0, 35.0, -35.0] {
+            let (city, at) = round_trip(2, 5.0, bend, sides);
+            let player = [at[0], at[1] - 30.0_f32.copysign(bend), 0.0];
+            let (mut seen, mut people) = (Seen::new(), 0);
+            for seed in 1..5 {
+                let mut life = Life::new(seed);
+                life.cells_changed(&city);
+                for t in 0..(150.0 / TICK) as usize {
+                    life.step(&city, player, [0.0; 2], false, TICK);
+                    seen.look(&life, &city, player, t % 10 == 0);
+                    people += life.walkers().filter(|w| dist(flat(w.pos), at) < 14.0).count();
+                }
+            }
+            let people = people as f32 * TICK;
+            println!("bend {bend}, left {sides:?}: person {:.2} m, longest wait {:.1} s, {people:.0} s with somebody on foot", seen.hit, seen.standing);
+            assert!(people > 100.0, "too few to tell: {people} s");
+            assert!(seen.hit <= 0.05, "bend {bend}, left {sides:?}: a car runs {} m into someone: {}", seen.hit, seen.struck);
+        }
+    }
+}
+
 /// On a one-way street with three lanes each car stays in its own, though the lanes are counted from the other side beyond the border.
 #[test]
 fn no_car_changes_lanes_at_the_border_of_a_one_way_street() {

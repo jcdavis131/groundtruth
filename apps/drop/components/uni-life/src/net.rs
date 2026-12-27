@@ -628,10 +628,10 @@ impl Net {
                             0.0
                         }
                     }
-                    // Where the side changes, both ways cross over each other.
+                    // Where the side changes, both ways cross over each other. Where all go one way there is nobody to make room for.
                     2 if self.joint(list) => {
-                        let [a, b] = [0, 1].map(|k| self.edges[list[k].edge as usize].left);
-                        swap = a != b;
+                        let [a, b] = [0, 1].map(|k| &self.edges[list[k].edge as usize]);
+                        swap = a.left != b.left && (a.oneway == 0 || b.oneway == 0);
                         if swap { 14.0 } else { 2.0 }
                     }
                     _ => {
