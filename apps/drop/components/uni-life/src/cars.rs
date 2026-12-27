@@ -314,13 +314,13 @@ impl Traffic {
             // Without what is left of an earlier change, so that errors do not add up.
             let (back, front) = (c.at(before, c.s), c.at(before, c.front()));
             let f = unit(sub(flat(front), flat(back)));
-            // Where each chosen turn comes out, whether the car was let into it, and its old number.
-            let mut goals = [(P2::default(), false, NONE); ROUTE];
+            // Where each chosen turn comes out, whether the car was let into it, its old number, and where it sets out.
+            let mut goals = [(P2::default(), false, NONE, P2::default()); ROUTE];
             let mut n = 0;
             for (k, turn) in c.route[..c.n].iter().enumerate() {
                 let p = &before.paths[*turn as usize];
                 if p.way == Way::Turn {
-                    goals[n] = (flat(before.at(p.to, 0.0)), c.granted >> k & 1 == 1, *turn);
+                    goals[n] = (flat(before.at(p.to, 0.0)), c.granted >> k & 1 == 1, *turn, flat(before.at(*turn, 0.0)));
                     n += 1;
                 }
             }
@@ -345,7 +345,14 @@ impl Traffic {
                     route[1] = p.to;
                     n = 2;
                     length += net.paths[p.to as usize].len;
-                    if goals.first().is_some_and(|g| dist(flat(net.at(p.to, 0.0)), g.0) < 1.0) { used = 1 } else { score += 1.5 }
+                    if goals.first().is_some_and(|g| dist(flat(net.at(p.to, 0.0)), g.0) < 1.0) {
+                        used = 1
+                    } else {
+                        score += 1.5
+                    }
+                    // Ways into one lane lie on top of each other in the end. Only on its own is a car behind whoever set out
+                    // from the same line.
+                    score += goals.first().map_or(0.0, |g| 0.1 * dist(flat(net.at(i, 0.0)), g.3).min(5.0));
                 }
                 while n + 2 <= ROUTE {
                     let Some(t) = goals.get(used).and_then(|g| turn_to(route[n - 1], g.0)) else { break };
@@ -727,6 +734,10 @@ impl Traffic {
             let Some((k, line)) = found else { continue };
             let (away, turn) = (line - c.front(), c.route[k]);
             if away > 12.0 + c.v * 1.4 + c.v * c.v / (2.0 * BRAKE) {
+                continue;
+            }
+            // Some ways lead back into the street they came from. Nobody goes round again before they are through.
+            if self.holds.iter().any(|h| (h.car, h.turn) == (c.id, turn)) {
                 continue;
             }
             if !self.lit(net, turn, c.v, away) {

@@ -11,23 +11,35 @@ fn square() -> (City, Net) {
 
 /// The same with more streets, which come before those of the square and so change their numbers.
 fn square_and(more: &[[(i64, f32, f32); 2]]) -> (City, Net) {
+    const W: f32 = 12.0;
+    let mut streets: Vec<(Vec<_>, i8)> = more.iter().map(|line| (line.to_vec(), 1)).collect();
+    streets.push((vec![(1, -200.0, -W), (10, -W, -W), (11, W, -W), (2, 200.0, -W)], 1));
+    streets.push((vec![(3, 200.0, W), (13, W, W), (12, -W, W), (4, -200.0, W)], 1));
+    streets.push((vec![(5, W, -200.0), (11, W, -W), (13, W, W), (6, W, 200.0)], 1));
+    streets.push((vec![(7, -W, 200.0), (12, -W, W), (10, -W, -W), (8, -W, -200.0)], 1));
+    town(&streets, 5.5)
+}
+
+/// Streets by their points (node, east, north) and by whether they are one-way.
+fn town(streets: &[(Vec<(i64, f32, f32)>, i8)], half_width: f32) -> (City, Net) {
     let key = CellKey::at(30.2672, -97.7431);
     let [lat, lon] = key.centre();
     let mut cell = Cell::empty(&Frame::new(lat, lon), key);
-    let mut street = |line: &[(i64, f32, f32)]| {
+    for (line, oneway) in streets {
         let (points, nodes) = line.iter().map(|p| ([p.1, p.2, 0.0], p.0)).unzip();
-        cell.roads.push(Road { points, nodes, half_width: 5.5, width_known: true, class: 1, oneway: 1, bridge: false, tunnel: false, level: 0 });
-    };
-    more.iter().for_each(|line| street(line));
-    const W: f32 = 12.0;
-    street(&[(1, -200.0, -W), (10, -W, -W), (11, W, -W), (2, 200.0, -W)]);
-    street(&[(3, 200.0, W), (13, W, W), (12, -W, W), (4, -200.0, W)]);
-    street(&[(5, W, -200.0), (11, W, -W), (13, W, W), (6, W, 200.0)]);
-    street(&[(7, -W, 200.0), (12, -W, W), (10, -W, -W), (8, -W, -200.0)]);
+        cell.roads.push(Road { points, nodes, half_width, width_known: true, class: 1, oneway: *oneway, bridge: false, tunnel: false, level: 0 });
+    }
     let mut city = City::default();
     city.add(cell);
     let net = Net::build(&city, 1);
     (city, net)
+}
+
+/// Four side streets so close together along a street that all of them make one crossing.
+fn side_streets() -> (City, Net) {
+    let main = (0..6).map(|k| (k, [-200.0, 0.0, 20.0, 40.0, 60.0, 260.0][k as usize], 0.0)).collect();
+    let side = |k: i64| (vec![(10 + k, 20.0 * k as f32 - 20.0, -200.0), (k, 20.0 * k as f32 - 20.0, 0.0), (20 + k, 20.0 * k as f32 - 20.0, 200.0)], 0);
+    town(&[(main, 0), side(1), side(2), side(3), side(4)], 5.5)
 }
 
 /// Every pair of turns that may not be used together: the first, the second, and what each has in common with the other.
@@ -355,6 +367,52 @@ fn of_any_three_let_in_nobody_waits_for_whoever_waits_for_them() {
 }
 
 #[test]
+fn however_many_are_let_in_at_once_they_all_get_through() {
+    let (city, mut net) = square();
+    let mut turns: Vec<u32> = pairs(&net).iter().map(|p| p.0).collect();
+    turns.dedup();
+    let mut rng = Rng::new(3);
+    let (mut tried, mut most, mut stuck, mut deepest) = (0, 0, 0, 0.0f32);
+    while tried < 400 {
+        let mut cars: Vec<(u32, f32)> = vec![];
+        for _ in 0..40 {
+            let turn = turns[(rng.unit() * turns.len() as f32) as usize];
+            let nose = rng.range(-10.0, 30.0).min(net.paths[turn as usize].len - 1.0);
+            let other_lane = |c: &(u32, f32)| net.paths[c.0 as usize].from != net.paths[turn as usize].from;
+            // Of each two, one can still stop before the place they share.
+            let stops = |x: (u32, f32), y: u32| x.1 + 25.0 / (2.0 * FIRM) < net.shared(x.0, y).0;
+            let fits = |c: &(u32, f32)| !net.clash(c.0, turn, false) || stops(*c, turn) || stops((turn, nose), c.0);
+            if cars.len() < 8 && cars.iter().all(|c| other_lane(c) && fits(c)) {
+                cars.push((turn, nose));
+            }
+        }
+        let cars: Vec<Car> = cars.iter().zip(1..).map(|(p, id)| let_in(car(&net, id, p.0, p.1, 5.0))).collect();
+        if cars.len() < 4 || (1..cars.len()).any(|i| cars[..i].iter().any(|b| overlap(cars[i].body(), b.body()) > 0.0)) {
+            continue;
+        }
+        // Who has to wait, because the other no longer can. Where that goes round in a circle there is no way out.
+        let soon = |x: &Car, y: &Car| front(&net, x, x.route[1]).unwrap() + 25.0 / (2.0 * FIRM) < net.shared(x.route[1], y.route[1]).0 + 0.5;
+        let must = |x: &Car, y: &Car| net.clash(x.route[1], y.route[1], false) && soon(x, y) && !soon(y, x);
+        let mut left: Vec<&Car> = cars.iter().collect();
+        while let Some(k) = left.iter().position(|x| !left.iter().any(|y| must(x, y))) {
+            left.remove(k);
+        }
+        if !left.is_empty() {
+            stuck += 1;
+            continue;
+        }
+        tried += 1;
+        most = most.max(cars.len());
+        let mut t = only(&net, cars);
+        t.agree(&net, &[]);
+        deepest = deepest.max(run(&mut t, &mut net, &city, 90.0, |_| ()));
+        assert!(t.holds.is_empty(), "all of them are through: {:?} {:?}", t.holds, t.orders);
+    }
+    println!("{tried} times, {most} at the most, {deepest} m deep, {stuck} without a way out");
+    assert_eq!(deepest, 0.0);
+}
+
+#[test]
 fn who_is_past_a_line_by_no_fault_of_theirs_holds_up_only_who_can_stop() {
     let (_, net) = square();
     let all = pairs(&net);
@@ -500,4 +558,108 @@ fn who_waits_at_a_red_light_keeps_the_place() {
     t.give_way(&net, &[]);
     assert!(t.holds.is_empty(), "red takes that back");
     assert_eq!(t.cars[0].asked, 50.0, "and it is still the first");
+}
+
+#[test]
+fn whoever_is_ahead_on_a_way_in_common_goes_first() {
+    let (city, mut net) = side_streets();
+    let (mut tried, mut wrong, mut deepest) = (0, 0, 0.0f32);
+    for (one, two, there, here) in pairs(&net) {
+        if net.paths[one as usize].from == net.paths[two as usize].from {
+            continue;
+        }
+        // The first is a little way ahead of the second, on the same line, and neither was told anything.
+        for k in 0..12 {
+            let nose = here.0.max(0.0) + 6.0 + 5.0 * k as f32;
+            let (at, off) = net.nearest(one, flat(net.at(two, nose)));
+            let rear = at - SIZE[0][0];
+            if nose + 9.0 > here.1.min(net.paths[two as usize].len)
+                || off > 0.5
+                || rear < there.0.max(0.0)
+                || dot(net.along(one, at), net.along(two, nose)) < 0.98
+            {
+                continue;
+            }
+            let ahead = at + SIZE[0][0] + 3.0;
+            let q = net.nearest(two, flat(net.at(one, ahead)));
+            if ahead > there.1.min(net.paths[one as usize].len) - 1.0 || q.1 > 0.5 || (q.0 - nose - SIZE[0][0] - 3.0).abs() > 1.0 {
+                continue;
+            }
+            tried += 1;
+            let mut t = only(&net, vec![let_in(car(&net, 1, one, ahead, 5.0)), let_in(car(&net, 2, two, nose, 5.0))]);
+            t.agree(&net, &[]);
+            wrong += u32::from(t.orders.iter().any(|o| o.first == 2));
+            deepest = deepest.max(run(&mut t, &mut net, &city, 30.0, |_| ()));
+        }
+    }
+    println!("{tried} times one behind the other, {wrong} of them the wrong one first, {deepest} m deep");
+    assert!(tried > 100);
+    assert_eq!((wrong, deepest), (0, 0.0));
+}
+
+/// Two ways into one lane run on top of each other in the end, and there either would do for a car. But only on its own is it
+/// known to be behind whoever set out from the same line.
+#[test]
+fn everybody_stays_on_their_way_when_nothing_has_changed() {
+    let (_, net) = side_streets();
+    let (mut tried, mut astray) = (0, vec![]);
+    for turn in (0..net.paths.len() as u32).filter(|t| net.paths[*t as usize].way == Way::Turn && !net.paths[*t as usize].closed) {
+        let p = &net.paths[turn as usize];
+        for nose in (1..(p.len + SIZE[0][0]) as u32).map(|m| m as f32) {
+            // Off its line by a little, as after an earlier change.
+            let mut t = only(&net, vec![car(&net, 1, turn, nose, 5.0)]);
+            t.cars[0].shift = [0.2, -0.2, 0.0];
+            t.cars[0].settle(&net);
+            t.rebuilt(&net, &net.clone(), &mut Rng::new(1));
+            let c = &t.cars[0];
+            tried += 1;
+            if front(&net, c, turn).is_none_or(|f| (f - nose).abs() > 0.1) {
+                astray.push((turn, nose, c.route[0], c.route[1]));
+            }
+        }
+    }
+    println!("{tried} places, {} of them led astray: {:?}", astray.len(), &astray[..astray.len().min(6)]);
+    assert!(tried > 1000 && astray.is_empty());
+}
+
+#[test]
+fn whoever_goes_round_twice_is_not_overlooked_the_second_time() {
+    // A piece of street that leaves a crossing and comes back to it, so that one may drive round and round.
+    let (city, mut net) = town(
+        &[
+            (vec![(1, -200.0, 0.0), (10, 0.0, 0.0), (11, 40.0, 0.0), (2, 200.0, 0.0)], 1),
+            (vec![(11, 40.0, 0.0), (12, 40.0, 16.0), (13, 20.0, 16.0), (14, 0.0, 16.0), (10, 0.0, 0.0)], 1),
+            (vec![(12, 40.0, 16.0), (3, 200.0, 16.0)], 0),
+            (vec![(13, 20.0, 16.0), (4, 20.0, 200.0)], 0),
+            (vec![(14, 0.0, 16.0), (5, -200.0, 16.0)], 0),
+        ],
+        3.0,
+    );
+    let turn = |net: &Net, t: u32| net.paths[t as usize].way == Way::Turn && !net.paths[t as usize].closed;
+    let round = (0..net.paths.len() as u32)
+        .find(|t| turn(&net, *t) && net.paths[*t as usize].from == net.paths[*t as usize].to)
+        .expect("a way back into its own street");
+    let lane = net.paths[round as usize].from;
+    let mut met = 0;
+    for other in
+        (0..net.paths.len() as u32).filter(|t| turn(&net, *t) && net.clash(*t, round, false) && net.paths[*t as usize].from != lane).collect::<Vec<_>>()
+    {
+        for away in 0..12 {
+            // Halfway round for the first time, and to go round once more.
+            let mut one = car(&net, 1, round, 40.0, 5.0);
+            (one.route[3], one.route[4], one.n) = (round, lane, 5);
+            let mut t = only(&net, vec![one, car(&net, 2, other, -4.0 - 8.0 * away as f32, 5.0)]);
+            let copy = net.clone();
+            let deep = run(&mut t, &mut net, &city, 25.0, |t| {
+                for c in &t.cars {
+                    let (k, at) = c.route[..c.n].iter().enumerate().map(|(k, _)| (k, c.front() - c.begin(&copy, k))).take_while(|x| x.1 > 0.0).last().unwrap();
+                    let on = c.route[k];
+                    assert!(!turn(&copy, on) || t.holds.iter().any(|h| (h.car, h.turn) == (c.id, on)), "car {} is {at:.0} m along {on} and nobody knows", c.id);
+                    met += usize::from(c.id == 1 && on == round && k == 0);
+                }
+            });
+            assert_eq!(deep, 0.0, "{other}, {away}");
+        }
+    }
+    assert!(met > 1000, "{met}");
 }
