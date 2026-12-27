@@ -5,7 +5,7 @@ use crate::poly::inside;
 use crate::props::Crossing;
 use crate::streets::Way;
 use crate::water::{Bank, FREEBOARD, banks};
-use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road};
+use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, together};
 use std::collections::HashMap;
 
 /// How far inside a new cell its ground is bent to meet a neighbour already loaded, metres.
@@ -14,6 +14,8 @@ const BLEND: f32 = 64.0;
 const SLACK: f32 = 5e-4;
 /// A wall lower than this above the feet does not stop anyone.
 const STEP: f32 = 0.5;
+/// And this far above that nothing may hang over them.
+const HEAD: f32 = 1.4;
 /// How far above the feet the deck of a foot bridge may lie to be stepped on to.
 const STEP_UP: f32 = 0.34;
 
@@ -60,6 +62,8 @@ struct Slot {
     paths: Vec<(u32, u32)>,
     path_bins: Bins,
     widest: f32,
+    /// Is there anything with a lower edge in the air?
+    hanging: bool,
     banks: Vec<Bank>,
     bank_bins: Bins,
 }
@@ -72,7 +76,8 @@ impl Slot {
             for ring in &b.rings {
                 for i in 0..ring.len() {
                     let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-                    walls.push(Wall { a: p, b: q, low: b.base - 1.0, top: b.base + b.height, building: k as u32 });
+                    let low = b.base + if b.from > 0.0 { b.from } else { -1.0 };
+                    walls.push(Wall { a: p, b: q, low, top: b.base + b.height, building: k as u32 });
                     (lo, hi) = ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]);
                 }
             }
@@ -94,6 +99,7 @@ impl Slot {
         Self {
             wall_bins: Bins::build(&wall_lines, false),
             body_bins: Bins::build(&bodies, true),
+            hanging: cell.buildings.iter().any(|b| b.from > 0.0),
             widest: cell.paths.iter().map(|p| p.half_width).fold(0.0, f32::max),
             piece_bins,
             paths,
@@ -119,8 +125,13 @@ impl Slot {
     fn solid_at(&self, p: F2, floor: f32) -> Option<u32> {
         self.body_bins.point(p).iter().copied().find(|&k| {
             let b = &self.cell.buildings[k as usize];
-            b.base + b.height > floor && inside(&b.rings, p[0], p[1])
+            b.base + b.height > floor && (b.from <= 0.0 || b.base + b.from < floor + HEAD) && inside(&b.rings, p[0], p[1])
         })
+    }
+    /// Is this wall in the way of whoever steps over nothing higher than `floor`?
+    #[inline]
+    fn stops(&self, w: &Wall, floor: f32) -> bool {
+        w.top > floor && (w.low < floor + HEAD || self.cell.buildings[w.building as usize].from <= 0.0)
     }
 }
 
@@ -303,14 +314,16 @@ impl City {
         Some(best.max(deck))
     }
 
-    /// Height of the roof above a point inside a footprint, in the same z as everything else.
+    /// Height of the roof above a point inside a footprint, in the same z as everything else. What hangs so high that one
+    /// walks through below does not count.
     pub fn inside_building(&self, x: f32, y: f32) -> Option<f32> {
         let mut top: Option<f32> = None;
         for s in &self.slots {
             for &k in s.body_bins.point([x, y]) {
                 let b = &s.cell.buildings[k as usize];
                 let roof = b.base + b.height;
-                if top.is_none_or(|t| roof > t) && inside(&b.rings, x, y) {
+                let over = || b.from > 0.0 && self.ground(x, y).is_some_and(|g| b.base + b.from >= g + STEP + HEAD);
+                if top.is_none_or(|t| roof > t) && inside(&b.rings, x, y) && !over() {
                     top = Some(roof);
                 }
             }
@@ -369,7 +382,7 @@ impl City {
             && self.slots.iter().all(|s| {
                 s.wall_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
                     let w = &s.walls[k as usize];
-                    w.top <= floor || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
+                    !s.stops(w, floor) || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
                 })
             })
             && (!damp || self.dry(p, who))
@@ -500,7 +513,7 @@ impl City {
             for s in &self.slots {
                 s.wall_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
                     let w = &s.walls[k as usize];
-                    if w.top > floor {
+                    if s.stops(w, floor) {
                         take(w);
                     }
                     true
@@ -528,8 +541,8 @@ impl City {
         let mut found = [(f32::MAX, [0.0f32; 2], [0.0f32; 2], [0.0f32; 2]); MOST];
         let mut n = 0;
         for s in &self.slots {
-            let mut take = |a: F2, b: F2, top: f32| {
-                if top <= floor {
+            let mut take = |a: F2, b: F2, stops: bool| {
+                if !stops {
                     return true;
                 }
                 let d = dist2(p, closest(p, a, b).0);
@@ -553,13 +566,13 @@ impl City {
             let (lo, hi) = ([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach]);
             s.wall_bins.near(lo, hi, |k| {
                 let w = &s.walls[k as usize];
-                take(w.a, w.b, w.top)
+                take(w.a, w.b, s.stops(w, floor))
             });
             if damp {
                 // The dry side of a shore is on its right, as the outside of a wall is.
                 s.bank_bins.near(lo, hi, |k| {
                     let b = &s.banks[k as usize];
-                    take(b.a, b.b, b.top)
+                    take(b.a, b.b, b.top > floor)
                 });
             }
         }
@@ -664,6 +677,17 @@ impl City {
                     for &k in list {
                         let b = &s.cell.buildings[k as usize];
                         let t = (b.base + b.height - from[2]) / d[2];
+                        if (0.0..free).contains(&t) && inside(&b.rings, at(t)[0], at(t)[1]) {
+                            free = t;
+                        }
+                    }
+                    true
+                });
+            }
+            if d[2] > 0.0 && s.hanging {
+                s.body_bins.along(a, b, |list| {
+                    for b in list.iter().map(|&k| &s.cell.buildings[k as usize]).filter(|b| b.from > 0.0) {
+                        let t = (b.base + b.from - from[2]) / d[2];
                         if (0.0..free).contains(&t) && inside(&b.rings, at(t)[0], at(t)[1]) {
                             free = t;
                         }
@@ -857,8 +881,9 @@ fn fade(d: f32) -> f32 {
 /// Moves everything that stands on the ground along with it.
 fn settle(cell: &mut Cell, before: &Grid, after: &Grid) {
     let shift = |x: f32, y: f32| after.height(x, y) - before.height(x, y);
-    for b in &mut cell.buildings {
-        b.base += b.rings.iter().flatten().map(|p| shift(p[0], p[1])).fold(f32::MAX, f32::min);
+    for parts in cell.buildings.chunk_by_mut(together) {
+        let up = parts.iter().flat_map(|b| b.rings.iter().flatten()).map(|p| shift(p[0], p[1])).fold(f32::MAX, f32::min);
+        parts.iter_mut().for_each(|b| b.base += up);
     }
     for r in cell.roads.iter_mut().chain(&mut cell.paths) {
         for p in &mut r.points {

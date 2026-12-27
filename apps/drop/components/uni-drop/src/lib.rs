@@ -463,7 +463,7 @@ impl Drop {
         let (mut known, mut total, mut trees, mut signals, mut water) = (0, 0, 0, 0, false);
         for c in self.city.cells() {
             known += c.known_heights as usize;
-            total += c.buildings.len();
+            total += c.houses();
             signals += c.props.iter().filter(|p| p.kind == kind::SIGNAL).count();
             trees += c.props.iter().filter(|p| [kind::BROAD, kind::NEEDLE, kind::PALM].contains(&p.kind)).count();
             water |= c.has_water();

@@ -9,11 +9,13 @@ flat out vec3 fWall;
 flat out vec3 fTrim;
 uint hs(uint a, uint b) { a = a * 0x9E3779B1u ^ b * 0x85EBCA77u; a ^= a >> 15; a *= 0x2C1B3C6Du; a ^= a >> 12; a *= 0x297A2D39u; return a ^ (a >> 15); }
 float r1(uint a, uint b) { return float(hs(a, b) >> 8) / 16777216.0; }
-void facadeStyle(uvec4 d) {
+// whole: height of the whole building in dm if this is a lower part of it. All its parts are of one style.
+void facadeStyle(uvec4 d, uint whole) {
   uint s = d.x; float H = max(float(d.y) * 0.1, 2.5), L = float(d.z) * 0.1;
   float a = r1(s, 1u), b = r1(s, 2u), c = r1(s, 3u), e = r1(s, 4u), g = r1(s, 5u);
-  float style = H > 60.0 ? (a < 0.55 ? 0.0 : a < 0.8 ? 3.0 : 2.0) : H > 22.0 ? (a < 0.24 ? 0.0 : a < 0.5 ? 1.0 : a < 0.74 ? 2.0 : 3.0)
-    : H > 9.0 ? (a < 0.5 ? 1.0 : a < 0.66 ? 2.0 : a < 0.8 ? 3.0 : 4.0) : (a < 0.45 ? 1.0 : 4.0);
+  float A = max(H, float(whole) * 0.1);
+  float style = A > 60.0 ? (a < 0.55 ? 0.0 : a < 0.8 ? 3.0 : 2.0) : A > 22.0 ? (a < 0.24 ? 0.0 : a < 0.5 ? 1.0 : a < 0.74 ? 2.0 : 3.0)
+    : A > 9.0 ? (a < 0.5 ? 1.0 : a < 0.66 ? 2.0 : a < 0.8 ? 3.0 : 4.0) : (a < 0.45 ? 1.0 : 4.0);
   float fh = mix(3.4, 4.0, b), gh = H > 12.0 ? mix(4.3, 5.2, c) : 4.1, crown = H > 9.0 ? 1.05 : 0.6;
   // Upper storeys stay between 3.4 and 4 m whatever the height; the ground storey takes what is left (3.3 to 6.7 m).
   float walls = H - crown, n = max(0.0, floor((walls - 3.3) / (H > 14.0 ? fh : 3.4)));

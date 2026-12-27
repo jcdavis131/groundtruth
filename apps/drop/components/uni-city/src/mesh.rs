@@ -18,7 +18,7 @@ pub struct Vertex {
     pub normal: [i8; 4],
     /// Water: decimetres to the shore. Road and pavement: class, half width in cm, oneway + 1, dm to the edge of the nearest crossing (0 inside one).
     pub data: [u16; 4],
-    /// Always 0; keeps the promised 36 bytes.
+    /// Of a wall: height of the whole building in dm if this is a lower part of it. 0 for everything else.
     pub spare: u32,
 }
 const _: () = assert!(size_of::<Vertex>() == 36 && core::mem::offset_of!(Vertex, normal) == 20 && core::mem::offset_of!(Vertex, data) == 24);
@@ -844,7 +844,10 @@ impl Builder<'_> {
     /// `roof` is worked out here when the cell no longer has it.
     fn building(&mut self, b: &Building, roof: Option<&Vec<[u32; 3]>>) {
         let (seed, tall) = ((b.seed & 65535) as u16, (b.height * 10.0).round() as u16);
+        let spare = if b.whole > b.height { (b.whole * 10.0).round() as u32 } else { 0 };
         let top = b.base + b.height;
+        // Into the ground, so that nothing shows below it, or from its lower edge.
+        let foot = if b.from > 0.0 { b.from } else { -1.0 };
         for ring in &b.rings {
             let n = ring.len();
             let mut along = 0.0f32;
@@ -860,12 +863,12 @@ impl Builder<'_> {
                     uv: [u, v],
                     normal,
                     data: [seed, tall, len, start],
-                    spare: 0,
+                    spare,
                 };
                 let wide = (len * 10.0).round().clamp(1.0, 65535.0) as u16;
                 self.mesh.quad([
-                    at(p, along, -1.0, normal, wide),
-                    at(q, along + len, -1.0, normal, wide),
+                    at(p, along, foot, normal, wide),
+                    at(q, along + len, foot, normal, wide),
                     at(q, along + len, b.height, normal, wide),
                     at(p, along, b.height, normal, wide),
                 ]);
@@ -899,6 +902,13 @@ impl Builder<'_> {
             self.mesh.vertices.push(Vertex { pos: [p[0], p[1], top], uv: *p, normal: [0, 0, 127, ROOF], data: [seed, tall, 0, 0], spare: 0 });
         }
         self.mesh.indices.extend(roof.iter().flatten().map(|k| first + k));
+        if b.from > 0.0 {
+            let first = self.mesh.vertices.len() as u32;
+            for p in b.rings.iter().flatten() {
+                self.mesh.vertices.push(Vertex { pos: [p[0], p[1], b.base + b.from], uv: *p, normal: [0, 0, -127, ROOF], data: [seed, tall, 0, 0], spare: 0 });
+            }
+            self.mesh.indices.extend(roof.iter().flat_map(|t| [t[0], t[2], t[1]]).map(|k| first + k));
+        }
     }
 }
 

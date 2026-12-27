@@ -110,9 +110,21 @@ pub struct Building {
     pub rings: Vec<Vec<[f32; 2]>>,
     /// Lowest ground at the outline.
     pub base: f32,
+    /// Of the roof, above `base`.
     pub height: f32,
+    /// Of the lower edge, above `base`: 0 for what stands on the ground, more for what hangs in the air.
+    pub from: f32,
+    /// One of the parts of a building. They come one after the other, behind the outline if that is drawn too, with the same id and base.
+    pub part: bool,
+    /// Height of the highest part, or its own if there are none: all parts of a building are drawn in one style.
+    pub whole: f32,
     pub height_known: bool,
     pub seed: u32,
+}
+
+/// Do two that follow each other belong to one building?
+fn together(a: &Building, b: &Building) -> bool {
+    b.part && a.id == b.id
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +171,10 @@ impl Cell {
             cover: None,
             roofs: Vec::new(),
         }
+    }
+    /// How many buildings there are: one of several parts counts once.
+    pub fn houses(&self) -> usize {
+        self.buildings.chunk_by(together).count()
     }
     /// Ground height, held at the border value outside the cell.
     pub fn ground(&self, x: f32, y: f32) -> f32 {

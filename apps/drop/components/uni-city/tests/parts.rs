@@ -1,0 +1,301 @@
+//! Buildings that the map tells in parts: towers on a base, gates, spires. A reply without parts is held by `unchanged.rs`.
+use serde_json::{Value, json};
+use uni_city::*;
+
+const LAT: f64 = 40.0;
+const LON: f64 = -100.0;
+
+fn key() -> CellKey {
+    CellKey::at(LAT, LON)
+}
+fn frame() -> Frame {
+    let c = key().centre();
+    Frame::new(c[0], c[1])
+}
+fn ring(x: [f64; 2], y: [f64; 2]) -> Value {
+    [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]], [x[0], y[0]]].iter().map(|p| json!(frame().to_geo(*p))).collect()
+}
+fn part(x: [f64; 2], y: [f64; 2], from: f64, height: f64) -> Value {
+    json!({"rings": [ring(x, y)], "fromM": from, "heightM": height})
+}
+fn house(x: [f64; 2], y: [f64; 2], height: Option<f64>, parts: Value, cover: bool) -> Value {
+    json!({"id": "osm:way:7", "rings": [ring(x, y)], "heightM": height, "heightSource": if height.is_some() { "published" } else { "unknown" }, "parts": parts, "partsCover": cover})
+}
+fn reply(buildings: &[Value], roads: &[Value]) -> String {
+    json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": roads, "buildings": buildings, "source": {"observedAt": "2026-01-01"}}}).to_string()
+}
+fn read(buildings: &[Value]) -> Cell {
+    parse_cell(&mut frame(), key(), reply(buildings, &[]).as_bytes(), None).expect("a cell")
+}
+fn alone(cell: &Cell) -> City {
+    let mut city = City::default();
+    city.add(cell.clone());
+    city
+}
+fn noted(cell: &Cell, what: &str) -> bool {
+    cell.notes.iter().any(|n| n.contains(what))
+}
+/// Lowest and highest corner of the walls over this square.
+fn walls(mesh: &Mesh, x: [f32; 2], y: [f32; 2]) -> [f32; 2] {
+    let over = |v: &&Vertex| v.normal[3] == 3 && v.pos[0] > x[0] && v.pos[0] < x[1] && v.pos[1] > y[0] && v.pos[1] < y[1];
+    mesh.vertices.iter().filter(over).fold([f32::MAX, f32::MIN], |m, v| [m[0].min(v.pos[2]), m[1].max(v.pos[2])])
+}
+fn close(a: [f32; 2], b: [f32; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < 0.02
+}
+
+/// A base of 40 m by 40 m up to 20 m, and on it a tower of 10 m by 10 m up to 330 m.
+fn tower(cover: bool) -> Value {
+    house([0.0, 40.0], [0.0, 40.0], Some(330.0), json!([part([0.0, 40.0], [0.0, 40.0], 0.0, 20.0), part([15.0, 25.0], [15.0, 25.0], 20.0, 330.0)]), cover)
+}
+/// Two legs of 5 m by 10 m, and over the whole length what they carry, from 6 m to 12 m.
+fn gate() -> Value {
+    let parts = json!([part([0.0, 5.0], [0.0, 10.0], 0.0, 6.0), part([15.0, 20.0], [0.0, 10.0], 0.0, 6.0), part([0.0, 20.0], [0.0, 10.0], 6.0, 12.0)]);
+    house([0.0, 20.0], [0.0, 10.0], Some(12.0), parts, true)
+}
+
+#[test]
+fn a_tower_on_a_base_is_not_a_block() {
+    let cell = read(&[tower(true)]);
+    let (city, mesh) = (alone(&cell), mesh_cell(&cell, &alone(&cell)));
+    // The base ends at 20 m, but for its low wall round the roof, and the tower begins there.
+    let [low, high] = walls(&mesh, [-1.0, 5.0], [-1.0, 41.0]);
+    assert!(low < 0.0 && (20.0..21.0).contains(&high), "the base: {low} to {high}");
+    let [low, high] = walls(&mesh, [14.0, 26.0], [14.0, 26.0]);
+    assert!(low == 20.0 && (330.0..331.0).contains(&high), "the tower: {low} to {high}");
+    assert_eq!((city.inside_building(3.0, 3.0), city.inside_building(20.0, 20.0)), (Some(20.0), Some(20.0)), "what stands on the ground");
+    assert_eq!((cell.buildings.len(), cell.houses(), cell.known_heights), (2, 1, 1));
+    assert!(cell.buildings.iter().all(|b| b.id == 7 && b.seed == cell.buildings[0].seed && b.base == cell.buildings[0].base));
+    // The base tells the page how high the whole building is, so that both are drawn in one style.
+    let told = |x: [f32; 2]| {
+        mesh.vertices.iter().filter(|v| v.normal[3] == 3 && v.pos[0] > x[0] && v.pos[0] < x[1]).map(|v| v.spare).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!((told([-1.0, 5.0]), told([14.0, 26.0])), ([3300].into(), [0].into()));
+    // From the side the camera sees past the tower, and not through it.
+    assert_eq!(city.ray([5.0, -10.0, 60.0], [5.0, 60.0, 60.0]), 1.0);
+    assert!((city.ray([20.0, -10.0, 60.0], [20.0, 60.0, 60.0]) - 25.0 / 70.0).abs() < 1e-3);
+}
+
+#[test]
+fn an_outline_that_is_not_covered_stays() {
+    let cell = read(&[tower(false)]);
+    assert_eq!((cell.buildings.len(), cell.houses(), cell.known_heights), (3, 1, 1));
+    assert_eq!([0, 1, 2].map(|k| (cell.buildings[k].from, cell.buildings[k].height)), [(0.0, 330.0), (0.0, 20.0), (20.0, 330.0)]);
+    // Two outlines of one relation carry the same number, and are two buildings all the same.
+    let two = read(&[tower(false), house([60.0, 80.0], [0.0, 20.0], Some(9.0), Value::Null, false)]);
+    assert_eq!((two.buildings.len(), two.houses(), two.buildings[0].id == two.buildings[3].id), (4, 2, true));
+    // Each has the roof that belongs to it: here the outline has a courtyard, and its tower has none.
+    let mut yard = tower(false);
+    yard["heightM"] = json!(12.0);
+    yard["rings"] = json!([ring([0.0, 40.0], [0.0, 40.0]), ring([10.0, 30.0], [10.0, 30.0])]);
+    yard["parts"] = json!([part([0.0, 8.0], [0.0, 8.0], 12.0, 50.0)]);
+    let cell = read(&[yard]);
+    let mesh = mesh_cell(&cell, &alone(&cell));
+    let roof = |z: f32| triangles(&mesh, move |v| v.normal[3] == 4 && v.normal[2] > 0 && v.pos[2] == z).map(area).sum::<f64>();
+    assert!((roof(12.0) - 1200.0).abs() < 1.0 && (roof(50.0) - 64.0).abs() < 0.1, "roofs of {} and {} m²", roof(12.0), roof(50.0));
+}
+
+#[test]
+fn people_walk_through_a_gate_and_not_through_its_legs() {
+    let cell = read(&[gate()]);
+    let city = alone(&cell);
+    assert_eq!(city.push_out(10.0, 5.0, 0.0, 0.35), [10.0, 5.0], "free under it");
+    assert_eq!(city.inside_building(10.0, 5.0), None, "nothing stands here");
+    assert!(close(city.push_out(5.1, 5.0, 0.0, 0.35), [5.35, 5.0]), "a leg stops them: {:?}", city.push_out(5.1, 5.0, 0.0, 0.35));
+    assert!(city.push_out(2.0, 5.0, 0.0, 0.35)[0] < -0.34 || city.push_out(2.0, 5.0, 0.0, 0.35)[0] > 5.34, "nobody is left inside a leg");
+    assert_ne!(city.push_out(5.1, 5.0, -20.0, 0.35), [5.1, 5.0], "what stands on the ground stops also those who are far below it");
+    // In the air, at 8 m, it is solid all along, and at 13 m there is nothing.
+    let q = city.push_walls(10.0, 5.0, 8.0, 1.0);
+    assert!(q[1] < -0.99 || q[1] > 10.99, "{q:?}");
+    assert_eq!(city.push_walls(10.0, 5.0, 13.0, 1.0), [10.0, 5.0]);
+    // Whoever is 4.4 m up has the lower edge at 6 m before their head, and at 4 m not.
+    assert_eq!(city.push_walls(10.0, 5.0, 4.0, 0.35), [10.0, 5.0]);
+    assert_ne!(city.push_walls(10.0, 5.0, 4.4, 0.35), [10.0, 5.0]);
+    // Seen from below it has an underside, from above a roof, and one looks through beneath it.
+    assert!((city.ray([10.0, 5.0, 1.0], [10.0, 5.0, 11.0]) - 0.5).abs() < 1e-3);
+    assert!((city.ray([10.0, 5.0, 22.0], [10.0, 5.0, 2.0]) - 0.5).abs() < 1e-3);
+    assert_eq!(city.ray([10.0, -20.0, 3.0], [10.0, 30.0, 3.0]), 1.0);
+    let mesh = mesh_cell(&cell, &city);
+    let under: f64 = triangles(&mesh, |v| v.normal[2] < 0 && v.pos[2] == 6.0).map(|t| -area(t)).sum();
+    assert!((under - 200.0).abs() < 0.1, "the underside is {under} m²");
+    // Nothing is drawn below its own lower edge.
+    let [low, _] = walls(&mesh, [5.5, 14.5], [-1.0, 11.0]);
+    assert!(low == f32::MAX, "a wall between the legs from {low}");
+    assert_eq!(mesh.vertices.iter().filter(|v| v.normal[3] == 3 && v.pos[2] < 0.0).count(), 16, "only the legs go into the ground");
+}
+fn triangles<'a>(m: &'a Mesh, f: impl Fn(&Vertex) -> bool + 'a) -> impl Iterator<Item = [Vertex; 3]> + 'a {
+    m.indices.as_chunks::<3>().0.iter().map(|t| t.map(|k| m.vertices[k as usize])).filter(move |t| t.iter().all(&f))
+}
+fn area(t: [Vertex; 3]) -> f64 {
+    let p = t.map(|v| [v.pos[0] as f64, v.pos[1] as f64]);
+    0.5 * ((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]))
+}
+
+/// A bridge between two houses is mapped as a building that begins above the ground.
+#[test]
+fn a_whole_building_may_begin_above_the_ground() {
+    let bridge = |height: Option<f64>, from: Value| {
+        let mut b = house([0.0, 20.0], [0.0, 10.0], height, Value::Null, false);
+        b["fromM"] = from;
+        let cell = read(&[b]);
+        assert_eq!((cell.buildings.len(), cell.houses()), (1, 1));
+        cell
+    };
+    let edges = |cell: &Cell| (cell.buildings[0].from, cell.buildings[0].height, cell.buildings[0].height_known);
+    let cell = bridge(Some(9.0), json!(6));
+    assert_eq!(edges(&cell), (6.0, 9.0, true));
+    assert_eq!(alone(&cell).push_out(10.0, 5.0, 0.0, 0.35), [10.0, 5.0]);
+    // Its height is invented, its lower edge is not.
+    assert_eq!(edges(&bridge(None, json!(40))), (40.0, 43.0, false));
+    // It cannot begin above its own roof, or nowhere.
+    for odd in [json!(9), json!(12), json!(-3), json!(1e30), Value::Null] {
+        assert_eq!(edges(&bridge(Some(9.0), odd)), (0.0, 9.0, true));
+    }
+}
+
+/// A street under a house is as wide as mapped, and with walls on both sides it is not.
+#[test]
+fn a_street_through_a_gate_keeps_its_width() {
+    let street = json!({"id": "osm:way:1", "nodeIds": [1, 2], "coordinates": [frame().to_geo([10.0, -60.0]), frame().to_geo([10.0, 70.0])], "highway": "residential", "oneway": "both", "bridge": false, "level": 0, "widthM": 8.0});
+    let narrowest = |b: Value| {
+        let cell = parse_cell(&mut frame(), key(), reply(&[b], std::slice::from_ref(&street)).as_bytes(), None).expect("a cell");
+        cell.roads.iter().map(|r| r.half_width).fold(f32::MAX, f32::min)
+    };
+    let mut block = gate();
+    block["parts"] = Value::Null;
+    assert!(narrowest(block.clone()) < 3.9);
+    assert_eq!(narrowest(gate()), 4.0);
+    block["fromM"] = json!(6);
+    assert_eq!(narrowest(block), 4.0);
+}
+
+#[test]
+fn parts_that_cannot_be_read_are_left_out() {
+    let good = || part([15.0, 25.0], [15.0, 25.0], 20.0, 330.0);
+    let base = || part([0.0, 40.0], [0.0, 40.0], 0.0, 20.0);
+    let odd = [
+        json!(null),
+        json!(5),
+        json!({"rings": "here"}),
+        json!({"rings": []}),
+        json!({"rings": [[[1.0, 2.0], [3.0, 4.0]]], "heightM": 5.0}),
+        part([1.0, 9.0], [1.0, 9.0], 30.0, 20.0),
+        part([1.0, 9.0], [1.0, 9.0], 0.0, 1e9),
+        part([1.0, 9.0], [1.0, 9.0], 1e300, 1e301),
+        part([1.0, 1.1], [1.0, 1.1], 0.0, 9.0),
+        // Hangs in the air, and nobody says up to where.
+        json!({"rings": [ring([1.0, 9.0], [1.0, 9.0])], "fromM": 5.0}),
+        // Belong to something else, on every side.
+        part([300.0, 310.0], [0.0, 10.0], 0.0, 9.0),
+        part([-310.0, -300.0], [0.0, 10.0], 0.0, 9.0),
+        part([0.0, 10.0], [300.0, 310.0], 0.0, 9.0),
+        part([0.0, 10.0], [-310.0, -300.0], 0.0, 9.0),
+    ];
+    let n = odd.len();
+    let mut parts = vec![base()];
+    parts.extend(odd.clone());
+    parts.push(good());
+    // The same once more.
+    parts.push(good());
+    let cell = read(&[house([0.0, 40.0], [0.0, 40.0], Some(330.0), json!(parts), true)]);
+    assert_eq!(cell.buildings.iter().map(|b| (b.from, b.height)).collect::<Vec<_>>(), [(0.0, 20.0), (20.0, 330.0)]);
+    assert!(noted(&cell, &format!("{n} building parts were left out")), "{:?}", cell.notes);
+    // With no part left the outline is drawn, also when it was to be covered.
+    for none in [json!(odd), json!([]), json!(null)] {
+        let cell = read(&[house([0.0, 40.0], [0.0, 40.0], Some(330.0), none, true)]);
+        assert_eq!(cell.buildings.iter().map(|b| (b.from, b.height)).collect::<Vec<_>>(), [(0.0, 330.0)]);
+    }
+}
+
+#[test]
+fn a_part_without_a_height_is_as_high_as_the_building() {
+    let bare = json!([{"rings": [ring([0.0, 40.0], [0.0, 40.0])]}]);
+    let cell = read(&[house([0.0, 40.0], [0.0, 40.0], Some(33.0), bare.clone(), true)]);
+    assert_eq!((cell.buildings[0].height, cell.buildings[0].height_known, cell.known_heights), (33.0, true, 1));
+    let cell = read(&[house([0.0, 40.0], [0.0, 40.0], None, bare, true)]);
+    assert_eq!((cell.buildings[0].height, cell.buildings[0].height_known, cell.known_heights), (estimate_height(1600.0, None), false, 0));
+    // The building says nothing, and all of its parts do.
+    let cell = read(&[house([0.0, 40.0], [0.0, 40.0], None, json!([part([0.0, 40.0], [0.0, 40.0], 0.0, 0.6)]), true)]);
+    assert_eq!((cell.buildings[0].height, cell.known_heights), (0.6, 1), "a low step stays low");
+}
+
+/// When the ground is moved to meet a neighbour's, a building moves in one piece.
+#[test]
+fn a_building_moves_in_one_piece() {
+    let step = |a: Value, b: Value| [a, b];
+    let ground = |z: f64| {
+        let [w, s, e, n] = key().bounds();
+        json!({"data": {"schema": "arxiviq.terrain/1", "status": "ready", "grid": {"width": 2, "height": 2, "bbox": [w - 0.001, s - 0.001, e + 0.02, n + 0.001], "elevationsM": [z, z, z, z]}}}).to_string()
+    };
+    let [_, _, east, _] = key().bounds();
+    let edge = frame().to_local(east, key().centre()[0])[0];
+    let at = |x: f64| edge - 40.0 + x;
+    let parts = step(part([at(33.0), at(38.0)], [0.0, 10.0], 0.0, 6.0), part([at(0.0), at(38.0)], [0.0, 10.0], 6.0, 12.0));
+    let b = house([at(0.0), at(38.0)], [0.0, 10.0], Some(12.0), json!(parts), true);
+    let mut frame = frame();
+    frame.z0 = 100.0;
+    let mut city = City::default();
+    let beside = CellKey { cx: key().cx + 1, cy: key().cy };
+    city.add(parse_cell(&mut frame, beside, reply(&[], &[]).as_bytes(), Some(ground(110.0).as_bytes())).expect("a cell"));
+    let cell = parse_cell(&mut frame, key(), reply(&[b], &[]).as_bytes(), Some(ground(100.0).as_bytes())).expect("a cell");
+    assert_eq!(cell.buildings[0].base, 0.0);
+    city.add(cell);
+    let b = &city.cell(key()).expect("a cell").buildings;
+    assert!(b[0].base > 0.1 && b[0].base == b[1].base, "{} and {}", b[0].base, b[1].base);
+}
+
+/// 60,000 parts in one building: read in steps like everything else, and gone through once.
+#[test]
+fn very_many_parts_are_read_in_steps() {
+    let side = 245;
+    let many: Vec<Value> = (0..60_000)
+        .map(|k| {
+            let (x, y) = ((k % side) as f64 * 0.8, (k / side) as f64 * 0.8);
+            part([x, x + 0.7], [y, y + 0.7], (k % 7) as f64, 9.0)
+        })
+        .collect();
+    let text = reply(&[house([0.0, 200.0], [0.0, 200.0], Some(9.0), json!(many), true)], &[]);
+    let mut reading = Reading::open(&mut frame(), key(), text.as_bytes(), None).expect("a cell");
+    let mut steps = 0;
+    let cell = loop {
+        steps += 1;
+        if let Some(cell) = reading.step() {
+            break cell;
+        }
+    };
+    assert_eq!((cell.buildings.len(), cell.houses()), (60_000, 1));
+    assert!(steps > 150, "{steps} steps");
+}
+
+/// The Scott Monument in Edinburgh as the map tells it: a spire over a platform, and four piers joined to it by arches.
+#[test]
+fn a_real_monument_stands_on_its_piers() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests-data/edinburgh/monument.json")).expect("a saved reply");
+    let read = |text: &str| parse_cell(&mut Frame::new(55.9524, -3.1933), CellKey::at(55.9524, -3.1933), text.as_bytes(), None).expect("a cell");
+    let cell = read(&text);
+    assert_eq!((cell.buildings.len(), cell.houses(), cell.known_heights, noted(&cell, "left out")), (98, 1, 1, false), "{:?}", cell.notes);
+    let spire = cell.buildings.iter().max_by(|a, b| a.height.total_cmp(&b.height)).expect("parts");
+    assert_eq!((spire.from, spire.height), (15.0, 61.11));
+    let n = spire.rings[0].len() as f32;
+    let [x, y] = spire.rings[0].iter().fold([0.0f32; 2], |m, p| [m[0] + p[0] / n, m[1] + p[1] / n]);
+    let city = alone(&cell);
+    // On the platform one looks up at the vault.
+    assert!((city.ray([x, y, 9.0], [x, y, 21.0]) - 0.5).abs() < 1e-3, "the vault begins at {}", 9.0 + 12.0 * city.ray([x, y, 9.0], [x, y, 21.0]));
+    // Below the arches there is room to walk, on every side of the platform. In the block that the outline gives there is none.
+    let block = alone(&read(&text.replace("\"parts\":", "\"others\":")));
+    let room = |city: &City| {
+        let mut sides = [0; 4];
+        for (i, j) in (-60..=60).flat_map(|i| (-60..=60).map(move |j| (i as f32 * 0.2, j as f32 * 0.2))) {
+            let at = [x + i, y + j];
+            if block.inside_building(at[0], at[1]).is_some()
+                && city.push_out(at[0], at[1], 0.0, 0.35) == at
+                && city.ray([at[0], at[1], 1.0], [at[0], at[1], 30.0]) < 1.0
+            {
+                sides[usize::from(i > 0.0) * 2 + usize::from(j > 0.0)] += 1;
+            }
+        }
+        sides
+    };
+    assert_eq!(room(&block), [0; 4]);
+    assert!(room(&city).iter().all(|&n| n > 5), "{:?}", room(&city));
+}

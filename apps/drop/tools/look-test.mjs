@@ -256,6 +256,12 @@ async function odd(browser, port, made, stars, b64) {
       // Where lines are white, both are: the yellow one becomes brighter and does not go.
       return white.n > 20 && white.by[0] > 9 * white.by[1] && white.yellow[1] > white.yellow[0] + 0.2 ? "" : `the yellow edge line has not become white: ${JSON.stringify(white)}`;
     });
+    await step("the lower parts of a building take the style of the whole", () => {
+      // The last word of a wall is the height of the whole building in decimetres, if that is more than its own.
+      const told = (high) => { const vertices = mesh.vertices.slice(), view = new DataView(vertices.buffer); for (let o = 0; o < vertices.length; o += 36) if (vertices[o + 23] === 3) view.setUint32(o + 32, high(view.getUint16(o + 26, true)), true); look.addCell("a", { ...mesh, vertices }); shot({ movers: null, moverCount: 0 }); return px.slice(); };
+      const usual = told(() => 0), own = compare(usual, told((h) => h)).n, more = compare(usual, told((h) => Math.max(h, 3300))).n; look.addCell("a", mesh); notes.push(`style ${own} ${more}`);
+      return own === 0 && more > 0.05 * W * H ? "" : `${own} pixels change for a building's own height, and ${more} for a high one`;
+    });
     await step("a bus has its doors at the kerb", () => {
       const one = (kind) => { const m = models[0], v = raw(m.v); return { kind, vertices: v, indices: new Uint32Array(raw(m.i).buffer).slice(0, kind === 4 ? 3 : 6) }; };
       const bus = frame.movers.slice(0, 32), f = new Float32Array(bus.buffer); f[0] = f[1] = 0; f[5] = 3;

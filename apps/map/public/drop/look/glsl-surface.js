@@ -3,12 +3,12 @@ import { FRAME, COMMON, LIGHT } from "./glsl-common.js";
 import { STYLE_VS, FACADE } from "./glsl-facade.js";
 import { GROUND } from "./glsl-nature.js";
 export const SURFACE_VS = FRAME + `
-layout(location = 0) in vec3 aPos; layout(location = 1) in vec2 aUv; layout(location = 2) in ivec4 aNormal; layout(location = 3) in uvec4 aData;
+layout(location = 0) in vec3 aPos; layout(location = 1) in vec2 aUv; layout(location = 2) in ivec4 aNormal; layout(location = 3) in uvec4 aData; layout(location = 4) in uint aWhole;
 out vec3 vP; out vec2 vUv; out vec3 vN; out float vEnd; flat out int vKind; flat out vec4 vF;
 ` + STYLE_VS + `
 void main() {
   vP = aPos; vUv = aUv; vN = vec3(aNormal.xyz) / 127.0; vKind = aNormal.w; vF = vec4(aData); vEnd = float(aNormal.w == 6 ? aData.x : aData.w) * 0.1;
-  if (aNormal.w == 3) facadeStyle(aData); else { fA = vec4(0.0); fB = vec4(0.0); fC = vec4(0.0); fD = vec4(0.0); fWall = vec3(0.0); fTrim = vec3(0.0); }
+  if (aNormal.w == 3) facadeStyle(aData, aWhole); else { fA = vec4(0.0); fB = vec4(0.0); fC = vec4(0.0); fD = vec4(0.0); fWall = vec3(0.0); fTrim = vec3(0.0); }
   gl_Position = vp * vec4(aPos, 1.0);
 }`;
 export const DEPTH_VS = FRAME + `layout(location = 0) in vec3 aPos; void main() { gl_Position = sm * vec4(aPos, 1.0); gl_Position.z = max(gl_Position.z, -0.999); }`;
@@ -177,7 +177,7 @@ Surf ground(vec3 P, vec3 N) {
 Surf roof(vec3 P, vec3 N) {
   Surf s; s.N = N; s.h = vF.y * 0.1; s.ao = 1.0; s.sunk = 1.0; s.glow = vec3(0.0); s.f0 = 0.0; s.mirror = 0.0; s.rough = 0.9;
   vec2 p = P.xy, dx = dFdx(p), dy = dFdy(p); float fine = max(length(dx), length(dy)), green, have; uint seed = uint(vF.x + 0.5);
-  vec3 shot = photo(p, dx, dy, green, have);
+  vec3 shot = photo(p, dx, dy, green, have); if (N.z < 0.0) have = 0.0;   // an underside: no photo and no rain
   float r = rnd(seed, 61u, 0u), membrane = step(0.45, rnd(seed, 62u, 0u));
   vec4 big = grain(p * 0.03, dx * 0.03, dy * 0.03), mid = grain(p * 0.35, dx * 0.35, dy * 0.35), tiny = grain(p * 0.7, dx * 0.7, dy * 0.7);
   vec3 plain = mix(mix(vec3(0.15, 0.145, 0.14), vec3(0.30, 0.28, 0.25), r), mix(vec3(0.36), vec3(0.50, 0.49, 0.465), r), membrane);
@@ -185,7 +185,7 @@ Surf roof(vec3 P, vec3 N) {
   c *= 0.86 + 0.28 * big.r;
   float close = 1.0 - smoothstep(0.02, 0.3, fine), seam = max(bars(p.x, 0.0, 0.05, 3.0, abs(dx.x) + abs(dy.x)), bars(p.y, 0.0, 0.05, 15.0, abs(dx.y) + abs(dy.y)));
   c *= mix(1.0, membrane > 0.5 ? (1.0 - 0.22 * seam) * (0.93 + 0.14 * mid.g) : (0.5 + 1.0 * tiny.b) * (0.85 + 0.3 * mid.g), max(close, membrane * 0.6));
-  s.alb = c; wetten(s, p, dx, dy, 0.02);
+  s.alb = c; if (N.z > 0.0) wetten(s, p, dx, dy, 0.02);
   return s;
 }
 void main() {

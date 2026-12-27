@@ -29,7 +29,7 @@ pub fn road(points: &[(i64, f32, f32)], class: u8, half: f32, oneway: i8) -> Roa
 }
 
 pub fn house(id: u64, w: f32, s: f32, e: f32, n: f32) -> Building {
-    Building { id, rings: vec![vec![[w, s], [e, s], [e, n], [w, n]]], base: 0.0, height: 12.0, height_known: true, seed: id as u32 }
+    Building { id, rings: vec![vec![[w, s], [e, s], [e, n], [w, n]]], base: 0.0, height: 12.0, from: 0.0, part: false, whole: 12.0, height_known: true, seed: id as u32 }
 }
 
 /// Five by five streets 105 m apart: two-way and one-way, wide and narrow, a diagonal, a dead end
