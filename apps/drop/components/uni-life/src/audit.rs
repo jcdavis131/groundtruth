@@ -97,6 +97,42 @@ fn nobody_waits_to_cross_in_the_mouth_of_another_street() {
 }
 
 #[test]
+fn nobody_waits_to_cross_where_a_car_passes_over_them() {
+    for city in [austin(), before_the_mirror("hongkong", false)] {
+        let net = Net::build(&city, 1);
+        let ways = open(&net);
+        let mut seen = 0;
+        for (i, e) in net.edges.iter().enumerate().filter(|(_, e)| !e.inner) {
+            for (at_b, side) in [(false, 1.0), (false, -1.0), (true, 1.0), (true, -1.0)].into_iter().filter(|(b, _)| e.cross[usize::from(*b)]) {
+                let s = net.corner(i as u32, at_b);
+                let (q, z) = (net.beside(i as u32, s, side, crate::net::KERB), net.at(e.centre, s)[2]);
+                seen += 1;
+                for (w, p) in &ways {
+                    let (near, away) = net.nearest(*w, q);
+                    if away > 3.0 || (net.at(*w, near)[2] - z).abs() > 2.5 {
+                        continue;
+                    }
+                    // Every car but a bus, both its axles on the way, a hand's breadth at a time. In a bend a corner of the long
+                    // van may brush them: they step aside from that.
+                    for (kind, [long, wide, base, _]) in crate::cars::SIZE[..3].iter().enumerate() {
+                        let brush = if kind == 2 { 0.12 } else { 0.0 };
+                        let mut m = (near - long).max(base * 0.5);
+                        while m < (near + long).min(p.len - base * 0.5) {
+                            let (r, f) = (flat(net.at(*w, m - base * 0.5)), flat(net.at(*w, m + base * 0.5)));
+                            let body = (mul(add(r, f), 0.5), heading(sub(f, r)), long * 0.5, wide * 0.5);
+                            let over = overlap(body, (q, 0.0, 0.05, 0.05));
+                            assert!(over <= brush, "a car {kind} on way {w} passes {over} m over {q:?}, where people wait to cross street {i}");
+                            m += 0.1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 400, "only {seen} places to cross from");
+    }
+}
+
+#[test]
 fn looking_in_squares_finds_what_asking_every_path_finds() {
     let city = austin();
     let net = Net::build(&city, 1);

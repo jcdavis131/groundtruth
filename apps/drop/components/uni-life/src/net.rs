@@ -103,7 +103,7 @@ pub struct Edge {
     pub inner: bool,
     /// Pavement usable: right of a to b, left.
     pub walk: [bool; 2],
-    /// Both kerbs can be reached to cross here, at a and at b.
+    /// People can wait at both kerbs to cross here, at a and at b.
     pub cross: [bool; 2],
     /// Parked cars: right of a to b, left.
     pub park: [bool; 2],
@@ -1350,8 +1350,10 @@ impl Net {
         }
     }
 
-    /// Whether both kerbs can be reached to cross at the ends of a street.
-    fn cross_here(&mut self, city: &City, i: usize) {
+    /// Whether people can wait at both kerbs to cross at the ends of a street.
+    fn cross_here(&mut self, city: &City, near: &Near, i: usize) {
+        /// Nearer than this to its way a car passes over somebody at the kerb, with its side or, in a bend, a corner.
+        const OVER: f32 = 1.3;
         {
             if self.edges[i].inner {
                 return;
@@ -1363,8 +1365,10 @@ impl Net {
                     && [1.0, -1.0].iter().all(|side| {
                         let p = self.beside(i as u32, s, *side, KERB);
                         let z = city.ground(p[0], p[1]).unwrap_or(0.0);
+                        let street = self.at(self.edges[i].centre, s)[2];
                         city.inside_building(p[0], p[1]).is_none()
-                            && !in_street(city, p, self.at(self.edges[i].centre, s)[2])
+                            && !in_street(city, p, street)
+                            && !self.passed(near, p, OVER, |z| (z - street).abs() < 2.5)
                             && dist(city.push_out(p[0], p[1], z, 0.35), p) < 0.02
                     });
             }
@@ -1416,17 +1420,19 @@ impl Net {
     }
     /// Not where another street's cars would pass.
     pub(crate) fn clear(&self, near: &Near, c: &Slot) -> bool {
-        const PASSING: f32 = 1.95;
+        [-1.6, 0.0, 1.6].iter().all(|k| !self.passed(near, add(flat(c.pos), mul(facing(c.heading), *k)), 1.95, |_| true))
+    }
+    /// Does a lane or turn pass nearer than `most` to a place, at such a height?
+    fn passed(&self, near: &Near, q: P2, most: f32, height: impl Fn(f32) -> bool) -> bool {
         // Samples of a path are at most 3 m apart, so one of them lies in the squares around a place that the path passes.
-        const _: () = assert!(PASSING * PASSING + 1.5 * 1.5 < Near::SIDE * Near::SIDE);
-        [-1.6, 0.0, 1.6].iter().all(|k| {
-            let q = add(flat(c.pos), mul(facing(c.heading), *k));
-            let at = Near::key(q);
-            let mut last = NONE;
-            (-1..=1)
-                .flat_map(|dx| (-1..=1).map(move |dy| (at.0 + dx, at.1 + dy)))
-                .flat_map(|at| near.at(at))
-                .all(|(i, _)| i == std::mem::replace(&mut last, i) || self.paths[i as usize].closed || self.nearest(i, q).1 >= PASSING)
+        debug_assert!(most * most + 1.5 * 1.5 < Near::SIDE * Near::SIDE);
+        let at = Near::key(q);
+        let mut last = NONE;
+        (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (at.0 + dx, at.1 + dy))).flat_map(|at| near.at(at)).any(|(i, _)| {
+            i != std::mem::replace(&mut last, i) && !self.paths[i as usize].closed && {
+                let (s, away) = self.nearest(i, q);
+                away < most && height(self.at(i, s)[2])
+            }
         })
     }
 }
@@ -1640,7 +1646,7 @@ impl Making {
             }
             Stage::Pavements => Stage::Crossings,
             Stage::Crossings if i < net.edges.len() => {
-                net.cross_here(city, i);
+                net.cross_here(city, &self.near, i);
                 return 250;
             }
             Stage::Crossings => Stage::Kerbs,
