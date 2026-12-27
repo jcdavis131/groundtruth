@@ -510,6 +510,33 @@ fn streets(all: &[Vec<(i64, P2)>]) -> City {
     city
 }
 
+/// Where the sides change at a border the cars get over to the other one, unless all go one way on both sides of it, and nobody crosses the street in the middle of that.
+/// Where they drive on the same side beyond the border it is one street and has no such place.
+#[test]
+fn the_cars_change_sides_where_some_come_the_other_way_and_nobody_crosses_there() {
+    for (left, oneway, wanted) in [
+        (true, [0, 0], vec![(true, false); 2]),
+        (true, [1, 0], vec![(true, false); 2]),
+        (true, [0, 1], vec![(true, false); 2]),
+        (true, [1, 1], vec![(false, true); 2]),
+        (false, [0, 0], vec![]),
+    ] {
+        let mut cells = [(1, -200.0, 2, 0.0), (2, 0.0, 3, 200.0)]
+            .map(|(a, x, b, y)| streets(&[vec![(a, [x, 0.0]), (b, [y, 0.0])]]).cells().next().expect("a block").clone());
+        cells[1].key.cx += 1;
+        cells[1].left = left;
+        let mut city = City::default();
+        for (mut cell, o) in cells.into_iter().zip(oneway) {
+            cell.roads[0].oneway = o;
+            city.add(cell);
+        }
+        let net = Net::build(&city, 1);
+        let ends = net.edges.iter().flat_map(|e| [(e.a, e.swap[0], e.cross[0]), (e.b, e.swap[1], e.cross[1])]);
+        let here: Vec<(bool, bool)> = ends.filter(|(j, ..)| net.junctions[*j as usize].ends.len() == 2).map(|(_, swap, cross)| (swap, cross)).collect();
+        assert_eq!(here, wanted, "on the left beyond it: {left}, one way: {oneway:?}");
+    }
+}
+
 /// Before there was a limit, 150 such streets never came to an end and 200 used up the memory.
 #[test]
 fn a_tangle_of_streets_gets_no_turns_and_is_soon_done() {

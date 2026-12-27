@@ -81,8 +81,9 @@ export default ({ test, visit, replies, isStreets }) => {
     }
   });
   test("a border between two blocks: each has its own side and colour", async () => {
-    // Shenzhen and Hong Kong, with a river in between.
-    const v = await told("?lat=22.529&lon=114.07");
+    // Hong Kong and Shenzhen, with a river in between. The first block is on the left, so after it the right has to be told again.
+    const v = await told("?lat=22.52&lon=114.08");
+    assert.equal(v.blocks[0].side, "left");
     const kinds = new Set(v.blocks.map((b) => `${b.side} ${b.street.left ? "left" : "right"} ${b.street.white ? "white" : "yellow"}`));
     assert.deepEqual([...kinds].sort(), ["left left white", "right right yellow"]);
     // From south to north: first Hong Kong, then Shenzhen.
