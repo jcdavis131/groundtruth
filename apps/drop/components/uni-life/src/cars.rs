@@ -76,7 +76,7 @@ pub struct Car {
     /// The street beyond is full.
     full: bool,
     spin: f32,
-    /// No path under it any more.
+    /// The streets have changed and left no way near it. Nobody would mind it here, so it goes at once, seen or not.
     pub lost: bool,
     pub was: Pose,
     pub now: Pose,
@@ -293,8 +293,8 @@ impl Traffic {
         self.fresh = true;
     }
 
-    /// Fits the cars onto a changed network without moving them. Turns that are still there stay
-    /// chosen, and stay held, and who goes first there stays agreed.
+    /// Fits the cars onto a changed network without moving them: whoever is beside their lane now slides over to it later. Turns
+    /// that are still there stay chosen, and stay held, and who goes first there stays agreed.
     pub fn rebuilt(&mut self, before: &Net, net: &Net, rng: &mut Rng) {
         self.heads.clear();
         self.heads.resize(net.paths.len(), NONE);
@@ -702,6 +702,10 @@ impl Traffic {
                 let Some((_, nose)) = self.nose(net, mine) else { continue };
                 let p = &net.paths[mine.turn as usize];
                 for h in self.holds.iter().filter(|h| h.car != who) {
+                    // Whoever goes first by agreement does not wait for the other, though that one may be ahead.
+                    if self.orders.iter().any(|o| (o.first, o.by, o.then, o.on) == (who, mine.turn, h.car, h.turn)) {
+                        continue;
+                    }
                     let q = &net.paths[h.turn as usize];
                     if (q.from != p.from && q.to != p.to) || q.junction != p.junction {
                         continue;
@@ -1002,10 +1006,9 @@ impl Traffic {
         while i < self.cars.len() {
             let c = &self.cars[i];
             let d = sight.far(c.now.pos);
-            let ended = c.lost
-                || (c.n == 1 && c.leaving(net, sight) && c.front() > net.paths[c.route[0] as usize].len - 1.0)
+            let ended = (c.n == 1 && c.leaving(net, sight) && c.front() > net.paths[c.route[0] as usize].len - 1.0)
                 || (c.still > 1.0 && c.n == 1 && net.turns_from(c.route[0]).all(|t| net.paths[t as usize].closed));
-            let gone = d > FAR || ((ended || c.still > 90.0) && (d > SEEN + 5.0 || sight.hidden(city, c.now.pos, c.len() * 0.5, 1.6)));
+            let gone = c.lost || d > FAR || ((ended || c.still > 90.0) && (d > SEEN + 5.0 || sight.hidden(city, c.now.pos, c.len() * 0.5, 1.6)));
             if gone {
                 self.drop_car(i);
             } else {
