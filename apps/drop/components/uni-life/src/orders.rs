@@ -597,6 +597,28 @@ fn whoever_is_ahead_on_a_way_in_common_goes_first() {
     assert_eq!((wrong, deepest), (0, 0.0));
 }
 
+#[test]
+fn whoever_is_still_in_one_crossing_is_let_into_the_next() {
+    // Two crossings with so short a street between them that a car would have to brake if it had to leave the first one first.
+    let side = |k: i64, x: f32| (vec![(10 + k, x, -200.0), (k, x, 0.0), (20 + k, x, 200.0)], 0);
+    let (city, mut net) = town(&[(vec![(1, -200.0, 0.0), (2, 0.0, 0.0), (3, 32.0, 0.0), (4, 232.0, 0.0)], 0), side(2, 0.0), side(3, 32.0)], 5.5);
+    let ahead = |t: &u32| net.paths[*t as usize].way == Way::Turn && net.paths[*t as usize].bend.abs() < 0.1;
+    let next = |t: u32| (0..net.paths.len() as u32).filter(ahead).find(|n| net.paths[*n as usize].from == net.paths[t as usize].to);
+    let first = (0..net.paths.len() as u32).filter(ahead).find(|t| next(*t).is_some()).unwrap();
+    let second = next(first).unwrap();
+    let mut c = car(&net, 1, first, -20.0, 8.0);
+    c.route[3..5].copy_from_slice(&[second, net.paths[second as usize].to]);
+    c.n = 5;
+    let mut t = only(&net, vec![c]);
+    let (mut both, mut slowest) = (false, f32::MAX);
+    run(&mut t, &mut net, &city, 8.0, |t| {
+        both |= [first, second].iter().all(|x| t.holds.iter().any(|h| h.turn == *x));
+        slowest = slowest.min(t.cars[0].v);
+    });
+    println!("let into both at once: {both}, never slower than {slowest} m/s");
+    assert!(both && slowest > 7.0);
+}
+
 /// Two ways into one lane run on top of each other in the end, and there either would do for a car. But only on its own is it
 /// known to be behind whoever set out from the same line.
 #[test]
