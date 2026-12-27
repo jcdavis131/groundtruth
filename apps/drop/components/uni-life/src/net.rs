@@ -887,6 +887,9 @@ impl Net {
                 }
                 return;
             }
+            // Every way in is looked at with every way out, and every turn with every other. The most in 63 recorded replies is 462, in Tokyo.
+            const PAIRS: usize = 1_000;
+            let out = if into[j].len() * out[j].len() > PAIRS { &[][..] } else { &out[j][..] };
             for &from in &into[j] {
                 let a = self.paths[from as usize].clone();
                 let node = self.place_in(a.from, a.forward, 0.0);
@@ -894,7 +897,7 @@ impl Net {
                 let (pa, da) = (self.at(from, a.len), self.along(from, a.len));
                 let mut choices: Vec<(u32, f32, bool)> = vec![];
                 let mut routes: HashMap<u32, Vec<(u32, bool)>> = HashMap::new();
-                for &to in &out[j] {
+                for &to in out {
                     let b = &self.paths[to as usize];
                     if b.from == a.from && b.forward != a.forward && self.junctions[j].ends.len() > 1 {
                         continue;
