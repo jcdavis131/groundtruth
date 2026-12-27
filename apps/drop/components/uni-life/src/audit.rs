@@ -1,7 +1,7 @@
 //! Checks of the network itself on real streets: every path open to cars is smooth, on tarmac and clear of strangers.
 
 use crate::math::*;
-use crate::net::{Making, Near, Net, Path, Slot, Stage, Way};
+use crate::net::{Edge, Making, Near, Net, PARKED, Path, Slot, Stage, Way};
 use uni_city::{Cell, CellKey, City, Frame, Road};
 
 fn austin() -> City {
@@ -150,18 +150,18 @@ fn no_long_stage_is_done_in_one_go() {
     }
 }
 
-/// Austin's middle on flat ground, or what one sees of it in a mirror. Everybody drives on the right in it, on the left in the mirror.
-fn before_the_mirror(mirrored: bool) -> City {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests-data/austin/");
-    let scene = std::fs::read(format!("{folder}scene.json")).expect("saved Austin reply");
-    let key = CellKey::at(30.2672, -97.7431);
+/// A town's middle on flat ground, or what one sees of it in a mirror. Everybody drives on the right in it, on the left in the mirror.
+fn before_the_mirror(town: &str, mirrored: bool) -> City {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests-data/");
+    let scene = std::fs::read(format!("{folder}{town}/scene.json")).expect("a saved reply");
+    let key = if town == "austin" { CellKey::at(30.2672, -97.7431) } else { CellKey { cx: 11768, cy: 2475 } };
     let [lat, lon] = key.centre();
     let mut frame = Frame::new(lat, lon);
-    let real = uni_city::parse_cell(&mut frame, key, &scene, None).expect("Austin cell");
+    let real = uni_city::parse_cell(&mut frame, key, &scene, None).expect("a cell");
     let turned = |x: f32| if mirrored { -x } else { x };
     let mut cell = uni_city::Cell::empty(&frame, key);
     (cell.roads, cell.buildings, cell.crossings) = (real.roads.clone(), real.buildings.clone(), real.crossings.clone());
-    // Far outside, what Austin's middle has none of: two crossings so close that they become one, with two ways between them.
+    // Far outside, what a town's middle may have none of: two crossings so close that they become one, with two ways between them.
     for (k, (half_width, apart)) in [(5.0, 14.0), (5.0, 22.0), (3.0, 14.0), (3.0, 18.0)].into_iter().enumerate() {
         let at = |id: i64, x: f32, y: f32| ([1500.0 + 400.0 * k as f32 + x, y, 0.0], -(10 * k as i64 + id));
         let (a, b) = (at(1, 0.0, 0.0), at(2, 0.0, apart));
@@ -189,7 +189,21 @@ fn before_the_mirror(mirrored: bool) -> City {
 
 #[test]
 fn driving_on_the_left_is_driving_on_the_right_in_a_mirror() {
-    let [here, there] = [false, true].map(|m| Net::build(&before_the_mirror(m), 1));
+    mirrored("austin");
+}
+
+/// Streets above and beneath each other: many lanes are closed there, and it has to be the same ones.
+#[test]
+fn flyovers_too_are_the_same_in_a_mirror() {
+    let net = mirrored("hongkong");
+    let up = net.edges.iter().filter(|e| e.bridge && !e.inner).count();
+    println!("{up} streets on bridges, {} lanes and turns closed", net.shut);
+    assert!(up > 10 && net.shut > 50, "{up} streets on bridges, {} lanes and turns closed", net.shut);
+}
+
+/// Compares the streets of a town with those of its mirror image, one by one.
+fn mirrored(town: &str) -> Net {
+    let [here, there] = [false, true].map(|m| Net::build(&before_the_mirror(town, m), 1));
     assert!(here.paths.len() > 700, "{} paths", here.paths.len());
     assert_eq!((here.paths.len(), here.edges.len(), here.shut), (there.paths.len(), there.edges.len(), there.shut));
     for (i, (p, q)) in here.paths.iter().zip(&there.paths).enumerate() {
@@ -211,7 +225,10 @@ fn driving_on_the_left_is_driving_on_the_right_in_a_mirror() {
     for (net, hand) in [(&here, 1.0), (&there, -1.0)] {
         let mut both_ways = 0;
         for s in &net.slots {
-            let near = net.edges.iter().filter(|e| !e.inner).map(|e| (e, net.nearest(e.centre, flat(s.pos)))).min_by(|a, b| a.1.1.total_cmp(&b.1.1));
+            // The one at whose kerb it stands: another may lie nearer, on a bridge above it or where two run close beside each other.
+            let streets = net.edges.iter().filter(|e| !e.inner && !e.bridge && !e.tunnel);
+            let kerb = |(e, (_, d)): &(&Edge, (f32, f32))| (e.half - PARKED * 0.5 - d).abs();
+            let near = streets.map(|e| (e, net.nearest(e.centre, flat(s.pos)))).min_by(|a, b| kerb(a).total_cmp(&kerb(b)));
             let (e, (at, _)) = near.expect("a street");
             let off = dot(sub(flat(s.pos), flat(net.at(e.centre, at))), right(facing(s.heading)));
             if e.oneway == 0 {
@@ -223,6 +240,7 @@ fn driving_on_the_left_is_driving_on_the_right_in_a_mirror() {
         }
         assert!(both_ways > 20, "{both_ways} of {} on streets with two ways", net.slots.len());
     }
+    here
 }
 
 /// Streets on level ground: places with their nodes, class, half width, bridge, tunnel, level.
@@ -316,6 +334,51 @@ fn a_passage_through_a_house_stays_up() {
         let deepest = depths(&Net::build(&city, 1)).iter().flat_map(|t| &t.1).map(|p| p[1]).fold(0.0, f32::max);
         assert_eq!(deepest < 0.01, up, "level {level}, a house of {house} m to each side, {deepest} m down");
     }
+}
+
+/// Where a passage goes on as a tunnel, it is no mouth of it, but still the place from which that one goes down.
+#[test]
+fn a_tunnel_behind_a_passage_starts_where_the_passage_ends() {
+    let mut cell = town(&[
+        (&[(1, -200.0, 0.0), (2, -80.0, 0.0)], 2, 5.0, false, false, 0),
+        (&[(2, -80.0, 0.0), (3, 0.0, 0.0)], 2, 5.0, false, true, 0),
+        (&[(3, 0.0, 0.0), (4, 200.0, 0.0)], 2, 5.0, false, true, -1),
+        (&[(4, 200.0, 0.0), (5, 300.0, 0.0)], 2, 5.0, false, false, 0),
+    ])
+    .cells()
+    .next()
+    .unwrap()
+    .clone();
+    let ring = vec![[-75.0, -20.0], [-5.0, -20.0], [-5.0, 20.0], [-75.0, 20.0]];
+    cell.buildings.push(uni_city::Building { id: 1, rings: vec![ring], base: 0.0, height: 12.0, height_known: true, seed: 1 });
+    let mut city = City::default();
+    city.add(cell);
+    let all = depths(&Net::build(&city, 1));
+    let deepest = |line: &[[f32; 2]]| line.iter().map(|p| p[1]).fold(0.0, f32::max);
+    assert_eq!(all.len(), 2);
+    assert!(deepest(&all[0].1) < 0.01 && deepest(&all[1].1) > 5.9, "{} m and {} m down", deepest(&all[0].1), deepest(&all[1].1));
+    assert!(all[1].1[0][1].abs() < 0.01, "a step of {} m", all[1].1[0][1]);
+}
+
+/// A car that passes at a street's own corner is one that turns there, but not if it passes half a metre and more above.
+#[test]
+fn what_passes_above_a_corner_is_no_car_that_turns_there() {
+    let net = Net::build(
+        &town(&[
+            (&[(1, -100.0, 0.0), (2, 0.0, 0.0)], 2, 5.0, false, false, 0),
+            (&[(2, 0.0, 0.0), (3, 100.0, 0.0)], 2, 5.0, true, false, 1),
+            (&[(2, 0.0, 0.0), (4, 0.0, 100.0)], 2, 5.0, false, false, 0),
+        ]),
+        1,
+    );
+    let mut near = Near::default();
+    (0..net.paths.len() as u32).for_each(|i| near.put(&net, i));
+    let (_, lane) = open(&net).into_iter().find(|(_, p)| p.way != Way::Turn && net.edges[p.from as usize].bridge).expect("a lane on the bridge");
+    let p = points(&net, lane)[lane.n as usize / 2];
+    let corner = net.edges.iter().find(|e| !e.bridge && !e.inner).expect("a street that meets it");
+    let hit = |below: f32, corner: Option<&Edge>| net.driven_over(&near, false, corner, flat(p), p[2] - below);
+    assert_eq!([0.4, 0.6, 2.4, 2.6].map(|d| hit(d, Some(corner))), [false, true, true, false], "metres below, at its corner");
+    assert_eq!([0.4, 0.6, 2.4, 2.6].map(|d| hit(d, None)), [true, true, true, false], "metres below, elsewhere");
 }
 
 /// Bridges for cars over a canal, as in Amsterdam: that a street at a crossing is one takes no pavement away, at any angle.

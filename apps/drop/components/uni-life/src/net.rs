@@ -204,7 +204,7 @@ struct Plan {
 }
 
 /// Width a parked car takes from the street.
-const PARKED: f32 = 2.0;
+pub(crate) const PARKED: f32 = 2.0;
 
 fn plan(half: f32, class: u8, oneway: i8, left: bool) -> Plan {
     let mut plan = plan_right(half, class, oneway);
