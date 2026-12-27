@@ -346,6 +346,29 @@ async function nature(browser, port, stars, b64) {
       const sum = (x, y) => { let s = 0; for (let b = -4; b < 5; b++) for (let a = -4; a < 5; a++) { const k = ((Math.round(y * H) + b) * W + Math.round(x * W) + a) * 4; s += p[k] + p[k + 1] + p[k + 2]; } return s / 243; }, q = [sum(0.4, 0.7), sum(0.6, 0.7), sum(0.4, 0.3), sum(0.6, 0.3)];
       return q[0] > Math.max(q[1], q[2], q[3]) * 1.4 ? "" : `${q}`;
     });
+    // Bare ground from above once more, nothing mapped on it. Only the middle of the picture counts, 80 m each way: no roof stands there.
+    await step("between many houses bare ground is paved, by a farm it stays as it is", () => {
+      const add = (key, dx, roofs) => {
+        const boxes = [[-200, -200, 200, 200, 0, 0], ...roofs.map(([x, y]) => [x, y, x + 20, y + 20, 6, 4])], f = new Float32Array(boxes.length * 36), marks = new Int8Array(f.buffer), data = new Uint16Array(f.buffer), order = [];
+        boxes.forEach(([x0, y0, x1, y1, z, kind], b) => { [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].forEach(([x, y], k) => { const v = b * 4 + k; f.set([x + dx, y, z, x + dx, y], v * 9); marks.set([0, 0, 127, kind], v * 36 + 20); if (kind) data.set([b, z * 10, 0, 0], v * 18 + 12); }); order.push(b * 4, b * 4 + 1, b * 4 + 2, b * 4, b * 4 + 2, b * 4 + 3); });
+        look.addCell(key, { vertices: new Uint8Array(f.buffer), indices: new Uint32Array(order), box: [dx - 200, -200, dx + 200, 200], props: null, cover: null });
+      }, open = ({ roofs = [], beside = null, photo = null, from = "down", at: [x, y] = [0, 0], reach = 24 }) => {
+        look.removeCell("a"); add("flat", 0, roofs); if (beside) add("beside", 400, beside); if (photo) look.setAerial("flat", photo);
+        const p = shot(from); look.removeCell("flat"); look.removeCell("beside"); const metre = H / (520 * Math.tan(0.525)), i0 = Math.round(W / 2 + x * metre), j0 = Math.round(H / 2 + y * metre); let n = 0;   // rows from the bottom, the south
+        for (let j = j0 - reach; j < j0 + reach; j++) for (let i = i0 - reach; i < i0 + reach; i++) { const k = (j * W + i) * 4; if (p[k + 2] < 0.84 * Math.max(p[k], p[k + 1])) n++; }
+        return n / (2 * reach) ** 2;
+      }, sheet = (colour) => { const c = new OffscreenCanvas(256, 256), pen = c.getContext("2d"); pen.fillStyle = colour; pen.fillRect(0, 0, 256, 256); return c; }, town = [];
+      for (let y = -200; y < 200; y += 25) for (let x = -200; x < 200; x += 25) if (x > 44 || x < -64 || y > 44 || y < -64) town.push([x, y]);
+      const none = open({}), farm = open({ roofs: [[90, 90]] }), many = open({ roofs: town }), next = open({ beside: town });
+      // What a photo shows is not weighed: earth stays earth and paving stays paving, however many or few houses stand around, from afar and close by.
+      const earth = open({ roofs: town, photo: sheet("#8a7850") }), slabs = open({ photo: sheet("#777") }), near = [open({ from: "feet" }), open({ from: "feet", photo: sheet("#777") })];
+      // The right way round: houses in the north alone, then in the east alone, each time with a clear square of 68 m among them.
+      const half = (east) => Array.from({ length: 256 }, (_, k) => [(k % 16) * 25 - 200, Math.floor(k / 16) * 25 - 200]).filter(([x, y]) => { const [u, v] = east ? [x + 10, y + 10] : [y + 10, x + 10]; return u > 40 && (Math.abs(u - 115) > 44 || Math.abs(v) > 44); });
+      const sides = [open({ roofs: half(false), at: [0, 115], reach: 12 }), open({ roofs: half(false), at: [0, -115], reach: 12 }), open({ roofs: half(true), at: [115, 0], reach: 12 }), open({ roofs: half(true), at: [-115, 0], reach: 12 })];
+      notes.sides = sides;
+      notes.yards = [none, farm, many, next, earth, slabs, ...near];
+      return none > 0.4 && Math.abs(farm - none) < 0.02 && many < none * 0.4 && Math.abs(next - none) < 0.02 && earth > 0.9 && slabs < 0.1 && near[0] > 0.9 && near[1] < 0.1 && sides[0] < 0.1 && sides[1] > 0.6 && sides[2] < 0.1 && sides[3] > 0.6 ? "" : `${notes.yards} | ${sides}`;
+    });
     await step("signals keep the clock", () => {
       const wrong = [];
       for (const night of [false, true]) for (const { group, offset, t, want } of clock) {
@@ -414,7 +437,7 @@ async function nature(browser, port, stars, b64) {
     return { bad, notes, ran };
   }, { cell: { v: b64(cell.vertices), i: b64(cell.indices), box: cell.box, props: b64(cell.props), cover: b64(cell.cover.pixels) }, models: models.map((m) => ({ kind: m.kind, v: b64(m.vertices), i: b64(m.indices) })), stars: b64(stars), clock, still, W, H,
     town: (() => { const t = town(); return { v: b64(t.vertices), i: b64(t.indices), box: t.box, crowd: b64(crowded(rand, t.box)) }; })(),
-    views: { park: at(NATURE["park-day"]), parkDusk: at(NATURE["park-dusk"]), parkNight: at(NATURE["park-night"]), bank: at(NATURE["bank-day"]), bankDusk: at(NATURE["bank-dusk"]), bankNight: at(NATURE["bank-night"]), bird: at(NATURE["bird-day"]), down: at({ eye: [0, 0, 260], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), signal: at(facing), signalNight: at({ ...facing, sunAlt: -0.5 }), street: at({ ...street, sunAz: 3.35, sunAlt: 0.85 }), streetNight: at({ ...street, sunAz: 5.9, sunAlt: -0.5 }), over: at({ eye: [-40, -290, 60], heading: 0.1, pitch: -0.3, sunAz: 4.2, sunAlt: 0.6 }), away: at({ eye: [0, 330, 10], heading: 0, pitch: 0.1, sunAz: 4.2, sunAlt: 0.6 }) } });
+    views: { park: at(NATURE["park-day"]), parkDusk: at(NATURE["park-dusk"]), parkNight: at(NATURE["park-night"]), bank: at(NATURE["bank-day"]), bankDusk: at(NATURE["bank-dusk"]), bankNight: at(NATURE["bank-night"]), bird: at(NATURE["bird-day"]), down: at({ eye: [0, 0, 260], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), feet: at({ eye: [0, 0, 6], heading: 0, pitch: -1.5707, sunAlt: 0.9, sunAz: 3 }), signal: at(facing), signalNight: at({ ...facing, sunAlt: -0.5 }), street: at({ ...street, sunAz: 3.35, sunAlt: 0.85 }), streetNight: at({ ...street, sunAz: 5.9, sunAlt: -0.5 }), over: at({ eye: [-40, -290, 60], heading: 0.1, pitch: -0.3, sunAz: 4.2, sunAlt: 0.6 }), away: at({ eye: [0, 330, 10], heading: 0, pitch: 0.1, sunAz: 4.2, sunAlt: 0.6 }) } });
   await page.close(); const bad = [...got.bad, ...said.slice(0, 5)];
   console.log(`water, trees and signals: ${JSON.stringify(got.notes, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v))}${bad.length ? `\n  FAILED ${bad.join("\n  FAILED ")}` : ` all ${got.ran} steps passed`}`);
   return bad.length;

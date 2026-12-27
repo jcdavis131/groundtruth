@@ -2,7 +2,7 @@
 // the triangles into tiles so that only what is in view is drawn. Each is done in steps of about a millisecond on a computer.
 const LAMP_EVERY = 32, PLAIN = 100;               // metres; dm from an end that is no crossing
 const SOME = 30_000;                              // indices looked at in one step
-export const TILES = 8, GRID = 2;                 // tiles a side; metres per roof-map square
+export const TILES = 8, GRID = 2, TOWN = 64;      // tiles a side; metres per roof-map square; squares a side of a block's share of roofs
 
 /** Goes through all steps at once and gives what they lead to. */
 export const whole = (steps) => { for (;;) { const { done, value } = steps.next(); if (done) return value; } };
@@ -100,6 +100,27 @@ export function* roofs(f, u16, i8, step, indices) {
     }
   }
   return { x: gx, y: gy, w, h, z };
+}
+
+/** How much of the ground some 150 m around lies under roofs, 255 for all of it: TOWN squares a side over the block, row 0 at the
+    north edge. Only the block's own roofs and ground count, so the share does not fall off at its border. Null without a roof. */
+export function* roofed(roof, box) {
+  const N = TOWN, sx = N / (box[2] - box[0]), sy = N / (box[3] - box[1]), one = GRID * GRID * sx * sy; let a = new Float32Array(N * N), any = false;
+  if (!(sx > 0 && sy > 0 && one < Infinity)) return null;
+  for (let j = 0; j < roof.h; j++) {
+    if (j % 128 === 127) yield;
+    const y = Math.floor((box[3] - (roof.y + j + 0.5) * GRID) * sy); if (y < 0 || y >= N) continue;
+    for (let i = 0; i < roof.w; i++) if (roof.z[j * roof.w + i]) { const x = Math.floor(((roof.x + i + 0.5) * GRID - box[0]) * sx); if (x >= 0 && x < N) { a[y * N + x] += one; any = true; } }
+  }
+  if (!any) return null;
+  yield;
+  for (const [m, s] of [[80, sx], [80, sy], [64, sx], [64, sy]]) {   // the mean over so many metres of a row to either side, turned on its side: twice gives both ways
+    const r = Math.min(N, Math.max(1, Math.round(m * s)));
+    const b = new Float32Array(N * N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const i0 = Math.max(0, i - r), i1 = Math.min(N - 1, i + r); let sum = 0; for (let k = i0; k <= i1; k++) sum += a[j * N + k]; b[i * N + j] = sum / (i1 - i0 + 1); }
+    a = b;
+  }
+  return Uint8Array.from(a, (v) => Math.min(255, Math.round(v * 255)));
 }
 
 /** Reorders triangles into flat things then casters, each by tile. `tiles` holds per tile: first index, count, box. */

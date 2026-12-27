@@ -4,7 +4,7 @@
 //          keep: false gives a cell's vertices back once the graphics card has them; after a lost context the caller then adds its cells again;
 //          onRestored(keys) after a lost context came back: geometry returns by itself, aerial photos at full size must be set again.
 import { createSky, SKY_W, SKY_H } from "./look/sky.js";
-import { GRID, streets, roofs, tile, whole } from "./look/mesh.js";
+import { GRID, TOWN, streets, roofs, roofed, tile, whole } from "./look/mesh.js";
 import { createCityMap, createLampMap, noisePixels, CITY, LAMPS, LAMP_M, LAMP_HEIGHT, NOISE } from "./look/maps.js";
 import { start, ready, texture, seen } from "./look/gl.js";
 import { lampModel } from "./look/lamp.js";
@@ -18,7 +18,7 @@ const QUALITY = {
   medium: { scale: 1, shadow: 2048, rooms: 1, pcf: 9, steps: 7, grow: "1.6", samples: 4, photo: 2048, lampReach: 380, whole: 48, most: 110, sprays: 150, card: 256, cards: 1300, signals: 420 },
   high: { scale: 1, shadow: 2048, rooms: 2, pcf: 9, steps: 9, grow: "1.45", samples: 4, photo: 2048, lampReach: 520, whole: 64, most: 150, sprays: 220, card: 256, cards: 1900, signals: 520 },
 };
-const UNITS = { tNoise: 0, tSky: 1, tShadow: 2, tCity: 3, tLamps: 4, tAerial: 5, tA: 6, tB: 7, tCover: 8, tCrown: 9, tWave: 10, tLeaf: 11, tCard: 12, tCardN: 13 };
+const UNITS = { tNoise: 0, tSky: 1, tShadow: 2, tCity: 3, tLamps: 4, tAerial: 5, tA: 6, tB: 7, tCover: 8, tCrown: 9, tWave: 10, tLeaf: 11, tCard: 12, tCardN: 13, tTown: 14 };
 /** The baked views of a tree: looking down by 0, 45 and 90 degrees; sine, cosine, half width, half height in tree units. */
 const VIEWS = [0, 1, 2].map((k) => { const s = Math.sin(k * Math.PI / 4), c = Math.cos(k * Math.PI / 4); return [s, c, 1.22, 0.60 * c + 1.22 * s]; }), CARDS = new Float32Array(VIEWS.flat());
 const REGATHER = 6;                               // metres the eye may move before the whole trees are chosen again
@@ -150,13 +150,14 @@ export function createLook(gl, options = {}) {
     gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_SHORT, stride, 24);
     c.depthVao = gl.createVertexArray(); gl.bindVertexArray(c.depthVao); gl.bindBuffer(gl.ARRAY_BUFFER, c.buffers[0]); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, c.buffers[1]);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0); gl.bindVertexArray(null);
-    c.wild = c.crowns = c.propVao = c.propBuffer = null; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    c.wild = c.crowns = c.town = c.propVao = c.propBuffer = null; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     if (c.cover) { c.wild = texture(gl, 8, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, c.cover.side, c.cover.side, 0, gl.RGBA, gl.UNSIGNED_BYTE, c.cover.pixels); gl.generateMipmap(gl.TEXTURE_2D); }
     if (c.props) { c.propBuffer = gl.createBuffer(); c.propVao = gl.createVertexArray(); gl.bindVertexArray(c.propVao); gl.bindBuffer(gl.ARRAY_BUFFER, c.propBuffer); gl.bufferData(gl.ARRAY_BUFFER, c.props.bytes, gl.STATIC_DRAW); instances(c.propBuffer); gl.bindVertexArray(null); }
     if (c.shade) { c.crowns = texture(gl, 9, gl.LINEAR, gl.CLAMP_TO_EDGE); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, CROWN, CROWN, 0, gl.RED, gl.UNSIGNED_BYTE, c.shade); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); }
+    if (c.share) { c.town = texture(gl, 14, gl.LINEAR, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, TOWN, TOWN, 0, gl.RED, gl.UNSIGNED_BYTE, c.share); }
     if (options.keep === false) c.bytes = c.indices = null;
   }
-  function dropCell(c) { if (!g || lost || gl.isContextLost()) return; gl.deleteVertexArray(c.vao); gl.deleteVertexArray(c.depthVao); c.buffers.forEach((b) => gl.deleteBuffer(b)); for (const t of [c.photo, c.wild, c.crowns]) if (t) gl.deleteTexture(t); if (c.propVao) { gl.deleteVertexArray(c.propVao); gl.deleteBuffer(c.propBuffer); } }
+  function dropCell(c) { if (!g || lost || gl.isContextLost()) return; gl.deleteVertexArray(c.vao); gl.deleteVertexArray(c.depthVao); c.buffers.forEach((b) => gl.deleteBuffer(b)); for (const t of [c.photo, c.wild, c.crowns, c.town]) if (t) gl.deleteTexture(t); if (c.propVao) { gl.deleteVertexArray(c.propVao); gl.deleteBuffer(c.propBuffer); } }
   function sendAerial(c, image) {
     if (c.photo) gl.deleteTexture(c.photo);
     c.photo = texture(gl, 5, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE); c.photoSize = image.width;
@@ -173,7 +174,7 @@ export function createLook(gl, options = {}) {
   function measure() {
     let t = NOISE * NOISE * 5.34 + SKY_W * SKY_H * 8 + quality.shadow ** 2 * 4 + CITY * CITY * 4 + LAMPS * LAMPS * 4 + WAVES * WAVES * 5.34 + LEAVES * LEAVES * 10.7 + (g?.card ? quality.card ** 2 * 9 * 10.7 : 0), b = sorted.byteLength + F.byteLength, kept = 0;
     if (g?.w) t += g.w * g.h * (g.hdr ? 8 : 4) * (1.35 + (g.samples ? g.samples * 1.5 : 0.5));
-    for (const c of cells.values()) { t += (c.photo ? c.photoBytes : 0) + (c.wild ? c.cover.side ** 2 * 5.34 : 0) + (c.crowns ? CROWN * CROWN : 0); b += c.size + (c.props?.bytes.byteLength ?? 0); if (c.bytes) kept += c.size; }
+    for (const c of cells.values()) { t += (c.photo ? c.photoBytes : 0) + (c.wild ? c.cover.side ** 2 * 5.34 : 0) + (c.crowns ? CROWN * CROWN : 0) + (c.town ? TOWN * TOWN : 0); b += c.size + (c.props?.bytes.byteLength ?? 0); if (c.bytes) kept += c.size; }
     for (const m of [...models.values(), ...plants.values()]) b += m.bytes;
     if (stars0) b += stars0.byteLength;
     counts.textureBytes = Math.round(t); counts.bufferBytes = b + lampCount * 32; counts.keptBytes = kept; counts.lamps = lampCount;
@@ -422,7 +423,7 @@ export function createLook(gl, options = {}) {
     for (let i = 1; i < cellList.length; i++) { const c = cellList[i]; let k = i; while (k > 0 && cellList[k - 1].far > c.far) { cellList[k] = cellList[k - 1]; k--; } cellList[k] = c; }
     for (const c of cellList) {
       bind(5, c.photo ?? g.none); gl.uniform4fv(P.surface.at.uBox, c.box); gl.uniform2f(P.surface.at.uPhoto, c.photo ? 1 : 0, c.photoSize || 1); gl.uniform2f(P.surface.at.uStreet, c.left ? 1 : 0, c.white ? 1 : 0);
-      bind(8, c.wild ?? g.black); bind(9, c.crowns ?? g.black); gl.uniform2f(P.surface.at.uWild, c.wild ? 1 : 0, c.crowns ? 1 : 0);
+      bind(8, c.wild ?? g.black); bind(9, c.crowns ?? g.black); bind(14, c.town ?? g.black); gl.uniform2f(P.surface.at.uWild, c.wild ? 1 : 0, c.crowns ? 1 : 0);
       gl.bindVertexArray(c.vao); tiles(c, vp, false, u[16], u[17]);
     }
     posts(P.prop, vp, false, u[16], u[17]);
@@ -460,7 +461,9 @@ export function createLook(gl, options = {}) {
     const roof = yield* roofs(f, u16, i8, step, ix), under = (x, y) => { const i = Math.floor(x / GRID) - roof.x, j = Math.floor(y / GRID) - roof.y; return i >= 0 && j >= 0 && i < roof.w && j < roof.h && roof.z[j * roof.w + i] > 0; };
     const lamps = yield* streets(f, u16, i8, step, ix, under), cut = yield* tile(f, i8, step, ix), bounds = [Infinity, Infinity, -Infinity, -Infinity];
     for (const { box: b } of cut.tiles) { bounds[0] = Math.min(bounds[0], b[0]); bounds[1] = Math.min(bounds[1], b[1]); bounds[2] = Math.max(bounds[2], b[3]); bounds[3] = Math.max(bounds[3], b[4]); }
-    const c = { key, bytes, indices: cut.indices, size: bytes.byteLength + cut.indices.byteLength, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), left: !!street?.left, white: !!street?.white, roof, lamps, mapped: false, bounds, far: 0, props: null, cover: ground, shade: null, wild: null, crowns: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
+    const c = { key, bytes, indices: cut.indices, size: bytes.byteLength + cut.indices.byteLength, tiles: cut.tiles, box: new Float32Array(box ?? [0, 0, 1, 1]), left: !!street?.left, white: !!street?.white, roof, lamps, mapped: false, bounds, far: 0, props: null, cover: ground, shade: null, wild: null, crowns: null, share: null, town: null, photo: null, photoSize: 0, photoBytes: 0, small: null };
+    yield;
+    c.share = yield* roofed(roof, c.box);
     yield;
     c.props = sortProps(given, c.box);
     yield;

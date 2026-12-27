@@ -3,7 +3,7 @@ import { FRAME, COMMON, LIGHT } from "./glsl-common.js";
 
 /** Goes into the surface program: ground pictures of one cell, and water. */
 export const GROUND = `
-uniform sampler2D tCover, tCrown, tWave; uniform vec2 uWild;   // uWild: cover shown, crowns shown
+uniform sampler2D tCover, tCrown, tWave, tTown; uniform vec2 uWild;   // uWild: cover shown, crowns shown
 vec2 cellUv(vec2 p) { vec2 span = uBox.zw - uBox.xy; return vec2((p.x - uBox.x) / span.x, (uBox.w - p.y) / span.y); }
 // Grass, wood floor, sand, paved. The picture has 4 m squares: they are read a little beside the place, by a wandering
 // amount, and cut by the grain, so an edge runs as edges do and not in steps.
@@ -16,6 +16,8 @@ vec4 coverAt(vec2 p, float fine, vec4 mid, vec4 tiny) {
   float w = 0.10 + min(fine * 0.05, 0.4);
   return smoothstep(0.46 - w, 0.46 + w, c + ((tiny.b - 0.5) * 0.24 + (mid.b - 0.5) * 0.10) * vec4(1.0, 1.0, 1.0, 0.35)) * uWild.x;
 }
+// How much of the ground some 150 m around lies under roofs.
+float roofedAt(vec2 p) { return textureLod(tTown, cellUv(p), 0.0).r; }
 float crownOver(vec2 p) {
   if (uWild.y <= 0.0) return 0.0;
   vec2 u = cellUv(p); return textureLod(tCrown, u, 0.0).r * step(0.0, min(min(u.x, u.y), min(1.0 - u.x, 1.0 - u.y)));
