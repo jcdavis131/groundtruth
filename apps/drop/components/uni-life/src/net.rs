@@ -426,6 +426,11 @@ impl Net {
         (j.since[k] - 2.5, j.until[k] + 2.0)
     }
 
+    /// Is a front bumper `nose` metres along turn `a` where it and turn `b` into the same lane have become one?
+    pub fn joined(&self, a: u32, b: u32, nose: f32) -> bool {
+        nose > self.shared(a, b).1 - 2.0 - JOINED
+    }
+
     /// Seconds a car needs for turn `a`, its front bumper going from `from` to `to` metres along it, when it drives `v` now,
     /// gains `pull` m/s^2 and takes the turn at `care` times the pace meant for it.
     pub fn seconds(&self, a: u32, [from, to]: [f32; 2], v: f32, pull: f32, care: f32) -> f32 {

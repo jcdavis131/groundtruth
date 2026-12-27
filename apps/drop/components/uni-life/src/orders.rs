@@ -80,6 +80,13 @@ fn car(net: &Net, id: u32, turn: u32, front: f32, v: f32) -> Car {
     c
 }
 
+/// The same car one size longer, its front bumper where it was.
+fn longer(net: &Net, c: Car) -> Car {
+    let mut c = Car { kind: 2, s: c.s + SIZE[0][0] - SIZE[2][0], ..c };
+    c.settle(net);
+    c
+}
+
 /// The same car, already let in though it is not yet at the line.
 fn let_in(c: Car) -> Car {
     Car { granted: 0b111, ..c }
@@ -235,6 +242,14 @@ fn who_is_behind_another_waits_for_whoever_that_one_waits_for() {
     let mut one = t(vec![car(&net, 5, a, 9.0, 0.0), car(&net, 6, b, 3.0, 0.0)]);
     assert!(one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "9 waits for 6, who left the same line behind 5, who is to wait for 9");
     assert!(!one.goes_round(&net, 9, other, &[order(5, 9), order(9, 6)]));
+    // Side by side, the rear bumpers count: 5 is longer than 6 and its front one ahead, but its rear one further back.
+    let mut one = t(vec![longer(&net, car(&net, 5, a, 9.5, 0.0)), car(&net, 6, b, 9.0, 0.0)]);
+    assert!(one.goes_round(&net, 9, other, &[order(5, 9), order(9, 6)]), "9 waits for 5, who lets 6 drive on, who is to wait for 9");
+    assert!(!one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "6 waits for nobody");
+    // Nor does it help 6, who left the line behind 5, that it was agreed that 6 drives first.
+    let mut one = t(vec![car(&net, 5, a, 9.0, 0.0), car(&net, 6, b, 3.0, 0.0)]);
+    one.orders = vec![Order { first: 6, by: b, then: 5, on: a, at: 20.0 }];
+    assert!(one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "9 waits for 6, who is still behind 5, who is to wait for 9");
     // Two ways into one lane: 5 has less of its way left.
     let (a, b, ..) = *all.iter().find(|p| ends(p.0).0 != ends(p.1).0 && ends(p.0).1 == ends(p.1).1).unwrap();
     let other = all.iter().map(|p| p.0).find(|t| ends(*t).1 != ends(a).1 && ends(*t).0 != ends(a).0 && ends(*t).0 != ends(b).0).unwrap();
@@ -242,9 +257,25 @@ fn who_is_behind_another_waits_for_whoever_that_one_waits_for() {
     let mut one = t(vec![car(&net, 5, a, left(a, 2.0), 0.0), car(&net, 6, b, left(b, 9.0), 0.0)]);
     assert!(one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "9 waits for 6, who comes into the lane behind 5, who is to wait for 9");
     assert!(!one.goes_round(&net, 9, other, &[order(5, 9), order(9, 6)]));
-    // But not if it was agreed that 6 drives first after all: then 6 waits for nobody, and 9 may wait for 6.
-    one.orders = vec![Order { first: 6, by: b, then: 5, on: a, at: left(a, 1.0) }];
-    assert!(!one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "6 goes before 5, though 5 has less of the way left");
+    // But not if it was agreed that 6 drives first after all and 5 waits where 6 can still pass: then 9 may wait for 6.
+    let into = |p: &&(u32, u32, (f32, f32), (f32, f32))| ends(p.0).0 != ends(p.1).0 && ends(p.0).1 == ends(p.1).1;
+    let from = |a: u32, b: u32| net.shared(a, b).1 - 6.0;
+    let room = |p: &(u32, u32, (f32, f32), (f32, f32))| from(p.0, p.1).min(left(p.1, left(p.0, from(p.0, p.1)) + 8.0));
+    let (a, b, ..) = *all.iter().filter(into).max_by(|p, q| room(p).total_cmp(&room(q))).unwrap();
+    let one_from = from(a, b);
+    let other = all.iter().map(|p| p.0).find(|t| ends(*t).1 != ends(a).1 && ends(*t).0 != ends(a).0 && ends(*t).0 != ends(b).0).unwrap();
+    // Where 5 stands, where it is to wait, and whether 6 has to wait for it there. It may still be on its way to that place.
+    for (now, at, waits) in [(-0.5, -0.5, false), (0.5, 0.5, true), (-3.0, 0.5, true)] {
+        let (now, at) = (one_from + now, one_from + at);
+        let mut one = t(vec![car(&net, 5, a, now, 0.0), car(&net, 6, b, left(b, left(a, now) + 7.0), 0.0)]);
+        assert!(one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]), "nothing agreed: 5 has less of the way left");
+        one.orders = vec![Order { first: 6, by: b, then: 5, on: a, at }];
+        assert_eq!(
+            one.goes_round(&net, 9, other, &[order(6, 9), order(9, 5)]),
+            waits,
+            "5 is at {now} m and waits at {at} m, the ways are one from {one_from} m on"
+        );
+    }
     // Whoever asks stands behind 7, who was let in from the same lane.
     let mut one = t(vec![car(&net, 7, a, 3.0, 0.0)]);
     one.orders = vec![order(8, 7)];
@@ -383,6 +414,69 @@ fn of_any_three_let_in_nobody_waits_for_whoever_waits_for_them() {
     println!("{tried} threes, {other} of them a circle, {deepest} m deep at the most");
     assert!(tried > 200 && other > 50);
     assert_eq!(deepest, 0.0);
+}
+
+/// When streets change, two cars that stood in two of them can find themselves side by side on ways from one line. Then whoever's
+/// rear bumper is further back lets the other drive on, also where their own front one is ahead, as that of a longer car can be.
+#[test]
+fn of_two_side_by_side_the_one_whose_rear_is_further_back_waits() {
+    let (city, mut net) = square();
+    let all = pairs(&net);
+    let ends: Vec<(u32, u32)> = net.paths.iter().map(|p| (p.from, p.to)).collect();
+    let meet = |a: u32, b: u32| all.iter().any(|p| (p.0, p.1) == (a, b));
+    let turns: std::collections::BTreeSet<u32> = all.iter().map(|p| p.0).collect();
+    let mut tried = 0;
+    // 1 and 2 come from one line and go to two streets. 3 comes from elsewhere and crosses the ways of both.
+    for (a, b) in turns.iter().flat_map(|a| turns.iter().map(move |b| (*a, *b))).filter(|(a, b)| ends[*a as usize].0 == ends[*b as usize].0 && a != b) {
+        for c in turns.iter().filter(|c| ends[**c as usize].0 != ends[a as usize].0 && meet(**c, a) && meet(**c, b)) {
+            for step in 0..60 {
+                let (two, three) = ((step % 6) as f32 * 3.0 + 0.5, (step / 6) as f32 * 3.0 - 7.0);
+                let one = two + 0.4;
+                // How far each still is from where they meet the others.
+                let left = |x: (u32, f32), y: u32| net.shared(x.0, y).0 - x.1;
+                let to = [left((a, one), *c), left((b, two), *c), left((*c, three), a), left((*c, three), b)];
+                // As only two of them would settle it, 2 would let 3 go and 3 would let 1 go, who has to wait for 2.
+                if to.iter().any(|d| *d < 0.5) || to[1] <= to[3] || to[2] <= to[0] {
+                    continue;
+                }
+                let cars = vec![longer(&net, car(&net, 1, a, one, 0.0)), car(&net, 2, b, two, 0.0), let_in(car(&net, 3, *c, three, 0.0))];
+                let mut t = only(&net, cars);
+                t.agree(&net, &[]);
+                tried += 1;
+                run(&mut t, &mut net, &city, 60.0, |_| ());
+                assert!(t.holds.is_empty(), "all three are through, {a} {b} {c}: {:?} {:?}", t.holds, t.orders);
+            }
+        }
+    }
+    println!("{tried} threes");
+    assert!(tried > 20);
+}
+
+/// Of two who come into one lane from two sides 2 is nearer to it but stands, and 1 comes fast. That 1 drives first closes no
+/// circle, though 2 is ahead of them: 2 waits aside.
+#[test]
+fn whoever_can_no_longer_stop_drives_before_one_who_stands_nearer_to_their_lane() {
+    let (city, mut net) = square();
+    let ends: Vec<(u32, u32)> = net.paths.iter().map(|p| (p.from, p.to)).collect();
+    let mut tried = 0;
+    for (a, b, there, place) in pairs(&net) {
+        if ends[a as usize].0 == ends[b as usize].0 || ends[a as usize].1 != ends[b as usize].1 {
+            continue;
+        }
+        // 1 is 2 m from where it would have to wait, 2 half a metre.
+        let (one, two) = (there.0 - 2.0, place.0 - 0.5);
+        if one < 1.0 || two < 1.0 || net.paths[b as usize].len - two > net.paths[a as usize].len - one - 1.0 {
+            continue;
+        }
+        let mut t = only(&net, vec![car(&net, 1, a, one, 6.0), car(&net, 2, b, two, 0.0)]);
+        t.agree(&net, &[]);
+        assert!(t.orders.len() == 1 && t.orders[0].first == 1, "{a} and {b}: {:?}", t.orders);
+        tried += 1;
+        run(&mut t, &mut net, &city, 60.0, |_| ());
+        assert!(t.holds.is_empty(), "both are through, {a} {b}: {:?}", t.holds);
+    }
+    println!("{tried} twos");
+    assert!(tried > 5);
 }
 
 /// 1 goes before 2 and 2 before 3, as agreed. 3 can no longer stop before the way of 1, who can: but if 1 waited they would all
@@ -881,6 +975,27 @@ fn whoever_has_no_street_left_goes_with_it() {
     assert!(!t.cars.iter().any(|c| c.id == 1), "its street is gone");
     let c = t.cars.iter().find(|c| c.id == 2).expect("the other one drives on");
     assert!(dist(flat(c.now.pos), flat(was)) < 0.5 && c.v > 5.0);
+}
+
+/// Whoever slides over to a lane that lies elsewhere now does not glide sideways: they move by half a metre a second more than
+/// they drive at the most.
+#[test]
+fn nobody_glides_to_their_lane() {
+    let (_, before) = moved_aside(0.0, 3.0);
+    let mut most = 0.0f32;
+    for aside in [1.0f32, 3.0, 6.0] {
+        for v in [0.0f32, 3.0, 10.0] {
+            let (city, mut net) = moved_aside(aside, 3.0);
+            let mut t = only(&before, vec![eastward(&before, 0, 60.0, v)]);
+            t.rebuilt(&before, &net, &mut Rng::new(1));
+            for _ in 0..90 {
+                let was = t.cars[0].now.pos;
+                t.step(&mut net, &city, Sight { at: [0.0; 3] }, &[], &mut Rng::new(1), 1.0 / 30.0);
+                most = most.max(dist(flat(t.cars[0].now.pos), flat(was)) * 30.0 - t.cars[0].v);
+            }
+        }
+    }
+    assert!((0.45..0.51).contains(&most), "{most} m/s more than they drove");
 }
 
 /// What is left of a change fades while a car drives. One that has to wait stood where its lane had been, often enough on the

@@ -9,7 +9,7 @@
 //! crates/nantes-life/src/traffic.rs at commit 6d39514.
 
 use crate::math::*;
-use crate::net::{AMBER, BRAKE, GREEN, JOINED, NONE, Net, Way};
+use crate::net::{AMBER, BRAKE, GREEN, NONE, Net, Way};
 use uni_city::City;
 
 pub const KINDS: usize = 4;
@@ -699,19 +699,24 @@ impl Traffic {
             };
             self.orders.iter().filter(|o| o.then == who).for_each(|o| add(o.first));
             for mine in self.holds.iter().filter(|h| h.car == who) {
-                let Some((_, nose)) = self.nose(net, mine) else { continue };
+                let Some((me, nose)) = self.nose(net, mine) else { continue };
                 let p = &net.paths[mine.turn as usize];
                 for h in self.holds.iter().filter(|h| h.car != who) {
-                    // Whoever goes first by agreement does not wait for the other, though that one may be ahead.
-                    if self.orders.iter().any(|o| (o.first, o.by, o.then, o.on) == (who, mine.turn, h.car, h.turn)) {
-                        continue;
-                    }
                     let q = &net.paths[h.turn as usize];
                     if (q.from != p.from && q.to != p.to) || q.junction != p.junction {
                         continue;
                     }
-                    let ahead = |n: f32| if q.from == p.from { n > nose } else { q.len - n < p.len - nose };
-                    if self.nose(net, h).is_some_and(|(_, n)| ahead(n)) {
+                    let Some((it, n)) = self.nose(net, h) else { continue };
+                    // As in `drive`. On ways from one line it is the rear bumpers that count. Of two that come into one lane, who
+                    // is ahead there hides the other, but whoever goes first by agreement does not wait for one who stands
+                    // aside for them, only for one who stands where the two ways have become one.
+                    let ahead = if q.from == p.from {
+                        n - it.len() > nose - me.len()
+                    } else {
+                        let aside = |o: &Order| (o.first, o.by, o.then, o.on) == (who, mine.turn, h.car, h.turn) && !net.joined(h.turn, mine.turn, n.max(o.at));
+                        q.len - n < p.len - nose && !self.orders.iter().chain(trial).any(aside)
+                    };
+                    if ahead {
                         add(h.car);
                     }
                 }
@@ -861,7 +866,7 @@ impl Traffic {
                     let Some((o, nose)) = self.nose(net, h) else { continue };
                     let l = net.paths[h.turn as usize].len;
                     let gap = begin + p.len - front - (l - h.s);
-                    if nose > net.shared(h.turn, own).1 - 2.0 - JOINED && gap > -1.5 {
+                    if net.joined(h.turn, own, nose) && gap > -1.5 {
                         a = a.min(follow(c.v, want, gap.max(0.05), o.v, GAP, pull));
                         hard = hard.min((gap - 0.3).max(0.0));
                     }
@@ -947,7 +952,11 @@ impl Traffic {
             c.spin = (c.spin + ds / SIZE[c.kind as usize][3]).rem_euclid(std::f32::consts::TAU);
             (c.still, c.waited) = if c.v < 0.1 { (c.still + dt, c.waited + dt) } else { (0.0, 0.0) };
             // Over some metres on the way, over some seconds where it stands: beside its lane it is in the way of others.
-            let keep = (-ds / 7.0 - dt / 4.0).exp();
+            // But never so fast that it moves half a metre a second more than it drives.
+            let (off, on) = (flat(c.shift), mul(facing(c.now.heading - c.twist), ds));
+            let (most, with) = (ds + 0.5 * dt, dot(on, off));
+            let part = (with + (with * with + dot(off, off) * (most * most - ds * ds)).sqrt()) / dot(off, off).max(1e-9);
+            let keep = (-ds / 7.0 - dt / 4.0).exp().max(1.0 - part);
             c.shift = c.shift.map(|x| x * keep);
             c.twist *= keep;
             while c.n > 1 && c.s >= net.paths[c.route[0] as usize].len {
