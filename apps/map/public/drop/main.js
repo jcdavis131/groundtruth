@@ -283,6 +283,8 @@ export async function start({ search = location.search, wasm = null, createLook 
   let centre = null;
   let flat = false;
   let redo = [];
+  /** How many of them the renderer has refused one after another. */
+  let refused = 0;
   const facts = { osm: new Set(), heights: null, heightGaps: false, unmeasured: false, cutShort: false, thinned: false, photo: new Set(), sky: null };
   const count = (state) => { let n = 0; for (const c of cells.values()) if (c.state === state) n++; return n; };
 
@@ -457,23 +459,25 @@ export async function start({ search = location.search, wasm = null, createLook 
       if (cell === centre && !arrival.over) land(cell);
     } catch (error) {
       making = null;
+      if (!cell.newer) return notBuilt(cell, error);
       console.error(error);
-      // The reply may be in the cache by now: the next try must not get it from there.
-      cell.fresh = true;
-      if (cell.newer) {
-        // The engine did not take the better reply, so the block it was meant for still stands, and stays.
-        [cell.newer, cell.state, cell.again] = [null, "in", performance.now() + later(cell.tries++)];
-        return;
-      }
-      cell.reply = null;
-      if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
-      if (cell === centre && !arrival.over) stopCentre(cell, `This place could not be built. ${error.message}`, false);
-      else {
-        putOff(cell, 0, false);
-        cell.why = NOT_BUILT;
-        notice(whyNot(cell), true);
-      }
+      // The engine did not take the better reply, so the block it was meant for still stands, and stays.
+      [cell.fresh, cell.newer, cell.state, cell.again] = [true, null, "in", performance.now() + later(cell.tries++)];
     }
+  }
+  /** The engine or the renderer did not take a block: it leaves both, and is tried again later. */
+  function notBuilt(cell, error) {
+    console.error(error);
+    // A better reply may be on its way for it.
+    cell.stop?.abort();
+    // The reply may be in the cache by now: the next try must not get it from there.
+    [cell.fresh, cell.reply, cell.newer] = [true, null, null];
+    if (cell.standing) { cell.standing = false; engine.removeCell(cell.cx, cell.cy); look.removeCell(cell.key); }
+    if (cell === centre && !arrival.over) return stopCentre(cell, `This place could not be built. ${error.message}`, false);
+    putOff(cell, 0, false);
+    cell.why = NOT_BUILT;
+    // Of several, the one underfoot matters most.
+    notice(whyNot([...cells.values()].find((c) => c.why === NOT_BUILT && !c.standing && inside(c.box)) ?? cell), true);
   }
   /** The cell to make next: of those whose reply is there the one the engine wants most, and what stands already and comes anew after them. */
   function nextToMake() {
@@ -486,7 +490,14 @@ export async function start({ search = location.search, wasm = null, createLook 
   function heavyWork(ms) {
     if (redo.length) {
       const cell = redo.pop();
-      if (cell.standing) for (const steps = make(cell, cell.reply); !steps.next().done;);
+      try {
+        if (cell.standing) for (const steps = make(cell, cell.reply); !steps.next().done;);
+        refused = 0;
+      } catch (error) {
+        // A renderer that takes nothing any more is no matter for one block: the page stops and offers a Reload.
+        if (++refused >= 3) throw error;
+        notBuilt(cell, error);
+      }
       return "whole";
     }
     if (!making) {
@@ -886,7 +897,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     } catch (error) {
       console.error(error);
       // An engine that has trapped fails at every call from then on.
-      if (++faults >= 3) giveUp();
+      if (++faults >= 3 || refused >= 3) giveUp();
     }
   }
   function giveUp() {
@@ -903,6 +914,8 @@ export async function start({ search = location.search, wasm = null, createLook 
   function reloadOnly(words) {
     input.free();
     shut();
+    // It may still say that something is being tried again.
+    $("notice").hidden = true;
     tell(words);
     hint(words, Infinity, "Reload", reload);
   }
@@ -951,7 +964,6 @@ export async function start({ search = location.search, wasm = null, createLook 
     if (dead || document.hidden) return;
     gone = true;
     if (!arrival.over) return stopped(NO_PICTURE, { retry: reload, label: "Reload" });
-    $("notice").hidden = true;
     reloadOnly(NO_PICTURE);
   }
   view.addEventListener("webglcontextlost", dropped);
@@ -975,6 +987,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     // The one that was being made begins again: part of it was meant for the lost picture.
     if (making) { making.cell.state = "ready"; making = null; }
     redo = [...cells.values()].filter((c) => c.standing).sort((a, b) => inside(a.box) - inside(b.box));
+    refused = 0;
     for (const c of cells.values()) if (c.photo === "in") { c.photo = "none"; c.photoSize = 0; }
     lost = false;
     $("notice").hidden = true;
