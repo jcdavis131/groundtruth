@@ -1015,7 +1015,9 @@ impl Traffic {
         while i < self.cars.len() {
             let c = &self.cars[i];
             let d = sight.far(c.now.pos);
-            let ended = (c.n == 1 && c.leaving(net, sight) && c.front() > net.paths[c.route[0] as usize].len - 1.0)
+            // One that is lost knows only streets that are gone: nothing about its way can be asked.
+            let ended = c.lost
+                || (c.n == 1 && c.leaving(net, sight) && c.front() > net.paths[c.route[0] as usize].len - 1.0)
                 || (c.still > 1.0 && c.n == 1 && net.turns_from(c.route[0]).all(|t| net.paths[t as usize].closed));
             let gone = c.lost || d > FAR || ((ended || c.still > 90.0) && (d > SEEN + 5.0 || sight.hidden(city, c.now.pos, c.len() * 0.5, 1.6)));
             if gone {

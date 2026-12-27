@@ -975,6 +975,13 @@ fn whoever_has_no_street_left_goes_with_it() {
     assert!(!t.cars.iter().any(|c| c.id == 1), "its street is gone");
     let c = t.cars.iter().find(|c| c.id == 2).expect("the other one drives on");
     assert!(dist(flat(c.now.pos), flat(was)) < 0.5 && c.v > 5.0);
+    // All of them gone, as when the only block there makes way before the next one is whole.
+    // It had not chosen yet where to go at the end of its street.
+    let (bare, mut none) = town(&[], 3.0);
+    t.cars.iter_mut().for_each(|c| c.n = 1);
+    t.rebuilt(&net, &none, &mut Rng::new(1));
+    t.step(&mut none, &bare, Sight { at: [0.0, 20.0, 0.0] }, &[], &mut Rng::new(1), 1.0 / 30.0);
+    assert!(t.cars.is_empty());
 }
 
 /// Whoever slides over to a lane that lies elsewhere now does not glide sideways: they move by half a metre a second more than
