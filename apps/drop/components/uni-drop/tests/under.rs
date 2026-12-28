@@ -58,7 +58,8 @@ fn far(a: [f32; 3], b: [f32; 3]) -> f32 { (a[0] - b[0]).hypot(a[1] - b[1]) }
 struct Road<'a>(&'a City, f32);
 impl World for Road<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.under_wheels(x, y, self.1) }
-    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_wheels(x, y, z, r) } }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_out(x, y, z, r) } }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32) -> [f32; 2] { self.0.push_wheels(x, y, z, under, r) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
     fn headroom(&self, x: f32, y: f32, z: f32, r: f32) -> Option<f32> { self.0.headroom(x, y, z, r) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.0.hanging_top(x, y, z) }
@@ -346,6 +347,76 @@ fn a_low_part_of_a_larger_building_is_a_step_or_a_wall_by_its_own_ground() {
         let most = drive(&city, &mut p, 8, &|_| 0.0);
         assert!(most < 0.36 && p.pos[1] < -5.0, "kind {kind} at a wall in a hollow: {most} m more than it drove, to {:?}", p.pos);
     }
+}
+
+/// A bridge over the middle of the cell on ground that climbs to the east, 260 m long, and below it a part of a building, or nothing.
+fn bridge(climb: f64, slab: Option<Slab>) -> City {
+    let line = |x: f64| { let g = frame().to_geo([x, 0.0]); format!("[{:.8},{:.8}]", g[0], g[1]) };
+    let road = |id: u32, a: f64, b: f64, over: bool| format!(
+        r#"{{"id":"osm:way:{id}","nodeIds":[{id},{}],"coordinates":[{},{}],"highway":"residential","oneway":"both","bridge":{over},"tunnel":false,"level":{}}}"#,
+        id + 1, line(a), line(b), if over { "1" } else { "null" }
+    );
+    let roads = format!(r#""roads":[{}]"#, [road(1, -190.0, -130.0, false), road(2, -130.0, 130.0, true), road(3, 130.0, 190.0, false)].join(","));
+    let mut city = City::default();
+    let text = scene(slab.as_slice(), As::Parts).replace(r#""roads":[]"#, &roads);
+    city.add(parse_cell(&mut frame(), key(), text.as_bytes(), Some(terrain(|x, _| climb * x).as_bytes())).unwrap());
+    city
+}
+/// Whoever turns and backs about on a bridge has an end of the car out over its edge again and again. What is wholly below the bridge there,
+/// standing or hanging, is not what the car meets: it goes as it goes without it, picture by picture.
+#[test]
+fn what_is_below_a_bridge_is_nothing_to_a_car_on_it() {
+    let mut seed = 5u64;
+    let mut dice = move |a: f64, b: f64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); a + (b - a) * ((seed >> 33) as f64 / (1u64 << 31) as f64) };
+    let (mut runs, mut over_the_edge) = ([0; 4], [0; 4]);
+    for case in 0..240 {
+        let (kind, hangs, climb) = (case % 4, case / 4 % 2 == 1, if case / 8 % 2 == 0 { 0.0 } else { dice(-0.16, 0.16) });
+        let bare = bridge(climb, None);
+        let deck = |x: f64| f64::from(bare.under_wheels(x as f32, 0.0, 99.0).unwrap());
+        let (x, y, w, d) = (dice(-90.0, 90.0), dice(-10.0, 10.0), dice(2.0, 40.0), dice(2.0, 30.0));
+        let low = (0..=60).map(|i| x + (0.5 * w + 7.0) * (i as f64 / 30.0 - 1.0)).filter(|x| x.abs() < 129.0).map(deck).fold(f64::MAX, f64::min);
+        // Its top is a hand's breadth to 3 m below the lowest deck near it, and is measured from its lowest ground.
+        let ground = climb * (x - 0.5 * w * climb.signum());
+        let top = low - dice(0.1, if case % 3 == 0 { 0.4 } else { 3.0 }) - ground;
+        let from = if hangs { 0.4 * top } else { 0.0 };
+        if top < 0.6 { continue; }
+        let with = bridge(climb, Some(([x - 0.5 * w, y - 0.5 * d, x + 0.5 * w, y + 0.5 * d], from, top)));
+        let b = &with.cells().next().unwrap().buildings[0];
+        assert!(b.part && f64::from(b.from) == f64::from(from as f32));
+        if f64::from(b.base + b.height) > low - 0.05 { continue; } // raised over the hill
+        let half = with.cells().next().unwrap().roads.iter().find(|r| r.bridge).unwrap().half_width + 2.2;
+        let at = [(x + dice(-0.5, 0.5) * (w + 8.0)).clamp(-120.0, 120.0) as f32, dice(-1.5, 1.5) as f32];
+        let heading = (dice(-1.0, 1.0) + std::f64::consts::FRAC_PI_2 * dice(-1.0, 1.0).signum()) as f32;
+        let mut cars = [&bare, &with].map(|city| {
+            let pos = [at[0], at[1], city.under_wheels(at[0], at[1], 99.0).unwrap()];
+            let mut p = Player::new(pos, heading);
+            p.enter(Car { pos, heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: kind as u8 });
+            p
+        });
+        let (mut ahead, mut side) = (0.0, 0.0);
+        runs[kind] += 1;
+        let mut out = false;
+        for k in 0..60 * 8 {
+            if k % 50 == 0 {
+                ahead = if was_speed(&cars[0]) > 4.0 { -0.5 } else { (dice(0.15, 0.7) * dice(-1.0, 1.5).signum()) as f32 };
+                side = dice(-1.0, 1.0) as f32;
+            }
+            let was = cars[1].pos;
+            for (p, city) in cars.iter_mut().zip([&bare, &with]) { p.step(&Road(city, p.pos[2]), &Input { ahead, side, ..Default::default() }, DT); }
+            // Until a wheel leaves the bridge.
+            let car = cars[0].car.unwrap();
+            let [track, base] = [[1.56, 2.8], [1.64, 2.86], [1.7, 3.5], [2.1, 6.4]][kind];
+            let (s, c) = car.heading.sin_cos();
+            let place = |lx: f32, ly: f32| [car.pos[0] + s * ly + c * lx, car.pos[1] + c * ly - s * lx];
+            let on = |[x, y]: [f32; 2]| x.abs() < 129.5 && y.abs() < half - 0.02;
+            if ![[-0.5, 0.5], [0.5, 0.5], [-0.5, -0.5], [0.5, -0.5]].iter().all(|&[x, y]| on(place(x * track, y * base))) { break; }
+            let long = [4.7, 4.75, 5.7, 12.0][kind];
+            out |= !on(place(0.0, 0.5 * long)) || !on(place(0.0, -0.5 * long));
+            assert_eq!(cars[1].pos, cars[0].pos, "case {case}, kind {kind}, picture {k}: from {was:?}, {:?} from {} to {} under a deck of {low} m", b.stop, b.base + b.from, b.base + b.height);
+        }
+        over_the_edge[kind] += out as u32;
+    }
+    assert!(runs.iter().all(|n| *n > 25) && over_the_edge.iter().all(|n| *n > 8), "{runs:?} drives, {over_the_edge:?} with an end over the edge");
 }
 
 /// Made-up places over hills full of slabs, some on legs, some low and hardly above the ground: whoever runs, jumps and drives about in

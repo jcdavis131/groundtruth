@@ -27,8 +27,6 @@ const OVER: f32 = 2.5;
 
 /// What is at most this high above the ground is a step. It is less than what feet step over, for the ground is measured every few metres.
 pub(crate) const LOW: f32 = STEP - 0.1;
-/// The middle of a car may be this much higher than its ends.
-const LONG: f32 = 2.5;
 
 /// Who asks for room: how high a wall has to be to stop them, how wide they are, and whether water stops them.
 #[derive(Clone, Copy)]
@@ -36,8 +34,8 @@ struct Who {
     floor: f32,
     r: f32,
     damp: bool,
-    /// For one of the circles of a car, the ground under it: parts of buildings may be lower than the car is long on a slope.
-    under: Option<f32>,
+    /// What has its top at most this high is below them, unless it is a house: their feet and half a metre, or how high a car is carried here.
+    under: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -75,8 +73,6 @@ struct Slot {
     widest: f32,
     /// Is there anything with a lower edge in the air?
     hanging: bool,
-    /// Or anything else that is no ordinary house?
-    parts: bool,
     banks: Vec<Bank>,
     bank_bins: Bins,
 }
@@ -113,7 +109,6 @@ impl Slot {
             wall_bins: Bins::build(&wall_lines, false),
             body_bins: Bins::build(&bodies, true),
             hanging: cell.buildings.iter().any(|b| b.from > 0.0),
-            parts: cell.buildings.iter().any(|b| b.stop != Stop::House),
             widest: cell.paths.iter().map(|p| p.half_width).fold(0.0, f32::max),
             piece_bins,
             paths,
@@ -155,8 +150,8 @@ impl Who {
         match stop {
             Stop::House => top > self.floor,
             Stop::Step => false,
-            Stop::Wall => top > self.under.unwrap_or(self.floor),
-            Stop::Head => top > self.under.unwrap_or(self.floor) && low < self.floor + HEAD,
+            Stop::Wall => top > self.under,
+            Stop::Head => top > self.under && low < self.floor + HEAD,
         }
     }
 }
@@ -406,21 +401,21 @@ impl City {
     /// Nearest place where a circle with its feet at `z` is clear of every wall that rises more than 0.5 m above `z`,
     /// and of water: shores count as low walls, and so do the sides of a bridge over water for someone on it.
     pub fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
-        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), None)
+        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), z + STEP)
     }
-    /// The same for one of the circles of a car, `z` being the height of its middle. What is lower than a house stops the circle by the
-    /// ground under it: a bus on a slope would have its front over a low wall before its middle has come down to it.
-    pub fn push_wheels(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
-        let under = self.slots.iter().any(|s| s.parts).then(|| self.under_wheels(x, y, z).unwrap_or(z).max(z - LONG));
+    /// The same for one of the circles of a car, `z` being the height of its middle and `under` the height at which its wheels carry it here.
+    /// What is lower than a house stops the circle by that: a bus on a slope would have its front over a low wall before its middle has come
+    /// down to it, and what is wholly below a bridge is not in the way of a car whose end reaches out over the edge.
+    pub fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32) -> [f32; 2] {
         self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), under)
     }
     /// The same for walls alone.
     pub fn push_walls(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
-        self.push(x, y, z, radius, false, None)
+        self.push(x, y, z, radius, false, z + STEP)
     }
-    fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: Option<f32>) -> [f32; 2] {
+    fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32) -> [f32; 2] {
         let p = [x, y];
-        if !(x.is_finite() && y.is_finite() && z.is_finite() && radius.is_finite()) {
+        if !(x.is_finite() && y.is_finite() && z.is_finite() && under.is_finite() && radius.is_finite()) {
             return p;
         }
         let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under };

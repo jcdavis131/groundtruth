@@ -441,3 +441,79 @@ fn a_car_under_a_beam_that_is_too_low_gets_out_downhill() {
     drive(&mut p, -0.7);
     assert!(p.pos[1] < 10.0, "out again: {:?}", p.pos);
 }
+
+/// A bridge to the north, 6 m up where it begins, which may climb and is as wide as told, over level land; it notes what is asked about the
+/// circles of a car.
+struct Span {
+    half: f32,
+    climb: f32,
+    asked: std::cell::RefCell<Vec<[f32; 4]>>,
+}
+impl World for Span {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> {
+        Some(if x.abs() < self.half { 6.0 + self.climb * y } else { 0.0 })
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, _: f32) -> [f32; 2] {
+        self.asked.borrow_mut().push([x, y, z, under]);
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn every_end_of_a_car_is_measured_by_where_its_wheels_carry_it() {
+    let north = std::f32::consts::FRAC_PI_2;
+    // Standing across a bridge that is hardly wider than its wheels are apart: both ends are out over the edge, and it does not matter how deep it is there.
+    for (kind, base, long) in [(0, 2.8, 4.7), (1, 2.86, 4.75), (2, 3.5, 5.7), (3, 6.4, 12.0)] {
+        for climb in [0.0, 0.12] {
+            let w = Span { half: 0.5 * base + 0.2, climb, asked: Default::default() };
+            let mut p = Player::new([0.0, 0.0, 6.0], north);
+            p.enter(Car { pos: [0.0, 0.0, 6.0], heading: north, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+            (0..40).for_each(|_| p.step(&w, &Input::default(), 1.0 / 60.0));
+            let asked = w.asked.take();
+            let out = asked.iter().map(|a| a[0].abs()).fold(0.0, f32::max);
+            assert!(out > 0.5 * long - 0.5, "kind {kind}: asked no further out than {out} m");
+            let over = asked.iter().map(|[_, y, _, under]| under - 6.0 - climb * y).fold([f32::MAX, f32::MIN], |m, d| [m[0].min(d), m[1].max(d)]);
+            // A quarter of a metre is for the kerb that may be under one of its wheels.
+            assert!(over[0] > 0.249 && over[1] < 0.251, "kind {kind} on a bridge that climbs {climb}: {over:?} m over it");
+        }
+    }
+    // Along the slope its nose is as much higher and its tail as much lower as the road is there.
+    let w = Span { half: 9.0, climb: 0.3, asked: Default::default() };
+    let mut p = Player::new([0.0, 0.0, 6.0], 0.0);
+    p.enter(Car { pos: [0.0, 0.0, 6.0], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 3 });
+    (0..40).for_each(|_| p.step(&w, &Input { brake: true, ..Default::default() }, 1.0 / 60.0));
+    let asked = w.asked.take();
+    let [low, high] = asked.iter().fold([f32::MAX, f32::MIN], |m, a| [m[0].min(a[3]), m[1].max(a[3])]);
+    assert!(high - low > 0.3 * 10.5, "from {low} to {high}");
+    let over = asked.iter().map(|[_, y, _, under]| under - 6.0 - 0.3 * y).fold([f32::MAX, f32::MIN], |m, d| [m[0].min(d), m[1].max(d)]);
+    assert!(over[0] > 0.249 && over[1] < 0.251, "{over:?} m over the slope");
+    // Over the side of the bridge it goes and falls. As long as a wheel is on it the middle is measured where it is, and in the air at most a metre
+    // lower.
+    let w = Span { half: 9.0, climb: 0.0, asked: Default::default() };
+    let mut p = Player::new([0.0, 0.0, 6.0], north);
+    p.enter(Car { pos: [0.0, 0.0, 6.0], heading: north, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let mut below = [0.0f32; 2];
+    while p.pos[2] > 2.0 {
+        w.asked.borrow_mut().clear();
+        p.step(&w, &Input { ahead: 0.5, ..Default::default() }, 1.0 / 60.0);
+        // Its rear wheels are 1.4 m behind the middle.
+        let air = if p.pos[0] < 9.0 + 1.3 {
+            0
+        } else if p.pos[0] > 9.0 + 1.7 {
+            1
+        } else {
+            continue;
+        };
+        for [_, _, z, under] in w.asked.borrow().iter().filter(|a| (a[0] - p.pos[0]).abs() < 0.4) {
+            below[air] = below[air].max(z - under);
+        }
+        assert!(p.pos[0] < 60.0, "it never fell");
+    }
+    assert!(below[0] < 0.1 && (0.5..1.0).contains(&below[1]), "at most {below:?} m below itself");
+}

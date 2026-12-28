@@ -6,6 +6,11 @@ pub trait World {
     fn ground(&self, x: f32, y: f32) -> Option<f32>;
     /// Nearest free position for an upright circle against walls taller than `z + 0.5`.
     fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2];
+    /// The same for one of the circles of a car whose middle is at `z`: its wheels carry it at `under` there. Whatever is lower than a
+    /// house may be over the one and not over the other.
+    fn push_wheels(&self, x: f32, y: f32, z: f32, _under: f32, radius: f32) -> [f32; 2] {
+        self.push_out(x, y, z, radius)
+    }
     /// Share of the way from `from` to `to` that is free of walls and ground, 0..1.
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32;
     /// How high the feet of a circle now at `z` can rise before its head meets something that hangs above it, `None`
@@ -31,9 +36,14 @@ impl Safe<'_> {
 
     /// How far a circle has to move to be clear, `None` when it already is.
     pub fn push(&self, x: f64, y: f64, z: f64, radius: f64) -> Option<[f64; 2]> {
-        let (fx, fy) = (x as f32, y as f32);
-        let [a, b] = self.0.push_out(fx, fy, z as f32, radius as f32);
-        let d = [f64::from(a) - f64::from(fx), f64::from(b) - f64::from(fy)];
+        Self::way(x as f32, y as f32, self.0.push_out(x as f32, y as f32, z as f32, radius as f32))
+    }
+    /// The same for a circle of a car, see `World::push_wheels`.
+    pub fn push_wheels(&self, x: f64, y: f64, z: f64, under: f64, radius: f64) -> Option<[f64; 2]> {
+        Self::way(x as f32, y as f32, self.0.push_wheels(x as f32, y as f32, z as f32, under as f32, radius as f32))
+    }
+    fn way(x: f32, y: f32, [a, b]: [f32; 2]) -> Option<[f64; 2]> {
+        let d = [f64::from(a) - f64::from(x), f64::from(b) - f64::from(y)];
         (d[0].is_finite() && d[1].is_finite() && d[0].hypot(d[1]) > 1e-4).then_some(d)
     }
 

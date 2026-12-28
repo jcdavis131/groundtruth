@@ -331,6 +331,30 @@ impl Rig {
         moved
     }
 
+    /// How much a road at these heights under the wheels climbs along the car and to its right.
+    fn slope(r: &[f64; 4], s: &Spec) -> [f64; 2] {
+        [(r[0] + r[1] - r[2] - r[3]) / (2.0 * s.base), (r[1] + r[3] - r[0] - r[2]) / (2.0 * s.track)]
+    }
+
+    /// Where its wheels carry the car: how high in its middle, and how much that climbs along it and to its right. Its ends reach out over
+    /// the edge of a bridge while the wheels are on it, and what lies under such an end is not what the car stands on. A wheel in the air is
+    /// as low as the body lets it hang.
+    fn carried(&self, s: &Spec) -> [f64; 3] {
+        // Metres below its place in the car where a wheel hangs while others touch, and where one is looked for when none does.
+        const HANG: f64 = 0.5;
+        const AIR: f64 = 1.0;
+        // One wheel on a kerb tips all of it: the far corner of a bus would be 0.08 m lower than the road that it stands on.
+        const TIP: f64 = 0.25;
+        let least = if self.squash.iter().any(|&q| q > 0.0) { HANG } else { AIR };
+        let (up, over) = (self.pitch.sin(), self.roll.sin());
+        let road = [0, 1, 2, 3].map(|n| {
+            let [x, y] = Self::spot(s, n);
+            self.road[n].max(self.at[2] + y * up - x * over - least)
+        });
+        let [along, right] = Self::slope(&road, s);
+        [road.iter().sum::<f64>() / 4.0 + TIP, along, right]
+    }
+
     /// Largest useful wheel angle: enough to reach the tyres' limit, not so much that full lock is a crash.
     fn lock(s: &Spec, v: f64) -> f64 {
         ((s.base * G * s.grip / (v * v).max(1.0)).atan() + 0.096).min(s.lock)
@@ -351,10 +375,7 @@ impl Rig {
         self.spin += vf / s.wheel * dt;
 
         let idle = i.ahead.abs() < 0.02 || i.hand && i.ahead < 0.02;
-        let slope = [
-            (self.road[0] + self.road[1] - self.road[2] - self.road[3]) / (2.0 * s.base),
-            (self.road[1] + self.road[3] - self.road[0] - self.road[2]) / (2.0 * s.track),
-        ];
+        let slope = Self::slope(&self.road, s);
         let holding = idle && pace < 0.35 && self.turn.abs() < 0.4 && self.squash.iter().filter(|&&q| q > 0.0).count() >= 2 && slope[0].hypot(slope[1]) < 0.6;
         if holding && self.still > 60 && !bumped && self.steer == i.steer {
             return;
@@ -562,12 +583,13 @@ impl Rig {
     /// The circle deepest in a wall: where it is in the car's frame turned to the world, the way out, and its radius.
     fn worst(&self, w: &Safe, s: &Spec) -> Option<([f64; 2], [f64; 2], f64)> {
         let (sn, cs) = self.heading.sin_cos();
+        let [middle, along, right] = self.carried(s);
         let mut out: Option<([f64; 2], [f64; 2], f64)> = None;
         let mut n = 0;
         while let Some(([lx, ly], r)) = Self::circle(s, n) {
             n += 1;
             let arm = [sn * ly + cs * lx, cs * ly - sn * lx];
-            let Some(d) = w.push(self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], r) else { continue };
+            let Some(d) = w.push_wheels(self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], middle + along * ly + right * lx, r) else { continue };
             if out.is_none_or(|o| d[0].hypot(d[1]) > o.1[0].hypot(o.1[1])) {
                 out = Some((arm, d, r))
             }
@@ -608,7 +630,7 @@ impl Rig {
                 return;
             }
         }
-        if let Some(d) = w.push(self.at[0], self.at[1], self.at[2], s_reach) {
+        if let Some(d) = w.push_wheels(self.at[0], self.at[1], self.at[2], self.at[2], s_reach) {
             self.at[0] += d[0];
             self.at[1] += d[1];
         }
