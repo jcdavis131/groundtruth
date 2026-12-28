@@ -306,6 +306,36 @@ fn under_a_long_viaduct_you_stay_on_the_land_below() {
     assert!(p.pos[2].abs() < 0.1, "{:?}", p.pos);
 }
 
+/// Knows of a bridge across the road, 6 m up, but not what lies below it.
+struct Overhead(Cell<f32>);
+impl World for Overhead {
+    fn ground(&self, _: f32, y: f32) -> Option<f32> {
+        Some(if (20.0..32.0).contains(&y) { DECK_AT } else { 0.0 })
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, _: f32, under: f32, _: f32) -> [f32; 2] {
+        self.0.set(self.0.get().max(under));
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn a_car_under_a_bridge_is_measured_by_the_road_that_it_came_on() {
+    for kind in 0..4 {
+        let w = Overhead(Cell::new(0.0));
+        let mut p = driver([0.0; 3], 0.0, 9.0, kind);
+        for _ in 0..60 * 8 {
+            p.step(&w, &Input { ahead: 0.3, ..Default::default() }, 1.0 / 60.0);
+        }
+        assert!(p.pos[1] > 45.0 && w.0.get() < 0.5, "kind {kind} at {:?} was measured at {} m", p.pos, w.0.get());
+    }
+}
+
 #[test]
 fn host_writes_that_do_not_fit_together() {
     let w = open();
