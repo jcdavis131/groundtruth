@@ -44,7 +44,7 @@ impl World for Streets<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { if self.driving { self.city.under_wheels(x, y, self.z) } else { self.city.surface(x, y, self.z) } }
     fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
         // A circle this thin is a question about walls and roofs: the shore has neither.
-        if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
+        if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else if self.driving { self.city.push_wheels(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
     }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
     fn headroom(&self, x: f32, y: f32, z: f32, radius: f32) -> Option<f32> { self.city.headroom(x, y, z, radius) }

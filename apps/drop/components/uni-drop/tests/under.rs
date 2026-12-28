@@ -58,7 +58,7 @@ fn far(a: [f32; 3], b: [f32; 3]) -> f32 { (a[0] - b[0]).hypot(a[1] - b[1]) }
 struct Road<'a>(&'a City, f32);
 impl World for Road<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.under_wheels(x, y, self.1) }
-    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_out(x, y, z, r) } }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_wheels(x, y, z, r) } }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
     fn headroom(&self, x: f32, y: f32, z: f32, r: f32) -> Option<f32> { self.0.headroom(x, y, z, r) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.0.hanging_top(x, y, z) }
@@ -68,10 +68,12 @@ fn city(slabs: &[Slab], how: As, height: impl Fn(f64, f64) -> f64) -> City {
     city.add(parse_cell(&mut frame(), key(), scene(slabs, how).as_bytes(), Some(terrain(height).as_bytes())).unwrap());
     city
 }
-fn driver(city: &City, at: [f32; 2]) -> Player {
+fn driver(city: &City, at: [f32; 2]) -> Player { at_the_wheel(city, at, 0.0, 0) }
+/// Of a sedan, an SUV, a van or a bus.
+fn at_the_wheel(city: &City, at: [f32; 2], heading: f32, kind: u8) -> Player {
     let pos = [at[0], at[1], city.ground(at[0], at[1]).unwrap()];
-    let mut p = Player::new(pos, 0.0);
-    p.enter(Car { pos, heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let mut p = Player::new(pos, heading);
+    p.enter(Car { pos, heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
     p
 }
 
@@ -224,6 +226,69 @@ fn whoever_flies_lands_on_what_hangs_and_does_not_rise_into_it() {
     assert!((p[2] - (8.0 - ROOM)).abs() < 0.05 && p[0].hypot(p[1]) < 0.1, "from below one gets to the underside: {p:?}");
 }
 
+/// A bus is 12 m long: on a slope its front is over a low wall before its middle has come down to it, and its rear is still on a step when
+/// the ground has taken its middle below.
+#[test]
+fn low_parts_beside_a_slope_throw_no_car_whatever_its_length() {
+    let pi = std::f32::consts::PI;
+    let (mut over, mut stopped) = ([0; 4], [0; 4]);
+    for kind in 0..4u8 { for fall in [0.1, 0.4] { for (from, top) in [(0.0, 0.4), (0.0, 0.6), (0.0, 1.5), (0.0, 2.4), (0.25, 0.7), (0.25, 2.0)] { for way in 0..4 { for turn in [0.0f32, 0.6] {
+        // Down on to it, down from it, and along above it and below it.
+        let (at, start, heading, hill): ([f64; 4], [f32; 2], f32, Box<dyn Fn(f64, f64) -> f64>) = match way {
+            0 => ([-30.0, -30.0, 30.0, 0.0], [0.0, 30.0], pi + turn, Box::new(move |_, y| fall * y.max(0.0))),
+            1 => ([-30.0, 0.0, 30.0, 16.0], [0.0, 30.0], pi + turn, Box::new(move |_, y| fall * y.min(0.0))),
+            2 => ([-20.0, -40.0, -8.0, 40.0], [0.0, 30.0], pi + turn, Box::new(move |_, y| fall * y)),
+            _ => ([8.0, -40.0, 20.0, 40.0], [0.0, -30.0], turn, Box::new(move |x, _| fall * x)),
+        };
+        let city = city(&[(at, from, top)], As::Parts, hill);
+        let mut p = at_the_wheel(&city, start, heading, kind);
+        for k in 0..540 {
+            let (was, speed) = (p.pos, was_speed(&p));
+            p.step(&Road(&city, was[2]), &Input { ahead: 1.0, ..Default::default() }, DT);
+            let more = far(was, p.pos) - speed.max(was_speed(&p)) * DT;
+            assert!(more < 0.36, "kind {kind}, slab from {from} to {top}, fall {fall}, way {way}, turn {turn}, picture {k}: {more} m more than it drove, from {was:?} to {:?}", p.pos);
+        }
+        // The first way ends on level ground: a step is driven over, anything higher is not.
+        if way == 0 && turn == 0.0 { *if p.pos[1] < -10.0 { &mut over } else { &mut stopped }.get_mut(kind as usize).unwrap() += if top == 0.4 { 1 } else { 100 }; }
+    } } } } }
+    assert_eq!((over, stopped), ([2; 4], [1000; 4]), "steps driven over and walls that stopped them, for each kind");
+}
+
+/// The same in the whole game: somebody takes a car from the street and drives it down on to a low terrace.
+#[test]
+fn a_car_from_the_street_stops_at_a_low_terrace() {
+    let hill = |_: f64, y: f64| 0.4 * (y - 6.0).max(0.0);
+    let turn_to = |from: f32, to: f32| (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    for top in [0.6, 1.0] {
+        let f = frame();
+        let line: Vec<String> = [-140.0, -40.0, 40.0, 140.0].iter().map(|&x| { let g = f.to_geo([x, 50.0]); format!("[{:.8},{:.8}]", g[0], g[1]) }).collect();
+        let road = format!(r#""roads":[{{"id":"osm:way:900","nodeIds":[1,2,3,4],"coordinates":[{}],"highway":"residential","oneway":"both","bridge":false,"tunnel":false,"level":null}}]"#, line.join(","));
+        let scene = scene(&[([-150.0, -40.0, 150.0, 0.0], 0.0, top)], As::Parts).replace(r#""roads":[]"#, &road);
+        let c = key().centre();
+        let mut d = Drop::open(c[0], c[1], 0.0, NOON).unwrap();
+        d.cell_add(key(), scene.as_bytes(), Some(terrain(hill).as_bytes())).unwrap();
+        for _ in 0..420 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+        for k in 0..60 * 120 {
+            let p = d.player().pos;
+            let near = d.movers().iter().filter(|m| m.kind < 10.0).map(|m| [m.pos[0] - p[0], m.pos[1] - p[1]]).min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+            let Some(to) = near else { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); continue };
+            let turn = turn_to(d.player().heading, to[0].atan2(to[1])).clamp(-0.2, 0.2);
+            d.step(DT, button::RUN | if k % 20 == 0 && to[0].hypot(to[1]) < 4.4 { button::ACTION } else { 0 }, 1.0, 0.0, turn, 0.0, 0.0);
+            if d.player().car.is_some() { break; }
+        }
+        assert!(d.player().car.is_some(), "no car on the street");
+        // South, down the hill.
+        for k in 0..60 * 40 {
+            let (was, speed, heading) = (d.player().pos, was_speed(d.player()), d.player().car.map_or(0.0, |c| c.heading));
+            d.step(DT, 0, 1.0, (2.0 * turn_to(heading, std::f32::consts::PI)).clamp(-1.0, 1.0), 0.0, 0.0, 0.0);
+            let more = far(was, d.player().pos) - speed.max(was_speed(d.player())) * DT;
+            assert!(more < 0.36, "terrace of {top} m, picture {k}: {more} m more than it drove, from {was:?} to {:?}", d.player().pos);
+        }
+        let y = d.player().pos[1];
+        assert!((0.9..9.0).contains(&y), "terrace of {top} m: the car ends at {:?}", d.player().pos);
+    }
+}
+
 /// Made-up places over hills full of slabs, some on legs, some low and hardly above the ground: whoever runs, jumps and drives about in
 /// them never moves further in a picture than they went, and never ends inside something.
 #[test]
@@ -231,7 +296,7 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
     let mut seed = 7u64;
     let mut dice = move || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((seed >> 33) as f64 / (1u64 << 31) as f64).fract() };
     let (mut walked, mut driven, mut low, mut within) = (0.0f32, 0.0f32, 0, 0);
-    for place in 0..24 {
+    for place in 0..40 {
         let how = [As::Houses, As::Parts][place % 2];
         // Where it is nearly level, what is low stays a step and is walked and driven over.
         let steep = [1.0, 1.0, 0.1][place % 3];
@@ -240,8 +305,8 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
         for _ in 0..90 {
             let (x, y) = (dice() * 200.0 - 100.0, dice() * 200.0 - 100.0);
             let (w, h, from) = (4.0 + dice() * 30.0, 4.0 + dice() * 30.0, 1.0 + dice() * 5.0);
-            // Both begin in the middle, which stays free.
-            if x < 4.0 && x + w > -10.0 && y < 4.0 && y + h > -4.0 { continue; }
+            // Both begin in the middle, which stays free for a bus.
+            if x < 4.0 && x + w > -10.0 && y < 8.0 && y + h > -8.0 { continue; }
             slabs.push(([x, y, x + w, y + h], from, from + 0.2 + dice() * 6.0));
             if dice() < 0.3 { slabs.push(([x, y, x + 1.5, y + h], 0.0, from)); }
             if dice() < 0.3 { slabs.push(([x + w, y, x + w + 6.0, y + h], 0.0, 0.1 + dice() * (0.2 + 1.3 * steep))); }
@@ -256,14 +321,15 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
             let step = far(was, now);
             // Who drops past the edge of a roof is put beside it: by no more than half a body.
             assert!(step < 5.0 * 1.08 * DT + 0.35, "place {place}, picture {k}: {step} m from {was:?} to {now:?}");
-            let q = d.city().push_walls(now[0], now[1], now[2], 0.05);
+            // What is shown follows the feet softly, and may be a centimetre above them.
+            let q = d.city().push_walls(now[0], now[1], now[2] - 0.015, 0.05);
             assert!((q[0] - now[0]).hypot(q[1] - now[1]) < 0.15, "place {place}, picture {k}: inside something at {now:?}");
             low += d.city().headroom(now[0], now[1], now[2], 0.35).is_some_and(|top| top - now[2] < 0.3) as usize;
             within += (d.city().push_walls(now[0], now[1], now[2] - 0.5, 0.02) != [now[0], now[1]]) as usize;
             walked += step;
         }
         let city = city(&slabs, how, hill);
-        let mut p = driver(&city, [0.0, 0.0]);
+        let mut p = at_the_wheel(&city, [0.0, 0.0], 0.0, (place / 2 % 4) as u8);
         let mut steer = 0.0;
         for k in 0..60 * 60 {
             if k % 50 == 0 { steer = (dice() * 2.0 - 1.0) as f32; }
@@ -276,5 +342,5 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
             driven += step;
         }
     }
-    assert!(walked > 24.0 * 60.0 && driven > 24.0 * 40.0 && low > 1000 && within > 100, "walked {walked} m, drove {driven} m, {low} pictures with a low ceiling, {within} over or on something low");
+    assert!(walked > 40.0 * 60.0 && driven > 40.0 * 40.0 && low > 1000 && within > 100, "walked {walked} m, drove {driven} m, {low} pictures with a low ceiling, {within} over or on something low");
 }

@@ -1,5 +1,5 @@
 //! Turns the two site replies into a cell.
-use crate::city::STEP;
+use crate::city::{LOW, STEP};
 use crate::cover::{Painter, channel};
 use crate::ground::{Grid, Survey};
 use crate::index::{closest, dist2};
@@ -548,14 +548,11 @@ fn relief(rings: &[Vec<[f32; 2]>], ground: impl Fn(f32, f32) -> f32) -> (f32, f3
 /// The top of what need not rise a storey above the ground, such as a step or a terrace. One walks over it where it is low; if the
 /// ground then falls away until it is a wall, somebody would be inside of it. So it is made a wall all round.
 fn wall(rings: &[Vec<[f32; 2]>], top: f32, ground: impl Fn(f32, f32) -> f32) -> f32 {
-    /// So high above the feet it may be a wall already: between two measured points the ground is a little lower, and a car sinks into its
-    /// springs.
-    const HIGH: f32 = STEP - 0.1;
     /// Points across an outline, at most, and the metres between them, at least.
     const MOST: f32 = 16.0;
     const APART: f32 = 6.0;
     let (mut low, high) = relief(rings, &ground);
-    if top <= low + HIGH {
+    if top <= low + LOW {
         // Low all round. In the middle the ground may still be lower.
         let corners = || rings[0].iter();
         let (from, to) = corners().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
@@ -564,16 +561,14 @@ fn wall(rings: &[Vec<[f32; 2]>], top: f32, ground: impl Fn(f32, f32) -> f32) -> 
             let at = |axis: usize, k: usize| from[axis] + (to[axis] - from[axis]) * (k as f32 + 0.5) / many[axis] as f32;
             let (x, y) = (at(0, i), at(1, j));
             let z = ground(x, y);
-            if top > z + HIGH && inside(rings, x, y) {
+            if top > z + LOW && inside(rings, x, y) {
                 low = z;
                 break;
             }
         }
     }
-    // A car on the uphill side is higher in its middle than at its bumper.
-    let steep = ((high - low) * 0.5).clamp(0.0, 0.5);
-    let least = high + ROAD_LIFT + KERB_HEIGHT + STEP + 0.05 + steep;
-    if top > low + HIGH && top < least { least } else { top }
+    let least = high + ROAD_LIFT + KERB_HEIGHT + STEP + 0.05;
+    if top > low + LOW && top < least { least } else { top }
 }
 
 /// Local points of a list of coordinates; none when one of them is nowhere near the cell.

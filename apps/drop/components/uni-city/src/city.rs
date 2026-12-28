@@ -5,7 +5,7 @@ use crate::poly::inside;
 use crate::props::Crossing;
 use crate::streets::Way;
 use crate::water::{Bank, FREEBOARD, banks};
-use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, together};
+use crate::{Building, Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, together};
 use std::collections::HashMap;
 
 /// How far inside a new cell its ground is bent to meet a neighbour already loaded, metres.
@@ -24,12 +24,20 @@ const STEP_UP: f32 = 0.34;
 /// Feet this far above the bank are over the water, not in it.
 const OVER: f32 = 2.5;
 
+/// A low part up to this height is a step for feet and for wheels; every higher one has been made a wall all along. It is less than what
+/// feet step over: between two measured points the ground is a little lower.
+pub(crate) const LOW: f32 = STEP - 0.1;
+/// The middle of a car may be this much higher than its ends.
+const LONG: f32 = 2.5;
+
 /// Who asks for room: how high a wall has to be to stop them, how wide they are, and whether water stops them.
 #[derive(Clone, Copy)]
 struct Who {
     floor: f32,
     r: f32,
     damp: bool,
+    /// For one of the circles of a car, the ground under it: parts of buildings may be lower than the car is long on a slope.
+    under: Option<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,6 +74,8 @@ struct Slot {
     widest: f32,
     /// Is there anything with a lower edge in the air?
     hanging: bool,
+    /// Or anything else that may be lower than a house?
+    parts: bool,
     banks: Vec<Bank>,
     bank_bins: Bins,
 }
@@ -102,6 +112,7 @@ impl Slot {
             wall_bins: Bins::build(&wall_lines, false),
             body_bins: Bins::build(&bodies, true),
             hanging: cell.buildings.iter().any(|b| b.from > 0.0),
+            parts: cell.buildings.iter().any(|b| b.part || b.from > 0.0),
             widest: cell.paths.iter().map(|p| p.half_width).fold(0.0, f32::max),
             piece_bins,
             paths,
@@ -124,17 +135,26 @@ impl Slot {
     fn water(&self, x: f32, y: f32) -> Option<f32> {
         if self.cell.has_water() && self.holds(x, y) { self.cell.water(x, y) } else { None }
     }
-    fn solid_at(&self, p: F2, floor: f32) -> Option<u32> {
+    fn solid_at(&self, p: F2, who: Who) -> Option<u32> {
         self.body_bins.point(p).iter().copied().find(|&k| {
             let b = &self.cell.buildings[k as usize];
-            b.base + b.height > floor && (b.from <= 0.0 || b.base + b.from < floor + HEAD) && inside(&b.rings, p[0], p[1])
+            let high = who.under.map_or(b.base + b.height > who.floor, |g| in_the_way(b, who.floor, g));
+            high && (b.from <= 0.0 || b.base + b.from < who.floor + HEAD) && inside(&b.rings, p[0], p[1])
         })
     }
     /// Is this wall in the way of whoever steps over nothing higher than `floor`?
     #[inline]
-    fn stops(&self, w: &Wall, floor: f32) -> bool {
-        w.top > floor && (w.low < floor + HEAD || self.cell.buildings[w.building as usize].from <= 0.0)
+    fn stops(&self, w: &Wall, who: Who) -> bool {
+        let of = || &self.cell.buildings[w.building as usize];
+        let high = who.under.map_or(w.top > who.floor, |g| in_the_way(of(), who.floor, g));
+        high && (w.low < who.floor + HEAD || of().from <= 0.0)
     }
+}
+
+/// Does this building reach high enough to stop a circle of a car that has the ground `under` it?
+fn in_the_way(b: &Building, floor: f32, under: f32) -> bool {
+    let top = b.base + b.height;
+    if b.part || b.from > 0.0 { b.height > LOW && top > under } else { top > floor }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -371,24 +391,30 @@ impl City {
     /// Nearest place where a circle with its feet at `z` is clear of every wall that rises more than 0.5 m above `z`,
     /// and of water: shores count as low walls, and so do the sides of a bridge over water for someone on it.
     pub fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
-        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()))
+        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), None)
+    }
+    /// The same for one of the circles of a car, `z` being the height of its middle. What is lower than a house stops the circle by the
+    /// ground under it: a bus on a slope would have its front over a low wall before its middle has come down to it.
+    pub fn push_wheels(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
+        let under = self.slots.iter().any(|s| s.parts).then(|| self.under_wheels(x, y, z).unwrap_or(z).max(z - LONG));
+        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), under)
     }
     /// The same for walls alone.
     pub fn push_walls(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
-        self.push(x, y, z, radius, false)
+        self.push(x, y, z, radius, false, None)
     }
-    fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool) -> [f32; 2] {
+    fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: Option<f32>) -> [f32; 2] {
         let p = [x, y];
         if !(x.is_finite() && y.is_finite() && z.is_finite() && radius.is_finite()) {
             return p;
         }
-        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp };
+        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under };
         if self.free(p, who) {
             return p;
         }
         // One wall or one outer corner: the way straight out is the nearest.
         let shore = if damp { self.ashore(p, who) } else { None };
-        let out = match (self.straight_out(p, who.floor, who.r), shore) {
+        let out = match (self.straight_out(p, who), shore) {
             (None, None) => return p,
             // Both have to be left behind, so the longer way is the least there is.
             (Some(a), Some(b)) => {
@@ -412,14 +438,14 @@ impl City {
     }
 
     fn free(&self, p: F2, who: Who) -> bool {
-        let Who { floor, r, damp } = who;
+        let Who { r, damp, .. } = who;
         let keep = (r - 1e-3).max(0.0);
         // Most places asked about in a row of buildings are inside one, and that is the quicker question.
-        self.slots.iter().all(|s| s.solid_at(p, floor).is_none())
+        self.slots.iter().all(|s| s.solid_at(p, who).is_none())
             && self.slots.iter().all(|s| {
                 s.wall_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
                     let w = &s.walls[k as usize];
-                    !s.stops(w, floor) || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
+                    !s.stops(w, who) || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
                 })
             })
             && (!damp || self.dry(p, who))
@@ -527,7 +553,8 @@ impl City {
         }
     }
 
-    fn straight_out<'a>(&'a self, p: F2, floor: f32, r: f32) -> Option<F2> {
+    fn straight_out<'a>(&'a self, p: F2, who: Who) -> Option<F2> {
+        let r = who.r;
         let mut best: Option<(f32, F2, &'a Wall)> = None;
         let mut take = |w: &'a Wall| {
             let Wall { a, b, .. } = *w;
@@ -539,7 +566,7 @@ impl City {
         };
         let mut within = false;
         for s in &self.slots {
-            if let Some(k) = s.solid_at(p, floor) {
+            if let Some(k) = s.solid_at(p, who) {
                 within = true;
                 // Walls are stored building by building.
                 let first = s.walls.partition_point(|w| w.building < k);
@@ -550,7 +577,7 @@ impl City {
             for s in &self.slots {
                 s.wall_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
                     let w = &s.walls[k as usize];
-                    if s.stops(w, floor) {
+                    if s.stops(w, who) {
                         take(w);
                     }
                     true
@@ -571,7 +598,7 @@ impl City {
 
     /// Tries every place where the circle rests against one or two of the walls close by, and keeps the nearest free one.
     fn squeeze(&self, p: F2, who: Who, least: f32, shore: Option<F2>) -> Option<F2> {
-        let Who { floor, r, damp } = who;
+        let Who { floor, r, damp, .. } = who;
         let reach = least + 2.0 * r + 2.0;
         let enough = (least - 0.01).max(0.0).powi(2);
         const MOST: usize = 48;
@@ -603,7 +630,7 @@ impl City {
             let (lo, hi) = ([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach]);
             s.wall_bins.near(lo, hi, |k| {
                 let w = &s.walls[k as usize];
-                take(w.a, w.b, s.stops(w, floor))
+                take(w.a, w.b, s.stops(w, who))
             });
             if damp {
                 // The dry side of a shore is on its right, as the outside of a wall is.
