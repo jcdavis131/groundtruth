@@ -97,6 +97,42 @@ fn nobody_waits_to_cross_in_the_mouth_of_another_street() {
 }
 
 #[test]
+fn nobody_waits_to_cross_where_a_car_passes_over_them() {
+    for city in [austin(), before_the_mirror("hongkong", false)] {
+        let net = Net::build(&city, 1);
+        let ways = open(&net);
+        let mut seen = 0;
+        for (i, e) in net.edges.iter().enumerate().filter(|(_, e)| !e.inner) {
+            for (at_b, side) in [(false, 1.0), (false, -1.0), (true, 1.0), (true, -1.0)].into_iter().filter(|(b, _)| e.cross[usize::from(*b)]) {
+                let s = net.corner(i as u32, at_b);
+                let (q, z) = (net.beside(i as u32, s, side, crate::net::KERB), net.at(e.centre, s)[2]);
+                seen += 1;
+                for (w, p) in &ways {
+                    let (near, away) = net.nearest(*w, q);
+                    if away > 3.0 || (net.at(*w, near)[2] - z).abs() > 2.5 {
+                        continue;
+                    }
+                    // Every car but a bus, both its axles on the way, a hand's breadth at a time. In a bend a corner of the long
+                    // van may brush them: they step aside from that.
+                    for (kind, [long, wide, base, _]) in crate::cars::SIZE[..3].iter().enumerate() {
+                        let brush = if kind == 2 { 0.12 } else { 0.0 };
+                        let mut m = (near - long).max(base * 0.5);
+                        while m < (near + long).min(p.len - base * 0.5) {
+                            let (r, f) = (flat(net.at(*w, m - base * 0.5)), flat(net.at(*w, m + base * 0.5)));
+                            let body = (mul(add(r, f), 0.5), heading(sub(f, r)), long * 0.5, wide * 0.5);
+                            let over = overlap(body, (q, 0.0, 0.05, 0.05));
+                            assert!(over <= brush, "a car {kind} on way {w} passes {over} m over {q:?}, where people wait to cross street {i}");
+                            m += 0.1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 400, "only {seen} places to cross from");
+    }
+}
+
+#[test]
 fn looking_in_squares_finds_what_asking_every_path_finds() {
     let city = austin();
     let net = Net::build(&city, 1);
@@ -408,6 +444,30 @@ fn the_crossing_at_the_end_of_a_bridge_closes_no_pavement() {
     }
 }
 
+/// Cars that drive metres beneath a kerb, wherever the tunnel lies, pass over nobody who waits there.
+#[test]
+fn a_tunnel_beneath_a_crossing_keeps_nobody_from_crossing() {
+    let crosses = |beneath: Option<f32>| {
+        let y = beneath.unwrap_or(0.0);
+        let tunnel = [(6, -400.0, y), (7, 400.0, y)];
+        let mut streets: Vec<Plan> = vec![
+            (&[(1, 0.0, 0.0), (2, 0.0, 150.0)], 3, 4.0, false, false, 0),
+            (&[(1, 0.0, 0.0), (3, 0.0, -150.0)], 3, 4.0, false, false, 0),
+            (&[(1, 0.0, 0.0), (4, 150.0, 0.0)], 3, 4.0, false, false, 0),
+            (&[(1, 0.0, 0.0), (5, -150.0, 0.0)], 3, 4.0, false, false, 0),
+        ];
+        if beneath.is_some() {
+            streets.push((&tunnel, 3, 4.0, false, true, -1));
+        }
+        Net::build(&town(&streets), 1).edges.iter().filter(|e| !e.tunnel).map(|e| e.cross).collect::<Vec<_>>()
+    };
+    let without = crosses(None);
+    assert!(without.len() == 4 && without.iter().all(|c| c[0]), "{without:?}");
+    for y in -15..=15 {
+        assert_eq!(crosses(Some(y as f32)), without, "with a tunnel {y} m to the north");
+    }
+}
+
 /// Where a road on stilts forks and its arms go on side by side, the pavement of one would lie on the carriageway of the other.
 #[test]
 fn nobody_walks_between_the_arms_of_a_fork_of_bridges() {
@@ -570,4 +630,46 @@ fn a_crossing_of_thirty_one_streets_keeps_its_turns() {
         let widest = net.junctions.iter().max_by_key(|j| j.ends.len()).unwrap();
         assert_eq!((widest.ends.len(), !widest.turns.is_empty()), (arms as usize, kept));
     }
+}
+
+#[test]
+fn no_turn_leaves_or_reaches_its_lane_by_turning_on_the_spot() {
+    let bend = |u: P2, d: P2| cross(u, d).atan2(dot(u, d)).abs();
+    for city in [austin(), before_the_mirror("hongkong", false)] {
+        let net = Net::build(&city, 1);
+        let turns: Vec<_> = open(&net).into_iter().filter(|(_, p)| p.way == Way::Turn && p.n > 1).collect();
+        assert!(turns.len() > 300);
+        for (i, p) in turns {
+            let line = points(&net, p);
+            let leg = |k: usize| sub(flat(line[k + 1]), flat(line[k]));
+            let off = [bend(net.along(p.from, net.paths[p.from as usize].len), leg(0)), bend(leg(line.len() - 2), net.along(p.to, 0.0))];
+            assert!(off.iter().all(|b| *b < 1.25), "turn {i} at {:?} points {off:?} rad aside of its lanes", line[0]);
+        }
+    }
+}
+
+#[test]
+fn turns_out_of_one_lane_that_cross_again_are_not_used_together() {
+    let net = Net::build(&before_the_mirror("hongkong", false), 1);
+    // Those closed to cars as well: the only two that meet again here are.
+    let turns: Vec<_> = net.paths.iter().enumerate().map(|(i, p)| (i as u32, p)).filter(|(_, p)| p.way == Way::Turn).collect();
+    let (mut again, mut apart) = (0, 0);
+    for (a, p) in &turns {
+        for (b, q) in turns.iter().filter(|(b, q)| b > a && q.from == p.from) {
+            // Room between the two at every metre of the first: they begin as one, part, and may come near each other again.
+            let room: Vec<f32> = points(&net, p).iter().map(|x| points(&net, q).iter().map(|y| dist(flat(*x), flat(*y))).fold(f32::MAX, f32::min)).collect();
+            let Some(parted) = room.iter().position(|d| *d > 4.9) else { continue };
+            let least = room[parted..].iter().copied().fold(f32::MAX, f32::min);
+            if least < 2.4 {
+                assert!(net.clash(*a, *b, false), "turns {a} and {b} come within {least} m of each other");
+                let (s, _) = net.shared(*a, *b);
+                assert!(s > parted as f32 * p.ds - 3.0, "what they share begins at {s} m, where they part");
+                again += 1;
+            } else if least > 4.9 {
+                assert!(!net.clash(*a, *b, true), "turns {a} and {b} stay {least} m apart");
+                apart += 1;
+            }
+        }
+    }
+    assert!(again > 0 && apart > 50, "{again} meet again, {apart} do not");
 }

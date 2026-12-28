@@ -232,6 +232,8 @@ fn no_car_cuts_a_one_way_bend_at_the_border() {
             println!("bend {bend}, left {sides:?}: person {:.2} m, longest wait {:.1} s, {people:.0} s with somebody on foot", seen.hit, seen.standing);
             assert!(people > 100.0, "too few to tell: {people} s");
             assert!(seen.hit <= 0.05, "bend {bend}, left {sides:?}: a car runs {} m into someone: {}", seen.hit, seen.struck);
+            // Nobody changes sides there, so the border takes no more room than any other joint: with more, cars wait for minutes.
+            assert!(seen.standing < 9.0, "bend {bend}, left {sides:?}: a car waits for {} s", seen.standing);
         }
     }
 }

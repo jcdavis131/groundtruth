@@ -29,6 +29,8 @@ const LOOK: f32 = 75.0;
 const ROUTE: usize = 8;
 /// Braking a driver is ready for when a light changes, m/s^2.
 const FIRM: f32 = 3.0;
+/// How far a lane may move when the houses of the next block make its street narrower or wider, metres.
+const ASIDE: f32 = 7.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pose {
@@ -64,7 +66,9 @@ pub struct Car {
     shift: P3,
     twist: f32,
     care: f32,
+    /// Since when it has wanted to be let in, and what that was before it last was: a red light may take that back.
     asked: f32,
+    before: f32,
     /// Seconds standing now.
     pub still: f32,
     /// Seconds standing since it was last let in or last changed its mind.
@@ -72,7 +76,7 @@ pub struct Car {
     /// The street beyond is full.
     full: bool,
     spin: f32,
-    /// No path under it any more.
+    /// The streets have changed and left no way near it. Nobody would mind it here, so it goes at once, seen or not.
     pub lost: bool,
     pub was: Pose,
     pub now: Pose,
@@ -171,6 +175,26 @@ struct Ask {
     line: f32,
 }
 
+/// Somebody who may not go in yet, and the soonest it could be that they do, in seconds from now.
+#[derive(Clone, Copy, Debug)]
+struct Refused {
+    turn: u32,
+    bus: bool,
+    long: f32,
+    soonest: f32,
+}
+/// Two cars in one crossing whose ways meet: one goes through first, the other drives in as well and stops before the place
+/// they share if the first is not through by then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Order {
+    first: u32,
+    by: u32,
+    then: u32,
+    on: u32,
+    /// Metres along `on` where the two meet.
+    at: f32,
+}
+
 /// Where the player's eyes may be: nothing comes or goes in their sight.
 #[derive(Clone, Copy, Debug)]
 pub struct Sight {
@@ -200,7 +224,11 @@ pub struct Traffic {
     used: Vec<u32>,
     holds: Vec<Hold>,
     asks: Vec<Ask>,
-    denied: Vec<(u32, bool)>,
+    denied: Vec<Refused>,
+    orders: Vec<Order>,
+    /// Room to think in.
+    trial: Vec<Order>,
+    chain: Vec<u32>,
     /// Lanes near the player with a running total of their pull, for choosing where to add cars.
     near: Vec<(u32, f32)>,
     near_at: P2,
@@ -265,8 +293,8 @@ impl Traffic {
         self.fresh = true;
     }
 
-    /// Fits the cars onto a changed network without moving them. Turns that are still there stay
-    /// chosen, and stay held.
+    /// Fits the cars onto a changed network without moving them: whoever is beside their lane now slides over to it later. Turns
+    /// that are still there stay chosen, and stay held, and who goes first there stays agreed.
     pub fn rebuilt(&mut self, before: &Net, net: &Net, rng: &mut Rng) {
         self.heads.clear();
         self.heads.resize(net.paths.len(), NONE);
@@ -274,6 +302,8 @@ impl Traffic {
         self.seats.clear();
         self.near_at = [f32::MAX; 2];
         self.holds.clear();
+        // Of every turn held: whose, its old number and its new one. And who holds one without having been let in.
+        let (mut moved, mut new) = (vec![], vec![]);
         // A kerb that is no longer one: whoever is parked there is now in the way.
         for p in &mut self.parked {
             p.left |= !net.slots.iter().any(|s| dist(flat(s.pos), flat(p.pose.pos)) < 0.6);
@@ -285,14 +315,16 @@ impl Traffic {
             let l = c.len();
             // Without what is left of an earlier change, so that errors do not add up.
             let (back, front) = (c.at(before, c.s), c.at(before, c.front()));
-            let f = unit(sub(flat(front), flat(back)));
-            // Where each chosen turn comes out, and whether the car was let into it.
-            let mut goals = [(P2::default(), false); ROUTE];
+            // The way beneath the rear bumper. In a tight turn the front one lies somewhere else altogether.
+            let (on, s) = c.place(before, c.s);
+            let f = before.along(on, s);
+            // Where each chosen turn comes out, whether the car was let into it, its old number, and where it sets out.
+            let mut goals = [(P2::default(), false, NONE, P2::default()); ROUTE];
             let mut n = 0;
-            for (k, p) in c.route[..c.n].iter().enumerate() {
-                let p = &before.paths[*p as usize];
+            for (k, turn) in c.route[..c.n].iter().enumerate() {
+                let p = &before.paths[*turn as usize];
                 if p.way == Way::Turn {
-                    goals[n] = (flat(before.at(p.to, 0.0)), c.granted >> k & 1 == 1);
+                    goals[n] = (flat(before.at(p.to, 0.0)), c.granted >> k & 1 == 1, *turn, flat(before.at(*turn, 0.0)));
                     n += 1;
                 }
             }
@@ -301,12 +333,12 @@ impl Traffic {
             let mut best: (f32, [u32; ROUTE], usize, f32, usize) = (f32::MAX, [NONE; ROUTE], 0, 0.0, 0);
             for (i, p) in net.paths.iter().enumerate() {
                 let b = &p.bounds;
-                if p.way == Way::Centre || back[0] < b[0] - 4.0 || back[0] > b[2] + 4.0 || back[1] < b[1] - 4.0 || back[1] > b[3] + 4.0 {
+                if p.way == Way::Centre || back[0] < b[0] - ASIDE || back[0] > b[2] + ASIDE || back[1] < b[1] - ASIDE || back[1] > b[3] + ASIDE {
                     continue;
                 }
                 let i = i as u32;
                 let (s, off) = net.nearest(i, flat(back));
-                if off > 3.0 || (net.at(i, s)[2] - back[2]).abs() > 4.0 || dot(net.along(i, s), f) < 0.2 {
+                if off > ASIDE || (net.at(i, s)[2] - back[2]).abs() > 4.0 || dot(net.along(i, s), f) < 0.2 {
                     continue;
                 }
                 let mut route = [NONE; ROUTE];
@@ -317,7 +349,14 @@ impl Traffic {
                     route[1] = p.to;
                     n = 2;
                     length += net.paths[p.to as usize].len;
-                    if goals.first().is_some_and(|g| dist(flat(net.at(p.to, 0.0)), g.0) < 1.0) { used = 1 } else { score += 1.5 }
+                    if goals.first().is_some_and(|g| dist(flat(net.at(p.to, 0.0)), g.0) < 1.0) {
+                        used = 1
+                    } else {
+                        score += 1.5
+                    }
+                    // Ways into one lane lie on top of each other in the end. Only on its own is a car behind whoever set out
+                    // from the same line.
+                    score += goals.first().map_or(0.0, |g| 0.1 * dist(flat(net.at(i, 0.0)), g.3).min(5.0));
                 }
                 while n + 2 <= ROUTE {
                     let Some(t) = goals.get(used).and_then(|g| turn_to(route[n - 1], g.0)) else { break };
@@ -348,7 +387,8 @@ impl Traffic {
                     best = (score, route, n, s, used);
                 }
             }
-            c.lost = best.0 > 5.0;
+            // As far off at both ends.
+            c.lost = best.0 > 2.0 * ASIDE;
             if c.lost {
                 c.v = 0.0;
                 continue;
@@ -358,13 +398,19 @@ impl Traffic {
             let (mut begin, mut turns, mut open) = (0.0, 0, true);
             for k in 0..c.n {
                 let turn = net.paths[c.route[k] as usize].way == Way::Turn;
-                open &= !turn || begin < c.front() || goals.get(turns).is_some_and(|g| g.1 && turns < best.4);
+                let let_in = goals.get(turns).is_some_and(|g| g.1 && turns < best.4);
+                open &= !turn || begin < c.front() || let_in;
                 if !open {
                     break;
                 }
                 c.granted |= 1 << k;
                 if turn {
+                    let end = flat(net.at(net.paths[c.route[k] as usize].to, 0.0));
+                    moved.extend(goals.iter().filter(|g| dist(g.0, end) < 1.0).map(|g| (c.id, g.2, c.route[k])));
                     self.holds.push(Hold { car: c.id, turn: c.route[k], bus: c.kind == 3, s: c.s - begin });
+                    if !let_in {
+                        new.push(c.id);
+                    }
                     turns += 1;
                 }
                 begin += net.paths[c.route[k] as usize].len;
@@ -377,6 +423,54 @@ impl Traffic {
             c.shift = [was.pos[0] - c.now.pos[0], was.pos[1] - c.now.pos[1], was.pos[2] - c.now.pos[2]];
             c.twist = turn(c.now.heading, was.heading);
             c.now = was;
+        }
+        self.orders.retain_mut(|o| {
+            let now = |car: u32, turn: u32| moved.iter().find(|m| m.0 == car && m.1 == turn).map(|m| m.2);
+            let (Some(by), Some(on)) = (now(o.first, o.by), now(o.then, o.on)) else { return false };
+            (o.by, o.on) = (by, on);
+            true
+        });
+        self.agree(net, &new);
+    }
+
+    /// Of any two who are let in where their ways meet, one waits for the other. When the streets have changed that need not be
+    /// so any more: a crossing grows with a street that is new there, or two become one, and the place to wait lies behind a car,
+    /// or none was ever agreed. Then whoever can still stop before it waits. If both can: whoever was not let in before (`new`),
+    /// or else whoever has further to go.
+    fn agree(&mut self, net: &Net, new: &[u32]) {
+        // How the holder of one turn would wait for the holder of another: in good time?, how gladly, and where.
+        let wait = |t: &Self, mine: &Hold, h: &Hold| {
+            let (c, nose) = t.nose(net, mine)?;
+            let (at, stop) = (net.shared(mine.turn, h.turn).0, nose + c.v * c.v / (2.0 * FIRM));
+            let order = Order { first: h.car, by: h.turn, then: mine.car, on: mine.turn, at: at.max(stop) };
+            Some((stop < at + 0.5, (new.contains(&mine.car), at - nose), order))
+        };
+        let old = std::mem::take(&mut self.orders);
+        let had = |w: &Order| old.iter().any(|o| (o.first, o.by, o.then, o.on) == (w.first, w.by, w.then, w.on));
+        let mut twos = vec![];
+        for (k, a) in self.holds.iter().enumerate() {
+            for b in &self.holds[..k] {
+                if a.car == b.car || !net.clash(a.turn, b.turn, a.bus || b.bus) || net.past(a.turn, b.turn, a.s) || net.past(b.turn, a.turn, b.s) {
+                    continue;
+                }
+                let (Some(x), Some(y)) = (wait(self, a, b), wait(self, b, a)) else { continue };
+                let stands = [x.0 && had(&x.2), y.0 && had(&y.2)];
+                let (rank, first) = if stands != [false; 2] {
+                    (0, stands[1])
+                } else if x.0 != y.0 {
+                    (1, y.0)
+                } else {
+                    (2, x.1 < y.1)
+                };
+                twos.push((rank, if first { [y.2, x.2] } else { [x.2, y.2] }));
+            }
+        }
+        // What stands comes first, then what cannot be otherwise. Nobody is to wait for whoever waits for them.
+        for rank in 0..3 {
+            for (_, [o, other]) in twos.iter().filter(|t| t.0 == rank) {
+                let round = rank > 0 && self.leads_back(net, vec![o.first], o.first, &[*o]);
+                self.orders.push(if round { *other } else { *o });
+            }
         }
     }
 
@@ -511,12 +605,126 @@ impl Traffic {
                 if away >= 0.0 && net.paths[p as usize].way == Way::Turn && !self.lit(net, p, c.v, away) && away >= c.v * c.v / (2.0 * FIRM) {
                     let (id, route, n) = (c.id, c.route, c.n);
                     self.cars[i].granted &= (1 << k) - 1;
+                    self.cars[i].asked = self.cars[i].before;
                     self.holds.retain(|h| h.car != id || !route[k..n].contains(&h.turn));
                     break;
                 }
                 begin += net.paths[p as usize].len;
             }
         }
+    }
+
+    /// Forgets who goes first where that one is through or either has gone another way.
+    fn keep_orders(&mut self, net: &Net) {
+        let holds = &self.holds;
+        self.orders.retain(|o| {
+            let held = |car: u32, turn: u32| holds.iter().find(|h| h.car == car && h.turn == turn);
+            held(o.then, o.on).is_some() && held(o.first, o.by).is_some_and(|h| !net.past(o.by, o.on, h.s))
+        });
+    }
+
+    /// Front bumper of whoever holds a turn, metres along it.
+    fn nose(&self, net: &Net, h: &Hold) -> Option<(&Car, f32)> {
+        let c = self.cars.iter().find(|c| c.id == h.car)?;
+        let k = c.route[..c.n].iter().position(|p| *p == h.turn)?;
+        Some((c, c.front() - c.begin(net, k)))
+    }
+
+    /// Finds a place for a car among those let in and those told to wait, and leaves in `trial` who goes first where ways meet.
+    /// If there is none: the soonest there could be one, in seconds from now.
+    fn fit_in(&mut self, net: &Net, ask: Ask) -> Option<f32> {
+        /// Seconds to spare for whoever goes first over another who comes sooner than thought.
+        const SPARE: f32 = 1.0;
+        let mut trial = std::mem::take(&mut self.trial);
+        trial.clear();
+        let c = &self.cars[ask.car as usize];
+        let (id, long, bus) = (c.id, c.len(), c.kind == 3);
+        // The longest and the shortest that a car is likely to take.
+        let late = |c: &Car, turn: u32, way: [f32; 2]| net.seconds(turn, way, c.v, 1.2, c.care * 0.9);
+        let early = |c: &Car, turn: u32, way: [f32; 2]| net.seconds(turn, way, c.v, 1.8, c.care * 1.05);
+        let (mut met, mut soonest) = (false, 0.0f32);
+        for h in self.holds.iter().filter(|h| h.car != id && net.clash(h.turn, ask.turn, bus || h.bus) && !net.past(h.turn, ask.turn, h.s)) {
+            let Some((o, nose)) = self.nose(net, h) else {
+                met = true;
+                continue;
+            };
+            let (theirs, mine) = (net.shared(h.turn, ask.turn), net.shared(ask.turn, h.turn));
+            let through = late(o, h.turn, [nose, theirs.1 + o.len()]);
+            soonest = soonest.max(through);
+            let can_stop = nose + 4.0 + o.v * o.v / (2.0 * BRAKE) < theirs.0;
+            if can_stop && late(c, ask.turn, [-ask.line, mine.1 + long]) + SPARE < early(o, h.turn, [nose, theirs.0]) {
+                trial.push(Order { first: id, by: ask.turn, then: h.car, on: h.turn, at: theirs.0 });
+            } else if mine.0 > 2.0 && early(c, ask.turn, [-ask.line, mine.0]) > through + 0.5 * SPARE {
+                trial.push(Order { first: h.car, by: h.turn, then: id, on: ask.turn, at: mine.0 });
+            } else {
+                met = true;
+            }
+        }
+        // Who has waited longer is not to wait longer still.
+        for d in self.denied.iter().filter(|d| net.clash(d.turn, ask.turn, bus || d.bus)) {
+            let (theirs, mine) = (net.shared(d.turn, ask.turn), net.shared(ask.turn, d.turn));
+            soonest = soonest.max(d.soonest + net.seconds(d.turn, [0.0, theirs.1 + d.long], 0.0, 1.2, 0.9));
+            met |= late(c, ask.turn, [-ask.line, mine.1 + long]) + SPARE > d.soonest + net.seconds(d.turn, [0.0, theirs.0], 0.0, 1.8, 1.1);
+        }
+        met = met || self.goes_round(net, id, ask.turn, &trial);
+        self.trial = trial;
+        met.then_some(soonest)
+    }
+
+    /// Would somebody end up waiting for a car that waits for them, however many are in between? One waits for another who is
+    /// to go first, or who is ahead on the same way in or out.
+    fn goes_round(&mut self, net: &Net, id: u32, turn: u32, trial: &[Order]) -> bool {
+        if !trial.iter().any(|o| o.first == id) {
+            return false;
+        }
+        let mut chain = std::mem::take(&mut self.chain);
+        chain.clear();
+        chain.extend(trial.iter().filter(|o| o.then == id).map(|o| o.first));
+        let lane = net.paths[turn as usize].from;
+        chain.extend(self.holds.iter().filter(|h| h.car != id && net.paths[h.turn as usize].from == lane).map(|h| h.car));
+        self.leads_back(net, chain, id, trial)
+    }
+
+    /// Does one of the cars in `chain` wait, however many are in between, for somebody who is to wait for `id`?
+    fn leads_back(&mut self, net: &Net, mut chain: Vec<u32>, id: u32, trial: &[Order]) -> bool {
+        let mut round = false;
+        let mut k = 0;
+        while k < chain.len() && !round {
+            let who = chain[k];
+            round = trial.iter().any(|o| o.first == id && o.then == who);
+            let mut add = |car: u32| {
+                if !chain.contains(&car) {
+                    chain.push(car);
+                }
+            };
+            self.orders.iter().filter(|o| o.then == who).for_each(|o| add(o.first));
+            for mine in self.holds.iter().filter(|h| h.car == who) {
+                let Some((me, nose)) = self.nose(net, mine) else { continue };
+                let p = &net.paths[mine.turn as usize];
+                for h in self.holds.iter().filter(|h| h.car != who) {
+                    let q = &net.paths[h.turn as usize];
+                    if (q.from != p.from && q.to != p.to) || q.junction != p.junction {
+                        continue;
+                    }
+                    let Some((it, n)) = self.nose(net, h) else { continue };
+                    // As in `drive`. On ways from one line it is the rear bumpers that count. Of two that come into one lane, who
+                    // is ahead there hides the other, but whoever goes first by agreement does not wait for one who stands
+                    // aside for them, only for one who stands where the two ways have become one.
+                    let ahead = if q.from == p.from {
+                        n - it.len() > nose - me.len()
+                    } else {
+                        let aside = |o: &Order| (o.first, o.by, o.then, o.on) == (who, mine.turn, h.car, h.turn) && !net.joined(h.turn, mine.turn, n.max(o.at));
+                        q.len - n < p.len - nose && !self.orders.iter().chain(trial).any(aside)
+                    };
+                    if ahead {
+                        add(h.car);
+                    }
+                }
+            }
+            k += 1;
+        }
+        self.chain = chain;
+        round
     }
 
     /// Hands out crossings to whoever asked first.
@@ -542,8 +750,13 @@ impl Traffic {
             if away > 12.0 + c.v * 1.4 + c.v * c.v / (2.0 * BRAKE) {
                 continue;
             }
+            // Some ways lead back into the street they came from. Nobody goes round again before they are through.
+            if self.holds.iter().any(|h| (h.car, h.turn) == (c.id, turn)) {
+                continue;
+            }
             if !self.lit(net, turn, c.v, away) {
-                self.cars[i].asked = f32::MAX;
+                // Whoever waits at a red keeps the place, or a small street would come after the big ones at every green.
+                self.cars[i].asked = c.asked.min(self.clock);
                 continue;
             }
             // Only the first in the lane may ask.
@@ -573,10 +786,8 @@ impl Traffic {
                 let c = &self.cars[ask.car as usize];
                 (c.id, c.len(), c.kind == 3)
             };
-            let met = self.holds.iter().any(|h| h.car != id && net.clash(h.turn, ask.turn, bus || h.bus) && !net.past(h.turn, ask.turn, h.s))
-                || self.denied.iter().any(|(t, b)| net.clash(*t, ask.turn, bus || *b));
-            if met {
-                self.denied.push((ask.turn, bus));
+            if let Some(soonest) = self.fit_in(net, ask) {
+                self.denied.push(Refused { turn: ask.turn, bus, long, soonest });
                 continue;
             }
             if !self.room(net, net.paths[ask.turn as usize].to, long) {
@@ -587,9 +798,10 @@ impl Traffic {
                 continue;
             }
             self.holds.push(Hold { car: id, turn: ask.turn, bus, s: f32::MIN });
+            self.orders.extend_from_slice(&self.trial);
             let c = &mut self.cars[ask.car as usize];
             c.granted |= 3 << ask.at;
-            c.asked = f32::MAX;
+            c.before = std::mem::replace(&mut c.asked, f32::MAX);
             c.waited = 0.0;
         }
     }
@@ -620,12 +832,12 @@ impl Traffic {
                 }
             }
             if !led {
-                // Cars that left the same stop line count as ahead until they are clear of the crossing.
+                // Cars that left the same stop line count as ahead until they are clear of the crossing. But only who is ahead on
+                // this very way hides whoever is further on.
                 let own = [c.route[k]];
                 let group = if p.way == Way::Turn { net.turns_from(p.from) } else { 0..0 };
-                let list = own.iter().copied().chain(group.filter(|t| *t != own[0]));
-                let mut lead: Option<(f32, f32)> = None;
-                for path in list {
+                for path in own.iter().copied().chain(group.filter(|t| *t != own[0])) {
+                    let mut lead: Option<(f32, f32)> = None;
                     for s in self.seated(path) {
                         let rear = begin + s.rear;
                         if s.car == i as u32 || rear < c.s || (rear == c.s && s.car > i as u32) {
@@ -636,11 +848,35 @@ impl Traffic {
                             lead = Some((gap, self.cars[s.car as usize].v));
                         }
                     }
+                    if let Some((gap, v)) = lead {
+                        a = a.min(follow(c.v, want, gap, v, GAP, pull));
+                        hard = hard.min(gap - 0.3);
+                        led |= path == own[0];
+                    }
                 }
-                if let Some((gap, v)) = lead {
-                    a = a.min(follow(c.v, want, gap, v, GAP, pull));
-                    hard = hard.min(gap - 0.3);
-                    led = true;
+            }
+            if p.way == Way::Turn {
+                let own = c.route[k];
+                // Who comes from elsewhere into the same lane is ahead or behind as on that lane, once the two ways have become one.
+                for h in self
+                    .holds
+                    .iter()
+                    .filter(|h| h.car != c.id && h.s > -30.0 && net.paths[h.turn as usize].to == p.to && net.paths[h.turn as usize].from != p.from)
+                {
+                    let Some((o, nose)) = self.nose(net, h) else { continue };
+                    let l = net.paths[h.turn as usize].len;
+                    let gap = begin + p.len - front - (l - h.s);
+                    if net.joined(h.turn, own, nose) && gap > -1.5 {
+                        a = a.min(follow(c.v, want, gap.max(0.05), o.v, GAP, pull));
+                        hard = hard.min((gap - 0.3).max(0.0));
+                    }
+                }
+                for o in self.orders.iter().filter(|o| o.then == c.id && o.on == own) {
+                    let gap = begin + o.at - front;
+                    if gap > -1.0 {
+                        a = a.min(follow(c.v, want, gap.max(0.05), 0.0, 0.7, pull));
+                        hard = hard.min((gap - 0.05).max(0.0));
+                    }
                 }
             }
             begin += p.len;
@@ -692,6 +928,7 @@ impl Traffic {
             return;
         }
         self.sit(net);
+        self.keep_orders(net);
         self.stop_at_lights(net);
         self.give_way(net, blocks);
         for i in 0..self.cars.len() {
@@ -714,7 +951,12 @@ impl Traffic {
             c.s += ds;
             c.spin = (c.spin + ds / SIZE[c.kind as usize][3]).rem_euclid(std::f32::consts::TAU);
             (c.still, c.waited) = if c.v < 0.1 { (c.still + dt, c.waited + dt) } else { (0.0, 0.0) };
-            let keep = (-ds / 7.0).exp();
+            // Over some metres on the way, over some seconds where it stands: beside its lane it is in the way of others.
+            // But never so fast that it moves half a metre a second more than it drives.
+            let (off, on) = (flat(c.shift), mul(facing(c.now.heading - c.twist), ds));
+            let (most, with) = (ds + 0.5 * dt, dot(on, off));
+            let part = (with + (with * with + dot(off, off) * (most * most - ds * ds)).sqrt()) / dot(off, off).max(1e-9);
+            let keep = (-ds / 7.0 - dt / 4.0).exp().max(1.0 - part);
             c.shift = c.shift.map(|x| x * keep);
             c.twist *= keep;
             while c.n > 1 && c.s >= net.paths[c.route[0] as usize].len {
@@ -773,10 +1015,11 @@ impl Traffic {
         while i < self.cars.len() {
             let c = &self.cars[i];
             let d = sight.far(c.now.pos);
+            // One that is lost knows only streets that are gone: nothing about its way can be asked.
             let ended = c.lost
                 || (c.n == 1 && c.leaving(net, sight) && c.front() > net.paths[c.route[0] as usize].len - 1.0)
                 || (c.still > 1.0 && c.n == 1 && net.turns_from(c.route[0]).all(|t| net.paths[t as usize].closed));
-            let gone = d > FAR || ((ended || c.still > 90.0) && (d > SEEN + 5.0 || sight.hidden(city, c.now.pos, c.len() * 0.5, 1.6)));
+            let gone = c.lost || d > FAR || ((ended || c.still > 90.0) && (d > SEEN + 5.0 || sight.hidden(city, c.now.pos, c.len() * 0.5, 1.6)));
             if gone {
                 self.drop_car(i);
             } else {
@@ -910,6 +1153,7 @@ impl Traffic {
             twist: 0.0,
             care: rng.range(0.82, 1.04),
             asked: f32::MAX,
+            before: f32::MAX,
             still: 0.0,
             waited: 0.0,
             full: false,
@@ -1025,3 +1269,7 @@ impl Traffic {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "orders.rs"]
+mod orders;

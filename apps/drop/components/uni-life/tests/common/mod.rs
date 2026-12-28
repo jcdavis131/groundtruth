@@ -210,10 +210,13 @@ impl Seen {
             }
             now.insert(c.id, (p, c.heading, c.speed));
         }
-        for (id, (p, _, _)) in std::mem::take(&mut self.cars) {
+        for (id, (p, h, _)) in std::mem::take(&mut self.cars) {
             if !now.contains_key(&id) {
                 self.deaths += 1;
-                self.birth(city, [p[0], p[1], player[2]], player);
+                // Whoever drove in a block that is gone went with its ground and houses. The page only drops one far away.
+                if beside(city, p, h).1 < 7.0 {
+                    self.birth(city, [p[0], p[1], player[2]], player);
+                }
             }
         }
         self.cars = now;

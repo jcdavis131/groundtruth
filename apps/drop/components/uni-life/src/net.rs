@@ -20,6 +20,10 @@ const SHORTEST: f32 = 12.0;
 const STRAY: f32 = 0.6;
 /// Sharpest bend between two samples of a turn, radians.
 const KINK: f32 = 0.6;
+/// How far beyond the place where two turns become one they still take turns, metres.
+pub(crate) const JOINED: f32 = 4.0;
+/// Most that a turn may point aside of the lane it leaves or reaches, radians.
+const SPOT: f32 = 1.2;
 /// Sideways speed-up a driver accepts in a bend, m/s^2.
 const BEND: f32 = 2.2;
 /// Braking a driver plans with, m/s^2.
@@ -99,7 +103,7 @@ pub struct Edge {
     pub inner: bool,
     /// Pavement usable: right of a to b, left.
     pub walk: [bool; 2],
-    /// Both kerbs can be reached to cross here, at a and at b.
+    /// People can wait at both kerbs to cross here, at a and at b.
     pub cross: [bool; 2],
     /// Parked cars: right of a to b, left.
     pub park: [bool; 2],
@@ -127,7 +131,8 @@ pub struct Junction {
     pub turns: Vec<u32>,
     /// `turns.len()` squared: 0 may be used together, 1 unless one is a bus, 2 never together.
     pub conflict: Vec<u8>,
-    /// Metres along the first turn after which it is clear of the second.
+    /// Metres along the first turn where it comes near the second, and after which it is clear of it.
+    pub since: Vec<f32>,
     pub until: Vec<f32>,
     /// The street was cut here because the next cell is not loaded.
     pub open: bool,
@@ -410,9 +415,37 @@ impl Net {
 
     /// Has a car whose rear is `s` metres along turn `a` left behind all that it shares with turn `b`?
     pub fn past(&self, a: u32, b: u32, s: f32) -> bool {
+        s > self.shared(a, b).1
+    }
+
+    /// How far along turn `a` a front bumper may come before it is in the way of turn `b`, and a rear bumper no longer is.
+    pub fn shared(&self, a: u32, b: u32) -> (f32, f32) {
         let (p, q) = (&self.paths[a as usize], &self.paths[b as usize]);
         let j = &self.junctions[p.junction as usize];
-        s > j.until[p.slot as usize * j.turns.len() + q.slot as usize] + 2.0
+        let k = p.slot as usize * j.turns.len() + q.slot as usize;
+        (j.since[k] - 2.5, j.until[k] + 2.0)
+    }
+
+    /// Is a front bumper `nose` metres along turn `a` where it and turn `b` into the same lane have become one?
+    pub fn joined(&self, a: u32, b: u32, nose: f32) -> bool {
+        nose > self.shared(a, b).1 - 2.0 - JOINED
+    }
+
+    /// Seconds a car needs for turn `a`, its front bumper going from `from` to `to` metres along it, when it drives `v` now,
+    /// gains `pull` m/s^2 and takes the turn at `care` times the pace meant for it.
+    pub fn seconds(&self, a: u32, [from, to]: [f32; 2], v: f32, pull: f32, care: f32) -> f32 {
+        let p = &self.paths[a as usize];
+        let step = p.ds.max(1.0);
+        let (mut v, mut s, mut t) = (v.max(0.3), from, 0.0);
+        while s < to {
+            let most = (self.speed[(p.start + ((s.max(0.0) / p.ds) as u32).min(p.n - 1)) as usize] * care).max(0.5);
+            let d = step.min(to - s).max(0.01);
+            let next = (v * v + 2.0 * pull * d).sqrt().min(most);
+            t += 2.0 * d / (v.min(most) + next);
+            v = next;
+            s += d;
+        }
+        t
     }
 
     pub(crate) fn push(&mut self, line: &[P3], from: f32, to: f32, mut path: Path) -> u32 {
@@ -809,14 +842,17 @@ impl Net {
         None
     }
 
-    /// Does a turn keep to the tarmac of the streets that meet here, without doubling back?
-    fn drivable(&self, streets: &[u32], line: &[P3]) -> bool {
+    /// Does a turn keep to the tarmac of the streets that meet here, without doubling back? `ends` are the ways the lanes before
+    /// and after it point: it must not leave the one or reach the other by turning on the spot.
+    fn drivable(&self, streets: &[u32], line: &[P3], ends: [P2; 2]) -> bool {
         let (points, _) = resample(line, 0.0, length(line));
-        let smooth = points.windows(3).all(|w| {
-            let (u, d) = (sub(flat(w[1]), flat(w[0])), sub(flat(w[2]), flat(w[1])));
-            cross(u, d).atan2(dot(u, d)).abs() < KINK
-        });
-        smooth && points.iter().all(|p| streets.iter().any(|e| self.within(self.edges[*e as usize].centre, flat(*p), self.edges[*e as usize].half + STRAY)))
+        let bend = |u: P2, d: P2| cross(u, d).atan2(dot(u, d)).abs();
+        let leg = |k: usize| sub(flat(points[k + 1]), flat(points[k]));
+        let smooth = points.windows(3).all(|w| bend(sub(flat(w[1]), flat(w[0])), sub(flat(w[2]), flat(w[1]))) < KINK);
+        let joined = points.len() < 2 || (bend(ends[0], leg(0)) < SPOT && bend(leg(points.len() - 2), ends[1]) < SPOT);
+        smooth
+            && joined
+            && points.iter().all(|p| streets.iter().any(|e| self.within(self.edges[*e as usize].centre, flat(*p), self.edges[*e as usize].half + STRAY)))
     }
 
     /// From one lane to another the long way: beside the middle line of every street between them.
@@ -960,11 +996,11 @@ impl Net {
                         let mut streets = inner[j].clone();
                         streets.extend([a.from, b.from]);
                         let first = turn_line(pa, da, pb, db, &middle);
-                        if self.drivable(&streets, &first) {
+                        if self.drivable(&streets, &first, [da, db]) {
                             first
                         } else {
                             let other = [self.along_streets(from, to, via), turn_line(pa, da, pb, db, &[])];
-                            let other = other.into_iter().find(|l| self.drivable(&streets, l));
+                            let other = other.into_iter().find(|l| self.drivable(&streets, l, [da, db]));
                             closed = other.is_none();
                             other.unwrap_or(first)
                         }
@@ -989,36 +1025,68 @@ impl Net {
             }
             let turns = &self.junctions[j].turns;
             let n = turns.len();
-            let (mut conflict, mut until) = (vec![0; n * n], vec![0.0; n * n]);
+            let (mut conflict, mut since, mut until) = (vec![0; n * n], vec![0.0; n * n], vec![0.0; n * n]);
             for a in 0..n {
                 for b in 0..a {
                     let (p, q) = (&self.paths[turns[a] as usize], &self.paths[turns[b] as usize]);
-                    if p.from == q.from {
-                        continue;
-                    }
                     // Bodies swing wide in a bend, a bus's most of all.
                     let bent = p.bend.abs().max(q.bend.abs()) > 0.2;
                     let (side, bus) = if bent { (3.0, 4.8) } else { (2.45, 2.9) };
-                    let Some((level, far)) = self.near(turns[a], turns[b], side, bus) else { continue };
+                    let met = if p.from == q.from {
+                        // Out of one lane the one follows the other. They may still meet again once they have parted.
+                        self.parted(turns[a], turns[b]).and_then(|apart| self.near(turns[a], turns[b], side, bus, apart))
+                    } else {
+                        self.near(turns[a], turns[b], side, bus, [0; 2])
+                    };
+                    let Some((level, first, mut last)) = met else { continue };
+                    if p.to == q.to {
+                        // Where the two have become one, cars follow each other as on a lane, and nothing is left to take turns for.
+                        let one = self.as_one(turns[a], turns[b]);
+                        last = [last[0].min(p.len - one + JOINED), last[1].min(q.len - one + JOINED)];
+                    }
                     conflict[a * n + b] = level;
                     conflict[b * n + a] = level;
-                    (until[a * n + b], until[b * n + a]) = far;
+                    [since[a * n + b], since[b * n + a]] = first;
+                    [until[a * n + b], until[b * n + a]] = last;
                 }
             }
-            (self.junctions[j].conflict, self.junctions[j].until) = (conflict, until);
+            let here = &mut self.junctions[j];
+            (here.conflict, here.since, here.until) = (conflict, since, until);
         }
     }
 
-    /// Do two turns get in each other's way? 1 if only when one is a bus, 2 for any car, and how far along each that last
-    /// happens. Where they run alongside, `side` and `bus` metres apart is enough; where they do not it takes more.
-    fn near(&self, a: u32, b: u32, side: f32, bus: f32) -> Option<(u8, (f32, f32))> {
+    /// The first sample of each of two turns out of one lane that is clear of the other turn, if there is one.
+    fn parted(&self, a: u32, b: u32) -> Option<[u32; 2]> {
+        // As far apart as buses must be.
+        const CLEAR: f32 = 4.8;
+        let (p, q) = (&self.paths[a as usize], &self.paths[b as usize]);
+        let away = |x: P3, o: &Path| (0..o.n).all(|k| dist(flat(x), flat(self.points[(o.start + k) as usize])) > CLEAR);
+        let first = |p: &Path, o: &Path| (0..p.n).find(|i| away(self.points[(p.start + i) as usize], o));
+        Some([first(p, q)?, first(q, p)?])
+    }
+
+    /// The last metres that two turns into one lane have in common.
+    pub(crate) fn as_one(&self, a: u32, b: u32) -> f32 {
+        const ONE: f32 = 0.8;
+        let (l, m) = (self.paths[a as usize].len, self.paths[b as usize].len);
+        let mut rest = 0.0;
+        while rest < l.min(m) && dist(flat(self.at(a, l - rest)), flat(self.at(b, m - rest))) < ONE {
+            rest += 1.0;
+        }
+        rest.min(l).min(m)
+    }
+
+    /// Do two turns get in each other's way from the samples `begin` of each on? 1 if only when one is a bus, 2 for any car, and
+    /// how far along each that first and last happens. Where they run alongside, `side` and `bus` metres apart is enough;
+    /// where they do not it takes more.
+    fn near(&self, a: u32, b: u32, side: f32, bus: f32, begin: [u32; 2]) -> Option<(u8, [f32; 2], [f32; 2])> {
         const CROSSING: f32 = 3.0;
         const CROSSING_BUS: f32 = 4.8;
         let (p, q) = (&self.paths[a as usize], &self.paths[b as usize]);
-        let mut found: Option<(u8, (f32, f32))> = None;
-        for i in 0..p.n {
+        let mut found: Option<(u8, [f32; 2], [f32; 2])> = None;
+        for i in begin[0]..p.n {
             let x = self.points[(p.start + i) as usize];
-            let mut k = 0;
+            let mut k = begin[1];
             while k < q.n {
                 let y = self.points[(q.start + k) as usize];
                 let d = dist(flat(x), flat(y));
@@ -1027,7 +1095,7 @@ impl Net {
                     let athwart = dot(self.along(a, s), self.along(b, t)).abs() < 0.97;
                     let level = u8::from(d < bus || athwart) + u8::from(d < side || (d < CROSSING && athwart));
                     if level > 0 {
-                        found = Some(found.map_or((level, (s, t)), |f| (f.0.max(level), (s, f.1.1.max(t)))));
+                        found = Some(found.map_or((level, [s, t], [s, t]), |f| (f.0.max(level), [f.1[0], f.1[1].min(t)], [s, f.2[1].max(t)])));
                     }
                 }
                 // No sample can be reached sooner than the distance to it.
@@ -1287,8 +1355,10 @@ impl Net {
         }
     }
 
-    /// Whether both kerbs can be reached to cross at the ends of a street.
-    fn cross_here(&mut self, city: &City, i: usize) {
+    /// Whether people can wait at both kerbs to cross at the ends of a street.
+    fn cross_here(&mut self, city: &City, near: &Near, i: usize) {
+        /// Nearer than this to its way a car passes over somebody at the kerb, with its side or, in a bend, a corner.
+        const OVER: f32 = 1.3;
         {
             if self.edges[i].inner {
                 return;
@@ -1300,8 +1370,10 @@ impl Net {
                     && [1.0, -1.0].iter().all(|side| {
                         let p = self.beside(i as u32, s, *side, KERB);
                         let z = city.ground(p[0], p[1]).unwrap_or(0.0);
+                        let street = self.at(self.edges[i].centre, s)[2];
                         city.inside_building(p[0], p[1]).is_none()
-                            && !in_street(city, p, self.at(self.edges[i].centre, s)[2])
+                            && !in_street(city, p, street)
+                            && !self.passed(near, p, OVER, |z| (z - street).abs() < 2.5)
                             && dist(city.push_out(p[0], p[1], z, 0.35), p) < 0.02
                     });
             }
@@ -1353,17 +1425,19 @@ impl Net {
     }
     /// Not where another street's cars would pass.
     pub(crate) fn clear(&self, near: &Near, c: &Slot) -> bool {
-        const PASSING: f32 = 1.95;
+        [-1.6, 0.0, 1.6].iter().all(|k| !self.passed(near, add(flat(c.pos), mul(facing(c.heading), *k)), 1.95, |_| true))
+    }
+    /// Does a lane or turn pass nearer than `most` to a place, at such a height?
+    fn passed(&self, near: &Near, q: P2, most: f32, height: impl Fn(f32) -> bool) -> bool {
         // Samples of a path are at most 3 m apart, so one of them lies in the squares around a place that the path passes.
-        const _: () = assert!(PASSING * PASSING + 1.5 * 1.5 < Near::SIDE * Near::SIDE);
-        [-1.6, 0.0, 1.6].iter().all(|k| {
-            let q = add(flat(c.pos), mul(facing(c.heading), *k));
-            let at = Near::key(q);
-            let mut last = NONE;
-            (-1..=1)
-                .flat_map(|dx| (-1..=1).map(move |dy| (at.0 + dx, at.1 + dy)))
-                .flat_map(|at| near.at(at))
-                .all(|(i, _)| i == std::mem::replace(&mut last, i) || self.paths[i as usize].closed || self.nearest(i, q).1 >= PASSING)
+        debug_assert!(most * most + 1.5 * 1.5 < Near::SIDE * Near::SIDE);
+        let at = Near::key(q);
+        let mut last = NONE;
+        (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (at.0 + dx, at.1 + dy))).flat_map(|at| near.at(at)).any(|(i, _)| {
+            i != std::mem::replace(&mut last, i) && !self.paths[i as usize].closed && {
+                let (s, away) = self.nearest(i, q);
+                away < most && height(self.at(i, s)[2])
+            }
         })
     }
 }
@@ -1577,7 +1651,7 @@ impl Making {
             }
             Stage::Pavements => Stage::Crossings,
             Stage::Crossings if i < net.edges.len() => {
-                net.cross_here(city, i);
+                net.cross_here(city, &self.near, i);
                 return 250;
             }
             Stage::Crossings => Stage::Kerbs,

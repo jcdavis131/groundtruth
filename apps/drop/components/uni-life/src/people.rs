@@ -789,9 +789,10 @@ impl People {
         self.next_id += 1;
     }
 
-    /// Everyone drivers must look out for.
+    /// Everyone drivers must look out for: also people on a foot street, for some of those lie across a car's way.
     pub fn blocks(&self, out: &mut Vec<Block>) {
-        out.extend(self.list.iter().filter(|p| p.in_road()).map(|p| Block { at: p.at(), z: p.now.pos[2], r: BODY, vel: p.vel }));
+        let on_foot = |p: &Person| matches!(p.leg, Leg::Path { .. });
+        out.extend(self.list.iter().filter(|p| p.in_road() || on_foot(p)).map(|p| Block { at: p.at(), z: p.now.pos[2], r: BODY, vel: p.vel }));
     }
 }
 
