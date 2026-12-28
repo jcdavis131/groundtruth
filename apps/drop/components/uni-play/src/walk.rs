@@ -378,7 +378,9 @@ impl Walker {
         let g = w.ground(x, y)?;
         let roof = (z > g + 1.0 && w.roof_above(x, y, g + 0.5) && !w.roof_above(x, y, z)).then(|| w.roof(x, y, g + 0.5, z));
         // What hangs clear of the ground is no building down there, and yet one lands on it.
-        let hung = w.hanging_top(x, y, z).filter(|&h| h > roof.unwrap_or(g) + 1.0 && !w.roof_above(x, y, z));
+        // The feet may be a little deep in it already.
+        let up = z + 0.5;
+        let hung = w.hanging_top(x, y, up).filter(|&h| h > roof.unwrap_or(g) + 1.0 && !w.roof_above(x, y, up));
         let roof = hung.or(roof);
         let height = z - roof.unwrap_or(g);
         (height > 6.0).then_some(Arrival { t: 0.0, height, roof, left: height })

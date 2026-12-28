@@ -173,6 +173,20 @@ fn whoever_flies_lands_on_what_hangs_and_does_not_rise_into_it() {
         let p = d.player().pos;
         assert!((p[0] - 50.0).abs() < 1.0 && (p[2] - roof).abs() < 0.01, "{slabs:?}: stands at {p:?}");
     }
+    // One sinks a little into a roof before one lands.
+    for deep in [0.05, 0.25, 0.45] {
+        let mut d = visitor(&[(over, 6.0, 12.0)], As::Parts, |_, _| 0.0);
+        d.step(DT, button::FLY, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for _ in 0..200 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 1.0); }
+        for _ in 0..1500 { let p = d.player().pos; d.step(DT, 0, 0.0, ((50.0 - p[0]) / 8.0).clamp(-1.0, 1.0), 0.0, 0.0, 0.0); }
+        while d.player().pos[2] > 12.0 - deep { let z = d.player().pos[2]; d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, if z > 14.0 { -1.0 } else { -0.1 }); }
+        let was = d.player().pos;
+        assert!(was[2] > 11.5, "{was:?}");
+        d.step(DT, button::FLY, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for _ in 0..400 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+        let p = d.player().pos;
+        assert!(far(was, p) < 0.5 && (p[2] - 12.0).abs() < 0.01, "{deep} m deep in it at {was:?}, then at {p:?}");
+    }
     let mut d = visitor(&[([-20.0, -15.0, 20.0, 15.0], 8.0, 12.0)], As::Parts, |_, _| 0.0);
     d.step(DT, button::FLY, 0.0, 0.0, 0.0, 0.0, 0.0);
     for _ in 0..300 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 1.0); }
