@@ -112,8 +112,8 @@ export default ({ test, browser, visit, until, replies, isStreets }) => {
     await page.waitForFunction(() => window.log.stepped > 0);
     await pictures(page, 40);
     // The player has turned round: what was wanted last is now wanted first.
-    await page.evaluate(() => { window.log.added.length = 0; window.fakeBack = true; });
-    await page.waitForFunction((was) => window.log.wanted.length === 5 && window.log.wanted[0] !== was, await v.log(() => window.log.wanted[0]));
+    const was = await page.evaluate(() => { window.log.added.length = 0; window.fakeBack = true; return window.log.wanted[0]; });
+    await page.waitForFunction((was) => window.log.wanted.length === 5 && window.log.wanted[0] !== was, was);
     const order = await v.log(() => { const now = window.log.wanted; window.fakeHold = false; return now; });
     await page.waitForFunction(() => window.log.added.length === 5);
     const made = await v.log(() => window.log.added.map((a) => a.key));
