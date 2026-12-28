@@ -129,7 +129,8 @@ impl Walker {
         step && !self.low(w, [self.at[0], self.at[1]], [x, y])
     }
 
-    /// Does the ground climb from one place to the other, and the head not fit under what hangs there?
+    /// Does the ground climb from one place to the other, and the head not fit under what hangs there? Downhill is always open, or
+    /// whoever got under something too low would never get out.
     fn low(&self, w: &Safe, from: [f64; 2], to: [f64; 2]) -> bool {
         let top = w.headroom(to[0], to[1], self.at[2], RADIUS);
         top < f64::INFINITY && w.ground(to[0], to[1]).is_some_and(|g| g > top && g <= self.at[2] + DECK && w.ground(from[0], from[1]).is_none_or(|o| g > o))
@@ -158,13 +159,6 @@ impl Walker {
             self.vel[1] = 0.0;
         }
         self.clear(w, [x, y]);
-        // A wall may lead uphill to where it is too low.
-        if self.low(w, [x, y], [self.at[0], self.at[1]]) && w.push(x, y, self.at[2], 0.02).is_none() {
-            self.at[0] = x;
-            self.at[1] = y;
-            self.vel[0] = 0.0;
-            self.vel[1] = 0.0;
-        }
     }
 
     /// Out of walls, keeping the speed along them.

@@ -366,11 +366,11 @@ fn on_a_deck_under_a_higher_one_you_stay_on_it() {
     }
 }
 
-/// Level land at 6 m with a beam over all of it, under which feet and wheels get no higher than this.
-struct Beam(f32);
+/// Land at 6 m, which may climb to the north, and a beam over all of it, under which feet and wheels get no higher than this.
+struct Beam(f32, f32);
 impl World for Beam {
-    fn ground(&self, _: f32, _: f32) -> Option<f32> {
-        Some(6.0)
+    fn ground(&self, _: f32, y: f32) -> Option<f32> {
+        Some(6.0 + self.1 * y)
     }
     fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
         [x, y]
@@ -388,7 +388,56 @@ fn a_car_is_put_on_its_road_unless_a_beam_held_it_down() {
     for (beam, told, stands) in [(5.9, 5.9, 5.9), (5.9, 6.0, 6.0), (5.9, 2.0, 6.0), (9.0, 5.9, 6.0), (9.0, 6.3, 6.0)] {
         let mut p = Player::new([0.0, 0.0, 6.0], 0.0);
         p.enter(Car { pos: [0.0, 0.0, told], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
-        p.step(&Beam(beam), &Input::default(), 1.0 / 60.0);
+        p.step(&Beam(beam, 0.0), &Input::default(), 1.0 / 60.0);
         assert!((p.pos[2] - stands).abs() < 0.02, "told at {told} m under {beam} m it stands at {}", p.pos[2]);
     }
+}
+
+#[test]
+fn whoever_is_under_a_beam_that_is_too_low_gets_out_downhill() {
+    // Ten metres further uphill than one fits.
+    let w = Beam(7.0, 0.1);
+    let walk = |p: &mut Player, ahead: f32| (0..600).for_each(|_| p.step(&w, &Input { ahead, ..Default::default() }, 1.0 / 60.0));
+    let mut p = Player::new([0.0, 20.0, 7.0], 0.0);
+    walk(&mut p, 1.0);
+    assert!((p.pos[1] - 20.0).abs() < 0.1, "no further uphill: {:?}", p.pos);
+    walk(&mut p, -1.0);
+    assert!(p.pos[1] < 5.0 && (p.pos[2] - 6.0 - 0.1 * p.pos[1]).abs() < 0.05, "out again: {:?}", p.pos);
+    walk(&mut p, 1.0);
+    assert!((9.5..10.5).contains(&p.pos[1]), "and in as far as one fits: {:?}", p.pos);
+}
+
+#[test]
+fn a_jump_under_a_beam_neither_hangs_there_nor_goes_through_it() {
+    let jump = |w: &Beam, at: [f32; 3]| {
+        let mut p = Player::new(at, 0.0);
+        let z: Vec<f32> = (0..60)
+            .map(|k| {
+                p.step(w, &Input { jump: k < 3, ..Default::default() }, 1.0 / 60.0);
+                p.pos[2]
+            })
+            .collect();
+        assert!((p.pos[0] - at[0]).hypot(p.pos[1] - at[1]) < 0.01, "{:?}", p.pos);
+        z
+    };
+    // 0.3 m of room: up in 0.05 s and down in 0.17 s, not half a second.
+    let z = jump(&Beam(6.3, 0.0), [0.0, 0.0, 6.0]);
+    let top = z.iter().copied().fold(0.0, f32::max);
+    assert!((6.27..6.31).contains(&top) && z[18..].iter().all(|z| (z - 6.0).abs() < 0.02), "{z:?}");
+    // Where the land is a metre higher than one fits.
+    let z = jump(&Beam(7.0, 0.1), [0.0, 20.0, 7.0]);
+    assert!(z.iter().all(|z| (z - 7.0).abs() < 0.02), "{z:?}");
+}
+
+#[test]
+fn a_car_under_a_beam_that_is_too_low_gets_out_downhill() {
+    // Held down by 0.3 m, more than its springs give.
+    let w = Beam(6.7, 0.05);
+    let mut p = Player::new([0.0, 20.0, 6.7], 0.0);
+    p.enter(Car { pos: [0.0, 20.0, 6.7], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let drive = |p: &mut Player, ahead: f32| (0..360).for_each(|_| p.step(&w, &Input { ahead, ..Default::default() }, 1.0 / 60.0));
+    drive(&mut p, 0.5);
+    assert!((p.pos[1] - 20.0).abs() < 0.1, "no further uphill: {:?}", p.pos);
+    drive(&mut p, -0.7);
+    assert!(p.pos[1] < 10.0, "out again: {:?}", p.pos);
 }

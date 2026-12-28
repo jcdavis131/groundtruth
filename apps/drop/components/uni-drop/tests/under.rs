@@ -114,6 +114,22 @@ fn where_the_ground_climbs_to_a_low_edge_one_stops() {
         assert!(p.pos[1] < 5.0, "it backs out again, to {:?}", p.pos);
     }
 }
+/// What the wheels feel of a road lags behind it. A car that goes aslant would get along under the edge, deeper and deeper.
+#[test]
+fn a_car_that_goes_aslant_stops_too() {
+    let city = city(&[([-60.0, 5.0, 60.0, 80.0], 6.0, 14.0)], As::Parts, |_, y| 0.08 * y.max(0.0));
+    for (kind, ahead) in [(0, 0.4), (1, 0.4), (1, 1.0)] {
+        let mut p = driver(&city, [8.0, -40.0]);
+        let mut car = p.leave(&Road(&city, 0.0)).unwrap();
+        (car.kind, car.heading) = (kind, 0.5);
+        p.enter(car);
+        for _ in 0..900 { p.step(&Road(&city, p.pos[2]), &Input { ahead, ..Default::default() }, DT); }
+        let [x, y, z] = p.pos;
+        let road = city.ground(x, y).unwrap();
+        assert!(x < 65.0 && y > 45.0 && road - z < 0.12, "kind {kind}, {ahead}: at {x} {y}, {} m in its springs", road - z);
+    }
+}
+
 /// A car stops with its roof at the edge and its wheels a little deeper than they would like: so it must be found again.
 #[test]
 fn whoever_gets_back_into_a_car_under_a_low_edge_stays_there() {
@@ -152,6 +168,20 @@ fn a_jump_ends_at_the_underside() {
         assert!((top - (from - ROOM).min(1.05)).abs() < 0.06, "under {from} m one jumps {top} m");
         assert!(side < 1e-3 && (d.player().pos[2] - at[2]).abs() < 1e-3, "moved {side} m, ends at {:?}", d.player().pos);
     }
+}
+
+/// The step is higher than the head allows: one gets over it with the feet a little in it, but never on to it.
+#[test]
+fn a_jump_on_to_something_low_ends_at_the_underside_too() {
+    let mut d = visitor(&[([-20.0, -15.0, 20.0, 15.0], 2.3, 12.0), ([4.0, -14.0, 9.0, 14.0], 0.0, 0.75)], As::Parts, |_, _| 0.0);
+    for k in 0..900 {
+        let was = d.player().pos;
+        // Off just before it, at full speed.
+        d.step(DT, button::RUN | if (3.0..3.4).contains(&was[0]) { button::JUMP } else { 0 }, 0.0, 1.0, 0.0, 0.0, 0.0);
+        let now = d.player().pos;
+        assert!(far(was, now) < 0.15 && (now[0] > 20.0 || now[2] < 2.3 - ROOM + 0.02), "picture {k}: from {was:?} to {now:?}");
+    }
+    assert!(d.player().pos[0] > 20.0, "out on the other side: {:?}", d.player().pos);
 }
 
 #[test]
