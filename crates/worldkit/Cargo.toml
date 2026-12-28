@@ -1,0 +1,19 @@
+[package]
+name = "worldkit"
+version = "0.1.0"
+edition = "2021"
+description = "Clean-room, zero-dependency world kernels for arXivIQ: scene, physics, particles, terrain, voxel, material, navmesh, pose, mesh and noise."
+license = "MIT OR Apache-2.0"
+publish = false
+
+# rlib for native tests and consumers; cdylib so the scalar C ABI in
+# src/wasm.rs can be built for wasm32-unknown-unknown. No .wasm binary is
+# committed and nothing in the live site loads one yet (see AAA10.md).
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
