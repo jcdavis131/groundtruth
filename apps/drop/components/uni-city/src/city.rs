@@ -1,11 +1,12 @@
 //! The loaded cells and the questions asked of them every frame. None of the queries allocates.
 use crate::ground::{Grid, SIDE};
 use crate::index::{Bins, F2, closest, dist2};
+use crate::parse::{clear_of, ground_of};
 use crate::poly::inside;
 use crate::props::Crossing;
 use crate::streets::Way;
 use crate::water::{Bank, FREEBOARD, banks};
-use crate::{Building, Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, together};
+use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, Stop, together};
 use std::collections::HashMap;
 
 /// How far inside a new cell its ground is bent to meet a neighbour already loaded, metres.
@@ -15,7 +16,7 @@ const SLACK: f32 = 5e-4;
 /// A wall lower than this above the feet does not stop anyone.
 pub(crate) const STEP: f32 = 0.5;
 /// And this far above that nothing may hang over them.
-const HEAD: f32 = 1.4;
+pub(crate) const HEAD: f32 = 1.4;
 /// Feet are kept this much lower than they could be under something that hangs, so that rounding never puts the head in it.
 const ROOM: f32 = 2e-3;
 /// How far above the feet the deck of a foot bridge may lie to be stepped on to.
@@ -24,8 +25,7 @@ const STEP_UP: f32 = 0.34;
 /// Feet this far above the bank are over the water, not in it.
 const OVER: f32 = 2.5;
 
-/// A low part up to this height is a step for feet and for wheels; every higher one has been made a wall all along. It is less than what
-/// feet step over: between two measured points the ground is a little lower.
+/// What is at most this high above the ground is a step. It is less than what feet step over, for the ground is measured every few metres.
 pub(crate) const LOW: f32 = STEP - 0.1;
 /// The middle of a car may be this much higher than its ends.
 const LONG: f32 = 2.5;
@@ -55,6 +55,7 @@ struct Wall {
     low: f32,
     top: f32,
     building: u32,
+    stop: Stop,
 }
 
 #[derive(Clone, Debug)]
@@ -74,7 +75,7 @@ struct Slot {
     widest: f32,
     /// Is there anything with a lower edge in the air?
     hanging: bool,
-    /// Or anything else that may be lower than a house?
+    /// Or anything else that is no ordinary house?
     parts: bool,
     banks: Vec<Bank>,
     bank_bins: Bins,
@@ -89,7 +90,7 @@ impl Slot {
                 for i in 0..ring.len() {
                     let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
                     let low = b.base + if b.from > 0.0 { b.from } else { -1.0 };
-                    walls.push(Wall { a: p, b: q, low, top: b.base + b.height, building: k as u32 });
+                    walls.push(Wall { a: p, b: q, low, top: b.base + b.height, building: k as u32, stop: b.stop });
                     (lo, hi) = ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]);
                 }
             }
@@ -112,7 +113,7 @@ impl Slot {
             wall_bins: Bins::build(&wall_lines, false),
             body_bins: Bins::build(&bodies, true),
             hanging: cell.buildings.iter().any(|b| b.from > 0.0),
-            parts: cell.buildings.iter().any(|b| b.part || b.from > 0.0),
+            parts: cell.buildings.iter().any(|b| b.stop != Stop::House),
             widest: cell.paths.iter().map(|p| p.half_width).fold(0.0, f32::max),
             piece_bins,
             paths,
@@ -138,23 +139,26 @@ impl Slot {
     fn solid_at(&self, p: F2, who: Who) -> Option<u32> {
         self.body_bins.point(p).iter().copied().find(|&k| {
             let b = &self.cell.buildings[k as usize];
-            let high = who.under.map_or(b.base + b.height > who.floor, |g| in_the_way(b, who.floor, g));
-            high && (b.from <= 0.0 || b.base + b.from < who.floor + HEAD) && inside(&b.rings, p[0], p[1])
+            who.meets(b.stop, b.base + b.from, b.base + b.height) && inside(&b.rings, p[0], p[1])
         })
     }
     /// Is this wall in the way of whoever steps over nothing higher than `floor`?
     #[inline]
     fn stops(&self, w: &Wall, who: Who) -> bool {
-        let of = || &self.cell.buildings[w.building as usize];
-        let high = who.under.map_or(w.top > who.floor, |g| in_the_way(of(), who.floor, g));
-        high && (w.low < who.floor + HEAD || of().from <= 0.0)
+        who.meets(w.stop, w.low, w.top)
     }
 }
-
-/// Does this building reach high enough to stop a circle of a car that has the ground `under` it?
-fn in_the_way(b: &Building, floor: f32, under: f32) -> bool {
-    let top = b.base + b.height;
-    if b.part || b.from > 0.0 { b.height > LOW && top > under } else { top > floor }
+impl Who {
+    /// Are they stopped by something with this lower edge and this top?
+    #[inline]
+    fn meets(&self, stop: Stop, low: f32, top: f32) -> bool {
+        match stop {
+            Stop::House => top > self.floor,
+            Stop::Step => false,
+            Stop::Wall => top > self.under.unwrap_or(self.floor),
+            Stop::Head => top > self.under.unwrap_or(self.floor) && low < self.floor + HEAD,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -365,14 +369,13 @@ impl City {
         for s in self.slots.iter().filter(|s| s.hanging) {
             for b in s.body_bins.point(p).iter().map(|&k| &s.cell.buildings[k as usize]) {
                 let low = b.base + b.from;
-                if b.from > 0.0 && low >= head && low < lowest && inside(&b.rings, x, y) {
+                if b.stop == Stop::Head && low >= head && low < lowest && inside(&b.rings, x, y) {
                     lowest = low;
                 }
             }
             s.wall_bins.near([x - r, y - r], [x + r, y + r], |k| {
                 let w = &s.walls[k as usize];
-                let hangs = || s.cell.buildings[w.building as usize].from > 0.0;
-                if w.low >= head && w.low < lowest && hangs() && dist2(p, closest(p, w.a, w.b).0) < r * r {
+                if w.stop == Stop::Head && w.low >= head && w.low < lowest && dist2(p, closest(p, w.a, w.b).0) < r * r {
                     lowest = w.low;
                 }
                 true
@@ -946,8 +949,15 @@ fn fade(d: f32) -> f32 {
 fn settle(cell: &mut Cell, before: &Grid, after: &Grid) {
     let shift = |x: f32, y: f32| after.height(x, y) - before.height(x, y);
     for parts in cell.buildings.chunk_by_mut(together) {
-        let up = parts.iter().flat_map(|b| b.rings.iter().flatten()).map(|p| shift(p[0], p[1])).fold(f32::MAX, f32::min);
+        let shifts = parts.iter().flat_map(|b| b.rings.iter().flatten()).map(|p| shift(p[0], p[1]));
+        let (up, most) = shifts.fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
         parts.iter_mut().for_each(|b| b.base += up);
+        if most > up {
+            // The ground has risen more than the building in places: what is a wall must stay one there.
+            for b in parts.iter_mut().filter(|b| matches!(b.stop, Stop::Wall | Stop::Head)) {
+                b.height = b.height.max(clear_of(ground_of(&b.rings, &after.bounds, |x, y| after.height(x, y)).1) - b.base);
+            }
+        }
     }
     for r in cell.roads.iter_mut().chain(&mut cell.paths) {
         for p in &mut r.points {

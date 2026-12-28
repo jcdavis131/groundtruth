@@ -264,6 +264,16 @@ fn what_is_low_is_a_wall_all_round_or_none_at_all() {
     assert!(near(high, 9.0), "what is high enough keeps its height: {high}");
     let hollow = top(0.3, &|x, y| if (x - 30.0).hypot(y - 30.0) < 16.0 { -0.5 } else { 0.0 });
     assert!((0.7..0.8).contains(&hollow), "over a hollow in its middle: {hollow}");
+    // It goes by its own ground, and not by that of its whole building, which goes on up the hill or down.
+    // Heights count from the ground in the middle of the block, which is at 2 m here.
+    for (y, ground) in [([-60.0, -40.0], 0.0f64), ([40.0, 60.0], 4.0)] {
+        let b =
+            house([0.0, 60.0], [-60.0, 60.0], Some(30.0), json!([part([0.0, 60.0], y, 0.0, ground + 0.3), part([0.0, 60.0], [-30.0, 30.0], 0.0, 30.0)]), true);
+        let cell = parse_cell(&mut frame(), key(), reply(&[b], &[]).as_bytes(), Some(terrain(|_, y: f64| 0.1 * (y + 20.0).clamp(0.0, 40.0)).as_bytes()))
+            .expect("a cell");
+        let b = &cell.buildings[0];
+        assert!(near(b.base + b.height, ground as f32 - 2.0 + 0.3) && b.stop == Stop::Step, "at {y:?}: {} m, {:?}", b.base + b.height, b.stop);
+    }
     // The same for a building that itself begins above the ground.
     let mut shelf = house([0.0, 60.0], [0.0, 60.0], Some(1.0), json!([]), false);
     shelf["fromM"] = json!(0.25);
@@ -315,7 +325,7 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     };
     // A step stays one for a car whose middle is below it already.
     assert_eq!([0.0, -0.3, -2.0].map(|z| moved(10.0, z)), [false; 3], "a step of 0.4 m");
-    assert_ne!(city.push_out(10.0, 0.5, -0.3, 1.0), [10.0, 0.5], "and a wall for feet that are below it");
+    assert_eq!([0.0, -0.3, -2.0].map(|z| city.push_out(10.0, 0.5, z, 1.0)), [[10.0, 0.5]; 3], "and for feet");
     // A wall is one for a car whose middle is still above it, but not for a car in the air.
     assert_eq!([-1.0, 0.0, 0.6, 1.2, 3.2, 3.4].map(|z| moved(50.0, z)), [true, true, true, true, true, false], "a wall of 0.8 m");
     assert_eq!(city.push_out(50.0, 0.5, 0.6, 1.0), [50.0, 0.5], "feet at 0.6 m are on top of it");
@@ -356,6 +366,84 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     assert_ne!(city.push_wheels(50.0, 31.0, 0.0, 1.0), [50.0, 31.0], "under it");
 }
 
+/// Whatever the ground does, a low part stops everybody who comes to it or nobody: people, and the circles of a car whose middle stands
+/// higher or lower than they do. The part has the outline of its building, or a tower beside it, up or down the hill, shares one with it.
+#[test]
+fn a_low_part_is_the_same_for_people_and_for_every_circle_of_a_car() {
+    let mut state = 20_261_228u64;
+    let mut dice = |a: f64, b: f64| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        a + (b - a) * (state >> 33) as f64 / (1u64 << 31) as f64
+    };
+    let (mut steps, mut walls, mut other, mut hanging, mut roomy) = (0, 0, 0, 0, 0);
+    for case in 0..400 {
+        let (a, b) = (dice(2.0, 25.0), dice(2.0, 25.0));
+        let (shape, deep, wide, way) = (case % 5, dice(0.1, 3.0), dice(8.0, 30.0), dice(-3.2, 3.2));
+        let hill = |x: f64, y: f64| {
+            let along = way.cos() * x + way.sin() * y;
+            match shape {
+                0 => 0.0,
+                1 => deep / 6.0 * along.clamp(-80.0, 80.0),
+                2 => deep * ((along + 20.0) / wide).clamp(0.0, 1.0),
+                3 => -deep * (1.0 - x.hypot(y) / wide).max(0.0),
+                _ => deep * (1.0 - x.hypot(y) / wide).max(0.0),
+            }
+        };
+        // How far the outline goes on beyond the part, to the north or to the south: a tower stands at its end.
+        let more = [0.0, dice(12.0, 40.0), -dice(12.0, 40.0)][case / 5 % 3];
+        let outline = [(-b + more).min(-b), (b + more).max(b)];
+        let ground = |y: [f64; 2]| {
+            let edge = (0..=40).flat_map(|i| {
+                let t = i as f64 / 40.0;
+                [hill(-a + 2.0 * a * t, y[0]), hill(-a + 2.0 * a * t, y[1]), hill(-a, y[0] + (y[1] - y[0]) * t), hill(a, y[0] + (y[1] - y[0]) * t)]
+            });
+            edge.fold([f64::MAX, f64::MIN], |m, z| [m[0].min(z), m[1].max(z)])
+        };
+        // Some begin a little above the ground. Heights count from the lowest ground of the outline.
+        let from = if case % 4 == 3 { dice(0.1, 0.6) } else { 0.0 };
+        let top = (ground([-b, b])[case % 2] + dice(-0.3, 1.5) - ground(outline)[0]).max(from + 0.15);
+        let mut parts = vec![part([-a, a], [-b, b], from, top)];
+        if more != 0.0 {
+            let far = if more > 0.0 { [outline[1] - 6.0, outline[1]] } else { [outline[0], outline[0] + 6.0] };
+            parts.push(part([-a, a], far, 0.0, 40.0));
+        }
+        let line = |x: f64| json!(frame().to_geo([x, 0.0]));
+        let road = json!({"id": "osm:way:9", "nodeIds": [1, 2], "coordinates": [line(-90.0), line(90.0)], "highway": "residential", "oneway": "both", "bridge": false, "tunnel": false, "level": null});
+        let roads = if case % 3 == 0 { vec![road] } else { vec![] };
+        let b_ = house([-a, a], outline, Some(40.0), json!(parts), true);
+        let city = alone(&parse_cell(&mut frame(), key(), reply(&[b_], &roads).as_bytes(), Some(terrain(hill).as_bytes())).expect("a cell"));
+        // Where the ground falls away below what begins above it, somebody may have room there.
+        let lowest = (0..900).map(|i| hill(a * ((i % 30) as f64 / 14.5 - 1.0), b * ((i / 30) as f64 / 14.5 - 1.0))).fold(f64::MAX, f64::min);
+        let room = if from > 0.0 { ground(outline)[0] + from - lowest } else { 0.0 };
+        let stop = city.cells().next().expect("a cell").buildings[0].stop;
+        assert!((room - 1.9).abs() < 0.2 || (stop == Stop::Head) == (room > 1.9), "case {case}: {stop:?} with {room} m of room");
+        if stop == Stop::Head {
+            roomy += 1;
+            continue;
+        }
+        let mut stopped = [0; 2];
+        for i in 0..100 {
+            let (x, y) = (a * ((i % 10) as f64 / 5.0 - 0.9), b * ((i / 10) as f64 / 5.0 - 0.9));
+            let (x, y) = (x as f32, y as f32);
+            let g = city.ground(x, y).expect("ground");
+            let (feet, wheels) = (city.surface(x, y, g + 0.3).expect("a place"), city.under_wheels(x, y, g + 0.3).expect("a place"));
+            stopped[(city.push_out(x, y, feet, 0.35) != [x, y]) as usize] += 1;
+            for middle in [-2.2, -0.6, 0.0, 0.6, 2.2] {
+                stopped[(city.push_wheels(x, y, wheels + middle, 1.0) != [x, y]) as usize] += 1;
+            }
+        }
+        assert!(stopped.contains(&0), "case {case}: free and stopped {stopped:?} on ground {shape}, outline {outline:?}, from {from:.2}, top {top:.2}");
+        assert_eq!(stopped[1] == 0, stop == Stop::Step, "case {case}: {stop:?} on ground {shape}");
+        (steps, walls) = (steps + (stopped[1] == 0) as u32, walls + (stopped[0] == 0) as u32);
+        (other, hanging) = (other + (more != 0.0) as u32, hanging + (from > 0.0) as u32);
+    }
+    let seen = [steps, walls, other, hanging];
+    assert!(
+        steps > 20 && walls > 200 && other > 200 && hanging > 60 && roomy > 2,
+        "steps, walls, beside a tower, above the ground: {seen:?}, and {roomy} with room below"
+    );
+}
+
 /// Somebody on a pavement stands 0.2 m above the ground.
 #[test]
 fn what_is_too_low_to_walk_under_is_a_building() {
@@ -388,6 +476,47 @@ fn a_building_moves_in_one_piece() {
     city.add(cell);
     let b = &city.cell(key()).expect("a cell").buildings;
     assert!(b[0].base > 0.1 && b[0].base == b[1].base, "{} and {}", b[0].base, b[1].base);
+}
+
+/// Beside a block whose ground is higher or lower than its own, a step stays a step and a wall a wall: there the ground is bent by metres
+/// within one building, which moves by the least of it.
+#[test]
+fn what_is_low_stays_what_it_is_beside_another_block() {
+    let level = |z: f64| {
+        let [w, s, e, n] = key().bounds();
+        json!({"data": {"schema": "arxiviq.terrain/1", "status": "ready", "grid": {"width": 2, "height": 2, "bbox": [w - 0.001, s - 0.001, e + 0.02, n + 0.001], "elevationsM": [z, z, z, z]}}}).to_string()
+    };
+    let edge = frame().to_local(key().bounds()[2], key().centre()[0])[0];
+    let (x, y) = ([edge - 44.0, edge - 4.0], [0.0, 20.0]);
+    let mut raised = [0; 2];
+    for gap in [-6.0, -1.5, 0.0, 1.5, 6.0] {
+        for (from, top, stop) in [(0.0, 0.3, Stop::Step), (0.0, 1.0, Stop::Wall), (0.3, 1.2, Stop::Wall), (2.2, 2.6, Stop::Head)] {
+            let b = house(x, y, Some(top), json!([part(x, y, from, top)]), true);
+            let mut frame = frame();
+            frame.z0 = 100.0;
+            let mut city = City::default();
+            let beside = CellKey { cx: key().cx + 1, cy: key().cy };
+            city.add(parse_cell(&mut frame, beside, reply(&[], &[]).as_bytes(), Some(level(100.0 + gap).as_bytes())).expect("a cell"));
+            city.add(parse_cell(&mut frame, key(), reply(&[b], &[]).as_bytes(), Some(level(100.0).as_bytes())).expect("a cell"));
+            let b = &city.cell(key()).expect("a cell").buildings[0];
+            assert_eq!(b.stop, stop);
+            let more = b.height - top as f32;
+            assert!(more == 0.0 || more > 0.0 && stop != Stop::Step && gap != 0.0, "{stop:?} beside {gap} m: {more} m higher");
+            raised[(stop == Stop::Head) as usize] += (more > 0.0) as u32;
+            for i in 0..100 {
+                let (x, y) = (edge as f32 - 43.0 + (i % 10) as f32 * 4.2, 1.0 + (i / 10) as f32 * 2.0);
+                let z = city.ground(x, y).expect("ground");
+                let (feet, wheels) = (city.push_out(x, y, z, 0.35), city.push_wheels(x, y, z, 0.35));
+                let stopped = [feet, wheels].map(|q| q != [x, y]);
+                assert_eq!(
+                    stopped,
+                    [stop != Stop::Step && (stop != Stop::Head || b.base + b.from < z + 1.9); 2],
+                    "{stop:?} from {from} beside {gap} m, at {x} {y} on {z}"
+                );
+            }
+        }
+    }
+    assert!(raised[0] > 3 && raised[1] > 0, "raised: {raised:?}");
 }
 
 /// 60,000 parts in one building: read in steps like everything else, and gone through once.

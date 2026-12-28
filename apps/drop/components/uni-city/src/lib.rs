@@ -103,6 +103,19 @@ pub struct Road {
     pub level: i8,
 }
 
+/// Whom a building stops. It is decided once, by the ground along and inside its own outline, and holds for people and for wheels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// An ordinary house: whoever does not stand on top of it.
+    House,
+    /// Nobody: it is low all over, and one steps on to it.
+    Step,
+    /// Everybody who stands on the ground beside it. If it begins above the ground, there is no room below it anywhere.
+    Wall,
+    /// It hangs in the air: whoever has no room below it, and is not on top of it.
+    Head,
+}
+
 #[derive(Clone, Debug)]
 pub struct Building {
     pub id: u64,
@@ -116,6 +129,7 @@ pub struct Building {
     pub from: f32,
     /// One of the parts of a building. They come one after the other, behind the outline if that is drawn too, with the same id and base.
     pub part: bool,
+    pub stop: Stop,
     /// Height of the highest part, or its own if there are none: all parts of a building are drawn in one style.
     pub whole: f32,
     pub height_known: bool,

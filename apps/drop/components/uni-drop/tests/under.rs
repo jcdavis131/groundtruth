@@ -289,6 +289,65 @@ fn a_car_from_the_street_stops_at_a_low_terrace() {
     }
 }
 
+/// One building of a tower and something low, on ground that is not level: how high the low part is above the ground around it says
+/// nothing about how high it is above the lowest ground of the building. Cars of all four kinds drive over what people step over, on a
+/// street, off its pavement and back; and they stop where people do.
+#[test]
+fn a_low_part_of_a_larger_building_is_a_step_or_a_wall_by_its_own_ground() {
+    let block = |tower: [f64; 4], low: [f64; 4], top: f64, street: Option<f64>, height: &dyn Fn(f64, f64) -> f64| {
+        let f = frame();
+        let corner = |x: f64, y: f64| { let g = f.to_geo([x, y]); format!("[{:.8},{:.8}]", g[0], g[1]) };
+        let ring = |[w, s, e, n]: [f64; 4]| format!("[[{}]]", [corner(w, s), corner(e, s), corner(e, n), corner(w, n), corner(w, s)].join(","));
+        let all = [tower[0].min(low[0]), tower[1].min(low[1]), tower[2].max(low[2]), tower[3].max(low[3])];
+        let road = street.map_or(String::new(), |y| format!(
+            r#"{{"id":"osm:way:900","nodeIds":[1,2,3,4],"coordinates":[{}],"highway":"residential","oneway":"both","bridge":false,"tunnel":false,"level":null}}"#,
+            [-120.0, -40.0, 40.0, 120.0].map(|x| corner(x, y)).join(",")
+        ));
+        let scene = format!(
+            r#"{{"data":{{"schema":"arxiviq.scene/3","complete":true,"roads":[{road}],"buildings":[{{"id":"osm:way:1","rings":{},"heightM":30,"heightSource":"published","partsCover":true,"parts":[{{"rings":{},"heightM":30,"fromM":0}},{{"rings":{},"heightM":{top},"fromM":0}}]}}]}}}}"#,
+            ring(all), ring(tower), ring(low)
+        );
+        let mut city = City::default();
+        city.add(parse_cell(&mut frame(), key(), scene.as_bytes(), Some(terrain(height).as_bytes())).unwrap());
+        city
+    };
+    // How far it is moved beyond its own way, at the most, in `seconds` in which it is steered like this.
+    let drive = |city: &City, p: &mut Player, seconds: usize, side: &dyn Fn(usize) -> f32| {
+        let mut most = 0.0f32;
+        for k in 0..seconds * 60 {
+            let (was, speed) = (p.pos, was_speed(p));
+            p.step(&Road(city, was[2]), &Input { ahead: 0.4, side: side(k), ..Default::default() }, DT);
+            most = most.max(far(was, p.pos) - speed.max(was_speed(p)) * DT);
+        }
+        most
+    };
+    let east = std::f32::consts::FRAC_PI_2;
+    // The step lies 2 m higher than the ground under the tower. The street has a pavement 0.2 m above the ground.
+    for top in [0.12, 0.3] {
+        let city = block([-30.0, -40.0, 30.0, -5.0], [-30.0, 0.0, 30.0, 40.0], 2.0 + top, Some(20.0), &|_, y| 2.0 * ((y + 20.0) / 10.0).clamp(0.0, 1.0));
+        for kind in 0..4 {
+            for lane in [20.0, 23.0, 24.5, 32.0] {
+                let mut p = at_the_wheel(&city, [-60.0, lane], east, kind);
+                let most = drive(&city, &mut p, 14, &|_| 0.0);
+                assert!(most < 0.36 && p.pos[0] > 35.0, "kind {kind} over a step of {top} m at {lane}: {most} m more than it drove, to {:?}", p.pos);
+            }
+            for (i, turn) in [0.15, 0.3, 0.6, 1.0, -0.15, -0.3, -0.6, -1.0].into_iter().enumerate() {
+                let (from, long) = (330 + 25 * i, 40 + 15 * i);
+                let mut p = at_the_wheel(&city, [-60.0, if i % 2 == 0 { 23.0 } else { 17.0 }], east, kind);
+                let most = drive(&city, &mut p, 14, &|k| if (from..from + long).contains(&k) { turn } else { 0.0 });
+                assert!(most < 0.36, "kind {kind}, {turn} off the pavement on to a step of {top} m: {most} m more than it drove, to {:?}", p.pos);
+            }
+        }
+    }
+    // In a hollow 1 m deep the same height above the building's lowest edge is a wall of 1.3 m.
+    let city = block([-60.0, -60.0, -50.0, 60.0], [-20.0, -5.0, 60.0, 15.0], 0.3, None, &|x, y| -(1.0 - ((x.hypot(y) - 30.0) / 10.0).clamp(0.0, 1.0)));
+    for kind in 0..4 {
+        let mut p = at_the_wheel(&city, [3.0, -25.0], 0.0, kind);
+        let most = drive(&city, &mut p, 8, &|_| 0.0);
+        assert!(most < 0.36 && p.pos[1] < -5.0, "kind {kind} at a wall in a hollow: {most} m more than it drove, to {:?}", p.pos);
+    }
+}
+
 /// Made-up places over hills full of slabs, some on legs, some low and hardly above the ground: whoever runs, jumps and drives about in
 /// them never moves further in a picture than they went, and never ends inside something.
 #[test]
@@ -325,7 +384,8 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
             let q = d.city().push_walls(now[0], now[1], now[2] - 0.015, 0.05);
             assert!((q[0] - now[0]).hypot(q[1] - now[1]) < 0.15, "place {place}, picture {k}: inside something at {now:?}");
             low += d.city().headroom(now[0], now[1], now[2], 0.35).is_some_and(|top| top - now[2] < 0.3) as usize;
-            within += (d.city().push_walls(now[0], now[1], now[2] - 0.5, 0.02) != [now[0], now[1]]) as usize;
+            let over = |([w, s, e, n], from, _): &Slab| *from == 0.0 && (*w..*e).contains(&(now[0] as f64)) && (*s..*n).contains(&(now[1] as f64));
+            within += slabs.iter().any(over) as usize;
             walked += step;
         }
         let city = city(&slabs, how, hill);

@@ -1,14 +1,14 @@
 //! Turns the two site replies into a cell.
-use crate::city::{LOW, STEP};
+use crate::city::{HEAD, LOW, STEP};
 use crate::cover::{Painter, channel};
-use crate::ground::{Grid, Survey};
+use crate::ground::{Grid, SIDE, Survey};
 use crate::index::{closest, dist2};
 use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
 use crate::props::{self, RawTree, Site};
 use crate::region::Region;
 use crate::streets::{self, Crowd, Way};
 use crate::water::{self, Outlines, Water};
-use crate::{Building, Cell, CellKey, FOOT, Frame, KERB_HEIGHT, ROAD_LIFT, hash};
+use crate::{Building, Cell, CellKey, FOOT, Frame, KERB_HEIGHT, ROAD_LIFT, Stop, hash};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -397,7 +397,7 @@ impl Reading {
             }
             Stage::Houses => {
                 let near = |x, y| near_ground(cell, calm.as_ref(), ground, x, y);
-                let (buildings, known) = houses(scene, &outlines.out, near, notes);
+                let (buildings, known) = houses(scene, &outlines.out, &cell.area.bounds, near, notes);
                 (cell.buildings, cell.known_heights) = (buildings, known);
                 for s in outlines.out.iter_mut().filter(|s| s.owned) {
                     let whole = s.drawn().then(|| core::mem::take(&mut s.roof));
@@ -474,7 +474,7 @@ fn near_ground(cell: &Cell, calm: Option<&water::Heights>, ground: impl Fn([f64;
 }
 
 /// The cell's own buildings, and how many of their heights are mapped.
-fn houses(scene: &Scene, shapes: &[Shape], near_ground: impl Fn(f32, f32) -> f32, notes: &mut Vec<String>) -> (Vec<Building>, u32) {
+fn houses(scene: &Scene, shapes: &[Shape], bounds: &[f32; 4], near_ground: impl Fn(f32, f32) -> f32, notes: &mut Vec<String>) -> (Vec<Building>, u32) {
     let known: Vec<([f64; 2], f64)> = shapes.iter().filter_map(|s| Some((s.middle, s.known? as f64))).collect();
     if known.is_empty() && shapes.iter().any(|s| s.owned) {
         notes.push("No mapped building heights nearby: all are estimated from footprint size.".into());
@@ -483,7 +483,7 @@ fn houses(scene: &Scene, shapes: &[Shape], near_ground: impl Fn(f32, f32) -> f32
     for s in shapes.iter().filter(|s| s.owned) {
         let raw = &scene.buildings[s.raw];
         let height = s.known.unwrap_or_else(|| estimate_height(s.area, five_nearest(&known, s.middle)));
-        let (low, high) = relief(&s.rings, &near_ground);
+        let (low, high) = relief(&s.rings, 8.0, &near_ground);
         let above = |x: f32, y: f32| near_ground(x, y) - low;
         // On a slope a low roof would end up under the uphill ground.
         let least = high - low + 2.4;
@@ -496,6 +496,7 @@ fn houses(scene: &Scene, shapes: &[Shape], near_ground: impl Fn(f32, f32) -> f32
             height,
             from: 0.0,
             part: false,
+            stop: Stop::House,
             whole: height,
             height_known: known,
             seed: hash(&[id]) as u32,
@@ -510,14 +511,13 @@ fn houses(scene: &Scene, shapes: &[Shape], near_ground: impl Fn(f32, f32) -> f32
             } else {
                 s.from + 3.0
             });
-            let height = if s.from > 0.0 { wall(&s.rings, height, above) } else { height };
-            buildings.push(Building { from: s.from, ..one(&s.rings, height, known) });
+            let (height, stop) = if s.from > 0.0 { stops(&s.rings, bounds, s.from, height, above) } else { (height, Stop::House) };
+            buildings.push(Building { from: s.from, stop, ..one(&s.rings, height, known) });
         }
         mapped += (known || !s.drawn() && s.parts.iter().all(|p| p.top.is_some())) as u32;
         buildings.extend(s.parts.iter().map(|p| {
-            // A step may be low, but not below the ground.
-            let top = p.top.map_or(height.max(least), |top| if p.from > 0.0 { top } else { top.max(high - low + 0.1) });
-            Building { from: p.from, part: true, ..one(&p.rings, wall(&p.rings, top, above), known || p.top.is_some()) }
+            let (top, stop) = stops(&p.rings, bounds, p.from, p.top.unwrap_or(height.max(least)), above);
+            Building { from: p.from, part: true, stop, ..one(&p.rings, top, known || p.top.is_some()) }
         }));
         let whole = buildings[first..].iter().map(|b| b.height).fold(0.0, f32::max);
         buildings[first..].iter_mut().for_each(|b| b.whole = whole);
@@ -528,13 +528,13 @@ fn houses(scene: &Scene, shapes: &[Shape], near_ground: impl Fn(f32, f32) -> f32
     (buildings, mapped)
 }
 
-/// Lowest and highest ground along an outline.
-fn relief(rings: &[Vec<[f32; 2]>], ground: impl Fn(f32, f32) -> f32) -> (f32, f32) {
+/// Lowest and highest ground along an outline, asked every `apart` metres.
+fn relief(rings: &[Vec<[f32; 2]>], apart: f32, ground: impl Fn(f32, f32) -> f32) -> (f32, f32) {
     let (mut low, mut high) = (f32::MAX, f32::MIN);
     for ring in rings {
         for i in 0..ring.len() {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            let parts = ((b[0] - a[0]).hypot(b[1] - a[1]) / 8.0) as usize + 1;
+            let parts = ((b[0] - a[0]).hypot(b[1] - a[1]) / apart) as usize + 1;
             for k in 0..parts {
                 let t = k as f32 / parts as f32;
                 let z = ground(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
@@ -545,30 +545,42 @@ fn relief(rings: &[Vec<[f32; 2]>], ground: impl Fn(f32, f32) -> f32) -> (f32, f3
     (low, high)
 }
 
-/// The top of what need not rise a storey above the ground, such as a step or a terrace. One walks over it where it is low; if the
-/// ground then falls away until it is a wall, somebody would be inside of it. So it is made a wall all round.
-fn wall(rings: &[Vec<[f32; 2]>], top: f32, ground: impl Fn(f32, f32) -> f32) -> f32 {
-    /// Points across an outline, at most, and the metres between them, at least.
-    const MOST: f32 = 16.0;
-    const APART: f32 = 6.0;
-    let (mut low, high) = relief(rings, &ground);
+/// Whom something stops that need not rise a storey above the ground, such as a step or a terrace, and how high its top is then. One
+/// walks over it where it is low; if the ground then falls away until it is a wall, somebody would be inside of it. So it is a step all
+/// over or made a wall all round.
+fn stops(rings: &[Vec<[f32; 2]>], bounds: &[f32; 4], from: f32, top: f32, ground: impl Fn(f32, f32) -> f32) -> (f32, Stop) {
+    let (low, high) = ground_of(rings, bounds, ground);
+    // It may be low, but not below the ground it stands on.
+    let top = if from > 0.0 { top } else { top.max(high + 0.1) };
     if top <= low + LOW {
-        // Low all round. In the middle the ground may still be lower.
-        let corners = || rings[0].iter();
-        let (from, to) = corners().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
-        let many = [0, 1].map(|i| ((to[i] - from[i]) / APART).min(MOST) as usize);
-        for (i, j) in (0..many[0]).flat_map(|i| (0..many[1]).map(move |j| (i, j))) {
-            let at = |axis: usize, k: usize| from[axis] + (to[axis] - from[axis]) * (k as f32 + 0.5) / many[axis] as f32;
-            let (x, y) = (at(0, i), at(1, j));
-            let z = ground(x, y);
-            if top > z + LOW && inside(rings, x, y) {
-                low = z;
-                break;
-            }
+        return (top, Stop::Step);
+    }
+    let room = from > 0.0 && from >= low + STEP + HEAD;
+    (top.max(clear_of(high)), if room { Stop::Head } else { Stop::Wall })
+}
+/// The least height at which the top of a wall stops whoever stands on a pavement over this ground.
+pub(crate) fn clear_of(ground: f32) -> f32 {
+    ground + ROAD_LIFT + KERB_HEIGHT + STEP + 0.05
+}
+/// Lowest and highest ground along an outline and inside it. The ground is made of triangles between the points of a lattice over `bounds`,
+/// so inside of an outline it is nowhere higher or lower than at one of those points or at the edge.
+pub(crate) fn ground_of(rings: &[Vec<[f32; 2]>], bounds: &[f32; 4], ground: impl Fn(f32, f32) -> f32) -> (f32, f32) {
+    /// Points that are asked across an outline, at most: all there are up to 120 m, then every other one and so on.
+    const MOST: i32 = 16;
+    let (mut low, mut high) = relief(rings, 2.0, &ground);
+    let (from, to) = rings[0].iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
+    let points = |axis: usize| {
+        let (start, every) = (bounds[axis], (bounds[axis + 2] - bounds[axis]) / SIDE as f32);
+        let (first, last) = (((from[axis] - start) / every).ceil() as i32, ((to[axis] - start) / every).floor() as i32);
+        (first..=last).step_by(1 + ((last - first).max(0) / MOST) as usize).map(move |k| start + every * k as f32)
+    };
+    for (x, y) in points(0).flat_map(|x| points(1).map(move |y| (x, y))) {
+        let z = ground(x, y);
+        if (z < low || z > high) && inside(rings, x, y) {
+            (low, high) = (low.min(z), high.max(z));
         }
     }
-    let least = high + ROAD_LIFT + KERB_HEIGHT + STEP + 0.05;
-    if top > low + LOW && top < least { least } else { top }
+    (low, high)
 }
 
 /// Local points of a list of coordinates; none when one of them is nowhere near the cell.
