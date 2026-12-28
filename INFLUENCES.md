@@ -28,6 +28,8 @@ Ideas groundtruth took from outside repos: what each idea became here, and the c
 | Separate static surfaces from temporal detail | [Mobile-4DGS](https://arxiv.org/abs/2610.05289) | Optional, local, time-indexed Gaussian effects over a playable mesh | `apps/map/scripts/practice/temporal.test.cjs` |
 | Independent base and optional refinement | [PD-4DGS](https://arxiv.org/abs/2605.11427) | Keep a course playable without the visual payload. No paper codec or weights. | `apps/map/scripts/practice/worldfx.test.cjs` |
 
+| Staged splat/photogrammetry capture pipeline with experimental-stage badges, peak-memory prediction before allocation, and dense-to-iterative solver switch | LichtFeld Studio, GPL-3.0-or-later, concepts only — no code, text or assets copied, linked or vendored; WebSfM, MIT, a separate third-party project — honesty and memory-planning lessons only, original code | `apps/map/lib/capture` manifest, quality gates, memory/solver plan, capability probe and export licence gate | `apps/map/lib/capture/capture.test.ts` counterexamples: GPL vendoring and non-commercial weights refuse, unmeasured metrics fail as missing |
+
 Not yet taken, with the reason in PLAN.md:
 - [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes): motion as a function of studio time. This belongs on the newsroom branch.
 - [trimstray/the-book-of-secret-knowledge](https://github.com/trimstray/the-book-of-secret-knowledge): security.txt, Dependabot and a host-hygiene pass. These wait on Cam's settings D1, D3 and D7.
