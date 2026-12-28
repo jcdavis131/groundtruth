@@ -29,7 +29,10 @@ export interface StaticPage {
 
 export interface RouteConfigShape {
   redirects?: RedirectRule[];
-  rewrites?: RewriteRule[];
+  // Next allows a flat array or the phased object form; both are checked.
+  rewrites?:
+    | RewriteRule[]
+    | { beforeFiles?: RewriteRule[]; afterFiles?: RewriteRule[]; fallback?: RewriteRule[] };
   staticPages?: StaticPage[];
 }
 
@@ -87,7 +90,13 @@ export function verifyRoutes(config: RouteConfigShape): VerifyResult {
   const fail = (code: string, detail: string) => findings.push({ level: "fail", code, detail });
   const warn = (code: string, detail: string) => findings.push({ level: "warn", code, detail });
   const redirects = config.redirects ?? [];
-  const rewrites = config.rewrites ?? [];
+  const rewrites = Array.isArray(config.rewrites)
+    ? config.rewrites
+    : [
+        ...(config.rewrites?.beforeFiles ?? []),
+        ...(config.rewrites?.afterFiles ?? []),
+        ...(config.rewrites?.fallback ?? []),
+      ];
   const pages = config.staticPages ?? [];
 
   for (const r of redirects) {
