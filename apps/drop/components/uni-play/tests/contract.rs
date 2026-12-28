@@ -365,3 +365,30 @@ fn on_a_deck_under_a_higher_one_you_stay_on_it() {
         }
     }
 }
+
+/// Level land at 6 m with a beam over all of it, under which feet and wheels get no higher than this.
+struct Beam(f32);
+impl World for Beam {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(6.0)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+    fn headroom(&self, _: f32, _: f32, z: f32, _: f32) -> Option<f32> {
+        (z <= self.0).then_some(self.0)
+    }
+}
+
+#[test]
+fn a_car_is_put_on_its_road_unless_a_beam_held_it_down() {
+    for (beam, told, stands) in [(5.9, 5.9, 5.9), (5.9, 6.0, 6.0), (5.9, 2.0, 6.0), (9.0, 5.9, 6.0), (9.0, 6.3, 6.0)] {
+        let mut p = Player::new([0.0, 0.0, 6.0], 0.0);
+        p.enter(Car { pos: [0.0, 0.0, told], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+        p.step(&Beam(beam), &Input::default(), 1.0 / 60.0);
+        assert!((p.pos[2] - stands).abs() < 0.02, "told at {told} m under {beam} m it stands at {}", p.pos[2]);
+    }
+}
