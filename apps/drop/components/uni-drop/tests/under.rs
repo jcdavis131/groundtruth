@@ -258,7 +258,7 @@ fn low_parts_beside_a_slope_throw_no_car_whatever_its_length() {
 /// The same in the whole game: somebody takes a car from the street and drives it down on to a low terrace.
 #[test]
 fn a_car_from_the_street_stops_at_a_low_terrace() {
-    let hill = |_: f64, y: f64| 0.4 * (y - 6.0).max(0.0);
+    let hill = |_: f64, y: f64| 0.4 * y.max(0.0);
     let turn_to = |from: f32, to: f32| (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     for top in [0.6, 1.0] {
         let f = frame();
