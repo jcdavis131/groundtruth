@@ -1,12 +1,12 @@
 //! The loaded cells and the questions asked of them every frame. None of the queries allocates.
 use crate::ground::{Grid, SIDE};
 use crate::index::{Bins, F2, closest, dist2};
-use crate::parse::{clear_of, ground_of};
+use crate::parse::{across, clear_of, extent, ground_of};
 use crate::poly::inside;
 use crate::props::Crossing;
 use crate::streets::Way;
 use crate::water::{Bank, FREEBOARD, banks};
-use crate::{Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, Stop, together};
+use crate::{Building, Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, Stop, together};
 use std::collections::HashMap;
 
 /// How far inside a new cell its ground is bent to meet a neighbour already loaded, metres.
@@ -197,6 +197,10 @@ impl City {
             settle(&mut cell, &before, &after);
             cell.grid = Some(after);
         }
+        let key = cell.key;
+        for s in self.slots.iter().filter(|s| s.cell.key != key) {
+            lift(&mut cell, &s.cell);
+        }
         if let Some(mut water) = cell.area.water.take() {
             water.level = self.blend(water.level, |s, p| s.cell.area.water.as_ref().map_or(f32::NAN, |w| w.height(p[0], p[1])));
             water.sink(cell.grid.as_ref());
@@ -210,6 +214,14 @@ impl City {
         cell.roofs = Vec::new();
         self.remove(cell.key);
         self.added += 1;
+        for s in &mut self.slots {
+            if lift(&mut s.cell, &cell) {
+                for w in s.walls.iter_mut().filter(|w| w.stop != Stop::House) {
+                    let b = &s.cell.buildings[w.building as usize];
+                    w.top = b.base + b.height;
+                }
+            }
+        }
         self.slots.push(Slot::new(cell, self.added));
         self.stand();
     }
@@ -948,14 +960,16 @@ fn fade(d: f32) -> f32 {
 /// Moves everything that stands on the ground along with it.
 fn settle(cell: &mut Cell, before: &Grid, after: &Grid) {
     let shift = |x: f32, y: f32| after.height(x, y) - before.height(x, y);
+    let moved = before.heights != after.heights;
+    let points = across(cell.buildings.iter().filter(|b| b.stop != Stop::House).map(|b| &b.rings), &after.bounds);
     for parts in cell.buildings.chunk_by_mut(together) {
         let shifts = parts.iter().flat_map(|b| b.rings.iter().flatten()).map(|p| shift(p[0], p[1]));
-        let (up, most) = shifts.fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
+        let up = shifts.fold(f32::MAX, f32::min);
         parts.iter_mut().for_each(|b| b.base += up);
-        if most > up {
-            // The ground has risen more than the building in places: what is a wall must stay one there.
+        if moved {
+            // The ground may have risen more than the building in places: what is a wall must stay one there.
             for b in parts.iter_mut().filter(|b| matches!(b.stop, Stop::Wall | Stop::Head)) {
-                b.height = b.height.max(clear_of(ground_of(&b.rings, &after.bounds, |x, y| after.height(x, y)).1) - b.base);
+                b.height = b.height.max(clear_of(ground_of(&b.rings, &after.bounds, points, |x, y| after.height(x, y)).1) - b.base);
             }
         }
     }
@@ -969,6 +983,26 @@ fn settle(cell: &mut Cell, before: &Grid, after: &Grid) {
             *z += shift(p[0] as f32, p[1] as f32);
         }
     }
+}
+
+/// What reaches over into another block may meet higher ground there than its own block knew of. It is raised to stay a wall there too, for
+/// one would walk on to it and be inside of it where the ground falls away. Has anything been raised?
+fn lift(cell: &mut Cell, beside: &Cell) -> bool {
+    let [w, s, e, n] = beside.area.bounds;
+    let ground = |x: f32, y: f32| if x >= w && x <= e && y >= s && y <= n { beside.ground(x, y) } else { f32::NAN };
+    let over = |b: &Building| {
+        let (from, to) = extent(&b.rings[0]);
+        matches!(b.stop, Stop::Wall | Stop::Head) && from[0] < e && to[0] > w && from[1] < n && to[1] > s
+    };
+    let most = across(cell.buildings.iter().filter(|b| over(b)).map(|b| &b.rings), &beside.area.bounds);
+    let mut any = false;
+    for b in cell.buildings.iter_mut().filter(|b| over(b)) {
+        let top = clear_of(ground_of(&b.rings, &beside.area.bounds, most, ground).1) - b.base;
+        if top > b.height {
+            (b.height, any) = (top, true);
+        }
+    }
+    any
 }
 
 /// To the right of the way from a to b: out of a building, or away from water.

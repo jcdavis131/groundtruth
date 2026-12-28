@@ -294,6 +294,11 @@ fn a_head_meets_what_hangs() {
         [None; 3],
         "beside it, above it, in a house"
     );
+    // From a tunnel nothing is a ceiling that stands on the ground, over one's feet or beside them.
+    let low = house([80.0, 100.0], [0.0, 10.0], Some(9.0), json!([part([80.0, 100.0], [0.0, 10.0], 0.3, 1.2)]), true);
+    let both = alone(&read(&[gate(), house([40.0, 60.0], [0.0, 10.0], Some(9.0), Value::Null, false), low]));
+    assert_eq!([50.0, 39.8, 90.0, 79.8].map(|x| both.headroom(x, 5.0, -5.0, 0.35)), [None; 4], "in a house, beside it, in a low wall, beside it");
+    assert!(both.headroom(10.0, 5.0, -5.0, 0.35).is_some());
     // As high as that one is free, and any higher no more.
     let top = city.headroom(10.0, 5.0, 0.0, 0.35).unwrap();
     assert!(city.push_walls(10.0, 5.0, top, 0.35) == [10.0, 5.0] && city.push_walls(10.0, 5.0, top + 0.01, 0.35) != [10.0, 5.0]);
@@ -301,6 +306,38 @@ fn a_head_meets_what_hangs() {
         [city.hanging_top(10.0, 5.0, 50.0), city.hanging_top(10.0, 5.0, 11.9), city.hanging_top(10.0, -1.0, 50.0), city.hanging_top(50.0, 5.0, 50.0)],
         [Some(12.0), None, None, None]
     );
+}
+
+/// Heights count from the lowest ground of a building, so what hangs over the valley may lie in the hill at its other end: nobody meets it there.
+#[test]
+fn what_hangs_and_lies_in_the_hill_stays_there() {
+    // Above the lowest ground of the house, that is at its south end, it is 0 to 6 m high under the first part and 12 to 18 m under the others.
+    let slope = |_: f64, y: f64| 0.3 * (y + 40.0).clamp(0.0, 100.0);
+    let parts = json!([part([0.0, 40.0], [-40.0, -20.0], 9.0, 12.0), part([0.0, 20.0], [0.0, 20.0], 9.0, 12.0), part([20.0, 40.0], [0.0, 20.0], 0.0, 12.0)]);
+    let city = alone(
+        &parse_cell(&mut frame(), key(), reply(&[house([0.0, 40.0], [-40.0, 20.0], Some(12.0), parts, true)], &[]).as_bytes(), Some(terrain(slope).as_bytes()))
+            .expect("a cell"),
+    );
+    let b = &city.cells().next().expect("a cell").buildings;
+    assert_eq!([b[0].stop, b[1].stop, b[2].stop], [Stop::Head, Stop::Step, Stop::Wall]);
+    assert!(b[0].height == 12.0 && b[1].height == 12.0 && b[2].height > 18.0, "{} {} {}", b[0].height, b[1].height, b[2].height);
+    let meets = |x: f32, y: f32| {
+        let z = city.surface(x, y, 100.0).expect("ground");
+        [city.push_out(x, y, z, 0.35) != [x, y], city.push_wheels(x, y, z, 1.0) != [x, y]]
+    };
+    assert_eq!([meets(10.0, 1.0), meets(10.0, 10.0), meets(30.0, 10.0)], [[false; 2], [false; 2], [true; 2]]);
+}
+
+/// A part goes by its own ground and not by a knoll in the corner that its outline leaves out.
+#[test]
+fn what_lies_beside_a_part_does_not_count() {
+    let shape = [[0.0, 0.0], [60.0, 0.0], [60.0, 14.0], [14.0, 14.0], [14.0, 60.0], [0.0, 60.0], [0.0, 0.0]];
+    let ring: Vec<Value> = shape.iter().map(|p| json!(frame().to_geo(*p))).collect();
+    let b = json!({"id": "osm:way:7", "rings": [ring], "heightM": 30.0, "heightSource": "published", "partsCover": true, "parts": [{"rings": [ring], "fromM": 0.0, "heightM": 0.3}]});
+    let knoll = |x: f64, y: f64| (6.0 - 0.3 * (x - 42.0).hypot(y - 42.0)).max(0.0);
+    let city = alone(&parse_cell(&mut frame(), key(), reply(&[b], &[]).as_bytes(), Some(terrain(knoll).as_bytes())).expect("a cell"));
+    let b = &city.cells().next().expect("a cell").buildings[0];
+    assert!(city.ground(42.0, 42.0).expect("ground") > 3.0 && b.stop == Stop::Step && (b.height - 0.3).abs() < 0.01, "{:?}, {} m", b.stop, b.height);
 }
 
 /// What is lower than a house stops a car by the ground under each of its circles, not by how high its middle is.
@@ -332,6 +369,9 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     // Whatever hangs lets nobody pass below it unless there is room over the car, wherever its top is.
     assert_eq!([0.0, 2.0, 5.0].map(|z| moved(90.0, z)), [true, true, true], "from 1 m to 3 m");
     assert!(!moved(90.0, 5.6));
+    // What has room for a car below it stops the end of one that is not below it: here the middle is over its top already.
+    let gate = alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(12.0), json!([part([0.0, 20.0], [0.0, 20.0], 2.0, 2.4)]), true)]));
+    assert_eq!([0.0, 0.2, 2.2, 4.8, 5.0].map(|z| gate.push_wheels(10.0, 0.5, z, 1.0) != [10.0, 0.5]), [false, true, true, true, false], "from 2 m to 2.4 m");
     // A whole house is measured as ever.
     let b = city.cells().next().and_then(|c| c.buildings.last()).expect("a house");
     let roof = b.base + b.height;
@@ -415,8 +455,20 @@ fn a_low_part_is_the_same_for_people_and_for_every_circle_of_a_car() {
         // Where the ground falls away below what begins above it, somebody may have room there.
         let lowest = (0..900).map(|i| hill(a * ((i % 30) as f64 / 14.5 - 1.0), b * ((i / 30) as f64 / 14.5 - 1.0))).fold(f64::MAX, f64::min);
         let room = if from > 0.0 { ground(outline)[0] + from - lowest } else { 0.0 };
-        let stop = city.cells().next().expect("a cell").buildings[0].stop;
+        let it = &city.cells().next().expect("a cell").buildings[0];
+        let stop = it.stop;
         assert!((room - 1.9).abs() < 0.2 || (stop == Stop::Head) == (room > 1.9), "case {case}: {stop:?} with {room} m of room");
+        // Every 20 cm along its edge and in 900 places inside: nowhere is a step higher above the ground than 0.4 m, or a wall lower than 0.75 m. A step on the ground is nowhere below it.
+        let along = |r: &[[f32; 2]], i: usize, t: f32| [0, 1].map(|k| r[i][k] + (r[(i + 1) % r.len()][k] - r[i][k]) * t);
+        let edge = (0..it.rings[0].len()).flat_map(|i| (0..250).map(move |k| (i, k as f32 / 250.0))).map(|(i, t)| along(&it.rings[0], i, t));
+        let within = (0..900).map(|i| [a * ((i % 30) as f64 / 14.5 - 1.0), b * ((i / 30) as f64 / 14.5 - 1.0)].map(|v| v as f32));
+        let over = edge.chain(within).map(|p| it.base + it.height - city.ground(p[0], p[1]).expect("ground"));
+        let (least, most) = over.fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
+        if stop == Stop::Step {
+            assert!((least > 0.098 || from > 0.0) && most < 0.402, "case {case}: a step {least} to {most} m high")
+        } else {
+            assert!(least > 0.748, "case {case}: {stop:?} {least} m high")
+        }
         if stop == Stop::Head {
             roomy += 1;
             continue;
@@ -517,6 +569,63 @@ fn what_is_low_stays_what_it_is_beside_another_block() {
         }
     }
     assert!(raised[0] > 3 && raised[1] > 0, "raised: {raised:?}");
+}
+
+/// Nor does it change where a part reaches over into the other block, which may have measured its ground otherwise, whichever of the two is
+/// there first.
+#[test]
+fn a_part_over_the_border_is_one_thing_in_both_blocks() {
+    let edge = frame().to_local(key().bounds()[2], key().centre()[0])[0];
+    let beside = CellKey { cx: key().cx + 1, cy: key().cy };
+    let (x, y) = ([edge - 20.0, edge + 40.0], [0.0, 20.0]);
+    let [w, s, e, n] = key().bounds();
+    let ground = |z: f64| {
+        json!({"data": {"schema": "arxiviq.terrain/1", "status": "ready", "grid": {"width": 2, "height": 2, "bbox": [w - 0.001, s - 0.001, e + 0.02, n + 0.001], "elevationsM": [z, z, z, z]}}}).to_string()
+    };
+    let mut raised = [0; 2];
+    for (case, gap) in [-6.0, -1.5, 0.0, 1.5, 6.0].into_iter().enumerate() {
+        for (from, top, stop) in [(0.0, 0.3, Stop::Step), (0.0, 1.0, Stop::Wall), (0.3, 1.2, Stop::Wall), (2.2, 2.6, Stop::Head)] {
+            for first in [key(), beside] {
+                let b = house(x, y, Some(top), json!([part(x, y, from, top)]), true);
+                let mut frame = frame();
+                frame.z0 = 100.0;
+                let mut city = City::default();
+                for k in [first, if first == key() { beside } else { key() }] {
+                    let z = 100.0 + if k == key() { 0.0 } else { gap };
+                    city.add(parse_cell(&mut frame, k, reply(std::slice::from_ref(&b), &[]).as_bytes(), Some(ground(z).as_bytes())).expect("a cell"));
+                }
+                let all: Vec<_> = city.cells().flat_map(|c| &c.buildings).collect();
+                assert_eq!((all.len(), all[0].stop), (1, stop), "case {case}");
+                let b = all[0];
+                raised[(first == key()) as usize] += (b.height > top as f32 + 0.01) as u32;
+                for i in 0..200 {
+                    let (x, y) = (x[0] as f32 + 1.0 + (i % 20) as f32 * 3.0, 1.0 + (i / 20) as f32 * 2.0);
+                    let z = city.ground(x, y).expect("ground");
+                    let stopped = [city.push_out(x, y, z, 0.35), city.push_wheels(x, y, z, 0.35)].map(|q| q != [x, y]);
+                    let should = stop != Stop::Step && (stop != Stop::Head || b.base + b.from < z + 1.9);
+                    assert_eq!(stopped, [should; 2], "{stop:?} from {from} beside {gap} m, first {first:?}, at {x} {y} on {z}");
+                }
+            }
+        }
+    }
+    assert!(raised[0] > 2 && raised[1] > 2, "raised: {raised:?}");
+}
+
+/// The ground is asked everywhere under a large part too: a knoll in the middle of a yard of 300 m does not rise out of it.
+#[test]
+fn a_large_part_knows_all_of_its_ground() {
+    let (x, y) = ([-150.0, 150.0], [-150.0, 150.0]);
+    for k in 0..12 {
+        let at = [-100.0 + 17.0 * k as f64, 60.0 - 9.0 * k as f64];
+        let knoll = |x: f64, y: f64| (1.5 - 0.1 * (x - at[0]).hypot(y - at[1])).max(0.0);
+        let b = house(x, y, Some(1.0), json!([part(x, y, 0.0, 1.0)]), true);
+        let city = alone(&parse_cell(&mut frame(), key(), reply(&[b], &[]).as_bytes(), Some(terrain(knoll).as_bytes())).expect("a cell"));
+        let top = city.cells().next().map(|c| c.buildings[0].base + c.buildings[0].height).expect("a part");
+        let highest =
+            (0..3600).map(|i| city.ground((at[0] - 15.0 + 0.5 * (i % 60) as f64) as f32, (at[1] - 15.0 + 0.5 * (i / 60) as f64) as f32).expect("ground"));
+        let highest = highest.fold(0.0, f32::max);
+        assert!(highest > 0.3 && top > highest + 0.748, "knoll {k}: {highest} m high under a top of {top} m");
+    }
 }
 
 /// 60,000 parts in one building: read in steps like everything else, and gone through once.
