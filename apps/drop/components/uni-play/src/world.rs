@@ -8,6 +8,15 @@ pub trait World {
     fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2];
     /// Share of the way from `from` to `to` that is free of walls and ground, 0..1.
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32;
+    /// How high the feet of a circle now at `z` can rise before its head meets something that hangs above it, `None`
+    /// where nothing does. `push_out` counts that as a wall once the feet are higher.
+    fn headroom(&self, _x: f32, _y: f32, _z: f32, _radius: f32) -> Option<f32> {
+        None
+    }
+    /// Top of the highest thing here that hangs in the air and does not reach above `z`.
+    fn hanging_top(&self, _x: f32, _y: f32, _z: f32) -> Option<f32> {
+        None
+    }
 }
 
 /// Walls start to count this far above the feet; fixed by `World::push_out`.
@@ -26,6 +35,15 @@ impl Safe<'_> {
         let [a, b] = self.0.push_out(fx, fy, z as f32, radius as f32);
         let d = [f64::from(a) - f64::from(fx), f64::from(b) - f64::from(fy)];
         (d[0].is_finite() && d[1].is_finite() && d[0].hypot(d[1]) > 1e-4).then_some(d)
+    }
+
+    /// How high feet at `z` can rise here: never less than `z`, and without end where nothing hangs.
+    pub fn headroom(&self, x: f64, y: f64, z: f64, radius: f64) -> f64 {
+        let top = self.0.headroom(x as f32, y as f32, z as f32, radius as f32).filter(|h| h.is_finite());
+        top.map_or(f64::INFINITY, |h| f64::from(h).max(z))
+    }
+    pub fn hanging_top(&self, x: f64, y: f64, z: f64) -> Option<f64> {
+        self.0.hanging_top(x as f32, y as f32, z as f32).filter(|h| h.is_finite()).map(f64::from)
     }
 
     /// Is there a building over this point whose roof is above `z`?

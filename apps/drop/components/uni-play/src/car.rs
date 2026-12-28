@@ -234,6 +234,7 @@ impl Rig {
         if self.fresh {
             self.settle_on(w, &s)
         }
+        let before = *self;
         self.push = damp(self.push, 0.0, 3.0, dt);
         self.apart += dt;
         for _ in 0..SUB {
@@ -246,8 +247,39 @@ impl Rig {
             self.vel = [0.0; 2];
             self.turn = 0.0;
         }
+        self.duck(w, &s, &before);
         self.walls(w, &s);
         self.gears(&s, i, dt);
+    }
+
+    /// What hangs overhead does not give way: it holds the car down in its springs, and where the road climbs on it stops it.
+    fn duck(&mut self, w: &Safe, s: &Spec, before: &Rig) {
+        /// Metres the springs give.
+        const GIVE: f64 = 0.1;
+        let was = before.at[2];
+        if self.at[2] <= was {
+            return;
+        }
+        let (sn, cs) = self.heading.sin_cos();
+        let circles = (0..).map_while(|n| Self::circle(s, n));
+        let top = circles.map(|([lx, ly], r)| w.headroom(self.at[0] + sn * ly + cs * lx, self.at[1] + cs * ly - sn * lx, was, r)).fold(f64::INFINITY, f64::min);
+        if self.at[2] <= top {
+            return;
+        }
+        self.at[2] = top;
+        self.lift[0] = self.lift[0].min(0.0);
+        // The road as it is: what the wheels feel of it lags behind.
+        let level = |r: &Rig| {
+            let mut there = *r;
+            there.sample(w, s, Some(1e6));
+            there.road.iter().sum::<f64>() / 4.0
+        };
+        let now = level(self);
+        if now > top + GIVE && now > level(before) {
+            (self.at, self.heading) = (before.at, before.heading);
+            (self.vel, self.turn, self.lift) = ([0.0; 2], 0.0, [0.0; 3]);
+            self.apart = 0.0;
+        }
     }
 
     fn settle_on(&mut self, w: &Safe, s: &Spec) {

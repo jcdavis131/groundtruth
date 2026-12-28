@@ -81,7 +81,7 @@ fn an_outline_that_is_not_covered_stays() {
     let cell = read(&[tower(false)]);
     assert_eq!((cell.buildings.len(), cell.houses(), cell.known_heights), (3, 1, 1));
     assert_eq!([0, 1, 2].map(|k| (cell.buildings[k].from, cell.buildings[k].height)), [(0.0, 330.0), (0.0, 20.0), (20.0, 330.0)]);
-    // Two outlines of one relation carry the same number, and are two buildings all the same.
+    // Two buildings side by side are two, whatever their numbers.
     let two = read(&[tower(false), house([60.0, 80.0], [0.0, 20.0], Some(9.0), Value::Null, false)]);
     assert_eq!((two.buildings.len(), two.houses(), two.buildings[0].id == two.buildings[3].id), (4, 2, true));
     // Each has the roof that belongs to it: here the outline has a courtyard, and its tower has none.
@@ -227,8 +227,71 @@ fn a_part_without_a_height_is_as_high_as_the_building() {
     let cell = read(&[house([0.0, 40.0], [0.0, 40.0], None, bare, true)]);
     assert_eq!((cell.buildings[0].height, cell.buildings[0].height_known, cell.known_heights), (estimate_height(1600.0, None), false, 0));
     // The building says nothing, and all of its parts do.
-    let cell = read(&[house([0.0, 40.0], [0.0, 40.0], None, json!([part([0.0, 40.0], [0.0, 40.0], 0.0, 0.6)]), true)]);
-    assert_eq!((cell.buildings[0].height, cell.known_heights), (0.6, 1), "a low step stays low");
+    let step = |height: f64| read(&[house([0.0, 40.0], [0.0, 40.0], None, json!([part([0.0, 40.0], [0.0, 40.0], 0.0, height)]), true)]);
+    assert_eq!((step(0.4).buildings[0].height, step(0.4).known_heights), (0.4, 1), "a low step stays low");
+    // One that is a wall for some and none for others is one for all.
+    assert_eq!([0.45, 0.6, 0.8].map(|h| step(h).buildings[0].height), [0.75, 0.75, 0.8]);
+}
+
+/// Ground told at 129 by 129 places, some 8 m apart.
+fn terrain(height: impl Fn(f64, f64) -> f64) -> String {
+    let [w, s, e, n] = key().bounds();
+    let at = |i: usize| frame().to_local(w + (e - w) * (i % 129) as f64 / 128.0, n - (n - s) * (i / 129) as f64 / 128.0);
+    let z: Vec<f64> = (0..129 * 129).map(|i| at(i)).map(|p| height(p[0], p[1])).collect();
+    json!({"data": {"schema": "arxiviq.terrain/1", "status": "ready", "grid": {"width": 129, "height": 129, "bbox": [w, s, e, n], "elevationsM": z}}})
+        .to_string()
+}
+
+/// A terrace that is level with the ground above it is a wall further down, and nobody comes to be inside of it.
+#[test]
+fn what_is_low_is_a_wall_all_round_or_none_at_all() {
+    let top = |height: f64, ground: &dyn Fn(f64, f64) -> f64| {
+        let b = house([0.0, 60.0], [0.0, 60.0], Some(30.0), json!([part([0.0, 60.0], [0.0, 60.0], 0.0, height)]), true);
+        let cell = parse_cell(&mut frame(), key(), reply(&[b], &[]).as_bytes(), Some(terrain(ground).as_bytes())).expect("a cell");
+        cell.buildings[0].base + cell.buildings[0].height
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+    let level = top(0.3, &|_, _| 0.0);
+    assert!(near(level, 0.3), "on level ground a step stays a step: {level}");
+    let slight = top(0.35, &|_, y| 0.001 * y);
+    assert!(near(slight, 0.35), "and where the ground falls by a hand: {slight}");
+    // The feet are up to 0.2 m above the ground, and step over 0.5 m.
+    let fall = top(0.3, &|_, y| 0.05 * y);
+    assert!((3.7..3.9).contains(&fall), "over ground from 0 to 3 m: {fall}");
+    let high = top(9.0, &|_, y| 0.05 * y);
+    assert!(near(high, 9.0), "what is high enough keeps its height: {high}");
+    let hollow = top(0.3, &|x, y| if (x - 30.0).hypot(y - 30.0) < 16.0 { -0.5 } else { 0.0 });
+    assert!((0.7..0.8).contains(&hollow), "over a hollow in its middle: {hollow}");
+}
+
+#[test]
+fn a_head_meets_what_hangs() {
+    let city = alone(&read(&[gate(), house([40.0, 60.0], [0.0, 10.0], Some(9.0), Value::Null, false)]));
+    let near = |a: Option<f32>, b: f32| a.is_some_and(|a| a <= b && a > b - 0.01);
+    // The underside is at 6 m, and one needs 1.9 m.
+    assert!(near(city.headroom(10.0, 5.0, 0.0, 0.35), 4.1) && near(city.headroom(10.0, 5.0, 4.0, 0.35), 4.1), "{:?}", city.headroom(10.0, 5.0, 0.0, 0.35));
+    assert!(near(city.headroom(10.0, -0.3, 0.0, 0.35), 4.1), "a shoulder counts too");
+    assert_eq!(
+        [city.headroom(10.0, -0.4, 0.0, 0.35), city.headroom(10.0, 5.0, 4.2, 0.35), city.headroom(50.0, 5.0, 0.0, 0.35)],
+        [None; 3],
+        "beside it, above it, in a house"
+    );
+    // As high as that one is free, and any higher no more.
+    let top = city.headroom(10.0, 5.0, 0.0, 0.35).unwrap();
+    assert!(city.push_walls(10.0, 5.0, top, 0.35) == [10.0, 5.0] && city.push_walls(10.0, 5.0, top + 0.01, 0.35) != [10.0, 5.0]);
+    assert_eq!(
+        [city.hanging_top(10.0, 5.0, 50.0), city.hanging_top(10.0, 5.0, 11.9), city.hanging_top(10.0, -1.0, 50.0), city.hanging_top(50.0, 5.0, 50.0)],
+        [Some(12.0), None, None, None]
+    );
+}
+
+/// Somebody on a pavement stands 0.2 m above the ground.
+#[test]
+fn what_is_too_low_to_walk_under_is_a_building() {
+    let inside = |from: f64| {
+        alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(12.0), json!([part([0.0, 20.0], [0.0, 20.0], from, 12.0)]), true)])).inside_building(10.0, 10.0)
+    };
+    assert_eq!([1.0, 2.0, 2.15, 6.0].map(inside), [Some(12.0), Some(12.0), None, None]);
 }
 
 /// When the ground is moved to meet a neighbour's, a building moves in one piece.

@@ -13,9 +13,11 @@ const BLEND: f32 = 64.0;
 /// Circles are left this much further out than asked, so that rounding never puts them back in the wall.
 const SLACK: f32 = 5e-4;
 /// A wall lower than this above the feet does not stop anyone.
-const STEP: f32 = 0.5;
+pub(crate) const STEP: f32 = 0.5;
 /// And this far above that nothing may hang over them.
 const HEAD: f32 = 1.4;
+/// Feet are kept this much lower than they could be under something that hangs, so that rounding never puts the head in it.
+const ROOM: f32 = 2e-3;
 /// How far above the feet the deck of a foot bridge may lie to be stepped on to.
 const STEP_UP: f32 = 0.34;
 
@@ -315,20 +317,55 @@ impl City {
     }
 
     /// Height of the roof above a point inside a footprint, in the same z as everything else. What hangs so high that one
-    /// walks through below does not count.
+    /// walks through below, on a pavement too, does not count.
     pub fn inside_building(&self, x: f32, y: f32) -> Option<f32> {
         let mut top: Option<f32> = None;
+        let mut feet = None;
         for s in &self.slots {
             for &k in s.body_bins.point([x, y]) {
                 let b = &s.cell.buildings[k as usize];
                 let roof = b.base + b.height;
-                let over = || b.from > 0.0 && self.ground(x, y).is_some_and(|g| b.base + b.from >= g + STEP + HEAD);
-                if top.is_none_or(|t| roof > t) && inside(&b.rings, x, y) && !over() {
+                let mut over = || {
+                    let feet = *feet.get_or_insert_with(|| self.ground(x, y).map(|g| g + ROAD_LIFT + KERB_HEIGHT));
+                    feet.is_some_and(|z| b.base + b.from >= z + STEP + HEAD)
+                };
+                if top.is_none_or(|t| roof > t) && !(b.from > 0.0 && over()) && inside(&b.rings, x, y) {
                     top = Some(roof);
                 }
             }
         }
         top
+    }
+
+    /// How high the feet of a circle now at `z` can rise before its head meets something that hangs above it. None where
+    /// nothing does.
+    pub fn headroom(&self, x: f32, y: f32, z: f32, radius: f32) -> Option<f32> {
+        let (p, r, head) = ([x, y], radius.clamp(0.0, 20.0), z + STEP + HEAD);
+        let mut lowest = f32::INFINITY;
+        for s in self.slots.iter().filter(|s| s.hanging) {
+            for b in s.body_bins.point(p).iter().map(|&k| &s.cell.buildings[k as usize]) {
+                let low = b.base + b.from;
+                if b.from > 0.0 && low >= head && low < lowest && inside(&b.rings, x, y) {
+                    lowest = low;
+                }
+            }
+            s.wall_bins.near([x - r, y - r], [x + r, y + r], |k| {
+                let w = &s.walls[k as usize];
+                let hangs = || s.cell.buildings[w.building as usize].from > 0.0;
+                if w.low >= head && w.low < lowest && hangs() && dist2(p, closest(p, w.a, w.b).0) < r * r {
+                    lowest = w.low;
+                }
+                true
+            });
+        }
+        (lowest < f32::INFINITY).then_some(lowest - STEP - HEAD - ROOM)
+    }
+    /// Top of the highest thing over or under this point that hangs in the air and does not reach above `z`.
+    pub fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> {
+        let slots = self.slots.iter().filter(|s| s.hanging);
+        let here = slots.flat_map(|s| s.body_bins.point([x, y]).iter().map(|&k| &s.cell.buildings[k as usize]));
+        let tops = here.filter(|b| b.from > 0.0 && b.base + b.height <= z && inside(&b.rings, x, y)).map(|b| b.base + b.height);
+        tops.max_by(f32::total_cmp)
     }
 
     /// Nearest place where a circle with its feet at `z` is clear of every wall that rises more than 0.5 m above `z`,

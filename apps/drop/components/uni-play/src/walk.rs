@@ -120,12 +120,25 @@ impl Walker {
         [d(h(0.3, 0.0), h(-0.3, 0.0)), d(h(0.0, 0.3), h(0.0, -0.3))]
     }
 
-    /// May the feet move there? Refuses unloaded land and rises too high to step up.
+    /// May the feet move there? Refuses unloaded land, rises too high to step up, and those that end under something low.
     fn open(&self, w: &Safe, x: f64, y: f64) -> bool {
-        match w.ground(x, y) {
+        let step = match w.ground(x, y) {
             None => w.ground(self.at[0], self.at[1]).is_none(),
             Some(g) => g <= self.at[2] + STEP || g > self.at[2] + DECK || w.ground(self.at[0], self.at[1]).is_some_and(|o| g <= o + STEP * 0.5),
-        }
+        };
+        step && !self.low(w, [self.at[0], self.at[1]], [x, y])
+    }
+
+    /// Does the ground climb from one place to the other, and the head not fit under what hangs there?
+    fn low(&self, w: &Safe, from: [f64; 2], to: [f64; 2]) -> bool {
+        let top = w.headroom(to[0], to[1], self.at[2], RADIUS);
+        top < f64::INFINITY && w.ground(to[0], to[1]).is_some_and(|g| g > top && g <= self.at[2] + DECK && w.ground(from[0], from[1]).is_none_or(|o| g > o))
+    }
+
+    /// Up to there, or as far as the head allows.
+    fn rise(&self, w: &Safe, to: f64) -> f64 {
+        let [x, y, z] = self.at;
+        if to > z { to.min(w.headroom(x, y, z, RADIUS)) } else { to }
     }
 
     fn advance(&mut self, w: &Safe, dt: f64) {
@@ -145,6 +158,13 @@ impl Walker {
             self.vel[1] = 0.0;
         }
         self.clear(w, [x, y]);
+        // A wall may lead uphill to where it is too low.
+        if self.low(w, [x, y], [self.at[0], self.at[1]]) && w.push(x, y, self.at[2], 0.02).is_none() {
+            self.at[0] = x;
+            self.at[1] = y;
+            self.vel[0] = 0.0;
+            self.vel[1] = 0.0;
+        }
     }
 
     /// Out of walls, keeping the speed along them.
@@ -269,7 +289,7 @@ impl Walker {
             }
             match base {
                 Some(b) if b >= z - STEP => {
-                    self.at[2] = b;
+                    self.at[2] = self.rise(w, b);
                     self.vel[2] = 0.0;
                 }
                 Some(_) => {
@@ -286,13 +306,18 @@ impl Walker {
             return;
         };
         self.vel[2] = (self.vel[2] - GRAVITY * dt).max(-FALL);
-        let next = z + self.vel[2] * dt;
+        let to = z + self.vel[2] * dt;
+        let next = self.rise(w, to);
+        if next < to {
+            // The head meets an underside.
+            self.vel[2] = 0.0;
+        }
         if next <= g {
-            self.at[2] = g;
+            self.at[2] = self.rise(w, g);
             self.on = true;
         } else if self.vel[2] <= 0.0 && w.roof_above(x, y, next) {
             let h = w.roof(x, y, next, old_z.max(z) + 0.5);
-            self.at[2] = h;
+            self.at[2] = self.rise(w, h);
             self.roof = Some(h);
             self.on = true;
         } else {
@@ -332,7 +357,7 @@ impl Walker {
         } else {
             self.vel = [0.0, 0.0, self.vel[2]];
         }
-        self.at[2] += self.vel[2] * dt;
+        self.at[2] = self.rise(w, self.at[2] + self.vel[2] * dt);
         if let Some(g) = self.level(w, from) {
             let z = self.at[2].clamp(g + 1.0, g + CEILING);
             if z != self.at[2] {
@@ -352,6 +377,9 @@ impl Walker {
         let [x, y, z] = self.at;
         let g = w.ground(x, y)?;
         let roof = (z > g + 1.0 && w.roof_above(x, y, g + 0.5) && !w.roof_above(x, y, z)).then(|| w.roof(x, y, g + 0.5, z));
+        // What hangs clear of the ground is no building down there, and yet one lands on it.
+        let hung = w.hanging_top(x, y, z).filter(|&h| h > roof.unwrap_or(g) + 1.0 && !w.roof_above(x, y, z));
+        let roof = hung.or(roof);
         let height = z - roof.unwrap_or(g);
         (height > 6.0).then_some(Arrival { t: 0.0, height, roof, left: height })
     }
