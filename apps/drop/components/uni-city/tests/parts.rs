@@ -628,6 +628,32 @@ fn a_large_part_knows_all_of_its_ground() {
     }
 }
 
+/// A thin wall across a ridge: its corners lie low and hardly a point of the ground's lattice is inside of it. The highest ground is where its edge
+/// goes over a column, a row or a diagonal of the lattice.
+#[test]
+fn a_thin_wall_knows_the_ridges_it_crosses() {
+    let waves = |x: f64, y: f64| (x / 11.0).sin() * (y / 13.0).cos() + 0.7 * ((x + y) / 17.0).sin();
+    let walls: Vec<Value> = (0..225)
+        .map(|k| {
+            let (at, turn, long) = ([(k % 15) as f64 * 55.0 - 390.0, (k / 15) as f64 * 55.0 - 390.0], k as f64 * 0.7, 8.0 + (k % 7) as f64 * 2.5);
+            let ring = [[-long, -0.15], [long, -0.15], [long, 0.15], [-long, 0.15], [-long, -0.15]]
+                .map(|p| json!(frame().to_geo([at[0] + p[0] * turn.cos() - p[1] * turn.sin(), at[1] + p[0] * turn.sin() + p[1] * turn.cos()])));
+            let part = json!([{"rings": [ring], "fromM": 0.0, "heightM": 0.5}]);
+            json!({"id": format!("osm:way:{}", k + 1), "rings": [ring], "heightM": 0.5, "heightSource": "published", "partsCover": true, "parts": part})
+        })
+        .collect();
+    let city = alone(&parse_cell(&mut frame(), key(), reply(&walls, &[]).as_bytes(), Some(terrain(waves).as_bytes())).expect("a cell"));
+    let buildings = &city.cells().next().expect("a cell").buildings;
+    assert_eq!(buildings.len(), 225);
+    for b in buildings {
+        let r = &b.rings[0];
+        let edge = (0..r.len()).flat_map(|i| (0..1500).map(move |k| (r[i], r[(i + 1) % r.len()], k as f32 / 1500.0)));
+        let ground = edge.map(|(p, q, t)| city.ground(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t).expect("ground"));
+        let over = b.base + b.height - ground.fold(f32::MIN, f32::max);
+        assert!(over > 0.749 && over < 0.8, "{}: {over} m over the highest ground at its edge", b.id);
+    }
+}
+
 /// 60,000 parts in one building: read in steps like everything else, and gone through once.
 #[test]
 fn very_many_parts_are_read_in_steps() {
