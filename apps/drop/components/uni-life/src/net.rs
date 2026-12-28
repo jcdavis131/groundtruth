@@ -349,8 +349,8 @@ fn find(up: &mut [u32], mut i: u32) -> u32 {
     i
 }
 
-/// How much work the crossings of a network may be, all together, see `toil`. The most in nine recorded blocks is 211,000, in Tokyo, and in
-/// one crossing 50,000. A star of 27 streets, each with one way in and one out, is 530,000.
+/// How many pairs of turns the crossings of a network may have, all together, see `toil`. Nine recorded blocks of Tokyo have 211,000, the
+/// widest crossing there 50,000, a star of 27 streets 530,000. It limits no time: that grows with the length of the turns, not counted here.
 pub(crate) const TOIL: u64 = 600_000;
 
 impl Net {
@@ -920,7 +920,7 @@ impl Net {
             let e = &self.edges[p.from as usize];
             out[if p.forward { e.a } else { e.b } as usize].push(i);
         }
-        // The narrowest come first: a tangle takes nothing from the streets around it.
+        // The narrowest come first: one tangle takes nothing from the streets around it. Many middling ones can.
         let mut toil: Vec<(u64, usize)> = (0..self.junctions.len()).map(|j| (self.toil(&into[j], &out[j], inner[j].len()), j)).collect();
         toil.sort_unstable();
         let (mut left, mut barred) = (TOIL, vec![false; toil.len()]);
@@ -931,8 +931,8 @@ impl Net {
         Ways { into, out, inner, ends, barred }
     }
 
-    /// About how much work the turns of a crossing are: every way in is looked at with every way out, through all the short streets that the
-    /// crossing has swallowed, and every turn with every other. From a lane there is at most one turn into each street, and from the one by the
+    /// How many pairs the turns of a crossing are at most, and some more for the search for ways through all the short streets that it has
+    /// swallowed: every turn is compared with every other. How long the turns are is not known yet. From a lane there is at most one turn into each street, and from the one by the
     /// middle a second into a wider street, see `connect`.
     pub(crate) fn toil(&self, into: &[u32], out: &[u32], inner: usize) -> u64 {
         let first: Vec<&Path> = out.iter().map(|l| &self.paths[*l as usize]).filter(|p| p.index == 0).collect();

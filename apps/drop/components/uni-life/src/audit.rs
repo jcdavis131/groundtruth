@@ -654,7 +654,7 @@ fn the_plainer_one_of_two_wide_crossings_keeps_its_turns() {
     }
 }
 
-/// So many tiny squares are one single crossing, and each way through is looked for among all their sides. A real one has 13 at most.
+/// So many tiny squares are one single crossing, and each way through is looked for among all their sides. A recorded one has 18 at most.
 #[test]
 fn a_crossing_that_has_swallowed_a_lattice_gets_no_turns() {
     for (n, kept) in [(6, true), (44, false)] {
@@ -694,7 +694,7 @@ fn a_field_of_wide_crossings_takes_no_turns_from_the_streets_beside_it() {
 
 /// What is thought to be the most turns of a crossing must be that also where one-way streets have several lanes: they were thirty times too few once.
 #[test]
-fn no_crossing_is_more_work_than_was_thought() {
+fn no_crossing_has_more_turns_than_was_thought() {
     let mut towns = vec![austin(), before_the_mirror("hongkong", false)];
     for (half_width, class) in [(3.0, 3), (5.0, 1), (7.0, 0), (10.0, 0), (14.0, 1)] {
         // Half of the streets come in from the west, half go on to the east.
