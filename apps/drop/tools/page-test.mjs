@@ -973,6 +973,7 @@ function fakes() {
   const bump = (len) => { const at = (top + 15) & ~15; top = at + len; while (top > memory.buffer.byteLength) grow(); return at; };
   const [FRAME, WORDS, TEXT] = [bump(400), bump(400), bump(2000)];
   let [len, heading, pitch, unix, x, y, mode, speed, loaded, lat0, lon0, clock, coming] = [0, 0.6, 0, 0, 0, 0, 0, 0, new Set(), 0, 0, 0, null];
+  log.stands = loaded;
   const say = (s) => { const b = new TextEncoder().encode(s); new Uint8Array(memory.buffer).set(b, TEXT); len = b.length; };
   const ints = (list) => { new Int32Array(memory.buffer).set(list, WORDS >> 2); return WORDS; };
   const [DY, DX] = [0.009, 0.0104];
@@ -1647,9 +1648,11 @@ test("page", "a long fast flight: requests are dropped on the way, and engine an
   const v = await visit({ answer: (url) => (isStreets(url.href) && slow.n++ % 5 === 4 ? { status: 502, body: "{}" } : null) });
   for (let i = 0; i < 30; i++) { await v.page.evaluate((m) => { window.fakeJump = m; }, i % 7 === 6 ? -3000 : 900); await v.page.waitForTimeout(140); }
   await v.page.waitForFunction(() => window.page.stats().cells === window.log.cells.size && window.page.status().cells === window.log.cells.size && window.log.cells.size >= 5, null, { timeout: 25_000 });
-  const got = await v.log(() => ({ bad: window.log.bad, cells: window.log.cells.size, balance: window.log.added.length - window.log.removed.length }));
-  assert.deepEqual([got.bad, got.balance], [0, got.cells]);
-  assert.ok(got.cells <= 25);
+  // By name, not by counting: a block that is given up while it is being built is taken out without ever having been put in.
+  const got = await v.log(() => ({ bad: window.log.bad, drawn: [...window.log.cells.keys()].sort(), stands: [...window.log.stands].sort() }));
+  assert.equal(got.bad, 0);
+  assert.deepEqual(got.drawn, got.stands);
+  assert.ok(got.drawn.length <= 25);
   assert.deepEqual(v.trouble, []);
   await v.close();
 });
