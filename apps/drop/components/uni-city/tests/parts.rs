@@ -579,31 +579,41 @@ fn a_part_over_the_border_is_one_thing_in_both_blocks() {
     let beside = CellKey { cx: key().cx + 1, cy: key().cy };
     let (x, y) = ([edge - 20.0, edge + 40.0], [0.0, 20.0]);
     let [w, s, e, n] = key().bounds();
-    let ground = |z: f64| {
-        json!({"data": {"schema": "arxiviq.terrain/1", "status": "ready", "grid": {"width": 2, "height": 2, "bbox": [w - 0.001, s - 0.001, e + 0.02, n + 0.001], "elevationsM": [z, z, z, z]}}}).to_string()
+    // The ground of the block that the part reaches into rises by `slope` away from the border, that of its own block is level.
+    let ground = |z: f64, slope: f64| {
+        let [west, east] = [w - 0.001, e + 0.02].map(|lon| z + slope * (edge - frame().to_local(lon, key().centre()[0])[0]));
+        json!({"data": {"schema": "arxiviq.terrain/1", "status": "ready", "grid": {"width": 2, "height": 2, "bbox": [w - 0.001, s - 0.001, e + 0.02, n + 0.001], "elevationsM": [west, east, west, east]}}}).to_string()
     };
     let mut raised = [0; 2];
-    for (case, gap) in [-6.0, -1.5, 0.0, 1.5, 6.0].into_iter().enumerate() {
-        for (from, top, stop) in [(0.0, 0.3, Stop::Step), (0.0, 1.0, Stop::Wall), (0.3, 1.2, Stop::Wall), (2.2, 2.6, Stop::Head)] {
+    for (gap, slope) in [(-6.0, 0.0), (-1.5, 0.0), (0.0, 0.0), (1.5, 0.0), (6.0, 0.0), (0.0, 0.2), (-1.5, 0.3), (1.5, -0.2)] {
+        for (from, top, stop) in [(0.0, 0.3, Stop::Step), (0.0, 1.0, Stop::Wall), (0.3, 1.2, Stop::Wall), (2.2, 2.6, Stop::Head), (0.0, 3.0, Stop::House)] {
             for first in [key(), beside] {
-                let b = house(x, y, Some(top), json!([part(x, y, from, top)]), true);
+                let b = house(x, y, Some(top), if stop == Stop::House { json!([]) } else { json!([part(x, y, from, top)]) }, stop != Stop::House);
                 let mut frame = frame();
                 frame.z0 = 100.0;
                 let mut city = City::default();
                 for k in [first, if first == key() { beside } else { key() }] {
-                    let z = 100.0 + if k == key() { 0.0 } else { gap };
-                    city.add(parse_cell(&mut frame, k, reply(std::slice::from_ref(&b), &[]).as_bytes(), Some(ground(z).as_bytes())).expect("a cell"));
+                    let ground = if k == key() { ground(100.0, slope) } else { ground(100.0 + gap, 0.0) };
+                    city.add(parse_cell(&mut frame, k, reply(std::slice::from_ref(&b), &[]).as_bytes(), Some(ground.as_bytes())).expect("a cell"));
                 }
                 let all: Vec<_> = city.cells().flat_map(|c| &c.buildings).collect();
-                assert_eq!((all.len(), all[0].stop), (1, stop), "case {case}");
+                assert_eq!((all.len(), all[0].stop), (1, stop), "beside {gap} m, {slope}");
                 let b = all[0];
+                // A step stays as low as it is, and an ordinary house as high.
+                if matches!(stop, Stop::Step | Stop::House) {
+                    assert!((b.height - top as f32).abs() < 0.001, "{stop:?} beside {gap} m, {slope}: {} m high", b.height);
+                }
+                if stop == Stop::House {
+                    continue;
+                }
                 raised[(first == key()) as usize] += (b.height > top as f32 + 0.01) as u32;
-                for i in 0..200 {
-                    let (x, y) = (x[0] as f32 + 1.0 + (i % 20) as f32 * 3.0, 1.0 + (i / 20) as f32 * 2.0);
+                // In ten rows inside of it and close to it on both sides.
+                for i in 0..240 {
+                    let (x, y) = (x[0] as f32 + 1.0 + (i % 20) as f32 * 3.0, if i < 200 { 1.0 + (i / 20) as f32 * 2.0 } else { [-0.2, 20.2][i / 20 - 10] });
                     let z = city.ground(x, y).expect("ground");
                     let stopped = [city.push_out(x, y, z, 0.35), city.push_wheels(x, y, z, 0.35)].map(|q| q != [x, y]);
                     let should = stop != Stop::Step && (stop != Stop::Head || b.base + b.from < z + 1.9);
-                    assert_eq!(stopped, [should; 2], "{stop:?} from {from} beside {gap} m, first {first:?}, at {x} {y} on {z}");
+                    assert_eq!(stopped, [should; 2], "{stop:?} from {from} beside {gap} m, {slope}, first {first:?}, at {x} {y} on {z}");
                 }
             }
         }
