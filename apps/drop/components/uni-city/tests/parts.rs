@@ -207,6 +207,18 @@ fn parts_that_cannot_be_read_are_left_out() {
     }
 }
 
+/// The parts of a building carry no id, but a building without one is as unreadable as ever: chance picks its front by it.
+#[test]
+fn only_parts_may_come_without_an_id() {
+    let whole = tower(true);
+    assert_eq!(read(&[whole.clone()]).houses(), 1);
+    let mut nameless = whole;
+    nameless.as_object_mut().unwrap().remove("id");
+    for buildings in [vec![nameless.clone()], vec![house([60.0, 80.0], [0.0, 20.0], Some(9.0), json!([]), false), nameless]] {
+        assert!(parse_cell(&mut frame(), key(), reply(&buildings, &[]).as_bytes(), None).is_err());
+    }
+}
+
 #[test]
 fn a_part_without_a_height_is_as_high_as_the_building() {
     let bare = json!([{"rings": [ring([0.0, 40.0], [0.0, 40.0])]}]);

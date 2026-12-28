@@ -93,18 +93,23 @@ struct RawPath {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawBuilding {
-    #[serde(default)]
     id: String,
     rings: Vec<Vec<[f64; 2]>>,
     height_m: Option<f64>,
     height_source: Option<String>,
     /// Its lower edge above the ground, for what hangs in the air.
     from_m: Option<f64>,
-    /// What the building is made of, if the map tells. Each is written like a building, without id and parts of its own, and read on
-    /// its own, as streets for people on foot are.
+    /// What the building is made of, if the map tells: a `RawPart` each, read on its own, as streets for people on foot are.
     parts: Option<Vec<Box<RawValue>>>,
     /// The parts are all of it, and its outline is not drawn.
     parts_cover: Option<bool>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPart {
+    rings: Vec<Vec<[f64; 2]>>,
+    height_m: Option<f64>,
+    from_m: Option<f64>,
 }
 #[derive(Deserialize)]
 struct Terrain {
@@ -714,7 +719,7 @@ impl Shapes {
     /// One more part of the building read last. Returns how much work it was, in corners.
     fn part(&mut self, frame: &Frame, raw: &RawValue) -> usize {
         let owned = self.out.last().is_some_and(|s| s.owned);
-        let Ok(p) = serde_json::from_slice::<RawBuilding>(raw.get().as_bytes()) else {
+        let Ok(p) = serde_json::from_slice::<RawPart>(raw.get().as_bytes()) else {
             self.odd += owned as usize;
             return 4 + raw.get().len() / 40;
         };
@@ -735,7 +740,7 @@ impl Shapes {
         }
         work
     }
-    fn part_of(&mut self, frame: &Frame, p: &RawBuilding) -> Option<Part> {
+    fn part_of(&mut self, frame: &Frame, p: &RawPart) -> Option<Part> {
         let from = p.from_m.unwrap_or(0.0).max(0.0) as f32;
         let top = p.height_m.map(|h| h as f32);
         if !top.map_or(from == 0.0, |top| top < 1000.0 && top - from >= 0.1) {
