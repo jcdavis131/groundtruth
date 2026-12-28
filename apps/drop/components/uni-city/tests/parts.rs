@@ -257,11 +257,13 @@ fn what_is_low_is_a_wall_all_round_or_none_at_all() {
     assert!(near(slight, 0.35), "and where the ground falls by a hand: {slight}");
     // The feet are up to 0.2 m above the ground, and step over 0.5 m.
     let fall = top(0.3, &|_, y| 0.05 * y);
-    assert!((3.7..3.9).contains(&fall), "over ground from 0 to 3 m: {fall}");
+    assert!((4.2..4.3).contains(&fall), "over ground from 0 to 3 m: {fall}");
+    let less = top(0.3, &|_, y| y / 120.0);
+    assert!((1.45..1.55).contains(&less), "over ground from 0 to 0.5 m: {less}");
     let high = top(9.0, &|_, y| 0.05 * y);
     assert!(near(high, 9.0), "what is high enough keeps its height: {high}");
     let hollow = top(0.3, &|x, y| if (x - 30.0).hypot(y - 30.0) < 16.0 { -0.5 } else { 0.0 });
-    assert!((0.7..0.8).contains(&hollow), "over a hollow in its middle: {hollow}");
+    assert!((0.9..1.05).contains(&hollow), "over a hollow in its middle: {hollow}");
 }
 
 #[test]

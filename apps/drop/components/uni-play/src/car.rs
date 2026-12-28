@@ -260,9 +260,7 @@ impl Rig {
         if self.at[2] <= was {
             return;
         }
-        let (sn, cs) = self.heading.sin_cos();
-        let circles = (0..).map_while(|n| Self::circle(s, n));
-        let top = circles.map(|([lx, ly], r)| w.headroom(self.at[0] + sn * ly + cs * lx, self.at[1] + cs * ly - sn * lx, was, r)).fold(f64::INFINITY, f64::min);
+        let top = self.headroom(w, s, was);
         if self.at[2] <= top {
             return;
         }
@@ -282,11 +280,20 @@ impl Rig {
         }
     }
 
+    /// How high the car can come up from `z` before it meets something that hangs over any part of it.
+    fn headroom(&self, w: &Safe, s: &Spec, z: f64) -> f64 {
+        let (sn, cs) = self.heading.sin_cos();
+        let circles = (0..).map_while(|n| Self::circle(s, n));
+        circles.map(|([lx, ly], r)| w.headroom(self.at[0] + sn * ly + cs * lx, self.at[1] + cs * ly - sn * lx, z, r)).fold(f64::INFINITY, f64::min)
+    }
+
     fn settle_on(&mut self, w: &Safe, s: &Spec) {
         self.fresh = false;
         self.sample(w, s, None);
         let r = self.road;
-        self.at[2] = r.iter().sum::<f64>() / 4.0;
+        let (was, level) = (self.at[2], r.iter().sum::<f64>() / 4.0);
+        // One left under something low was held down by it, and still is.
+        self.at[2] = if level > was && level < was + 0.5 { level.min(self.headroom(w, s, was)) } else { level };
         self.pitch = ((r[0] + r[1] - r[2] - r[3]) / (2.0 * s.base)).atan().clamp(-0.6, 0.6);
         self.roll = ((r[0] + r[2] - r[1] - r[3]) / (2.0 * s.track)).atan().clamp(-0.4, 0.4);
         self.squash = [G / (TAU * s.hz).powi(2); 4];

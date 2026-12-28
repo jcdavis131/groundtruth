@@ -570,7 +570,9 @@ fn wall(rings: &[Vec<[f32; 2]>], top: f32, ground: impl Fn(f32, f32) -> f32) -> 
             }
         }
     }
-    let least = high + ROAD_LIFT + KERB_HEIGHT + STEP + 0.05;
+    // A car on the uphill side is higher in its middle than at its bumper.
+    let steep = ((high - low) * 0.5).clamp(0.0, 0.5);
+    let least = high + ROAD_LIFT + KERB_HEIGHT + STEP + 0.05 + steep;
     if top > low + HIGH && top < least { least } else { top }
 }
 

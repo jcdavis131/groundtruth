@@ -97,7 +97,7 @@ fn where_the_ground_climbs_to_a_low_edge_one_stops() {
         // At the wheel.
         let city = city(&slab, how, |_, y| rise * y);
         let mut p = driver(&city, [8.0, -30.0]);
-        let mut drive = |p: &mut Player, ahead: f32, seconds: usize| {
+        let drive = |p: &mut Player, ahead: f32, seconds: usize| {
             let mut most = 0.0f32;
             for _ in 0..seconds * 60 {
                 let was = p.pos;
@@ -113,6 +113,29 @@ fn where_the_ground_climbs_to_a_low_edge_one_stops() {
         drive(&mut p, -1.0, 12);
         assert!(p.pos[1] < 5.0, "it backs out again, to {:?}", p.pos);
     }
+}
+/// A car stops with its roof at the edge and its wheels a little deeper than they would like: so it must be found again.
+#[test]
+fn whoever_gets_back_into_a_car_under_a_low_edge_stays_there() {
+    let mut held = 0;
+    for (rise, from) in [(0.05, 3.0), (0.08, 4.0), (0.12, 5.0)] {
+        let city = city(&[([-30.0, 5.0, 30.0, 60.0], from, 14.0)], As::Parts, |_, y| rise * y);
+        for ahead in [0.3, 0.4, 0.5, 0.6, 0.7] {
+            let mut p = driver(&city, [8.0, -20.0]);
+            let drive = |p: &mut Player, ahead: f32| p.step(&Road(&city, p.pos[2]), &Input { ahead, ..Default::default() }, DT);
+            for _ in 0..1500 { drive(&mut p, ahead); }
+            for _ in 0..120 { drive(&mut p, 0.0); }
+            let was = p.pos;
+            let road = city.under_wheels(was[0], was[1], was[2]).unwrap();
+            held += (was[2] < road - 0.01) as usize;
+            let car = p.leave(&Road(&city, was[2])).expect("it stands");
+            assert!(far(was, p.pos) < 3.6, "rise {rise}, {ahead}: gets out at {:?}, the car is at {was:?}", p.pos);
+            p.enter(car);
+            for _ in 0..30 { drive(&mut p, 0.0); }
+            assert!(far(was, p.pos) < 0.1, "rise {rise}, {ahead}: {} m from {was:?} to {:?}", far(was, p.pos), p.pos);
+        }
+    }
+    assert!(held > 3, "only {held} cars were held down");
 }
 fn was_speed(p: &Player) -> f32 { p.car.as_ref().map_or(0.0, |c| c.speed.abs()) }
 
@@ -166,7 +189,9 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
     let (mut walked, mut driven, mut low, mut within) = (0.0f32, 0.0f32, 0, 0);
     for place in 0..24 {
         let how = [As::Houses, As::Parts][place % 2];
-        let hill = |x: f64, y: f64| 2.5 * (x / 17.0).sin() * (y / 23.0).cos() + 0.03 * x;
+        // Where it is nearly level, what is low stays a step and is walked and driven over.
+        let steep = [1.0, 1.0, 0.1][place % 3];
+        let hill = |x: f64, y: f64| steep * (2.5 * (x / 17.0).sin() * (y / 23.0).cos() + 0.03 * x);
         let mut slabs: Vec<Slab> = Vec::new();
         for _ in 0..90 {
             let (x, y) = (dice() * 200.0 - 100.0, dice() * 200.0 - 100.0);
@@ -175,7 +200,7 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
             if x < 4.0 && x + w > -10.0 && y < 4.0 && y + h > -4.0 { continue; }
             slabs.push(([x, y, x + w, y + h], from, from + 0.2 + dice() * 6.0));
             if dice() < 0.3 { slabs.push(([x, y, x + 1.5, y + h], 0.0, from)); }
-            if dice() < 0.3 { slabs.push(([x + w, y, x + w + 6.0, y + h], 0.0, 0.1 + dice() * 1.5)); }
+            if dice() < 0.3 { slabs.push(([x + w, y, x + w + 6.0, y + h], 0.0, 0.1 + dice() * (0.2 + 1.3 * steep))); }
         }
         let mut d = visitor(&slabs, how, hill);
         let mut turn = 0.0;
