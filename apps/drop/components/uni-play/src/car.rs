@@ -299,25 +299,34 @@ impl Rig {
         self.squash = [G / (TAU * s.hz).powi(2); 4];
     }
 
+    /// Where wheel `n` is on the map.
+    fn wheel(&self, s: &Spec, n: usize) -> [f64; 2] {
+        let [x, y] = Self::spot(s, n);
+        let (sn, cs) = self.heading.sin_cos();
+        [self.at[0] + sn * y + cs * x, self.at[1] + cs * y - sn * x]
+    }
+
+    /// The road there, and whether all that is known of it is a bridge overhead.
+    fn road_at(&self, w: &Safe, [x, y]: [f64; 2]) -> Option<(f64, bool)> {
+        let g = w.ground(x, y)?;
+        if g - self.at[2] <= DECK {
+            return Some((g, false));
+        }
+        // Stay on the road below it.
+        w.below(x, y, self.at[2]).map_or(Some((g, true)), |land| Some((land, false)))
+    }
+
     /// Road height under each wheel. A round wheel climbs a kerb over a short distance, so the height it feels
     /// changes no faster than 45 degrees; `None` takes the true height at once.
     fn sample(&mut self, w: &Safe, s: &Spec, step: Option<f64>) -> bool {
-        let (sn, cs) = self.heading.sin_cos();
         let most = step.map_or(f64::INFINITY, |dt| (self.pace() + 0.6) * dt);
         let mut moved = false;
         let mut decks = 0;
         for n in 0..4 {
-            let [lx, ly] = Self::spot(s, n);
-            let (x, y) = (self.at[0] + sn * ly + cs * lx, self.at[1] + cs * ly - sn * lx);
-            let Some(mut g) = w.ground(x, y) else { continue };
-            // A bridge overhead: stay on the road below it.
-            if g - self.at[2] > DECK {
-                if let Some(land) = w.below(x, y, self.at[2]) {
-                    g = land
-                } else if step.is_some() && self.under < DECK_WIDTH {
-                    decks += 1;
-                    continue;
-                }
+            let Some((g, overhead)) = self.road_at(w, self.wheel(s, n)) else { continue };
+            if overhead && step.is_some() && self.under < DECK_WIDTH {
+                decks += 1;
+                continue;
             }
             let to = if (g - self.road[n]).abs() > 3.0 { g } else { toward(self.road[n], g, most) };
             moved |= (to - self.road[n]).abs() > 1e-6;
@@ -343,15 +352,16 @@ impl Rig {
         const DOWN: f64 = 2.5;
         // One wheel on a kerb tips all of it: the far corner of a bus would be 0.08 m lower than the road that it stands on.
         const TIP: f64 = 0.25;
-        let (sn, cs) = self.heading.sin_cos();
         let (up, over) = (self.pitch.sin(), self.roll.sin());
-        let wheels = [0, 1, 2, 3].map(|n| Self::spot(s, n));
-        let place = wheels.map(|[x, y]| self.at[2] + y * up - x * over);
+        let place = [0, 1, 2, 3].map(|n| Self::spot(s, n)).map(|[x, y]| self.at[2] + y * up - x * over);
+        // As it is here and now, not as the wheels felt it a moment ago: one place has one answer, or a car put back to where it was
+        // clear would not be clear there any more.
+        let road = [0, 1, 2, 3].map(|n| self.road_at(w, self.wheel(s, n)).filter(|r| !r.1).map_or(self.road[n], |r| r.0));
         // Not if a bridge carries others: that wheel only is out over the edge, and as high as the car holds it.
-        let hangs = (0..4).any(|n| self.road[n] < place[n] - 0.1);
-        let bridge = hangs && wheels.iter().any(|[x, y]| w.bridge(self.at[0] + sn * y + cs * x, self.at[1] + cs * y - sn * x, self.at[2]));
+        let hangs = (0..4).any(|n| road[n] < place[n] - 0.1);
+        let bridge = hangs && (0..4).map(|n| self.wheel(s, n)).any(|[x, y]| w.bridge(x, y, self.at[2]));
         let least = if bridge { 0.0 } else { DOWN };
-        let road = [0, 1, 2, 3].map(|n| self.road[n].max(place[n] - least));
+        let road = [0, 1, 2, 3].map(|n| road[n].max(place[n] - least));
         let [along, right] = Self::slope(&road, s);
         [road.iter().sum::<f64>() / 4.0 + TIP, along, right]
     }

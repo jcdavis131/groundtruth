@@ -442,6 +442,40 @@ fn a_car_under_a_beam_that_is_too_low_gets_out_downhill() {
     assert!(p.pos[1] < 10.0, "out again: {:?}", p.pos);
 }
 
+/// A hillside that climbs by a half to the east and falls by a third to the north. It notes how far from it a car is measured at most.
+struct Hillside(Cell<f32>);
+impl World for Hillside {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> {
+        Some(0.5 * x - 0.33 * y)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, _: f32, under: f32, _: f32) -> [f32; 2] {
+        self.0.set(self.0.get().max((under - 0.25 - 0.5 * x + 0.33 * y).abs()));
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn a_car_is_measured_by_the_road_where_it_is_and_not_where_it_was() {
+    for kind in 0..4 {
+        for turn in 0..8 {
+            let w = Hillside(Cell::new(0.0));
+            let mut p = Player::new([0.0; 3], 0.0);
+            p.enter(Car { pos: [0.0; 3], heading: turn as f32 * 0.785, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+            // From a stand, so that it never takes off.
+            for _ in 0..300 {
+                p.step(&w, &Input { ahead: 1.0, side: 0.1, ..Default::default() }, 1.0 / 60.0);
+            }
+            assert!(w.0.get() < 0.01, "kind {kind}, heading {turn}: measured {} m from the road", w.0.get());
+        }
+    }
+}
+
 /// A bridge to the north, 6 m up where it begins, which may climb and is as wide as told, over level land, or a bank of earth like it; it
 /// notes what is asked about the circles of a car and about its wheels.
 #[derive(Default)]
