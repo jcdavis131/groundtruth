@@ -60,6 +60,7 @@ impl World for Road<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.under_wheels(x, y, self.1) }
     fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_out(x, y, z, r) } }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32) -> [f32; 2] { self.0.push_wheels(x, y, z, under, r) }
+    fn bridge(&self, x: f32, y: f32, z: f32) -> bool { self.0.bridge(x, y, z) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
     fn headroom(&self, x: f32, y: f32, z: f32, r: f32) -> Option<f32> { self.0.headroom(x, y, z, r) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.0.hanging_top(x, y, z) }
@@ -255,11 +256,24 @@ fn low_parts_beside_a_slope_throw_no_car_whatever_its_length() {
     assert_eq!((over, stopped), ([2; 4], [1000; 4]), "steps driven over and walls that stopped them, for each kind");
 }
 
+fn turn_to(from: f32, to: f32) -> f32 { (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI }
+/// Runs to the nearest car of the traffic until it is slow enough to get in.
+fn take_a_car(d: &mut Drop) {
+    for k in 0..60 * 120 {
+        let p = d.player().pos;
+        let near = d.movers().iter().filter(|m| m.kind < 10.0).map(|m| [m.pos[0] - p[0], m.pos[1] - p[1]]).min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+        let Some(to) = near else { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); continue };
+        let turn = turn_to(d.player().heading, to[0].atan2(to[1])).clamp(-0.2, 0.2);
+        d.step(DT, button::RUN | if k % 20 == 0 && to[0].hypot(to[1]) < 4.4 { button::ACTION } else { 0 }, 1.0, 0.0, turn, 0.0, 0.0);
+        if d.player().car.is_some() { return; }
+    }
+    panic!("no car on the street");
+}
+
 /// The same in the whole game: somebody takes a car from the street and drives it down on to a low terrace.
 #[test]
 fn a_car_from_the_street_stops_at_a_low_terrace() {
     let hill = |_: f64, y: f64| 0.4 * y.max(0.0);
-    let turn_to = |from: f32, to: f32| (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     for top in [0.6, 1.0] {
         let f = frame();
         let line: Vec<String> = [-140.0, -40.0, 40.0, 140.0].iter().map(|&x| { let g = f.to_geo([x, 50.0]); format!("[{:.8},{:.8}]", g[0], g[1]) }).collect();
@@ -269,15 +283,7 @@ fn a_car_from_the_street_stops_at_a_low_terrace() {
         let mut d = Drop::open(c[0], c[1], 0.0, NOON).unwrap();
         d.cell_add(key(), scene.as_bytes(), Some(terrain(hill).as_bytes())).unwrap();
         for _ in 0..420 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
-        for k in 0..60 * 120 {
-            let p = d.player().pos;
-            let near = d.movers().iter().filter(|m| m.kind < 10.0).map(|m| [m.pos[0] - p[0], m.pos[1] - p[1]]).min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
-            let Some(to) = near else { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); continue };
-            let turn = turn_to(d.player().heading, to[0].atan2(to[1])).clamp(-0.2, 0.2);
-            d.step(DT, button::RUN | if k % 20 == 0 && to[0].hypot(to[1]) < 4.4 { button::ACTION } else { 0 }, 1.0, 0.0, turn, 0.0, 0.0);
-            if d.player().car.is_some() { break; }
-        }
-        assert!(d.player().car.is_some(), "no car on the street");
+        take_a_car(&mut d);
         // South, down the hill.
         for k in 0..60 * 40 {
             let (was, speed, heading) = (d.player().pos, was_speed(d.player()), d.player().car.map_or(0.0, |c| c.heading));
@@ -287,6 +293,46 @@ fn a_car_from_the_street_stops_at_a_low_terrace() {
         }
         let y = d.player().pos[1];
         assert!((0.9..9.0).contains(&y), "terrace of {top} m: the car ends at {:?}", d.player().pos);
+    }
+}
+
+/// Up on a bridge and there with the nose out over its edge, above a part of a building that is lower than the bridge.
+#[test]
+fn a_car_from_the_street_looks_over_the_edge_of_a_bridge() {
+    for top in [3.0, 3.5] {
+        let f = frame();
+        let road = |id: usize, from: f64, to: f64, bridge: bool| {
+            let line = [from, to].map(|x| { let g = f.to_geo([x, 20.0]); format!("[{:.8},{:.8}]", g[0], g[1]) }).join(",");
+            let level = if bridge { "1" } else { "null" };
+            format!(r#"{{"id":"osm:way:{id}","nodeIds":[{id},{}],"coordinates":[{line}],"highway":"residential","oneway":"both","bridge":{bridge},"tunnel":false,"level":{level}}}"#, id + 1)
+        };
+        let roads = [road(1, -300.0, 40.0, false), road(2, 40.0, 380.0, true), road(3, 380.0, 480.0, false)].join(",");
+        let scene = scene(&[([165.0, -40.0, 320.0, 80.0], 0.0, top)], As::Parts).replace(r#""roads":[]"#, &format!(r#""roads":[{roads}]"#));
+        let (flat, c) = (terrain(|_, _| 0.0), key().centre());
+        let half = parse_cell(&mut frame(), key(), scene.as_bytes(), Some(flat.as_bytes())).unwrap().roads.iter().find(|r| r.bridge).unwrap().half_width + 2.2;
+        let mut d = Drop::open(c[0], c[1], 0.0, NOON).unwrap();
+        d.cell_add(key(), scene.as_bytes(), Some(flat.as_bytes())).unwrap();
+        for _ in 0..420 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+        take_a_car(&mut d);
+        let long = [4.7, 4.75, 5.7][d.player().car.unwrap().kind as usize];
+        // Along the street and up, then slowly to the right until a wheel is over the edge, and back again, or down: as long as the car is as
+        // high as the bridge, what is below it is nothing to it.
+        let (mut out, mut back) = (0.0f32, 0);
+        for k in 0..60 * 120 {
+            let ([x, y, z], speed, heading) = (d.player().pos, was_speed(d.player()), d.player().car.map_or(0.0, |c| c.heading));
+            let turning = x > 200.0;
+            if turning {
+                out = out.max(20.0 - half - (y + 0.5 * long * heading.cos()));
+                back += usize::from(out > 0.5);
+                if back > 90 || z < 4.9 { break; }
+            }
+            let ahead = if back > 0 { -0.5 } else if speed > if turning { 1.0 } else if x > 120.0 { 4.0 } else { 9.0 } { -0.2 } else { 0.3 };
+            let to = if turning { std::f32::consts::PI } else { 0.5 * std::f32::consts::PI - (0.1 * (20.0 - y)).atan() };
+            d.step(DT, 0, ahead, if back > 0 { 0.0 } else { (2.0 * turn_to(heading, to)).clamp(-1.0, 1.0) }, 0.0, 0.0, 0.0);
+            let more = far([x, y, z], d.player().pos) - speed.max(was_speed(d.player())) * DT;
+            assert!(more < 0.36, "part of {top} m, picture {k}: {more} m more than it drove, from {:?} to {:?}", [x, y, z], d.player().pos);
+        }
+        assert!(out > 1.0 && back > 30, "part of {top} m: only {out} m out over the edge for {back} pictures, at the end at {:?}", d.player().pos);
     }
 }
 

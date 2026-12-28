@@ -337,20 +337,21 @@ impl Rig {
     }
 
     /// Where its wheels carry the car: how high in its middle, and how much that climbs along it and to its right. Its ends reach out over
-    /// the edge of a bridge while the wheels are on it, and what lies under such an end is not what the car stands on. A wheel in the air is
-    /// as low as the body lets it hang.
-    fn carried(&self, s: &Spec) -> [f64; 3] {
-        // Metres below its place in the car where a wheel hangs while others touch, and where one is looked for when none does.
-        const HANG: f64 = 0.5;
-        const AIR: f64 = 1.0;
+    /// the edge of a bridge while the wheels are on it, and what lies under such an end is not what the car stands on.
+    fn carried(&self, w: &Safe, s: &Spec) -> [f64; 3] {
+        // A wheel in the air comes down on the ground, which is looked for as far as this below it.
+        const DOWN: f64 = 2.5;
         // One wheel on a kerb tips all of it: the far corner of a bus would be 0.08 m lower than the road that it stands on.
         const TIP: f64 = 0.25;
-        let least = if self.squash.iter().any(|&q| q > 0.0) { HANG } else { AIR };
+        let (sn, cs) = self.heading.sin_cos();
         let (up, over) = (self.pitch.sin(), self.roll.sin());
-        let road = [0, 1, 2, 3].map(|n| {
-            let [x, y] = Self::spot(s, n);
-            self.road[n].max(self.at[2] + y * up - x * over - least)
-        });
+        let wheels = [0, 1, 2, 3].map(|n| Self::spot(s, n));
+        let place = wheels.map(|[x, y]| self.at[2] + y * up - x * over);
+        // Not if a bridge carries others: that wheel only is out over the edge, and as high as the car holds it.
+        let hangs = (0..4).any(|n| self.road[n] < place[n] - 0.1);
+        let bridge = hangs && wheels.iter().any(|[x, y]| w.bridge(self.at[0] + sn * y + cs * x, self.at[1] + cs * y - sn * x, self.at[2]));
+        let least = if bridge { 0.0 } else { DOWN };
+        let road = [0, 1, 2, 3].map(|n| self.road[n].max(place[n] - least));
         let [along, right] = Self::slope(&road, s);
         [road.iter().sum::<f64>() / 4.0 + TIP, along, right]
     }
@@ -583,7 +584,7 @@ impl Rig {
     /// The circle deepest in a wall: where it is in the car's frame turned to the world, the way out, and its radius.
     fn worst(&self, w: &Safe, s: &Spec) -> Option<([f64; 2], [f64; 2], f64)> {
         let (sn, cs) = self.heading.sin_cos();
-        let [middle, along, right] = self.carried(s);
+        let [middle, along, right] = self.carried(w, s);
         let mut out: Option<([f64; 2], [f64; 2], f64)> = None;
         let mut n = 0;
         while let Some(([lx, ly], r)) = Self::circle(s, n) {

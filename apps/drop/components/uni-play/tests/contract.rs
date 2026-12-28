@@ -442,12 +442,15 @@ fn a_car_under_a_beam_that_is_too_low_gets_out_downhill() {
     assert!(p.pos[1] < 10.0, "out again: {:?}", p.pos);
 }
 
-/// A bridge to the north, 6 m up where it begins, which may climb and is as wide as told, over level land; it notes what is asked about the
-/// circles of a car.
+/// A bridge to the north, 6 m up where it begins, which may climb and is as wide as told, over level land, or a bank of earth like it; it
+/// notes what is asked about the circles of a car and about its wheels.
+#[derive(Default)]
 struct Span {
+    earth: bool,
     half: f32,
     climb: f32,
     asked: std::cell::RefCell<Vec<[f32; 4]>>,
+    wheels: std::cell::RefCell<Vec<[f32; 2]>>,
 }
 impl World for Span {
     fn ground(&self, x: f32, y: f32) -> Option<f32> {
@@ -460,6 +463,10 @@ impl World for Span {
         self.asked.borrow_mut().push([x, y, z, under]);
         [x, y]
     }
+    fn bridge(&self, x: f32, y: f32, _: f32) -> bool {
+        self.wheels.borrow_mut().push([x, y]);
+        !self.earth && x.abs() < self.half
+    }
     fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
         1.0
     }
@@ -471,7 +478,7 @@ fn every_end_of_a_car_is_measured_by_where_its_wheels_carry_it() {
     // Standing across a bridge that is hardly wider than its wheels are apart: both ends are out over the edge, and it does not matter how deep it is there.
     for (kind, base, long) in [(0, 2.8, 4.7), (1, 2.86, 4.75), (2, 3.5, 5.7), (3, 6.4, 12.0)] {
         for climb in [0.0, 0.12] {
-            let w = Span { half: 0.5 * base + 0.2, climb, asked: Default::default() };
+            let w = Span { half: 0.5 * base + 0.2, climb, ..Default::default() };
             let mut p = Player::new([0.0, 0.0, 6.0], north);
             p.enter(Car { pos: [0.0, 0.0, 6.0], heading: north, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
             (0..40).for_each(|_| p.step(&w, &Input::default(), 1.0 / 60.0));
@@ -484,7 +491,7 @@ fn every_end_of_a_car_is_measured_by_where_its_wheels_carry_it() {
         }
     }
     // Along the slope its nose is as much higher and its tail as much lower as the road is there.
-    let w = Span { half: 9.0, climb: 0.3, asked: Default::default() };
+    let w = Span { half: 9.0, climb: 0.3, ..Default::default() };
     let mut p = Player::new([0.0, 0.0, 6.0], 0.0);
     p.enter(Car { pos: [0.0, 0.0, 6.0], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 3 });
     (0..40).for_each(|_| p.step(&w, &Input { brake: true, ..Default::default() }, 1.0 / 60.0));
@@ -493,27 +500,61 @@ fn every_end_of_a_car_is_measured_by_where_its_wheels_carry_it() {
     assert!(high - low > 0.3 * 10.5, "from {low} to {high}");
     let over = asked.iter().map(|[_, y, _, under]| under - 6.0 - 0.3 * y).fold([f32::MAX, f32::MIN], |m, d| [m[0].min(d), m[1].max(d)]);
     assert!(over[0] > 0.249 && over[1] < 0.251, "{over:?} m over the slope");
-    // Over the side of the bridge it goes and falls. As long as a wheel is on it the middle is measured where it is, and in the air at most a metre
-    // lower.
-    let w = Span { half: 9.0, climb: 0.0, asked: Default::default() };
-    let mut p = Player::new([0.0, 0.0, 6.0], north);
-    p.enter(Car { pos: [0.0, 0.0, 6.0], heading: north, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
-    let mut below = [0.0f32; 2];
-    while p.pos[2] > 2.0 {
-        w.asked.borrow_mut().clear();
-        p.step(&w, &Input { ahead: 0.5, ..Default::default() }, 1.0 / 60.0);
-        // Its rear wheels are 1.4 m behind the middle.
-        let air = if p.pos[0] < 9.0 + 1.3 {
-            0
-        } else if p.pos[0] > 9.0 + 1.7 {
-            1
-        } else {
-            continue;
-        };
-        for [_, _, z, under] in w.asked.borrow().iter().filter(|a| (a[0] - p.pos[0]).abs() < 0.4) {
-            below[air] = below[air].max(z - under);
+    // Over the side it goes and falls. As long as a wheel is on the bridge the others are where the car holds them. The ground is what it will
+    // come down on: a bank of earth lets it look for that at once, a bridge when all its wheels have left it.
+    for earth in [false, true] {
+        let w = Span { earth, half: 9.0, ..Default::default() };
+        let mut p = Player::new([0.0, 0.0, 6.0], north);
+        p.enter(Car { pos: [0.0, 0.0, 6.0], heading: north, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+        let mut below = [f32::MAX; 2];
+        while p.pos[2] > 3.5 {
+            w.asked.borrow_mut().clear();
+            p.step(&w, &Input { ahead: 0.5, ..Default::default() }, 1.0 / 60.0);
+            // Its front wheels are 1.4 m before the middle and its rear wheels as far behind.
+            let air = if (7.9..10.1).contains(&p.pos[0]) {
+                0
+            } else if p.pos[0] > 10.7 {
+                1
+            } else {
+                continue;
+            };
+            for [_, _, z, under] in w.asked.borrow().iter().filter(|a| (a[0] - p.pos[0]).abs() < 0.4) {
+                below[air] = below[air].min(under - z);
+            }
+            assert!(p.pos[0] < 60.0, "it never fell");
         }
-        assert!(p.pos[0] < 60.0, "it never fell");
+        let edge = if earth { -1.4..-0.6 } else { 0.2..0.3 };
+        assert!(edge.contains(&below[0]) && (-2.4..-2.1).contains(&below[1]), "earth {earth}: {below:?} m above itself");
     }
-    assert!(below[0] < 0.1 && (0.5..1.0).contains(&below[1]), "at most {below:?} m below itself");
+    // Along the edge with the wheels of its right side over it: it leans over, and each of its sides is where it leans to.
+    let w = Span { half: 9.0, ..Default::default() };
+    let mut p = Player::new([7.5, 0.0, 6.0], 0.1);
+    p.enter(Car { pos: [7.5, 0.0, 6.0], heading: 0.1, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let mut most = 0.0f32;
+    while p.pos[0] < 8.9 {
+        w.asked.borrow_mut().clear();
+        p.step(&w, &Input { ahead: 0.2, ..Default::default() }, 1.0 / 60.0);
+        let (at, car) = (p.pos, p.car.unwrap());
+        for [x, y, z, under] in w.asked.borrow().iter() {
+            let body = z + (y - at[1]) * car.pitch.sin() - (x - at[0]) * car.roll.sin();
+            assert!((0.05..0.45).contains(&(under - body)), "{} m over the body, {} m to its right, leaning by {}", under - body, x - at[0], car.roll);
+        }
+        most = most.max(car.roll);
+    }
+    assert!(most > 0.6, "it leans by {most} at most");
+    // Aslant over the edge: what is asked about are its wheels, 0.78 m to the left and right of the line that it drives along.
+    let w = Span { half: 9.0, ..Default::default() };
+    let mut p = Player::new([4.0, 0.0, 6.0], 0.8);
+    p.enter(Car { pos: [4.0, 0.0, 6.0], heading: 0.8, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let mut asked = 0;
+    while p.pos[0] < 9.5 {
+        p.step(&w, &Input { ahead: 0.2, ..Default::default() }, 1.0 / 60.0);
+        let (at, (sn, cs)) = (p.pos, p.car.unwrap().heading.sin_cos());
+        for [x, y] in w.wheels.take() {
+            let side = (x - at[0]) * cs - (y - at[1]) * sn;
+            assert!((0.7..0.86).contains(&side.abs()), "asked {side} m to its right");
+            asked += 1;
+        }
+    }
+    assert!(asked > 10, "asked {asked} times");
 }

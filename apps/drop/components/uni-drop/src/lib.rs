@@ -47,6 +47,7 @@ impl World for Streets<'_> {
         if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
     }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32) -> [f32; 2] { self.city.push_wheels(x, y, z, under, radius) }
+    fn bridge(&self, x: f32, y: f32, z: f32) -> bool { self.city.bridge(x, y, z) }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
     fn headroom(&self, x: f32, y: f32, z: f32, radius: f32) -> Option<f32> { self.city.headroom(x, y, z, radius) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.city.hanging_top(x, y, z) }

@@ -11,6 +11,10 @@ pub trait World {
     fn push_wheels(&self, x: f32, y: f32, z: f32, _under: f32, radius: f32) -> [f32; 2] {
         self.push_out(x, y, z, radius)
     }
+    /// Is what carries the wheel of a car here a bridge, and not the ground?
+    fn bridge(&self, _x: f32, _y: f32, _z: f32) -> bool {
+        false
+    }
     /// Share of the way from `from` to `to` that is free of walls and ground, 0..1.
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32;
     /// How high the feet of a circle now at `z` can rise before its head meets something that hangs above it, `None`
@@ -41,6 +45,9 @@ impl Safe<'_> {
     /// The same for a circle of a car, see `World::push_wheels`.
     pub fn push_wheels(&self, x: f64, y: f64, z: f64, under: f64, radius: f64) -> Option<[f64; 2]> {
         Self::way(x as f32, y as f32, self.0.push_wheels(x as f32, y as f32, z as f32, under as f32, radius as f32))
+    }
+    pub fn bridge(&self, x: f64, y: f64, z: f64) -> bool {
+        self.0.bridge(x as f32, y as f32, z as f32)
     }
     fn way(x: f32, y: f32, [a, b]: [f32; 2]) -> Option<[f64; 2]> {
         let d = [f64::from(a) - f64::from(x), f64::from(b) - f64::from(y)];

@@ -274,6 +274,10 @@ impl City {
     pub fn under_wheels(&self, x: f32, y: f32, z: f32) -> Option<f32> {
         self.stood_upon(x, y, z, false)
     }
+    /// Is it a bridge that carries a tyre here? A street and its kerbs lie at most 0.2 m above the ground.
+    pub fn bridge(&self, x: f32, y: f32, z: f32) -> bool {
+        self.under_wheels(x, y, z).zip(self.ground(x, y)).is_some_and(|(deck, ground)| deck > ground + 0.3)
+    }
     fn stood_upon(&self, x: f32, y: f32, z: f32, on_foot: bool) -> Option<f32> {
         let ground = self.ground(x, y)?;
         let reach = 22.0;
