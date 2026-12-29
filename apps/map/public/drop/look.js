@@ -1,5 +1,5 @@
 // The renderer: createLook(gl, options), as frozen in INTERFACES.md. WebGL2 only, no libraries.
-// options: quality "low" | "medium" | "high"; vertexStride (36: uni-city ends each Vertex with a spare word);
+// options: quality "low" | "medium" | "high"; vertexStride (36, as uni-city's Vertex);
 //          reducedMotion: still trees and slow water unless draw() says otherwise;
 //          keep: false gives a cell's vertices back once the graphics card has them; after a lost context the caller then adds its cells again;
 //          onRestored(keys) after a lost context came back: geometry returns by itself, aerial photos at full size must be set again.
@@ -148,6 +148,7 @@ export function createLook(gl, options = {}) {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 12);
     gl.enableVertexAttribArray(2); gl.vertexAttribIPointer(2, 4, gl.BYTE, stride, 20);
     gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_SHORT, stride, 24);
+    gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, 32);
     c.depthVao = gl.createVertexArray(); gl.bindVertexArray(c.depthVao); gl.bindBuffer(gl.ARRAY_BUFFER, c.buffers[0]); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, c.buffers[1]);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0); gl.bindVertexArray(null);
     c.wild = c.crowns = c.town = c.propVao = c.propBuffer = null; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);

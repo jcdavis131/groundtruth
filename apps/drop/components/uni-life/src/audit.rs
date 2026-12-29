@@ -2,7 +2,7 @@
 
 use crate::math::*;
 use crate::net::{Edge, Making, Near, Net, PARKED, Path, Slot, Stage, Way};
-use uni_city::{Cell, CellKey, City, Frame, Road};
+use uni_city::{Cell, CellKey, City, Frame, Road, Stop};
 
 fn austin() -> City {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests-data/austin/");
@@ -363,7 +363,18 @@ fn a_passage_through_a_house_stays_up() {
         if house > 0.0 {
             let mut cell = city.cells().next().unwrap().clone();
             let ring = vec![[-house, -20.0], [house, -20.0], [house, 20.0], [-house, 20.0]];
-            cell.buildings.push(uni_city::Building { id: 1, rings: vec![ring], base: 0.0, height: 12.0, height_known: true, seed: 1 });
+            cell.buildings.push(uni_city::Building {
+                id: 1,
+                rings: vec![ring],
+                base: 0.0,
+                height: 12.0,
+                from: 0.0,
+                part: false,
+                stop: Stop::House,
+                whole: 12.0,
+                height_known: true,
+                seed: 1,
+            });
             city = City::default();
             city.add(cell);
         }
@@ -386,7 +397,18 @@ fn a_tunnel_behind_a_passage_starts_where_the_passage_ends() {
     .unwrap()
     .clone();
     let ring = vec![[-75.0, -20.0], [-5.0, -20.0], [-5.0, 20.0], [-75.0, 20.0]];
-    cell.buildings.push(uni_city::Building { id: 1, rings: vec![ring], base: 0.0, height: 12.0, height_known: true, seed: 1 });
+    cell.buildings.push(uni_city::Building {
+        id: 1,
+        rings: vec![ring],
+        base: 0.0,
+        height: 12.0,
+        from: 0.0,
+        part: false,
+        stop: Stop::House,
+        whole: 12.0,
+        height_known: true,
+        seed: 1,
+    });
     let mut city = City::default();
     city.add(cell);
     let all = depths(&Net::build(&city, 1));
@@ -537,7 +559,18 @@ fn a_corner_leads_nobody_along_a_side_without_a_pavement() {
     let mut cell = mouth.cells().next().unwrap().clone();
     for (id, w) in [(1, 12.0), (2, -148.0)] {
         let ring = vec![[w, 5.3], [w + 136.0, 5.3], [w + 136.0, 25.0], [w, 25.0]];
-        cell.buildings.push(uni_city::Building { id, rings: vec![ring], base: 0.0, height: 12.0, height_known: true, seed: 1 });
+        cell.buildings.push(uni_city::Building {
+            id,
+            rings: vec![ring],
+            base: 0.0,
+            height: 12.0,
+            from: 0.0,
+            part: false,
+            stop: Stop::House,
+            whole: 12.0,
+            height_known: true,
+            seed: 1,
+        });
     }
     mouth = City::default();
     mouth.add(cell);

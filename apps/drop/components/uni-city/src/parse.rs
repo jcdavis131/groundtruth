@@ -1,13 +1,14 @@
 //! Turns the two site replies into a cell.
+use crate::city::{HEAD, LOW, STEP};
 use crate::cover::{Painter, channel};
-use crate::ground::{Grid, Survey};
+use crate::ground::{Grid, SIDE, Survey};
 use crate::index::{closest, dist2};
 use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
 use crate::props::{self, RawTree, Site};
 use crate::region::Region;
 use crate::streets::{self, Crowd, Way};
 use crate::water::{self, Outlines, Water};
-use crate::{Building, Cell, CellKey, FOOT, Frame, hash};
+use crate::{Building, Cell, CellKey, FOOT, Frame, KERB_HEIGHT, ROAD_LIFT, Stop, hash};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -97,6 +98,19 @@ struct RawBuilding {
     rings: Vec<Vec<[f64; 2]>>,
     height_m: Option<f64>,
     height_source: Option<String>,
+    /// Its lower edge above the ground, for what hangs in the air.
+    from_m: Option<f64>,
+    /// What the building is made of, if the map tells: a `RawPart` each, read on its own, as streets for people on foot are.
+    parts: Option<Vec<Box<RawValue>>>,
+    /// The parts are all of it, and its outline is not drawn.
+    parts_cover: Option<bool>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPart {
+    rings: Vec<Vec<[f64; 2]>>,
+    height_m: Option<f64>,
+    from_m: Option<f64>,
 }
 #[derive(Deserialize)]
 struct Terrain {
@@ -164,8 +178,33 @@ struct Shape {
     area: f64,
     middle: [f64; 2],
     known: Option<f32>,
+    /// Of its lower edge: more than 0 for a bridge between houses, or a tower that begins on another's roof.
+    from: f32,
     /// Triangles of the roof, for the cell's own buildings.
     roof: Vec<[u32; 3]>,
+    parts: Vec<Part>,
+    /// The parts are all of it.
+    covered: bool,
+}
+struct Part {
+    rings: Vec<Vec<[f32; 2]>>,
+    from: f32,
+    /// None is as high as the building.
+    top: Option<f32>,
+    roof: Vec<[u32; 3]>,
+}
+/// Nobody walks or drives below a part that hangs lower than this.
+const CLEAR: f32 = 2.5;
+impl Shape {
+    /// Is the outline drawn?
+    fn drawn(&self) -> bool {
+        !self.covered || self.parts.is_empty()
+    }
+    /// The outlines of what stands on the ground.
+    fn feet(&self) -> impl Iterator<Item = &Vec<Vec<[f32; 2]>>> {
+        let whole = self.drawn().then_some((self.from, &self.rings));
+        whole.into_iter().chain(self.parts.iter().map(|p| (p.from, &p.rings))).filter(|(from, _)| *from < CLEAR).map(|(_, rings)| rings)
+    }
 }
 
 /// Reads one cell in one go. `frame.z0` is set by the first cell that has terrain. A reply that cannot be read is an error;
@@ -306,7 +345,7 @@ impl Reading {
             // Water comes before anything that stands on the ground, and after the streets that keep it out.
             Stage::Streets => {
                 *ways = self::ways(frame, &scene.roads, *nature, cell.area.exact, street_notes);
-                *walls = outlines.out.iter().flat_map(|s| &s.rings).flat_map(|r| (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()]))).collect();
+                *walls = outlines.out.iter().flat_map(Shape::feet).flatten().flat_map(|r| (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()]))).collect();
                 let (narrowed, tight) = streets::narrow(ways, walls, cell.area.exact);
                 if narrowed > 0 {
                     street_notes.push(format!("{narrowed} street stretches were narrowed to fit between buildings."));
@@ -358,9 +397,12 @@ impl Reading {
             }
             Stage::Houses => {
                 let near = |x, y| near_ground(cell, calm.as_ref(), ground, x, y);
-                let (buildings, known) = houses(scene, &outlines.out, near, notes);
+                let (buildings, known) = houses(scene, &outlines.out, &cell.area.bounds, near, notes);
                 (cell.buildings, cell.known_heights) = (buildings, known);
-                cell.roofs = outlines.out.iter_mut().filter(|s| s.owned).map(|s| core::mem::take(&mut s.roof)).collect();
+                for s in outlines.out.iter_mut().filter(|s| s.owned) {
+                    let whole = s.drawn().then(|| core::mem::take(&mut s.roof));
+                    cell.roofs.extend(whole.into_iter().chain(s.parts.iter_mut().map(|p| core::mem::take(&mut p.roof))));
+                }
                 notes.append(street_notes);
                 if *nature { Stage::Cover } else { Stage::Decks }
             }
@@ -383,7 +425,7 @@ impl Reading {
                     let p = [p[0] as f32, p[1] as f32];
                     let by = |i: usize, a: [f32; 2], b: [f32; 2]| a[i].min(b[i]) < p[i] + 2.0 && a[i].max(b[i]) > p[i] - 2.0;
                     walls.iter().any(|&(a, b)| by(0, a, b) && by(1, a, b) && dist2(p, closest(p, a, b).0) < 4.0)
-                        || outlines.out.iter().any(|s| inside(&s.rings, p[0], p[1]))
+                        || outlines.out.iter().flat_map(Shape::feet).any(|rings| inside(rings, p[0], p[1]))
                 };
                 streets::heights(ways, window, &[], near, house);
                 let [low, many] = streets::heights(paths, window, ways, near, house);
@@ -432,12 +474,13 @@ fn near_ground(cell: &Cell, calm: Option<&water::Heights>, ground: impl Fn([f64;
 }
 
 /// The cell's own buildings, and how many of their heights are mapped.
-fn houses(scene: &Scene, shapes: &[Shape], near_ground: impl Fn(f32, f32) -> f32, notes: &mut Vec<String>) -> (Vec<Building>, u32) {
+fn houses(scene: &Scene, shapes: &[Shape], bounds: &[f32; 4], near_ground: impl Fn(f32, f32) -> f32, notes: &mut Vec<String>) -> (Vec<Building>, u32) {
     let known: Vec<([f64; 2], f64)> = shapes.iter().filter_map(|s| Some((s.middle, s.known? as f64))).collect();
     if known.is_empty() && shapes.iter().any(|s| s.owned) {
         notes.push("No mapped building heights nearby: all are estimated from footprint size.".into());
     }
     let (mut raised, mut mapped, mut buildings) = (0, 0, Vec::new());
+    let most = across(shapes.iter().filter(|s| s.owned).flat_map(|s| s.parts.iter().map(|p| &p.rings).chain((s.from > 0.0).then_some(&s.rings))), bounds);
     for s in shapes.iter().filter(|s| s.owned) {
         let raw = &scene.buildings[s.raw];
         let height = s.known.unwrap_or_else(|| estimate_height(s.area, five_nearest(&known, s.middle)));
@@ -453,24 +496,115 @@ fn houses(scene: &Scene, shapes: &[Shape], near_ground: impl Fn(f32, f32) -> f32
                 }
             }
         }
+        let above = |x: f32, y: f32| near_ground(x, y) - low;
         // On a slope a low roof would end up under the uphill ground.
         let least = high - low + 2.4;
-        raised += (height < least && s.known.is_some()) as usize;
+        raised += (height < least && s.known.is_some() && s.from == 0.0 && s.drawn()) as usize;
         let id = number(&raw.id);
-        mapped += s.known.is_some() as u32;
-        buildings.push(Building {
+        let one = |rings: &Vec<Vec<[f32; 2]>>, height: f32, known: bool| Building {
             id,
-            rings: s.rings.clone(),
+            rings: rings.clone(),
             base: low,
-            height: height.max(least),
-            height_known: s.known.is_some(),
+            height,
+            from: 0.0,
+            part: false,
+            stop: Stop::House,
+            whole: height,
+            height_known: known,
             seed: hash(&[id]) as u32,
-        });
+        };
+        let known = s.known.is_some();
+        let first = buildings.len();
+        if s.drawn() {
+            let height = height.max(if s.from == 0.0 {
+                least
+            } else if known {
+                0.0
+            } else {
+                s.from + 3.0
+            });
+            let (height, stop) = if s.from > 0.0 { stops(&s.rings, bounds, most, s.from, height, above) } else { (height, Stop::House) };
+            buildings.push(Building { from: s.from, stop, ..one(&s.rings, height, known) });
+        }
+        mapped += (known || !s.drawn() && s.parts.iter().all(|p| p.top.is_some())) as u32;
+        buildings.extend(s.parts.iter().map(|p| {
+            let (top, stop) = stops(&p.rings, bounds, most, p.from, p.top.unwrap_or(height.max(least)), above);
+            Building { from: p.from, part: true, stop, ..one(&p.rings, top, known || p.top.is_some()) }
+        }));
+        let whole = buildings[first..].iter().map(|b| b.height).fold(0.0, f32::max);
+        buildings[first..].iter_mut().for_each(|b| b.whole = whole);
     }
     if raised > 0 {
         notes.push(format!("{raised} mapped heights were raised to clear the uphill side of the building."));
     }
     (buildings, mapped)
+}
+
+/// Whom something stops that need not rise a storey above the ground, such as a step or a terrace, and how high its top is then. One
+/// walks over it where it is low; if the ground then falls away until it is a wall, somebody would be inside of it. So it is a step all
+/// over or made a wall all round.
+fn stops(rings: &[Vec<[f32; 2]>], bounds: &[f32; 4], most: i32, from: f32, top: f32, ground: impl Fn(f32, f32) -> f32) -> (f32, Stop) {
+    let (low, high) = ground_of(rings, bounds, most, ground);
+    // What stands on the ground may be low, but not below it. What begins higher up and lies in the hill there stays in it.
+    let top = if from > 0.0 { top } else { top.max(high + 0.1) };
+    if top <= low + LOW {
+        return (top, Stop::Step);
+    }
+    let room = from > 0.0 && from >= low + STEP + HEAD;
+    (top.max(clear_of(high)), if room { Stop::Head } else { Stop::Wall })
+}
+/// The least height at which the top of a wall stops whoever stands on a pavement over this ground.
+pub(crate) fn clear_of(ground: f32) -> f32 {
+    ground + ROAD_LIFT + KERB_HEIGHT + STEP + 0.05
+}
+/// How many points of the ground are asked across one outline at most: all there are. Only thousands of outlines as large as the block would
+/// take long, which no map has; then it is every other point of those over 120 m, and fewer still of larger ones.
+pub(crate) fn across<'a>(outlines: impl Iterator<Item = &'a Vec<Vec<[f32; 2]>>>, bounds: &[f32; 4]) -> i32 {
+    let points = |rings: &Vec<Vec<[f32; 2]>>| {
+        let (from, to) = extent(&rings[0]);
+        [0, 1].map(|k| (to[k] - from[k]) / (bounds[k + 2] - bounds[k]) * SIDE as f32 + 1.0).iter().product::<f32>()
+    };
+    if outlines.map(points).sum::<f32>() < 1e6 { i32::MAX } else { 16 }
+}
+/// South-west and north-east corner of the box around a ring.
+pub(crate) fn extent(ring: &[[f32; 2]]) -> ([f32; 2], [f32; 2]) {
+    ring.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]))
+}
+/// Lowest and highest ground along an outline and inside it. The ground is made of triangles between the points of a lattice over `bounds`,
+/// so it is nowhere higher or lower than at a corner of the outline, where its edge goes from one triangle to the next, or at one of those
+/// points inside of it. Of those about `most` are asked across an outline, see `across`.
+pub(crate) fn ground_of(rings: &[Vec<[f32; 2]>], bounds: &[f32; 4], most: i32, ground: impl Fn(f32, f32) -> f32) -> (f32, f32) {
+    let size = [0, 1].map(|k| (bounds[k + 2] - bounds[k]) / SIDE as f32);
+    let (mut low, mut high) = (f32::MAX, f32::MIN);
+    for ring in rings {
+        for (i, &a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            let mut ask = |t: f32| {
+                let z = ground(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+                (low, high) = (low.min(z), high.max(z));
+            };
+            ask(0.0);
+            // Triangles meet along the columns of the lattice, along its rows, and along one diagonal of each square.
+            let [(u, du), (v, dv)] = [0, 1].map(|k| ((a[k] - bounds[k]) / size[k], (b[k] - a[k]) / size[k]));
+            for (start, by) in [(u, du), (v, dv), (u - v, du - dv)].into_iter().filter(|l| l.1 != 0.0) {
+                let (first, last) = (start.min(start + by).ceil() as i32, start.max(start + by).floor() as i32);
+                (first..=last).for_each(|k| ask(((k as f32 - start) / by).clamp(0.0, 1.0)));
+            }
+        }
+    }
+    let (from, to) = extent(&rings[0]);
+    let points = |axis: usize| {
+        let (start, every) = (bounds[axis], size[axis]);
+        let (first, last) = (((from[axis] - start) / every).ceil() as i32, ((to[axis] - start) / every).floor() as i32);
+        (first..=last).step_by(1 + ((last - first).max(0) / most) as usize).map(move |k| start + every * k as f32)
+    };
+    for (x, y) in points(0).flat_map(|x| points(1).map(move |y| (x, y))) {
+        let z = ground(x, y);
+        if (z < low || z > high) && inside(rings, x, y) {
+            (low, high) = (low.min(z), high.max(z));
+        }
+    }
+    (low, high)
 }
 
 /// Local points of a list of coordinates; none when one of them is nowhere near the cell.
@@ -548,7 +682,7 @@ fn plant(frame: &Frame, cell: &mut Cell, scene: &Scene, shapes: &[Shape], walls:
     if bad > 0 {
         notes.push(format!("{bad} mapped trees have no place."));
     }
-    let bodies = shapes.iter().map(|s| &s.rings[..]).collect();
+    let bodies = shapes.iter().flat_map(Shape::feet).map(|rings| &rings[..]).collect();
     let site = Site::new(cell.area.exact, walls, bodies, ways, cell.area.water.as_ref());
     let mut all = props::trees(&site, cell.key, &trees, cell.cover.as_deref().filter(|_| wood), notes);
     let ids: Vec<i64> = scene.signals.iter().map(|s| s.2).collect();
@@ -586,28 +720,42 @@ fn survey(bytes: &[u8], notes: &mut Vec<String>) -> Result<Option<Survey>, Strin
 struct Shapes {
     out: Vec<Shape>,
     next: usize,
-    seen: std::collections::HashSet<[i64; 3]>,
+    /// The parts read of the building that is next, once its outline is.
+    parts: Option<usize>,
+    seen: HashSet<[i64; 3]>,
     here: [f32; 2],
     dropped: usize,
     twice: usize,
     holes: usize,
     uncovered: usize,
+    odd: usize,
 }
 impl Shapes {
     fn new(frame: &Frame, key: CellKey, count: usize) -> Self {
         // Measured from the cell, which can be a long drive from the drop point.
         let [lat, lon] = key.centre();
         let here = frame.to_local(lon, lat).map(|v| v as f32);
-        Self { out: Vec::with_capacity(count), next: 0, seen: Default::default(), here, dropped: 0, twice: 0, holes: 0, uncovered: 0 }
+        Self { out: Vec::with_capacity(count), next: 0, parts: None, seen: Default::default(), here, dropped: 0, twice: 0, holes: 0, uncovered: 0, odd: 0 }
     }
     /// Reads on until about that many corners are done. True once all are.
     fn read(&mut self, frame: &Frame, key: CellKey, raw: &[RawBuilding], corners: usize) -> bool {
         let mut done = 0;
         while self.next < raw.len() && done < corners {
             let b = &raw[self.next];
-            self.one(frame, key, self.next, b);
-            done += 4 + b.rings.iter().map(Vec::len).sum::<usize>();
-            self.next += 1;
+            let parts = b.parts.as_deref().unwrap_or_default();
+            let mut k = self.parts.unwrap_or_else(|| {
+                let before = self.out.len();
+                self.one(frame, key, self.next, b);
+                done += 4 + b.rings.iter().map(Vec::len).sum::<usize>();
+                // Without its outline nobody knows whose they are.
+                if self.out.len() > before { 0 } else { parts.len() }
+            });
+            while k < parts.len() && done < corners {
+                done += self.part(frame, &parts[k]);
+                k += 1;
+            }
+            self.parts = (k < parts.len()).then_some(k);
+            self.next += self.parts.is_none() as usize;
         }
         self.next == raw.len()
     }
@@ -619,23 +767,85 @@ impl Shapes {
         let open = if first[0] == first[first.len() - 1] { &first[1..] } else { &first[..] };
         let mean = open.iter().fold([0.0; 2], |s, p| [s[0] + p[0] / open.len() as f64, s[1] + p[1] / open.len() as f64]);
         let owned = CellKey::at(mean[1], mean[0]) == key;
-        let mut rings: Vec<Vec<[f32; 2]>> = Vec::with_capacity(b.rings.len());
-        let mut bad = false;
-        for (i, ring) in b.rings.iter().enumerate() {
+        let Some(rings) = self.rings(frame, &b.rings, 4.0, owned) else {
+            self.dropped += owned as usize;
+            return;
+        };
+        let Some(roof) = triangulate(&rings) else {
+            self.uncovered += owned as usize;
+            return;
+        };
+        let area = rings.iter().map(|r| ring_area(r)).sum::<f64>();
+        let middle = frame.to_local(mean[0], mean[1]);
+        if !self.seen.insert([(middle[0] * 20.0).round() as i64, (middle[1] * 20.0).round() as i64, (area * 4.0).round() as i64]) {
+            self.twice += owned as usize;
+            return;
+        }
+        let known = b.height_m.filter(|h| b.height_source.as_deref() != Some("unknown") && (1.0..1000.0).contains(h)).map(|h| h as f32);
+        let from = b.from_m.map_or(0.0, |f| f as f32).max(0.0);
+        let from = if from < 1000.0 && known.is_none_or(|h| h - from >= 0.1) { from } else { 0.0 };
+        let roof = if owned { roof } else { Vec::new() };
+        self.out.push(Shape { raw: k, owned, rings, area, middle, known, from, roof, parts: Vec::new(), covered: b.parts_cover == Some(true) });
+    }
+    /// One more part of the building read last. Returns how much work it was, in corners.
+    fn part(&mut self, frame: &Frame, raw: &RawValue) -> usize {
+        let owned = self.out.last().is_some_and(|s| s.owned);
+        let Ok(p) = serde_json::from_slice::<RawPart>(raw.get().as_bytes()) else {
+            self.odd += owned as usize;
+            return 4 + raw.get().len() / 40;
+        };
+        let work = 4 + p.rings.iter().map(Vec::len).sum::<usize>();
+        let made = self.part_of(frame, &p);
+        match (made, self.out.last_mut()) {
+            (Some(mut part), Some(s)) => {
+                let [x, y] = part.rings[0][0];
+                let more = [ring_area(&part.rings[0]) as f32 * 40.0, part.from * 100.0, part.top.unwrap_or(0.0) * 100.0].map(|v| v.round() as u64);
+                if self.seen.insert([(x * 20.0).round() as i64, (y * 20.0).round() as i64, hash(&[s.raw as u64, more[0], more[1], more[2]]) as i64]) {
+                    if !owned {
+                        part.roof = Vec::new();
+                    }
+                    s.parts.push(part);
+                }
+            }
+            _ => self.odd += owned as usize,
+        }
+        work
+    }
+    fn part_of(&mut self, frame: &Frame, p: &RawPart) -> Option<Part> {
+        let from = p.from_m.unwrap_or(0.0).max(0.0) as f32;
+        let top = p.height_m.map(|h| h as f32);
+        if !top.map_or(from == 0.0, |top| top < 1000.0 && top - from >= 0.1) {
+            return None;
+        }
+        let rings = self.rings(frame, &p.rings, 0.05, false)?;
+        // Parts reach over the outline here and there, but not to the next street.
+        let reach = |rings: &[Vec<[f32; 2]>]| {
+            rings[0].iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
+        };
+        let (own, all) = (reach(&rings), reach(&self.out.last()?.rings));
+        if own[0] < all[0] - 20.0 || own[1] < all[1] - 20.0 || own[2] > all[2] + 20.0 || own[3] > all[3] + 20.0 {
+            return None;
+        }
+        let roof = triangulate(&rings)?;
+        Some(Part { rings, from, top, roof })
+    }
+    /// The rings of an outline as local points, those of its courtyards behind it. None if it crosses itself or is smaller than `least`.
+    fn rings(&mut self, frame: &Frame, raw: &[Vec<[f64; 2]>], least: f64, count: bool) -> Option<Vec<Vec<[f32; 2]>>> {
+        let mut rings: Vec<Vec<[f32; 2]>> = Vec::with_capacity(raw.len());
+        for (i, ring) in raw.iter().enumerate() {
             let mut r: Vec<[f32; 2]> = ring.iter().map(|p| frame.to_local(p[0], p[1]).map(|v| v as f32)).collect();
             let sound = r.iter().all(|p| (p[0] - self.here[0]).abs() < 2e4 && (p[1] - self.here[1]).abs() < 2e4);
             if sound {
                 tidy(&mut r);
             }
             let area = if sound { ring_area(&r) } else { 0.0 };
-            let fits = sound && r.len() >= 3 && area.abs() >= if i == 0 { 4.0 } else { 1.0 } && is_simple(&r);
+            let fits = sound && r.len() >= 3 && area.abs() >= if i == 0 { least } else { least.min(1.0) } && is_simple(&r);
             if (area > 0.0) != (i == 0) {
                 r.reverse();
             }
             if i == 0 {
-                bad = !fits;
-                if bad {
-                    break;
+                if !fits {
+                    return None;
                 }
                 rings.push(r);
             } else if fits
@@ -648,25 +858,10 @@ impl Shapes {
             {
                 rings.push(r);
             } else {
-                self.holes += owned as usize;
+                self.holes += count as usize;
             }
         }
-        if bad {
-            self.dropped += owned as usize;
-            return;
-        }
-        let Some(roof) = triangulate(&rings) else {
-            self.uncovered += owned as usize;
-            return;
-        };
-        let area = rings.iter().map(|r| ring_area(r)).sum::<f64>();
-        let middle = frame.to_local(mean[0], mean[1]);
-        if !self.seen.insert([(middle[0] * 20.0).round() as i64, (middle[1] * 20.0).round() as i64, (area * 4.0).round() as i64]) {
-            self.twice += owned as usize;
-            return;
-        }
-        let known = b.height_m.filter(|h| b.height_source.as_deref() != Some("unknown") && (1.0..1000.0).contains(h)).map(|h| h as f32);
-        self.out.push(Shape { raw: k, owned, rings, area, middle, known, roof: if owned { roof } else { Vec::new() } });
+        (!rings.is_empty()).then_some(rings)
     }
     fn report(&self, notes: &mut Vec<String>) {
         if self.uncovered > 0 {
@@ -680,6 +875,9 @@ impl Shapes {
         }
         if self.twice > 0 {
             notes.push(format!("{} buildings mapped twice were drawn once.", self.twice));
+        }
+        if self.odd > 0 {
+            notes.push(format!("{} building parts were left out: their outlines or heights cannot be used.", self.odd));
         }
     }
 }

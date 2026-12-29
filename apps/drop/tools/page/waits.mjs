@@ -165,7 +165,7 @@ export default ({ test, browser, visit, until, replies, isStreets, isOld }) => {
     const v = await visitAt({ answer: (url) => (isStreets(url.href) && column(url) === start[0] && Number(url.searchParams.get("cy")) === start[1] ? (own++ < 1 ? { status: 200, body: poor } : gate.then(() => null)) : null) });
     const { page } = v;
     await page.waitForFunction(() => window.log.cells.size === 5);
-    await until(async () => { await page.clock.fastForward(1000); return own === 2; }, "the block to be asked for again", 30_000);
+    await until(async () => { await page.clock.fastForward(1000); return own >= 2; }, "the block to be asked for again", 30_000);
     // The engine has it already, and the renderer does not take it. What the engine itself refuses leaves the old block where it is.
     await page.evaluate(() => { window.fakeBreak = 1; });
     open();

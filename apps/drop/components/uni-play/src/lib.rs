@@ -113,7 +113,7 @@ pub struct Player {
 }
 
 /// What was last published, to notice when the host changes it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Shown {
     at: [f64; 3],
     pos: [f32; 3],
@@ -183,22 +183,24 @@ impl Player {
     pub fn enter(&mut self, car: Car) {
         self.take_changes();
         let held = self.camera.hold(&self.subject(), self.shown.rig.as_ref());
-        self.sit(&car);
+        // Level until its first step, which knows how it was left.
+        let mut rig = Rig::new(&car);
+        rig.pitch = 0.0;
+        self.sit(rig);
         self.camera.glide_from(held, &self.subject());
     }
-    fn sit(&mut self, car: &Car) {
-        let rig = Rig::new(car);
+    fn sit(&mut self, rig: Rig) {
         self.arrival = None;
         self.mode = Mode::Drive;
-        self.rig = Some((rig, rig));
         self.camera.behind(rig.heading);
+        self.rig = Some((rig.clone(), rig));
         self.publish();
     }
 
     /// Get out beside the car and hand it back, parked. `None` when not driving or faster than `LEAVE_SPEED`.
     pub fn leave(&mut self, world: &dyn World) -> Option<Car> {
         self.take_changes();
-        let (rig, _) = self.rig?;
+        let (rig, _) = self.rig.clone()?;
         if rig.pace() > f64::from(LEAVE_SPEED) {
             return None;
         }
@@ -274,7 +276,7 @@ impl Player {
 
     fn inner(&mut self, w: &Safe, input: &Input) {
         if let Some((rig, before)) = &mut self.rig {
-            *before = *rig;
+            *before = rig.clone();
             rig.step(w, &Pedals { ahead: unit(input.ahead), steer: unit(input.side), hand: input.brake || input.jump }, DT);
             // A world that answers nonsense must not spread.
             if !rig.finite() {
@@ -338,7 +340,7 @@ impl Player {
         if let Some((rig, before)) = &self.rig {
             let car = rig.show(before, t);
             at = lerp3(before.at, rig.at, t);
-            let mut seen = *rig;
+            let mut seen = rig.clone();
             seen.at = at;
             seen.heading = lerp(before.heading, rig.heading, t);
             seen.pitch = f64::from(car.pitch);
@@ -380,7 +382,7 @@ impl Player {
         if self.car != self.shown.car {
             match self.car {
                 Some(car) => {
-                    self.sit(&car);
+                    self.sit(Rig::new(&car));
                     self.camera.moved_to(self.shown.at[2]);
                 }
                 None => {
@@ -423,13 +425,25 @@ fn exit_spot(w: &Safe, rig: &Rig, right_seat: bool) -> [f64; 3] {
     let (side, end) = (0.5 * size[0] + RADIUS + 0.2, 0.5 * size[1] + RADIUS + 0.2);
     let [x, y, z] = rig.at;
     let door = if right_seat { side } else { -side };
-    for [lx, ly] in [[door, 0.3], [-door, 0.3], [door, -0.3 * size[1]], [-door, -0.3 * size[1]], [0.0, -end], [0.0, end]] {
-        let p = [x + s * ly + c * lx, y + c * ly - s * lx];
-        let Some(g) = w.ground(p[0], p[1]) else { continue };
-        let level = if g - z > walk::DECK { w.below(p[0], p[1], z).unwrap_or(z) } else { g };
-        if (level - z).abs() < 1.0 && w.push(p[0], p[1], level, RADIUS).is_none() && w.ray([x, y, z + 1.0], [p[0], p[1], level + 1.0]) >= 1.0 {
-            return [p[0], p[1], level];
-        }
+    let spots = [[door, 0.3], [-door, 0.3], [door, -0.3 * size[1]], [-door, -0.3 * size[1]], [0.0, -end], [0.0, end]];
+    let spots = spots.map(|[lx, ly]| [x + s * ly + c * lx, y + c * ly - s * lx]);
+    let ground = |p: [f64; 2]| {
+        let g = w.ground(p[0], p[1])?;
+        Some(if g - z > walk::DECK { w.below(p[0], p[1], z).unwrap_or(z) } else { g })
+    };
+    // Seen from a metre above `from`, and at most `most` higher or lower than the middle of the car.
+    let clear = |p: [f64; 2], level: f64, from: f64, most: f64| {
+        let open = (level - z).abs() < most && w.push(p[0], p[1], level, RADIUS).is_none();
+        (open && w.ray([x, y, from + 1.0], [p[0], p[1], level + 1.0]) >= 1.0).then_some([p[0], p[1], level])
+    };
+    // On the ground, or on the roof that the car stands on or leans over the edge of.
+    let there = spots.iter().find_map(|&p| clear(p, ground(p)?, z, 1.0));
+    let roof = |p: [f64; 2]| {
+        let level = w.roof_of(p[0], p[1], rig.roofs())?;
+        clear(p, level, level.max(z), walk::DECK)
+    };
+    if let Some(at) = there.or_else(|| spots.iter().find_map(|&p| roof(p))) {
+        return at;
     }
     // Boxed in on all sides. The middle of the car is always clear of walls.
     let d = w.push(x, y, z, RADIUS).unwrap_or([0.0; 2]);

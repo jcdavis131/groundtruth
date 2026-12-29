@@ -104,6 +104,10 @@ const REDLINE: f64 = 6600.0;
 const SHIFT: f64 = 0.14;
 const SUB: usize = 2;
 const REVERSE: f64 = 11.0;
+/// One wheel on a kerb tips all of the car: the far corner of a bus would be 0.08 m lower than the road that it stands on.
+const TIP: f64 = 0.25;
+/// No car leans further than this.
+const LEAN: f64 = 0.8;
 
 /// Share of the strongest torque at an engine speed.
 fn torque(rpm: f64) -> f64 {
@@ -119,7 +123,7 @@ pub struct Pedals {
     pub hand: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Rig {
     pub kind: u8,
     pub paint: u32,
@@ -148,10 +152,14 @@ pub struct Rig {
     under: f64,
     /// Seconds since a wall was touched.
     apart: f64,
-    fresh: bool,
+    /// How far it leaned up or down where it was left, until its first step looks at the road there.
+    fresh: Option<f64>,
     still: u32,
-    /// The last place that was clear of walls.
-    clear: Option<([f64; 2], f64)>,
+    /// The last place that was clear of walls, or where it was found.
+    clear: ([f64; 2], f64),
+    /// What it was over there, see `World::over`: first that on whose roof it stands, so many, and then that past whose edge it has sunk.
+    over: Vec<u64>,
+    firm: usize,
 }
 
 impl Rig {
@@ -167,8 +175,8 @@ impl Rig {
             heading,
             vel: [heading.sin() * speed, heading.cos() * speed],
             turn: 0.0,
-            pitch: ok(car.pitch).clamp(-0.5, 0.5),
-            roll: ok(car.roll).clamp(-0.3, 0.3),
+            pitch: ok(car.pitch).clamp(-LEAN, LEAN),
+            roll: ok(car.roll).clamp(-LEAN, LEAN),
             steer: 0.0,
             angle: 0.0,
             spin: ok(car.wheel),
@@ -182,10 +190,16 @@ impl Rig {
             since_shift: 1.0,
             under: 0.0,
             apart: 9.0,
-            fresh: true,
+            fresh: Some(ok(car.pitch).clamp(-LEAN, LEAN)),
             still: 0,
-            clear: None,
+            clear: ([at[0], at[1]], heading),
+            over: Vec::new(),
+            firm: 0,
         }
+    }
+    /// What it can stand on, see `World::roof_of`.
+    pub fn roofs(&self) -> &[u64] {
+        &self.over[..self.firm]
     }
     pub fn finite(&self) -> bool {
         self.at
@@ -231,9 +245,11 @@ impl Rig {
     pub fn step(&mut self, w: &Safe, i: &Pedals, dt: f64) {
         let s = spec(self.kind);
         let from = self.at;
-        if self.fresh {
+        if let Some(left) = self.fresh.take() {
+            self.pitch = left;
             self.settle_on(w, &s)
         }
+        let before = self.clone();
         self.push = damp(self.push, 0.0, 3.0, dt);
         self.apart += dt;
         for _ in 0..SUB {
@@ -246,39 +262,125 @@ impl Rig {
             self.vel = [0.0; 2];
             self.turn = 0.0;
         }
+        self.duck(w, &s, &before);
         self.walls(w, &s);
         self.gears(&s, i, dt);
     }
 
+    /// What hangs overhead does not give way: it holds the car down in its springs, and where the road climbs on it stops it.
+    fn duck(&mut self, w: &Safe, s: &Spec, before: &Rig) {
+        /// Metres the springs give.
+        const GIVE: f64 = 0.1;
+        let was = before.at[2];
+        if self.at[2] <= was {
+            return;
+        }
+        let top = self.headroom(w, s, was);
+        if self.at[2] <= top {
+            return;
+        }
+        self.at[2] = top;
+        self.lift[0] = self.lift[0].min(0.0);
+        // The road as it is: what the wheels feel of it lags behind.
+        let level = |r: &Rig| {
+            let mut there = r.clone();
+            there.sample(w, s, Some(1e6));
+            there.road.iter().sum::<f64>() / 4.0
+        };
+        let now = level(self);
+        if now > top + GIVE && now > level(before) {
+            (self.at, self.heading) = (before.at, before.heading);
+            (self.vel, self.turn, self.lift) = ([0.0; 2], 0.0, [0.0; 3]);
+            self.apart = 0.0;
+        }
+    }
+
+    /// How high the car can come up from `z` before it meets something that hangs over any part of it.
+    fn headroom(&self, w: &Safe, s: &Spec, z: f64) -> f64 {
+        let (sn, cs) = self.heading.sin_cos();
+        let circles = (0..).map_while(|n| Self::circle(s, n));
+        circles.map(|([lx, ly], r)| w.headroom(self.at[0] + sn * ly + cs * lx, self.at[1] + cs * ly - sn * lx, z, r)).fold(f64::INFINITY, f64::min)
+    }
+
     fn settle_on(&mut self, w: &Safe, s: &Spec) {
-        self.fresh = false;
+        // It may have been left on a roof.
+        self.look_down(w, s, [self.at[2] + TIP, self.pitch.sin(), -self.roll.sin()]);
         self.sample(w, s, None);
+        self.squash = [G / (TAU * s.hz).powi(2); 4];
         let r = self.road;
-        self.at[2] = r.iter().sum::<f64>() / 4.0;
+        let on_roof = |n| {
+            let at = self.wheel(s, n);
+            w.roof_of(at[0], at[1], self.roofs()) == Some(r[n])
+        };
+        if (0..4).any(on_roof) {
+            // As it was left, also when it leans over the edge.
+            return;
+        }
+        let (was, level) = (self.at[2], r.iter().sum::<f64>() / 4.0);
+        // One left under something low was held down by it, and still is.
+        self.at[2] = if level > was && level < was + 0.5 { level.min(self.headroom(w, s, was)) } else { level };
         self.pitch = ((r[0] + r[1] - r[2] - r[3]) / (2.0 * s.base)).atan().clamp(-0.6, 0.6);
         self.roll = ((r[0] + r[2] - r[1] - r[3]) / (2.0 * s.track)).atan().clamp(-0.4, 0.4);
-        self.squash = [G / (TAU * s.hz).powi(2); 4];
+    }
+
+    /// Where wheel `n` is on the map.
+    fn wheel(&self, s: &Spec, n: usize) -> [f64; 2] {
+        let [x, y] = Self::spot(s, n);
+        let (sn, cs) = self.heading.sin_cos();
+        [self.at[0] + sn * y + cs * x, self.at[1] + cs * y - sn * x]
+    }
+
+    /// The road under wheel `n`, or the roof there of what the car is over: whoever comes from above lands on that.
+    fn under_wheel(&self, w: &Safe, s: &Spec, n: usize) -> Option<(f64, bool)> {
+        let at = self.wheel(s, n);
+        let road = self.road_at(w, at)?;
+        let roof = w.roof_of(at[0], at[1], self.roofs());
+        Some(roof.filter(|&r| road.1 || r > road.0).map_or(road, |r| (r, false)))
+    }
+
+    /// How high the car holds wheel `n`.
+    fn height(&self, s: &Spec, n: usize) -> f64 {
+        let [x, y] = Self::spot(s, n);
+        self.at[2] + y * self.pitch.sin() - x * self.roll.sin()
+    }
+
+    /// What the car is over, as high as its wheels carry it, see `World::over`.
+    fn look_down(&mut self, w: &Safe, s: &Spec, [middle, along, right]: [f64; 3]) {
+        let ([x, y, z], (sn, cs)) = (self.at, self.heading.sin_cos());
+        let circles = (0..)
+            .map_while(|n| Self::circle(s, n))
+            .map(|([lx, ly], r)| [x + sn * ly + cs * lx, y + cs * ly - sn * lx, middle + along * ly + right * lx, r].map(|v| v as f32));
+        let circles: Vec<_> = circles.collect();
+        let mut over = w.0.over(z as f32, &circles, self.roofs(), false);
+        self.firm = over.len();
+        if !self.over.is_empty() {
+            let past = w.0.over(z as f32, &circles, &self.over, true);
+            over.extend(past.into_iter().filter(|id| !over[..self.firm].contains(id)).collect::<Vec<_>>());
+        }
+        self.over = over;
+    }
+
+    /// The road there, and whether all that is known of it is a bridge overhead.
+    fn road_at(&self, w: &Safe, [x, y]: [f64; 2]) -> Option<(f64, bool)> {
+        let g = w.ground(x, y)?;
+        if g - self.at[2] <= DECK {
+            return Some((g, false));
+        }
+        // Stay on the road below it.
+        w.below(x, y, self.at[2]).map_or(Some((g, true)), |land| Some((land, false)))
     }
 
     /// Road height under each wheel. A round wheel climbs a kerb over a short distance, so the height it feels
     /// changes no faster than 45 degrees; `None` takes the true height at once.
     fn sample(&mut self, w: &Safe, s: &Spec, step: Option<f64>) -> bool {
-        let (sn, cs) = self.heading.sin_cos();
         let most = step.map_or(f64::INFINITY, |dt| (self.pace() + 0.6) * dt);
         let mut moved = false;
         let mut decks = 0;
         for n in 0..4 {
-            let [lx, ly] = Self::spot(s, n);
-            let (x, y) = (self.at[0] + sn * ly + cs * lx, self.at[1] + cs * ly - sn * lx);
-            let Some(mut g) = w.ground(x, y) else { continue };
-            // A bridge overhead: stay on the road below it.
-            if g - self.at[2] > DECK {
-                if let Some(land) = w.below(x, y, self.at[2]) {
-                    g = land
-                } else if step.is_some() && self.under < DECK_WIDTH {
-                    decks += 1;
-                    continue;
-                }
+            let Some((g, overhead)) = self.under_wheel(w, s, n) else { continue };
+            if overhead && step.is_some() && self.under < DECK_WIDTH {
+                decks += 1;
+                continue;
             }
             let to = if (g - self.road[n]).abs() > 3.0 { g } else { toward(self.road[n], g, most) };
             moved |= (to - self.road[n]).abs() > 1e-6;
@@ -290,6 +392,27 @@ impl Rig {
             self.under = 0.0
         }
         moved
+    }
+
+    /// How much a road at these heights under the wheels climbs along the car and to its right.
+    fn slope(r: &[f64; 4], s: &Spec) -> [f64; 2] {
+        [(r[0] + r[1] - r[2] - r[3]) / (2.0 * s.base), (r[1] + r[3] - r[0] - r[2]) / (2.0 * s.track)]
+    }
+
+    /// Where its wheels carry the car: how high in its middle, and how much that climbs along it and to its right. Its ends reach out over
+    /// the edge of a bridge while the wheels are on it, and what lies under such an end is not what the car stands on.
+    fn carried(&self, w: &Safe, s: &Spec) -> [f64; 3] {
+        // A wheel in the air counts where the ground is, but at most this much lower than the car holds it. Who flies over a wall does not
+        // stop there, but the nose of a bus that has run into one at the foot of a slope jumps by 0.9 m, and that does not take it over.
+        const NOD: f64 = 1.0;
+        let road = [0, 1, 2, 3].map(|n| {
+            // As it is here and now, not as the wheel felt it a moment ago: one place has one answer, or a car put back to where it was
+            // clear would not be clear there any more.
+            let road = self.under_wheel(w, s, n).filter(|r| !r.1).map_or(self.road[n], |r| r.0);
+            road.max(self.height(s, n) - NOD)
+        });
+        let [along, right] = Self::slope(&road, s);
+        [road.iter().sum::<f64>() / 4.0 + TIP, along, right]
     }
 
     /// Largest useful wheel angle: enough to reach the tyres' limit, not so much that full lock is a crash.
@@ -312,10 +435,7 @@ impl Rig {
         self.spin += vf / s.wheel * dt;
 
         let idle = i.ahead.abs() < 0.02 || i.hand && i.ahead < 0.02;
-        let slope = [
-            (self.road[0] + self.road[1] - self.road[2] - self.road[3]) / (2.0 * s.base),
-            (self.road[1] + self.road[3] - self.road[0] - self.road[2]) / (2.0 * s.track),
-        ];
+        let slope = Self::slope(&self.road, s);
         let holding = idle && pace < 0.35 && self.turn.abs() < 0.4 && self.squash.iter().filter(|&&q| q > 0.0).count() >= 2 && slope[0].hypot(slope[1]) < 0.6;
         if holding && self.still > 60 && !bumped && self.steer == i.steer {
             return;
@@ -449,8 +569,8 @@ impl Rig {
         self.pitch += self.lift[1] * dt;
         self.roll += self.lift[2] * dt;
         for (angle, v) in [(&mut self.pitch, 1), (&mut self.roll, 2)] {
-            if angle.abs() > 0.8 {
-                *angle = angle.clamp(-0.8, 0.8);
+            if angle.abs() > LEAN {
+                *angle = angle.clamp(-LEAN, LEAN);
                 self.lift[v] = 0.0;
             }
         }
@@ -521,14 +641,16 @@ impl Rig {
     }
 
     /// The circle deepest in a wall: where it is in the car's frame turned to the world, the way out, and its radius.
-    fn worst(&self, w: &Safe, s: &Spec) -> Option<([f64; 2], [f64; 2], f64)> {
+    fn worst(&self, w: &Safe, s: &Spec, [middle, along, right]: [f64; 3], over: &[u64]) -> Option<([f64; 2], [f64; 2], f64)> {
         let (sn, cs) = self.heading.sin_cos();
         let mut out: Option<([f64; 2], [f64; 2], f64)> = None;
         let mut n = 0;
         while let Some(([lx, ly], r)) = Self::circle(s, n) {
             n += 1;
             let arm = [sn * ly + cs * lx, cs * ly - sn * lx];
-            let Some(d) = w.push(self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], r) else { continue };
+            let Some(d) = w.push_wheels(self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], middle + along * ly + right * lx, r, over) else {
+                continue;
+            };
             if out.is_none_or(|o| d[0].hypot(d[1]) > o.1[0].hypot(o.1[1])) {
                 out = Some((arm, d, r))
             }
@@ -538,12 +660,31 @@ impl Rig {
 
     /// Slide along walls: stop the motion into them, scrub some off along them, and let the hit turn the nose.
     fn walls(&mut self, w: &Safe, s: &Spec) {
+        // Metres in a step.
+        const EASE: f64 = 0.03;
+        let mut carried = self.carried(w, s);
+        // Sinking past the edge of a roof its wall appears all at once: ease away from it instead of jumping.
+        let past = if self.over.len() > self.firm { self.worst(w, s, carried, self.roofs()) } else { None };
+        if let Some((arm, d, _)) = past {
+            // Across a thin wall the ends of the car are on two sides of it: all of it goes to where its middle is, which is not beyond
+            // this circle. Along the wall both are on the same side.
+            let far = d[0].hypot(d[1]);
+            let beyond = d[0] * arm[0] + d[1] * arm[1] > 0.01 * far;
+            let n = d.map(|d| if beyond { -d / far } else { d / far });
+            let into = (self.vel[0] * n[0] + self.vel[1] * n[1]).min(0.0);
+            for (k, n) in n.into_iter().enumerate() {
+                self.at[k] += n * far.min(EASE);
+                self.vel[k] -= n * into;
+            }
+            carried = self.carried(w, s);
+        }
         for round in 0..6 {
-            let Some((arm, d, r)) = self.worst(w, s) else { break };
+            let Some((arm, d, r)) = self.worst(w, s, carried, &self.over) else { break };
             self.still = 0;
             self.apart = 0.0;
             if round == 5 {
-                self.give_up(w, 0.5 * s.size[0].hypot(s.size[1]));
+                self.give_up(w, s);
+                carried = self.carried(w, s);
                 break;
             }
             let far = d[0].hypot(d[1]);
@@ -551,25 +692,26 @@ impl Rig {
             self.at[0] += d[0];
             self.at[1] += d[1];
             self.knock([arm[0] - n[0] * r, arm[1] - n[1] * r], n, s);
+            carried = self.carried(w, s);
         }
-        self.clear = Some(([self.at[0], self.at[1]], self.heading));
+        self.clear = ([self.at[0], self.at[1]], self.heading);
+        self.look_down(w, s, carried);
     }
 
     /// No room in a tight corner: go back to the last clear place. If a building appeared on top of the car even that
     /// is taken, so move out as one piece.
-    fn give_up(&mut self, w: &Safe, s_reach: f64) {
+    fn give_up(&mut self, w: &Safe, s: &Spec) {
         self.vel = self.vel.map(|v| v * 0.2);
         self.turn = 0.0;
-        if self.worst(w, &spec(self.kind)).is_none() {
+        if self.worst(w, s, self.carried(w, s), &self.over).is_none() {
             return;
         }
-        if let Some((p, h)) = self.clear {
-            (self.at[0], self.at[1], self.heading) = (p[0], p[1], h);
-            if self.worst(w, &spec(self.kind)).is_none() {
-                return;
-            }
+        ([self.at[0], self.at[1]], self.heading) = self.clear;
+        if self.worst(w, s, self.carried(w, s), &self.over).is_none() {
+            return;
         }
-        if let Some(d) = w.push(self.at[0], self.at[1], self.at[2], s_reach) {
+        let reach = 0.5 * s.size[0].hypot(s.size[1]);
+        if let Some(d) = w.push_wheels(self.at[0], self.at[1], self.at[2], self.at[2], reach, &self.over) {
             self.at[0] += d[0];
             self.at[1] += d[1];
         }

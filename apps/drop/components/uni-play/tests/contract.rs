@@ -306,6 +306,57 @@ fn under_a_long_viaduct_you_stay_on_the_land_below() {
     assert!(p.pos[2].abs() < 0.1, "{:?}", p.pos);
 }
 
+/// Knows of a bridge across the road, 6 m up, but not what lies below it.
+struct Overhead(Cell<f32>);
+impl World for Overhead {
+    fn ground(&self, _: f32, y: f32) -> Option<f32> {
+        Some(if (20.0..32.0).contains(&y) { DECK_AT } else { 0.0 })
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, _: f32, under: f32, _: f32, _: &[u64]) -> [f32; 2] {
+        self.0.set(self.0.get().max(under));
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+
+/// The game puts a car back when it would leave the loaded land, and it leans on as it did; one that somebody gets into is level until its
+/// first step. Both are seen in a picture too short for a step.
+#[test]
+fn a_car_that_is_put_somewhere_keeps_its_lean_and_one_got_into_is_level_at_first() {
+    let w = Town { blocks: vec![], land: hill };
+    let still = Input { brake: true, ..Default::default() };
+    let mut p = driver([0.0; 3], 0.0, 0.0, 0);
+    run(&mut p, &w, &still, 3.0);
+    let car = p.car.unwrap();
+    assert!((car.pitch - 0.15f32.atan()).abs() < 0.02, "nose up the hill: {car:?}");
+    p.car = Some(Car { pos: [1.0, car.pos[1], car.pos[2]], ..car });
+    p.step(&w, &still, 1e-4);
+    assert!(p.pos[0] > 0.9 && p.car.unwrap().pitch == car.pitch, "it was {car:?} and is {:?}", p.car);
+    p.leave(&w).unwrap();
+    p.enter(car);
+    p.step(&w, &still, 1e-4);
+    assert_eq!(p.car.unwrap().pitch, 0.0);
+    run(&mut p, &w, &still, 1.0);
+    assert!((p.car.unwrap().pitch - car.pitch).abs() < 0.01, "it was {car:?} and is {:?}", p.car);
+}
+
+#[test]
+fn a_car_under_a_bridge_is_measured_by_the_road_that_it_came_on() {
+    for kind in 0..4 {
+        let w = Overhead(Cell::new(0.0));
+        let mut p = driver([0.0; 3], 0.0, 9.0, kind);
+        for _ in 0..60 * 8 {
+            p.step(&w, &Input { ahead: 0.3, ..Default::default() }, 1.0 / 60.0);
+        }
+        assert!(p.pos[1] > 45.0 && w.0.get() < 0.5, "kind {kind} at {:?} was measured at {} m", p.pos, w.0.get());
+    }
+}
+
 #[test]
 fn host_writes_that_do_not_fit_together() {
     let w = open();
@@ -362,6 +413,487 @@ fn on_a_deck_under_a_higher_one_you_stay_on_it() {
         while p.pos[1] < 45.0 {
             p.step(&Stacked, &i, 1.0 / 60.0);
             assert!((p.pos[2] - 6.0).abs() < 0.2, "drive={drive}: {:?}", p.pos)
+        }
+    }
+}
+
+/// Land at 6 m, which may climb to the north, and a beam over all of it, under which feet and wheels get no higher than this.
+struct Beam(f32, f32);
+impl World for Beam {
+    fn ground(&self, _: f32, y: f32) -> Option<f32> {
+        Some(6.0 + self.1 * y)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+    fn headroom(&self, _: f32, _: f32, z: f32, _: f32) -> Option<f32> {
+        (z <= self.0).then_some(self.0)
+    }
+}
+
+#[test]
+fn a_car_is_put_on_its_road_unless_a_beam_held_it_down() {
+    for (beam, told, stands) in [(5.9, 5.9, 5.9), (5.9, 6.0, 6.0), (5.9, 2.0, 6.0), (9.0, 5.9, 6.0), (9.0, 6.3, 6.0)] {
+        let mut p = Player::new([0.0, 0.0, 6.0], 0.0);
+        p.enter(Car { pos: [0.0, 0.0, told], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+        p.step(&Beam(beam, 0.0), &Input::default(), 1.0 / 60.0);
+        assert!((p.pos[2] - stands).abs() < 0.02, "told at {told} m under {beam} m it stands at {}", p.pos[2]);
+    }
+}
+
+#[test]
+fn whoever_is_under_a_beam_that_is_too_low_gets_out_downhill() {
+    // Ten metres further uphill than one fits.
+    let w = Beam(7.0, 0.1);
+    let walk = |p: &mut Player, ahead: f32| (0..600).for_each(|_| p.step(&w, &Input { ahead, ..Default::default() }, 1.0 / 60.0));
+    let mut p = Player::new([0.0, 20.0, 7.0], 0.0);
+    walk(&mut p, 1.0);
+    assert!((p.pos[1] - 20.0).abs() < 0.1, "no further uphill: {:?}", p.pos);
+    walk(&mut p, -1.0);
+    assert!(p.pos[1] < 5.0 && (p.pos[2] - 6.0 - 0.1 * p.pos[1]).abs() < 0.05, "out again: {:?}", p.pos);
+    walk(&mut p, 1.0);
+    assert!((9.5..10.5).contains(&p.pos[1]), "and in as far as one fits: {:?}", p.pos);
+}
+
+#[test]
+fn a_jump_under_a_beam_neither_hangs_there_nor_goes_through_it() {
+    let jump = |w: &Beam, at: [f32; 3]| {
+        let mut p = Player::new(at, 0.0);
+        let z: Vec<f32> = (0..60)
+            .map(|k| {
+                p.step(w, &Input { jump: k < 3, ..Default::default() }, 1.0 / 60.0);
+                p.pos[2]
+            })
+            .collect();
+        assert!((p.pos[0] - at[0]).hypot(p.pos[1] - at[1]) < 0.01, "{:?}", p.pos);
+        z
+    };
+    // 0.3 m of room: up in 0.05 s and down in 0.17 s, not half a second.
+    let z = jump(&Beam(6.3, 0.0), [0.0, 0.0, 6.0]);
+    let top = z.iter().copied().fold(0.0, f32::max);
+    assert!((6.27..6.31).contains(&top) && z[18..].iter().all(|z| (z - 6.0).abs() < 0.02), "{z:?}");
+    // Where the land is a metre higher than one fits.
+    let z = jump(&Beam(7.0, 0.1), [0.0, 20.0, 7.0]);
+    assert!(z.iter().all(|z| (z - 7.0).abs() < 0.02), "{z:?}");
+}
+
+#[test]
+fn a_car_under_a_beam_that_is_too_low_gets_out_downhill() {
+    // Held down by 0.3 m, more than its springs give.
+    let w = Beam(6.7, 0.05);
+    let mut p = Player::new([0.0, 20.0, 6.7], 0.0);
+    p.enter(Car { pos: [0.0, 20.0, 6.7], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let drive = |p: &mut Player, ahead: f32| (0..360).for_each(|_| p.step(&w, &Input { ahead, ..Default::default() }, 1.0 / 60.0));
+    drive(&mut p, 0.5);
+    assert!((p.pos[1] - 20.0).abs() < 0.1, "no further uphill: {:?}", p.pos);
+    drive(&mut p, -0.7);
+    assert!(p.pos[1] < 10.0, "out again: {:?}", p.pos);
+}
+
+/// A hillside that climbs by a half to the east and falls by a third to the north. It notes how far from it a car is measured at most.
+struct Hillside(Cell<f32>);
+impl World for Hillside {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> {
+        Some(0.5 * x - 0.33 * y)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, _: f32, under: f32, _: f32, _: &[u64]) -> [f32; 2] {
+        self.0.set(self.0.get().max((under - 0.25 - 0.5 * x + 0.33 * y).abs()));
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn a_car_is_measured_by_the_road_where_it_is_and_not_where_it_was() {
+    for kind in 0..4 {
+        for turn in 0..8 {
+            let w = Hillside(Cell::new(0.0));
+            let mut p = Player::new([0.0; 3], 0.0);
+            p.enter(Car { pos: [0.0; 3], heading: turn as f32 * 0.785, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+            // From a stand, so that it never takes off.
+            for _ in 0..300 {
+                p.step(&w, &Input { ahead: 1.0, side: 0.1, ..Default::default() }, 1.0 / 60.0);
+            }
+            assert!(w.0.get() < 0.01, "kind {kind}, heading {turn}: measured {} m from the road", w.0.get());
+        }
+    }
+}
+
+/// A bridge to the north, 6 m up where it begins, which may climb and is as wide as told, over level land; it notes what is asked about the
+/// circles of a car.
+#[derive(Default)]
+struct Span {
+    half: f32,
+    climb: f32,
+    asked: std::cell::RefCell<Vec<[f32; 4]>>,
+}
+impl World for Span {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> {
+        Some(if x.abs() < self.half { 6.0 + self.climb * y } else { 0.0 })
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, _: f32, _: &[u64]) -> [f32; 2] {
+        self.asked.borrow_mut().push([x, y, z, under]);
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn every_end_of_a_car_is_measured_by_where_its_wheels_carry_it() {
+    let north = std::f32::consts::FRAC_PI_2;
+    // Standing across a bridge that is hardly wider than its wheels are apart: both ends are out over the edge, and it does not matter how deep it is there.
+    for (kind, base, long) in [(0, 2.8, 4.7), (1, 2.86, 4.75), (2, 3.5, 5.7), (3, 6.4, 12.0)] {
+        for climb in [0.0, 0.12] {
+            let w = Span { half: 0.5 * base + 0.2, climb, ..Default::default() };
+            let mut p = Player::new([0.0, 0.0, 6.0], north);
+            p.enter(Car { pos: [0.0, 0.0, 6.0], heading: north, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+            (0..40).for_each(|_| p.step(&w, &Input::default(), 1.0 / 60.0));
+            let asked = w.asked.take();
+            let out = asked.iter().map(|a| a[0].abs()).fold(0.0, f32::max);
+            assert!(out > 0.5 * long - 0.5, "kind {kind}: asked no further out than {out} m");
+            let over = asked.iter().map(|[_, y, _, under]| under - 6.0 - climb * y).fold([f32::MAX, f32::MIN], |m, d| [m[0].min(d), m[1].max(d)]);
+            // A quarter of a metre is for the kerb that may be under one of its wheels.
+            assert!(over[0] > 0.249 && over[1] < 0.251, "kind {kind} on a bridge that climbs {climb}: {over:?} m over it");
+        }
+    }
+    // Along the slope its nose is as much higher and its tail as much lower as the road is there.
+    let w = Span { half: 9.0, climb: 0.3, ..Default::default() };
+    let mut p = Player::new([0.0, 0.0, 6.0], 0.0);
+    p.enter(Car { pos: [0.0, 0.0, 6.0], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 3 });
+    (0..40).for_each(|_| p.step(&w, &Input { brake: true, ..Default::default() }, 1.0 / 60.0));
+    let asked = w.asked.take();
+    let [low, high] = asked.iter().fold([f32::MAX, f32::MIN], |m, a| [m[0].min(a[3]), m[1].max(a[3])]);
+    assert!(high - low > 0.3 * 10.5, "from {low} to {high}");
+    let over = asked.iter().map(|[_, y, _, under]| under - 6.0 - 0.3 * y).fold([f32::MAX, f32::MIN], |m, d| [m[0].min(d), m[1].max(d)]);
+    assert!(over[0] > 0.249 && over[1] < 0.251, "{over:?} m over the slope");
+    // Over the side it goes, straight ahead, aslant, and along the edge with the wheels of its right side first. What it is asked about is
+    // the plane through its four wheels: one that is on the bridge or on the ground counts there, one in the air 1 m lower than the car,
+    // as it leans, holds it.
+    for (from, heading) in [(0.0, north), (4.0, 0.8), (7.5, 0.1)] {
+        let w = Span { half: 9.0, ..Default::default() };
+        let mut p = Player::new([from, 0.0, 6.0], heading);
+        p.enter(Car { pos: [from, 0.0, 6.0], heading, pitch: 0.0, roll: 0.0, speed: 4.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+        let (mut some, mut all, mut pitch, mut roll) = (0, 0, 0.0f32, 0.0f32);
+        while p.pos[2] > 1.5 {
+            w.asked.borrow_mut().clear();
+            p.step(&w, &Input { ahead: 0.2, ..Default::default() }, 1.0 / 60.0);
+            let car = p.car.unwrap();
+            let (sn, cs) = car.heading.sin_cos();
+            let wheels = [[-0.78, 1.4], [0.78, 1.4], [-0.78, -1.4], [0.78, -1.4f32]].map(|[a, b]| {
+                let held = p.pos[2] + b * car.pitch.sin() - a * car.roll.sin();
+                (p.pos[0] + sn * b + cs * a, held)
+            });
+            // A wheel at the very edge may have been on the other side of it when it was asked, half a picture ago.
+            if wheels.iter().any(|(x, _)| (x - 9.0).abs() < 0.2) {
+                continue;
+            }
+            let at = wheels.map(|(x, held)| if x < 9.0 { 6.0 } else { (held - 1.0).max(0.0) });
+            let [along, right] = [(at[0] + at[1] - at[2] - at[3]) / 5.6, (at[1] + at[3] - at[0] - at[2]) / 3.12];
+            for [x, y, _, under] in w.asked.borrow().iter() {
+                let (dx, dy) = (x - p.pos[0], y - p.pos[1]);
+                let plane = at.iter().sum::<f32>() / 4.0 + along * (sn * dx + cs * dy) + right * (cs * dx - sn * dy);
+                let off = under - 0.25 - plane;
+                assert!(off.abs() < 0.12, "heading {heading}: {off} m off, {dx} {dy} from the middle, wheels {wheels:?}");
+            }
+            match wheels.iter().filter(|(x, _)| *x > 9.0).count() {
+                0 => {}
+                4 => all += 1,
+                _ => some += 1,
+            }
+            (pitch, roll) = (pitch.min(car.pitch), roll.max(car.roll));
+        }
+        assert!(some > 5 && all > 5 && if heading > 1.0 { pitch < -0.3 } else { roll > 0.3 }, "{some} {all} pictures, down to {pitch} and {roll}");
+    }
+}
+
+/// A level bridge from the south, 6 m up, that ends where the land behind it falls away to the north.
+#[derive(Default)]
+struct End(std::cell::RefCell<Vec<[f32; 3]>>);
+impl World for End {
+    fn ground(&self, _: f32, y: f32) -> Option<f32> {
+        Some(6.0 - 0.2 * y.max(0.0))
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, _: f32, under: f32, _: f32, _: &[u64]) -> [f32; 2] {
+        self.0.borrow_mut().push([x, y, under]);
+        [x, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// A wheel that stands on the ground behind the end of a bridge counts there: whatever the land is lower, a wall there is higher.
+#[test]
+fn beyond_the_end_of_a_bridge_a_wheel_is_on_the_ground() {
+    for (kind, base) in [(0, 2.8f32), (1, 2.86), (2, 3.5), (3, 6.4)] {
+        let w = End::default();
+        let mut p = Player::new([0.0, -8.0, 6.0], 0.0);
+        p.enter(Car { pos: [0.0, -8.0, 6.0], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 1.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+        let mut lowest = 6.0f32;
+        while p.pos[1] < 0.4 * base {
+            w.0.borrow_mut().clear();
+            p.step(&w, &Input { ahead: if p.pos[1] < -4.0 && p.car.unwrap().speed < 2.0 { 0.3 } else { 0.05 }, ..Default::default() }, 1.0 / 60.0);
+            let asked = w.0.borrow();
+            // Height of the plane at the front wheels, from two of the circles along the middle of the car.
+            let ([_, y0, z0], [_, y1, z1]) = (asked[asked.len() - 6], asked[asked.len() - 5]);
+            let front = p.pos[1] + 0.5 * base;
+            let (plane, road) = (z0 + (z1 - z0) * (front - y0) / (y1 - y0), 6.0 - 0.2 * front.max(0.0));
+            assert!((plane - road - 0.25).abs() < 0.03, "kind {kind}: {plane} m where the road is at {road} m, its front wheels {front} m beyond the end");
+            lowest = lowest.min(road);
+        }
+        assert!(lowest < 6.0 - 0.15 * base, "kind {kind} came to {lowest} m");
+    }
+}
+
+/// Walls on all sides, and what a car is over; it notes all that is asked.
+#[derive(Default)]
+struct Boxed {
+    told: std::cell::Cell<u64>,
+    circles: std::cell::RefCell<Vec<[f32; 4]>>,
+    asked: std::cell::RefCell<Vec<([f32; 4], Vec<u64>)>>,
+    before: std::cell::RefCell<Vec<u64>>,
+    past: std::cell::RefCell<Vec<u64>>,
+}
+impl World for Boxed {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> {
+        Some(0.1 * x + 0.1 * y)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, _: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] {
+        self.asked.borrow_mut().push(([x, y, under, r], over.to_vec()));
+        if self.told.get() < 5 { [x, y] } else { [x + 0.02, y] }
+    }
+    fn over(&self, _: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> {
+        // This is what it was over and may have sunk past.
+        if deep {
+            *self.past.borrow_mut() = before.to_vec();
+            return vec![9, 77];
+        }
+        *self.circles.borrow_mut() = circles.to_vec();
+        *self.before.borrow_mut() = before.to_vec();
+        self.told.set(self.told.get() + 1);
+        vec![self.told.get(), 77]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// What the world said that a car is over, it is told again with each question about a wall, also with the last one, when there is no room
+/// for the car and it is moved as a whole. It is asked about the circles that were clear, as high as they were asked about.
+#[test]
+fn the_world_is_told_again_what_a_car_is_over() {
+    for (kind, reach) in [(0, 2.52), (1, 2.57), (2, 3.02), (3, 6.13)] {
+        let w = Boxed::default();
+        let mut p = Player::new([0.0; 3], 0.7);
+        p.enter(Car { pos: [0.0; 3], heading: 0.7, pitch: 0.0, roll: 0.0, speed: 3.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+        for _ in 0..4 {
+            w.asked.borrow_mut().clear();
+            p.step(&w, &Input { ahead: 0.5, side: 0.4, ..Default::default() }, 1.0 / 120.0);
+            let (told, asked, circles) = (w.told.get(), w.asked.borrow(), w.circles.borrow());
+            // Once more at the start: it may have been left on a roof.
+            let (firm, first) = (vec![told - 1, 77], told == 2);
+            let all = if first { firm.clone() } else { vec![told - 1, 77, 9] };
+            assert_eq!((&*w.before.borrow(), &*w.past.borrow()), (&firm, &all), "kind {kind}");
+            // What it has sunk past eases it away, and stops it no further.
+            let (ease, rest) = asked.split_at(if first { 0 } else { circles.len() });
+            assert!(ease.iter().all(|a| a.1 == firm) && rest.iter().all(|a| a.1 == all), "kind {kind}: {firm:?} {all:?} {asked:?}");
+            for asked in [ease, rest].into_iter().filter(|a| !a.is_empty()) {
+                assert!(
+                    asked.len() == circles.len() && asked.iter().zip(circles.iter()).all(|(a, c)| a.0.iter().zip(c).all(|(a, c)| (a - c).abs() < 1e-3)),
+                    "{asked:?}\n{circles:?}"
+                );
+            }
+        }
+        w.asked.borrow_mut().clear();
+        p.step(&w, &Input::default(), 1.0 / 120.0);
+        let asked = w.asked.borrow();
+        let whole: Vec<_> = asked.iter().filter(|a| (a.0[3] - reach).abs() < 0.01).collect();
+        let ways = [vec![5, 77], vec![5, 77, 9]];
+        assert!(whole.len() == 1 && whole[0].1 == ways[1] && asked.iter().all(|a| ways.contains(&a.1)), "kind {kind}: {whole:?} of {}", asked.len());
+        // Pushed aside on a slope, it is asked about anew as high as it is there.
+        let off = asked.iter().filter(|a| a.0[3] < 0.9 * reach).map(|([x, y, under, _], _)| (under - 0.25 - 0.1 * x - 0.1 * y).abs()).fold(0.0, f32::max);
+        assert!(off < 5e-4, "kind {kind}: {off} m from where the ground carries it");
+    }
+}
+
+/// Level ground, and to the east of 0 a roof 2 m above it, so wide, whose walls stop whoever is not over it.
+struct Terrace(f32);
+impl Terrace {
+    fn beside(&self, x: f32, y: f32, r: f32) -> [f32; 2] {
+        if x <= -r || x >= self.0 + r {
+            [x, y]
+        } else if x < 0.5 * self.0 {
+            [-r, y]
+        } else {
+            [self.0 + r, y]
+        }
+    }
+}
+impl World for Terrace {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] {
+        if z < 1.5 { self.beside(x, y, r) } else { [x, y] }
+    }
+    fn push_wheels(&self, x: f32, y: f32, _: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] {
+        if under < 2.0 && over.is_empty() { self.beside(x, y, r) } else { [x, y] }
+    }
+    fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> {
+        let above = |c: &&[f32; 4]| c[0] > -c[3] && c[0] < self.0 + c[3];
+        if circles.iter().filter(above).any(|c| c[2] >= 2.0 || !before.is_empty() && (deep || z >= 1.5)) { vec![5] } else { vec![] }
+    }
+    fn roof_of(&self, x: f32, _: f32, over: &[u64]) -> Option<f32> {
+        (x > 0.0 && x < self.0 && over == [5]).then_some(2.0)
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// Whoever comes from above lands on the roof of what the car is over, gets out there beside the car, and finds it there again; on the way
+/// down from it the car is in the air as over any edge. From the ground nobody gets up.
+#[test]
+fn a_car_stands_on_the_roof_of_what_it_is_over() {
+    let w = Terrace(f32::INFINITY);
+    let still = Input { brake: true, ..Default::default() };
+    let west = -std::f32::consts::FRAC_PI_2;
+    for kind in 0..4 {
+        let mut p = Player::new([20.0, 0.0, 2.5], west);
+        p.enter(Car { pos: [20.0, 0.0, 2.5], heading: west, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+        for _ in 0..240 {
+            p.step(&w, &still, 1.0 / 60.0);
+        }
+        assert!((p.pos[2] - 2.0).abs() < 0.02 && (p.pos[0] - 20.0).abs() < 0.02, "kind {kind} stands at {:?}", p.pos);
+        let car = p.leave(&w).unwrap();
+        let beside = (p.pos[0] - 20.0).hypot(p.pos[1]);
+        assert!(beside > 1.0 && (p.pos[2] - 2.0).abs() < 0.02, "kind {kind}: the driver gets out at {:?}", p.pos);
+        for _ in 0..60 {
+            p.step(&w, &Input::default(), 1.0 / 60.0);
+        }
+        p.enter(car);
+        for _ in 0..60 {
+            p.step(&w, &still, 1.0 / 60.0);
+        }
+        assert!((p.pos[2] - 2.0).abs() < 0.02 && (p.pos[0] - 20.0).abs() < 0.05, "kind {kind} is found again at {:?}", p.pos);
+        // Down over the edge, and back against the wall.
+        let mut most = 0.0f32;
+        for k in 0..60 * 16 {
+            let (was, speed) = (p.pos, p.car.unwrap().speed.abs());
+            p.step(&w, &Input { ahead: if k < 60 * 6 { 0.5 } else { -0.5 }, ..Default::default() }, 1.0 / 60.0);
+            most = most.max((p.pos[0] - was[0]).hypot(p.pos[1] - was[1]) - speed.max(p.car.unwrap().speed.abs()) / 60.0);
+        }
+        let half = [2.35, 2.375, 2.85, 6.0][kind as usize];
+        assert!(most < 0.36 && p.pos[2].abs() < 0.05 && p.pos[0] < 0.05 - half, "kind {kind}: {most} m more than it drove, to {:?}", p.pos);
+        // One that hangs over an edge leans as far as cars do, and is taken over like that by its first step.
+        p.enter(Car { pos: [20.0, 0.0, 2.0], heading: west, pitch: -0.75, roll: 0.7, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+        assert_eq!(p.car.unwrap().pitch, 0.0, "kind {kind} before that");
+        p.step(&w, &still, 1.0 / 60.0);
+        let car = p.car.unwrap();
+        assert!((car.pitch + 0.75).abs() < 0.05 && (car.roll - 0.7).abs() < 0.05, "kind {kind} is taken over as {car:?}");
+    }
+}
+
+/// The same terrace where all that is known of the ground is a deck far overhead.
+struct Vault(Terrace);
+impl World for Vault {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(50.0)
+    }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] {
+        self.0.push_out(x, y, z, r)
+    }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] {
+        self.0.push_wheels(x, y, z, under, r, over)
+    }
+    fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> {
+        self.0.over(z, circles, before, deep)
+    }
+    fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> {
+        self.0.roof_of(x, y, over)
+    }
+    fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 {
+        self.0.ray(from, to)
+    }
+}
+#[test]
+fn a_car_stands_on_a_roof_below_a_deck_and_not_on_the_deck() {
+    let w = Vault(Terrace(f32::INFINITY));
+    for kind in 0..4 {
+        let mut p = Player::new([20.0, 0.0, 2.5], 0.0);
+        p.enter(Car { pos: [20.0, 0.0, 2.5], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+        for _ in 0..240 {
+            p.step(&w, &Input::default(), 1.0 / 60.0);
+        }
+        assert!((p.pos[2] - 2.0).abs() < 0.02, "kind {kind} stands at {:?}", p.pos);
+    }
+}
+
+/// Down across a wall that is thinner than the car is long, with wheels on both sides of it: it is eased off the wall to one side, and
+/// neither jumps nor stays there. Whoever drives on or backs up all the while does not get through it.
+#[test]
+fn a_car_that_comes_down_across_a_thin_wall_is_eased_off_it() {
+    let east = std::f32::consts::FRAC_PI_2;
+    for kind in 0..4 {
+        for (wide, at) in [(0.4, 0.1), (0.4, 0.3), (1.0, 0.9), (1.6, 0.7)] {
+            for ahead in [0.0, 0.6, -0.6] {
+                let w = Terrace(wide);
+                let mut p = Player::new([at, 0.0, 2.2], east);
+                p.enter(Car { pos: [at, 0.0, 2.2], heading: east, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+                let mut most = 0.0f32;
+                for _ in 0..60 * 8 {
+                    let (was, speed) = (p.pos, p.car.unwrap().speed.abs());
+                    p.step(&w, &Input { ahead, ..Default::default() }, 1.0 / 60.0);
+                    most = most.max((p.pos[0] - was[0]).hypot(p.pos[1] - was[1]) - speed.max(p.car.unwrap().speed.abs()) / 60.0);
+                }
+                let (half, x) = ([2.35, 2.375, 2.85, 6.0][kind as usize], p.pos[0]);
+                assert!(
+                    most < 0.1 && (x < 0.01 - half || x > wide + half - 0.01),
+                    "kind {kind}, wall of {wide} m, ahead {ahead}: {most} m more than it drove, to {x}"
+                );
+                assert!((x < 0.0) == (at < 0.5 * wide), "kind {kind}, wall of {wide} m, ahead {ahead}: from {at} to {x}");
+            }
+        }
+    }
+}
+/// The same for a car that comes down along the wall, whichever way it looks: it goes to the side where most of it is.
+#[test]
+fn a_car_that_comes_down_along_a_thin_wall_is_eased_off_it() {
+    use std::f32::consts::PI;
+    for kind in 0..4 {
+        for (wide, at) in [(0.4, -0.3), (0.4, 0.05), (0.4, 0.35), (0.4, 0.7), (1.0, 0.45), (1.0, 0.55)] {
+            for heading in [0.0, PI, -PI, 3e-4, PI - 3e-4] {
+                let w = Terrace(wide);
+                let mut p = Player::new([at, 0.0, 1.9], heading);
+                p.enter(Car { pos: [at, 0.0, 2.2], heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+                let mut most = 0.0f32;
+                for _ in 0..60 * 6 {
+                    let was = p.pos;
+                    p.step(&w, &Input::default(), 1.0 / 60.0);
+                    most = most.max((p.pos[0] - was[0]).hypot(p.pos[1] - was[1]));
+                }
+                let (half, x) = ([0.92, 0.97, 1.01, 1.27][kind as usize], p.pos[0]);
+                assert!(
+                    most < 0.1 && if at < 0.5 * wide { x < 0.01 - half } else { x > wide + half - 0.01 },
+                    "kind {kind}, wall of {wide} m, heading {heading}: from {at} to {x}, {most} m at once"
+                );
+            }
         }
     }
 }
