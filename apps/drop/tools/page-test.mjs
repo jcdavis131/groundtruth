@@ -10,7 +10,7 @@ import { launch } from "./browser.mjs";
 import { POLICY, serve } from "./serve.mjs";
 import { createNet, gate, loadWasm, memoryCache, NetError, readWeather, retryAfterMs, tilePlan } from "../../map/public/drop/net.js";
 import { deadzone } from "../../map/public/drop/input.js";
-import { atSunHour, createScaler, mapAddress, pieceMs, pointName, readAddress, sunHour } from "../../map/public/drop/main.js";
+import { atSunHour, createScaler, mapAddress, pickQuality, pieceMs, pointName, readAddress, sunHour } from "../../map/public/drop/main.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const saved = (name) => readFile(join(root, "tests-data/austin", name));
@@ -943,6 +943,16 @@ test("net", "drawing scale: loading work is not held against it, slow drawing be
   for (let i = 0; i < 60; i++) t.feed(80, 5);
   assert.ok(t.scale < 1, "75 ms without the work");
 });
+test("net", "drawing quality: a capable desktop gets high, a phone low, a small card caps it", () => {
+  assert.equal(pickQuality({ coarse: false, deviceMemory: 8, maxTexture: 16384 }), "high");
+  assert.equal(pickQuality({ coarse: false, deviceMemory: undefined, maxTexture: 8192 }), "high", "unknown memory is not little");
+  assert.equal(pickQuality({ coarse: true, deviceMemory: 8, maxTexture: 16384 }), "low");
+  assert.equal(pickQuality({ coarse: false, deviceMemory: 4, maxTexture: 16384 }), "low");
+  assert.equal(pickQuality({ coarse: false, deviceMemory: 8, maxTexture: 2048 }), "medium");
+  assert.equal(pickQuality({ coarse: false, deviceMemory: 8, maxTexture: 1024 }), "low");
+  assert.equal(pickQuality({ coarse: false, deviceMemory: 8, maxTexture: 16384, renderer: "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))" }), "medium", "a software renderer is a weak machine");
+  assert.equal(pickQuality({ coarse: false, deviceMemory: 8, maxTexture: 16384, renderer: "ANGLE (Apple, ANGLE Metal Renderer: Apple M3)" }), "high");
+});
 test("net", "loading work in a picture: a quarter of what it took without, 4 ms at least and 25 at most", () => {
   assert.deepEqual([-3, 0, 12.7, 16, 40, 95, 100, 2000].map(pieceMs), [4, 4, 4, 4, 10, 23.75, 25, 25]);
 });
@@ -1145,7 +1155,9 @@ test("page", "arrives, streams the neighbours, hands over exact bytes and surviv
   assert.deepEqual([got.stars, got.models, got.freed], [10, 11, 10]);
   for (const a of got.added) assert.deepEqual([a.scene, a.terrain, a.ends], [scene.length, terrain.length, [scene[0], scene.at(-1), terrain.at(-1)]]);
   assert.equal(new Set(got.added.map((a) => a.key)).size, 5);
+  // These tests draw in software, which is capped at medium; a desktop with a real card gets high and 4096.
   assert.deepEqual(got.photos[0], [got.added[0].key, 2048], "the cell underfoot first, and sharp");
+  assert.equal(await v.page.evaluate(() => window.page.stats().quality), "medium");
   assert.ok(got.photos.slice(1).every((p) => p[1] === 1024));
   assert.ok(v.seen.some((u) => u.includes("item=tx_new")) && !v.seen.some((u) => u.includes("item=old")), "newest photo");
   assert.deepEqual([got.weather.cloud, got.weather.wind], [0.46, 4.9]);
