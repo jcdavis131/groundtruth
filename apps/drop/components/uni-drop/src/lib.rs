@@ -49,7 +49,6 @@ impl World for Streets<'_> {
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32, over: &[u64]) -> [f32; 2] { self.city.push_wheels(x, y, z, under, radius, over) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.city.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.city.roof_of(x, y, over) }
-    fn bridge(&self, x: f32, y: f32, z: f32) -> Option<[f32; 3]> { self.city.bridge(x, y, z) }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
     fn headroom(&self, x: f32, y: f32, z: f32, radius: f32) -> Option<f32> { self.city.headroom(x, y, z, radius) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.city.hanging_top(x, y, z) }

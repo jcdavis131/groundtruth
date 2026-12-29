@@ -408,19 +408,6 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     assert_ne!(city.push_wheels(50.0, 31.0, 0.0, 0.0, 1.0, &[]), [50.0, 31.0], "under it");
     assert!(city.under_wheels(57.0, 31.0, deck).is_some_and(|z| z < 0.1), "beside it");
     assert_eq!(city.push_wheels(57.0, 31.0, deck, deck, 1.0, &[]), [57.0, 31.0], "out over its edge");
-    // Up there it is a bridge that carries a wheel. The road under it, a street with its kerbs and a bridge for people on foot are not one.
-    assert_eq!([city.bridge(50.0, 31.0, deck), city.bridge(57.0, 31.0, deck), city.bridge(50.0, 31.0, 0.0)], [Some([deck, 0.0, 0.0]), None, None]);
-    let mut street = road.clone();
-    (street["bridge"], street["level"]) = (json!(false), json!(null));
-    let mut walkway: Value = serde_json::from_str(&reply(&[], &[])).expect("a reply");
-    walkway["data"]["footways"] = json!([road]);
-    walkway["data"]["footways"][0]["highway"] = json!("footway");
-    let walkway = alone(&parse_cell(&mut frame(), key(), walkway.to_string().as_bytes(), None).expect("a cell"));
-    for (city, on_foot) in [(block(&level, &[street], &[]), 0.1..0.3), (walkway, 4.0..6.4)] {
-        assert!((0..60).all(|k| city.bridge(45.0 + 0.2 * f32::from(k as u8), 31.0, 6.4).is_none()), "up to {on_foot:?}");
-        let most = (0..60).filter_map(|k| city.surface(45.0 + 0.2 * f32::from(k as u8), 31.0, 6.4)).fold(0.0, f32::max);
-        assert!(on_foot.contains(&most), "{most} m up for people and not {on_foot:?}");
-    }
 }
 
 /// Whatever the ground does, a low part stops everybody who comes to it or nobody: people, and the circles of a car whose middle stands

@@ -401,28 +401,14 @@ impl Rig {
     /// Where its wheels carry the car: how high in its middle, and how much that climbs along it and to its right. Its ends reach out over
     /// the edge of a bridge while the wheels are on it, and what lies under such an end is not what the car stands on.
     fn carried(&self, w: &Safe, s: &Spec) -> [f64; 3] {
-        // The springs hold a wheel no further than this above its road. Any higher and it is in the air.
-        const SPRING: f64 = 0.3;
-        // A wheel in the air counts this much lower than the car holds it. Who flies over a wall does not stop there, but the nose of a bus
-        // that has run into one at the foot of a slope jumps by 0.9 m, and that does not take it over.
+        // A wheel in the air counts where the ground is, but at most this much lower than the car holds it. Who flies over a wall does not
+        // stop there, but the nose of a bus that has run into one at the foot of a slope jumps by 0.9 m, and that does not take it over.
         const NOD: f64 = 1.0;
-        let place = [0, 1, 2, 3].map(|n| self.height(s, n));
-        // As it is here and now, not as the wheels felt it a moment ago: one place has one answer, or a car put back to where it was
-        // clear would not be clear there any more.
-        let at = [0, 1, 2, 3].map(|n| self.wheel(s, n));
-        let road = [0, 1, 2, 3].map(|n| self.under_wheel(w, s, n).filter(|r| !r.1).map_or(self.road[n], |r| r.0));
-        // Each bridge is looked for at the height of the wheel: on a slope the front of a bus is half a metre above its middle.
-        let bridge = [0, 1, 2, 3].map(|n| w.bridge(at[n][0], at[n][1], self.at[2].max(place[n])));
         let road = [0, 1, 2, 3].map(|n| {
-            // As long as a bridge carries one of them, a wheel out over the edge counts as if the bridge went on there, from the nearest
-            // that is on it: what is wholly below the bridge is not in the way of a car on it that leans over the edge.
-            let on = |m: usize| bridge[m].map(|[z, east, north]| z + east * (at[n][0] - at[m][0]) + north * (at[n][1] - at[m][1]));
-            let carried = match bridge[n] {
-                Some([z, ..]) => z.max(road[n]),
-                None if place[n] - road[n] > SPRING => [n ^ 1, n ^ 2, n ^ 3].into_iter().find_map(on).map_or(road[n], |z| z.max(road[n])),
-                None => road[n],
-            };
-            carried.max(place[n] - NOD)
+            // As it is here and now, not as the wheel felt it a moment ago: one place has one answer, or a car put back to where it was
+            // clear would not be clear there any more.
+            let road = self.under_wheel(w, s, n).filter(|r| !r.1).map_or(self.road[n], |r| r.0);
+            road.max(self.height(s, n) - NOD)
         });
         let [along, right] = Self::slope(&road, s);
         [road.iter().sum::<f64>() / 4.0 + TIP, along, right]

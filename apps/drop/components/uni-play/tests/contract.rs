@@ -506,15 +506,13 @@ fn a_car_is_measured_by_the_road_where_it_is_and_not_where_it_was() {
     }
 }
 
-/// A bridge to the north, 6 m up where it begins, which may climb and is as wide as told, over level land, or a bank of earth like it; it
-/// notes what is asked about the circles of a car and about its wheels.
+/// A bridge to the north, 6 m up where it begins, which may climb and is as wide as told, over level land; it notes what is asked about the
+/// circles of a car.
 #[derive(Default)]
 struct Span {
-    earth: bool,
     half: f32,
     climb: f32,
     asked: std::cell::RefCell<Vec<[f32; 4]>>,
-    wheels: std::cell::RefCell<Vec<[f32; 2]>>,
 }
 impl World for Span {
     fn ground(&self, x: f32, y: f32) -> Option<f32> {
@@ -526,10 +524,6 @@ impl World for Span {
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, _: f32, _: &[u64]) -> [f32; 2] {
         self.asked.borrow_mut().push([x, y, z, under]);
         [x, y]
-    }
-    fn bridge(&self, x: f32, y: f32, _: f32) -> Option<[f32; 3]> {
-        self.wheels.borrow_mut().push([x, y]);
-        (!self.earth && x.abs() < self.half).then_some([6.0 + self.climb * y, 0.0, self.climb])
     }
     fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
         1.0
@@ -564,72 +558,44 @@ fn every_end_of_a_car_is_measured_by_where_its_wheels_carry_it() {
     assert!(high - low > 0.3 * 10.5, "from {low} to {high}");
     let over = asked.iter().map(|[_, y, _, under]| under - 6.0 - 0.3 * y).fold([f32::MAX, f32::MIN], |m, d| [m[0].min(d), m[1].max(d)]);
     assert!(over[0] > 0.249 && over[1] < 0.251, "{over:?} m over the slope");
-    // Over the side it goes and falls. As long as a wheel is on the bridge the others count as if the bridge went on, however far its nose is
-    // down. On a bank of earth, and when all its wheels have left the bridge, its ends are where the car itself is.
-    for earth in [false, true] {
-        let w = Span { earth, half: 9.0, ..Default::default() };
-        let mut p = Player::new([0.0, 0.0, 6.0], north);
-        p.enter(Car { pos: [0.0, 0.0, 6.0], heading: north, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
-        let mut over = [[f32::MAX, f32::MIN]; 2];
-        let mut nose = 0.0f32;
-        while p.pos[2] > 3.5 {
+    // Over the side it goes, straight ahead, aslant, and along the edge with the wheels of its right side first. What it is asked about is
+    // the plane through its four wheels: one that is on the bridge or on the ground counts there, one in the air 1 m lower than the car,
+    // as it leans, holds it.
+    for (from, heading) in [(0.0, north), (4.0, 0.8), (7.5, 0.1)] {
+        let w = Span { half: 9.0, ..Default::default() };
+        let mut p = Player::new([from, 0.0, 6.0], heading);
+        p.enter(Car { pos: [from, 0.0, 6.0], heading, pitch: 0.0, roll: 0.0, speed: 4.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+        let (mut some, mut all, mut pitch, mut roll) = (0, 0, 0.0f32, 0.0f32);
+        while p.pos[2] > 1.5 {
             w.asked.borrow_mut().clear();
-            p.step(&w, &Input { ahead: 0.5, ..Default::default() }, 1.0 / 60.0);
-            // Its front wheels are 1.4 m before the middle and its rear wheels as far behind.
-            let air = if (7.9..10.1).contains(&p.pos[0]) {
-                0
-            } else if p.pos[0] > 10.7 {
-                1
-            } else {
+            p.step(&w, &Input { ahead: 0.2, ..Default::default() }, 1.0 / 60.0);
+            let car = p.car.unwrap();
+            let (sn, cs) = car.heading.sin_cos();
+            let wheels = [[-0.78, 1.4], [0.78, 1.4], [-0.78, -1.4], [0.78, -1.4f32]].map(|[a, b]| {
+                let held = p.pos[2] + b * car.pitch.sin() - a * car.roll.sin();
+                (p.pos[0] + sn * b + cs * a, held)
+            });
+            // A wheel at the very edge may have been on the other side of it when it was asked, half a picture ago.
+            if wheels.iter().any(|(x, _)| (x - 9.0).abs() < 0.2) {
                 continue;
-            };
-            // How far the plane that it is asked about lies above the bridge, or above the car as it leans.
-            let pitch = p.car.unwrap().pitch;
-            nose = nose.min(if air == 0 { pitch } else { 0.0 });
-            for [x, _, z, under] in w.asked.borrow().iter() {
-                let itself = z + (x - p.pos[0]) * pitch.sin();
-                let d = under - if air == 0 && !earth { 6.0 } else { itself };
-                over[air] = [over[air][0].min(d), over[air][1].max(d)];
             }
-            assert!(p.pos[0] < 60.0, "it never fell");
+            let at = wheels.map(|(x, held)| if x < 9.0 { 6.0 } else { (held - 1.0).max(0.0) });
+            let [along, right] = [(at[0] + at[1] - at[2] - at[3]) / 5.6, (at[1] + at[3] - at[0] - at[2]) / 3.12];
+            for [x, y, _, under] in w.asked.borrow().iter() {
+                let (dx, dy) = (x - p.pos[0], y - p.pos[1]);
+                let plane = at.iter().sum::<f32>() / 4.0 + along * (sn * dx + cs * dy) + right * (cs * dx - sn * dy);
+                let off = under - 0.25 - plane;
+                assert!(off.abs() < 0.12, "heading {heading}: {off} m off, {dx} {dy} from the middle, wheels {wheels:?}");
+            }
+            match wheels.iter().filter(|(x, _)| *x > 9.0).count() {
+                0 => {}
+                4 => all += 1,
+                _ => some += 1,
+            }
+            (pitch, roll) = (pitch.min(car.pitch), roll.max(car.roll));
         }
-        let near = |[low, high]: [f32; 2], at: f32, by: f32| low > at - by && high < at + by;
-        // What its springs give, 0.3 m, is not in the air.
-        assert!(
-            nose < -0.05 && if earth { over[0][0] < 0.0 } else { near(over[0], 0.25, 0.001) } && near(over[1], -0.75, 0.06),
-            "earth {earth}: {over:?} m, its nose at {nose}"
-        );
+        assert!(some > 5 && all > 5 && if heading > 1.0 { pitch < -0.3 } else { roll > 0.3 }, "{some} {all} pictures, down to {pitch} and {roll}");
     }
-    // Along the edge with the wheels of its right side over it: it leans over, and is measured as if they were on the bridge.
-    let w = Span { half: 9.0, ..Default::default() };
-    let mut p = Player::new([7.5, 0.0, 6.0], 0.1);
-    p.enter(Car { pos: [7.5, 0.0, 6.0], heading: 0.1, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
-    let mut most = 0.0f32;
-    while p.pos[0] < 8.9 {
-        w.asked.borrow_mut().clear();
-        p.step(&w, &Input { ahead: 0.2, ..Default::default() }, 1.0 / 60.0);
-        let (at, car) = (p.pos, p.car.unwrap());
-        for [x, _, _, under] in w.asked.borrow().iter() {
-            assert!((6.249..6.251).contains(under), "{under} m up, {} m to its right, leaning by {}", x - at[0], car.roll);
-        }
-        most = most.max(car.roll);
-    }
-    assert!(most > 0.6, "it leans by {most} at most");
-    // Aslant over the edge: what is asked about are its wheels, 0.78 m to the left and right of the line that it drives along.
-    let w = Span { half: 9.0, ..Default::default() };
-    let mut p = Player::new([4.0, 0.0, 6.0], 0.8);
-    p.enter(Car { pos: [4.0, 0.0, 6.0], heading: 0.8, pitch: 0.0, roll: 0.0, speed: 9.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
-    let mut asked = 0;
-    while p.pos[0] < 9.5 {
-        p.step(&w, &Input { ahead: 0.2, ..Default::default() }, 1.0 / 60.0);
-        let (at, (sn, cs)) = (p.pos, p.car.unwrap().heading.sin_cos());
-        for [x, y] in w.wheels.take() {
-            let side = (x - at[0]) * cs - (y - at[1]) * sn;
-            assert!((0.7..0.86).contains(&side.abs()), "asked {side} m to its right");
-            asked += 1;
-        }
-    }
-    assert!(asked > 10, "asked {asked} times");
 }
 
 /// A level bridge from the south, 6 m up, that ends where the land behind it falls away to the north.
@@ -646,14 +612,11 @@ impl World for End {
         self.0.borrow_mut().push([x, y, under]);
         [x, y]
     }
-    fn bridge(&self, _: f32, y: f32, _: f32) -> Option<[f32; 3]> {
-        (y < 0.0).then_some([6.0, 0.0, 0.0])
-    }
     fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
         1.0
     }
 }
-/// The bridge does not go on for a wheel that stands on the ground behind its end: whatever the land is lower, a wall there is higher.
+/// A wheel that stands on the ground behind the end of a bridge counts there: whatever the land is lower, a wall there is higher.
 #[test]
 fn beyond_the_end_of_a_bridge_a_wheel_is_on_the_ground() {
     for (kind, base) in [(0, 2.8f32), (1, 2.86), (2, 3.5), (3, 6.4)] {

@@ -21,11 +21,6 @@ pub trait World {
     fn roof_of(&self, _x: f32, _y: f32, _over: &[u64]) -> Option<f32> {
         None
     }
-    /// The bridge that carries the wheel of a car here: how high it is, and how much it climbs to the east and to the north. `None` on
-    /// the ground.
-    fn bridge(&self, _x: f32, _y: f32, _z: f32) -> Option<[f32; 3]> {
-        None
-    }
     /// Share of the way from `from` to `to` that is free of walls and ground, 0..1.
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32;
     /// How high the feet of a circle now at `z` can rise before its head meets something that hangs above it, `None`
@@ -59,9 +54,6 @@ impl Safe<'_> {
     }
     pub fn roof_of(&self, x: f64, y: f64, over: &[u64]) -> Option<f64> {
         self.0.roof_of(x as f32, y as f32, over).filter(|h| h.is_finite()).map(f64::from)
-    }
-    pub fn bridge(&self, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
-        self.0.bridge(x as f32, y as f32, z as f32).filter(|b| b.iter().all(|v| v.is_finite())).map(|b| b.map(|v| v as f64))
     }
     fn way(x: f32, y: f32, [a, b]: [f32; 2]) -> Option<[f64; 2]> {
         let d = [f64::from(a) - f64::from(x), f64::from(b) - f64::from(y)];

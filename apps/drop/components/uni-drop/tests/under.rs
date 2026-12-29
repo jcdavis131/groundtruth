@@ -62,7 +62,6 @@ impl World for Road<'_> {
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] { self.0.push_wheels(x, y, z, under, r, over) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.0.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.0.roof_of(x, y, over) }
-    fn bridge(&self, x: f32, y: f32, z: f32) -> Option<[f32; 3]> { self.0.bridge(x, y, z) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
     fn headroom(&self, x: f32, y: f32, z: f32, r: f32) -> Option<f32> { self.0.headroom(x, y, z, r) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.0.hanging_top(x, y, z) }
@@ -358,7 +357,7 @@ fn a_car_from_the_street_goes_over_the_edge_of_a_bridge_on_to_a_roof() {
         take_a_car(&mut d);
         let kind = d.player().car.unwrap().kind;
         // One picture: nobody moves further than they drive.
-        let mut go = |d: &mut Drop, buttons: u32, ahead: f32, to: f32| {
+        let go = |d: &mut Drop, buttons: u32, ahead: f32, to: f32| {
             let (was, speed) = (d.player().pos, was_speed(d.player()));
             let side = d.player().car.map_or(0.0, |c| (2.0 * turn_to(c.heading, to)).clamp(-1.0, 1.0));
             d.step(DT, buttons, ahead, side, 0.0, 0.0, 0.0);
@@ -385,6 +384,11 @@ fn a_car_from_the_street_goes_over_the_edge_of_a_bridge_on_to_a_roof() {
         for _ in 0..60 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
         let again = d.player().pos;
         assert!(d.player().car.is_some() && far(on, again) < 0.05 && (again[2] - on[2]).abs() < 0.05, "part of {top} m: left at {on:?}, found at {again:?}");
+        // The block is sent again while it stands there.
+        d.cell_add(key(), scene.as_bytes(), Some(flat.as_bytes())).unwrap();
+        for _ in 0..60 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
+        let same = d.player().pos;
+        assert!(far(on, same) < 0.05 && (same[2] - on[2]).abs() < 0.05, "part of {top} m: at {again:?} before the block came again, then at {same:?}");
         // Slowly on until its middle is over the outer edge. It leans there, and is found leaning.
         for _ in 0..60 * 60 {
             if d.player().pos[1] < -39.9 { break; }

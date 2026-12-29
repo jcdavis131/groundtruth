@@ -277,26 +277,19 @@ impl City {
 
     /// What a foot at height `z` stands on: terrain, road, pavement, water, or the deck of a bridge it can step on to.
     pub fn surface(&self, x: f32, y: f32, z: f32) -> Option<f32> {
-        self.stood_upon(x, y, z, true).map(|s| s.0)
+        self.stood_upon(x, y, z, true)
     }
     /// The same for a tyre: it finds no deck that is for people on foot.
     pub fn under_wheels(&self, x: f32, y: f32, z: f32) -> Option<f32> {
-        self.stood_upon(x, y, z, false).map(|s| s.0)
+        self.stood_upon(x, y, z, false)
     }
-    /// The bridge that carries a tyre here: how high it is, and how much it climbs to the east and to the north. A street and its kerbs
-    /// lie at most 0.2 m above the ground.
-    pub fn bridge(&self, x: f32, y: f32, z: f32) -> Option<[f32; 3]> {
-        let (deck, [east, north]) = self.stood_upon(x, y, z, false)?;
-        (deck > self.ground(x, y)? + 0.3).then_some([deck, east, north])
-    }
-    /// How high that is, and how much the bridge climbs to the east and to the north if it is the deck of one.
-    fn stood_upon(&self, x: f32, y: f32, z: f32, on_foot: bool) -> Option<(f32, [f32; 2])> {
+    fn stood_upon(&self, x: f32, y: f32, z: f32, on_foot: bool) -> Option<f32> {
         let ground = self.ground(x, y)?;
         let reach = 22.0;
         let mut best = ground;
         let (mut on_road, mut on_kerb) = (false, false);
         // Decks beside which the place lies, and those it only is near the end of.
-        let (mut deck, mut end) = ((f32::MIN, [0.0; 2]), (f32::MIN, [0.0; 2]));
+        let (mut deck, mut end) = (f32::MIN, f32::MIN);
         for s in &self.slots {
             s.piece_bins.near([x - reach, y - reach], [x + reach, y + reach], |k| {
                 let (r, i) = s.pieces[k as usize];
@@ -314,11 +307,7 @@ impl City {
                     let top = height + ROAD_LIFT + if on { 0.0 } else { KERB_HEIGHT };
                     if top <= z + 0.6 {
                         let to = if t > 0.0 && t < 1.0 { &mut deck } else { &mut end };
-                        if top > to.0 {
-                            let e = [b[0] - a[0], b[1] - a[1]];
-                            let by = (b[2] - a[2]) / (e[0] * e[0] + e[1] * e[1]).max(1e-6);
-                            *to = (top, [e[0] * by, e[1] * by]);
-                        }
+                        *to = to.max(top);
                     }
                 } else if on {
                     on_road = true;
@@ -329,7 +318,7 @@ impl City {
             });
         }
         // As drawn: what is for people on foot gives way to the other streets.
-        let street = deck.0.max(end.0);
+        let street = deck.max(end);
         for s in &self.slots {
             let reach = s.widest;
             s.path_bins.near([x - reach, y - reach], [x + reach, y + reach], |k| {
@@ -345,7 +334,7 @@ impl City {
                     // One a little higher than feet can step would only be in the way, where two flights part.
                     if on_foot && top <= z + STEP_UP && (top - street).abs() > 0.5 {
                         let to = if t > 0.0 && t < 1.0 { &mut deck } else { &mut end };
-                        to.0 = to.0.max(top);
+                        *to = to.max(top);
                     }
                 } else if (street - ground).abs() > 0.5 {
                     on_kerb = true;
@@ -361,10 +350,10 @@ impl City {
             best = water
         }
         // On a ramp the end of the next piece is higher, but its slope only starts there.
-        if deck.0 == f32::MIN || end.0 > deck.0 + 1.0 {
+        if deck == f32::MIN || end > deck + 1.0 {
             deck = end;
         }
-        Some((best.max(deck.0), deck.1))
+        Some(best.max(deck))
     }
 
     /// Height of the roof above a point inside a footprint, in the same z as everything else. What hangs so high that one
