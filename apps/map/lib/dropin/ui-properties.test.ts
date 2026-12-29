@@ -3,11 +3,8 @@
 // Each property runs >=1000 generated cases; failures shrink to a minimal
 // counterexample and print the seed (PBT_SEED=<seed> to repro). See lib/pbt.ts.
 import { describe, expect, it } from "vitest";
-// @ts-expect-error plain JS module, no types
 import { pickQuality, pieceMs, readAddress, mapAddress, sunHour, atSunHour, pointName, createScaler } from "../../public/drop/main.js";
-// @ts-expect-error plain JS module, no types
 import { tilePlan, heightsAddress } from "../../public/drop/net.js";
-// @ts-expect-error plain JS module, no types
 import { mapFeatures } from "../../public/drop/minimap.js";
 import { forAll, int, float, edgeFloat, bool, pick, arrayOf, record } from "../pbt";
 
@@ -50,7 +47,7 @@ describe("tilePlan properties (aerial sizing)", () => {
     lon: edgeFloat(-180, 179.99), lat: edgeFloat(-60, 60), // aerial photo box is lower-48 US; tilePlan itself is only called there
     span: float(0.001, 0.05), size: pick(1024, 2048, 4096), z: pick(16, 17, 18),
   });
-  const bounds = (c: { lon: number; lat: number; span: number }) =>
+  const bounds = (c: { lon: number; lat: number; span: number }): [number, number, number, number] =>
     [c.lon, c.lat - c.span / 2, Math.min(180, c.lon + c.span), c.lat + c.span / 2];
 
   it("tiles are finite, non-negative, and bounded in count", () => {
