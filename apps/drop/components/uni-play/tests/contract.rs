@@ -324,6 +324,27 @@ impl World for Overhead {
     }
 }
 
+/// The game puts a car back when it would leave the loaded land, and it leans on as it did; one that somebody gets into is level until its
+/// first step. Both are seen in a picture too short for a step.
+#[test]
+fn a_car_that_is_put_somewhere_keeps_its_lean_and_one_got_into_is_level_at_first() {
+    let w = Town { blocks: vec![], land: hill };
+    let still = Input { brake: true, ..Default::default() };
+    let mut p = driver([0.0; 3], 0.0, 0.0, 0);
+    run(&mut p, &w, &still, 3.0);
+    let car = p.car.unwrap();
+    assert!((car.pitch - 0.15f32.atan()).abs() < 0.02, "nose up the hill: {car:?}");
+    p.car = Some(Car { pos: [1.0, car.pos[1], car.pos[2]], ..car });
+    p.step(&w, &still, 1e-4);
+    assert!(p.pos[0] > 0.9 && p.car.unwrap().pitch == car.pitch, "it was {car:?} and is {:?}", p.car);
+    p.leave(&w).unwrap();
+    p.enter(car);
+    p.step(&w, &still, 1e-4);
+    assert_eq!(p.car.unwrap().pitch, 0.0);
+    run(&mut p, &w, &still, 1.0);
+    assert!((p.car.unwrap().pitch - car.pitch).abs() < 0.01, "it was {car:?} and is {:?}", p.car);
+}
+
 #[test]
 fn a_car_under_a_bridge_is_measured_by_the_road_that_it_came_on() {
     for kind in 0..4 {
@@ -780,10 +801,12 @@ fn a_car_stands_on_the_roof_of_what_it_is_over() {
         }
         let half = [2.35, 2.375, 2.85, 6.0][kind as usize];
         assert!(most < 0.36 && p.pos[2].abs() < 0.05 && p.pos[0] < 0.05 - half, "kind {kind}: {most} m more than it drove, to {:?}", p.pos);
-        // One that hangs over an edge leans as far as cars do, and is taken over like that.
+        // One that hangs over an edge leans as far as cars do, and is taken over like that by its first step.
         p.enter(Car { pos: [20.0, 0.0, 2.0], heading: west, pitch: -0.75, roll: 0.7, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+        assert_eq!(p.car.unwrap().pitch, 0.0, "kind {kind} before that");
+        p.step(&w, &still, 1.0 / 60.0);
         let car = p.car.unwrap();
-        assert!((car.pitch + 0.75).abs() < 1e-4 && (car.roll - 0.7).abs() < 1e-4, "kind {kind} is taken over as {car:?}");
+        assert!((car.pitch + 0.75).abs() < 0.05 && (car.roll - 0.7).abs() < 0.05, "kind {kind} is taken over as {car:?}");
     }
 }
 

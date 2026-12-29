@@ -405,7 +405,7 @@ fn a_car_from_the_street_goes_over_the_edge_of_a_bridge_on_to_a_roof() {
         d.step(DT, button::ACTION, 0.0, 0.0, 0.0, 0.0, 0.0);
         for _ in 0..60 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
         let found = d.player().car.unwrap();
-        assert!(far(leaning.pos, found.pos) < 0.1 && (leaning.pos[2] - found.pos[2]).abs() < 0.1, "part of {top} m: left at {leaning:?}, found at {found:?}");
+        assert!(far(leaning.pos, found.pos) < 0.1 && (leaning.pos[2] - found.pos[2]).abs() < 0.1 && (leaning.pitch - found.pitch).abs() < 0.05, "part of {top} m: left at {leaning:?}, found at {found:?}");
         for _ in 0..60 * 40 {
             if d.player().pos[1] < -52.0 { break; }
             let ahead = if was_speed(d.player()) > 6.0 { -0.2 } else { 0.4 };
@@ -416,6 +416,31 @@ fn a_car_from_the_street_goes_over_the_edge_of_a_bridge_on_to_a_roof() {
         let end = d.player().pos;
         assert!(end[1] < -45.0 && end[2].abs() < 0.3, "part of {top} m: it leaves the roof and ends at {end:?}");
     }
+}
+
+/// Where nothing is told in parts, getting into a car is what it always was: also on a hill, and in a picture too short for a step of the
+/// game, as fast screens have them. The car is level then, and the first step sets it on its road.
+#[test]
+fn a_car_on_a_hill_without_parts_is_level_until_its_first_step() {
+    let f = frame();
+    let line = [-300.0, 300.0].map(|x| { let g = f.to_geo([x, 20.0]); format!("[{:.8},{:.8}]", g[0], g[1]) }).join(",");
+    let road = format!(r#""roads":[{{"id":"osm:way:900","nodeIds":[1,2],"coordinates":[{line}],"highway":"residential","oneway":"both","bridge":false,"tunnel":false,"level":null}}]"#);
+    let (scene, hill, c) = (scene(&[], As::Houses).replace(r#""roads":[]"#, &road), terrain(|x, _| 0.1 * x), key().centre());
+    let mut d = Drop::open(c[0], c[1], 0.0, NOON).unwrap();
+    d.cell_add(key(), scene.as_bytes(), Some(hill.as_bytes())).unwrap();
+    for _ in 0..420 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+    take_a_car(&mut d);
+    for _ in 0..240 { d.step(DT, button::BRAKE, 0.0, 0.0, 0.0, 0.0, 0.0); }
+    let left = d.player().car.unwrap();
+    assert!(left.pitch.abs() > 0.09, "it stands along the hill: {left:?}");
+    d.step(DT, button::ACTION, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for _ in 0..60 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+    assert!(d.player().car.is_none());
+    d.step(1e-4, button::ACTION, 0.0, 0.0, 0.0, 0.0, 0.0);
+    assert_eq!(d.player().car.unwrap().pitch, 0.0, "in the first picture");
+    for _ in 0..3 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+    let found = d.player().car.unwrap();
+    assert!((found.pitch - left.pitch).abs() < 0.01, "left at {left:?}, found at {found:?}");
 }
 
 /// One building of a tower and something low, on ground that is not level: how high the low part is above the ground around it says

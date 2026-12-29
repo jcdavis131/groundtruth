@@ -152,7 +152,8 @@ pub struct Rig {
     under: f64,
     /// Seconds since a wall was touched.
     apart: f64,
-    fresh: bool,
+    /// How far it leaned up or down where it was left, until its first step looks at the road there.
+    fresh: Option<f64>,
     still: u32,
     /// The last place that was clear of walls, or where it was found.
     clear: ([f64; 2], f64),
@@ -189,7 +190,7 @@ impl Rig {
             since_shift: 1.0,
             under: 0.0,
             apart: 9.0,
-            fresh: true,
+            fresh: Some(ok(car.pitch).clamp(-LEAN, LEAN)),
             still: 0,
             clear: ([at[0], at[1]], heading),
             over: Vec::new(),
@@ -244,7 +245,8 @@ impl Rig {
     pub fn step(&mut self, w: &Safe, i: &Pedals, dt: f64) {
         let s = spec(self.kind);
         let from = self.at;
-        if self.fresh {
+        if let Some(left) = self.fresh.take() {
+            self.pitch = left;
             self.settle_on(w, &s)
         }
         let before = self.clone();
@@ -301,7 +303,6 @@ impl Rig {
     }
 
     fn settle_on(&mut self, w: &Safe, s: &Spec) {
-        self.fresh = false;
         // It may have been left on a roof.
         self.look_down(w, s, [self.at[2] + TIP, self.pitch.sin(), -self.roll.sin()]);
         self.sample(w, s, None);

@@ -183,11 +183,13 @@ impl Player {
     pub fn enter(&mut self, car: Car) {
         self.take_changes();
         let held = self.camera.hold(&self.subject(), self.shown.rig.as_ref());
-        self.sit(&car);
+        // Level until its first step, which knows how it was left.
+        let mut rig = Rig::new(&car);
+        rig.pitch = 0.0;
+        self.sit(rig);
         self.camera.glide_from(held, &self.subject());
     }
-    fn sit(&mut self, car: &Car) {
-        let rig = Rig::new(car);
+    fn sit(&mut self, rig: Rig) {
         self.arrival = None;
         self.mode = Mode::Drive;
         self.camera.behind(rig.heading);
@@ -380,7 +382,7 @@ impl Player {
         if self.car != self.shown.car {
             match self.car {
                 Some(car) => {
-                    self.sit(&car);
+                    self.sit(Rig::new(&car));
                     self.camera.moved_to(self.shown.at[2]);
                 }
                 None => {
