@@ -1,6 +1,6 @@
 // What the drawing of water, trees, signals and mapped lamps is prepared from, once: wave and leaf pictures, leaf sprays
 // grown on the engine's crowns, and per cell the props in drawing order with the shade their crowns cast.
-export const WAVES = 256, LEAVES = 256, CROWN = 512, PLOTS = 8;
+export const WAVES = 256, LEAVES = 512, CROWN = 512, PLOTS = 8;
 export const BROAD = 30, NEEDLE = 31, PALM = 32, SIGNAL = 40, LAMP = 41;
 export const isTree = (kind) => kind >= BROAD && kind <= PALM;
 const TAU = 2 * Math.PI;
@@ -25,20 +25,22 @@ export function wavePixels() {
 }
 
 /** Sprays of leaves, two pictures one after the other: broad leaves, needles. R light and dark of single leaves, A shape. */
-export function leafPixels() {
-  const N = LEAVES, out = new Uint8Array(N * N * 4 * 2), r = random(3);
+export function leafPixels(N = LEAVES) {
+  const k = N / 256, out = new Uint8Array(N * N * 4 * 2), r = random(3);
   const leaf = (layer, x, y, turn, long, wide, tone) => {
     const c = Math.cos(turn), s = Math.sin(turn), reach = Math.ceil(long) + 1;
     for (let j = Math.max(1, Math.floor(y - reach)); j <= Math.min(N - 2, y + reach); j++) for (let i = Math.max(1, Math.floor(x - reach)); i <= Math.min(N - 2, x + reach); i++) {
-      const u = ((i - x) * c + (j - y) * s) / long, v = (-(i - x) * s + (j - y) * c) / wide, edge = 1 - Math.abs(u) ** 1.6 - Math.abs(v) / Math.max(0.12, 1 - 0.55 * Math.abs(u + 0.15));
+      const u = ((i - x) * c + (j - y) * s) / long, v = (-(i - x) * s + (j - y) * c) / wide;
+      if (Math.abs(u) > 1.15 || Math.abs(v) > 1.2) continue;
+      const edge = 1 - Math.abs(u) ** 1.6 - Math.abs(v) / Math.max(0.12, 1 - 0.55 * Math.abs(u + 0.15));
       if (edge <= 0) continue;
       const p = ((layer * N + j) * N + i) * 4, vein = Math.abs(v) < 0.12 ? 0.86 : 1; out[p] = 255 * Math.min(1, tone * vein * (0.88 + 0.12 * v)); out[p + 3] = Math.max(out[p + 3], Math.min(255, edge * wide * 260));
     }
   };
-  for (let k = 0; k < 250; k++) { const a = r() * TAU, d = Math.sqrt(r()) * N * 0.40, tone = 0.45 + 0.55 * (k / 250) * (0.7 + 0.3 * r()); leaf(0, N / 2 + Math.cos(a) * d, N / 2 + Math.sin(a) * d, a + (r() - 0.5) * 2.2, 10 + r() * 6, 4.4 + r() * 2.2, tone); }
+  for (let i = 0; i < 250; i++) { const a = r() * TAU, d = Math.sqrt(r()) * N * 0.40, tone = 0.45 + 0.55 * (i / 250) * (0.7 + 0.3 * r()); leaf(0, N / 2 + Math.cos(a) * d, N / 2 + Math.sin(a) * d, a + (r() - 0.5) * 2.2, (10 + r() * 6) * k, (4.4 + r() * 2.2) * k, tone); }
   for (let twig = 0; twig < 15; twig++) {
     const a = -Math.PI / 2 + (twig / 14 - 0.5) * 2.6, long = N * (0.30 + 0.17 * r()), x0 = N / 2, y0 = N * 0.80;
-    for (let k = 0; k < 30; k++) { const t = k / 30, x = x0 + Math.cos(a) * long * t * 1.35, y = y0 + Math.sin(a) * long * t * 1.35 + 18 * t * t; for (const side of [-1, 1]) leaf(1, x + Math.cos(a + side) * 3, y + Math.sin(a + side) * 3, a + side * 0.75, 10 * (1.1 - 0.5 * t), 1.25, 0.5 + 0.5 * r()); }
+    for (let i = 0; i < 30; i++) { const t = i / 30, x = x0 + Math.cos(a) * long * t * 1.35, y = y0 + Math.sin(a) * long * t * 1.35 + 18 * k * t * t; for (const side of [-1, 1]) leaf(1, x + Math.cos(a + side) * 3 * k, y + Math.sin(a + side) * 3 * k, a + side * 0.75, 10 * k * (1.1 - 0.5 * t), 1.25 * k, 0.5 + 0.5 * r()); }
   }
   return out;
 }

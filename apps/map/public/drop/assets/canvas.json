@@ -1,0 +1,153 @@
+{
+  "daily_cap": 0,
+  "id": "canvas-398650",
+  "ledger": [
+    {
+      "actor": "canvas",
+      "credits": 0,
+      "detail": "3d-asset: Street planter with clipped topiary shrub, pavement furniture for a city street",
+      "seq": 1,
+      "tool": "workflow"
+    },
+    {
+      "actor": "cli",
+      "credits": 0,
+      "detail": "generated image-2 (Reference still) via local-svg",
+      "seq": 2,
+      "tool": "generate"
+    },
+    {
+      "actor": "cli",
+      "credits": 0,
+      "detail": "generated 3d-3 (Asset GLB) via local-glb",
+      "seq": 3,
+      "tool": "generate"
+    },
+    {
+      "actor": "cli",
+      "credits": 0,
+      "detail": "generated image-4 (Turntable sheet) via local-raster",
+      "seq": 4,
+      "tool": "generate"
+    }
+  ],
+  "links": [
+    {
+      "from": "prompt-1",
+      "to": "image-2"
+    },
+    {
+      "from": "image-2",
+      "to": "3d-3"
+    },
+    {
+      "from": "3d-3",
+      "to": "image-4"
+    }
+  ],
+  "name": "3D asset — Street planter with clipped topiary shrub, pavement furniture for a city street",
+  "nodes": [
+    {
+      "height": 240,
+      "id": "prompt-1",
+      "kind": "prompt",
+      "model": null,
+      "name": "Brief",
+      "note": "",
+      "outputs": [],
+      "page": "home",
+      "price_credits": 0,
+      "private": true,
+      "prompt": "Street planter with clipped topiary shrub, pavement furniture for a city street",
+      "settings": {},
+      "status": "waiting",
+      "width": 320,
+      "x": 40,
+      "y": 40
+    },
+    {
+      "height": 240,
+      "id": "image-2",
+      "kind": "image",
+      "model": "local-svg",
+      "name": "Reference still",
+      "note": "",
+      "outputs": [
+        "reference-still.svg"
+      ],
+      "page": "home",
+      "price_credits": 0,
+      "private": true,
+      "prompt": "Street planter with clipped topiary shrub, pavement furniture for a city street — hero reference still",
+      "settings": {},
+      "status": "done",
+      "width": 320,
+      "x": 60,
+      "y": 80
+    },
+    {
+      "height": 240,
+      "id": "3d-3",
+      "kind": "3d",
+      "model": "local-glb",
+      "name": "Asset GLB",
+      "note": "",
+      "outputs": [
+        "asset-glb.glb"
+      ],
+      "page": "home",
+      "price_credits": 0,
+      "private": true,
+      "prompt": "Street planter with clipped topiary shrub, pavement furniture for a city street — textured GLB asset, PBR material",
+      "settings": {
+        "shape": "prop"
+      },
+      "status": "done",
+      "width": 320,
+      "x": 420,
+      "y": 80
+    },
+    {
+      "height": 240,
+      "id": "image-4",
+      "kind": "image",
+      "model": "local-raster",
+      "name": "Turntable sheet",
+      "note": "",
+      "outputs": [
+        "turntable-sheet.ppm"
+      ],
+      "page": "home",
+      "price_credits": 0,
+      "private": true,
+      "prompt": "Street planter with clipped topiary shrub, pavement furniture for a city street — turntable contact sheet",
+      "settings": {},
+      "status": "done",
+      "width": 320,
+      "x": 60,
+      "y": 380
+    },
+    {
+      "height": 680,
+      "id": "section-5",
+      "kind": "section",
+      "model": null,
+      "name": "3D asset",
+      "note": "",
+      "outputs": [],
+      "page": "home",
+      "price_credits": 0,
+      "private": true,
+      "prompt": "",
+      "settings": {},
+      "status": "waiting",
+      "width": 760,
+      "x": 40,
+      "y": 20
+    }
+  ],
+  "pages": [
+    "home"
+  ],
+  "spent_today": 0
+}

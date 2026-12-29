@@ -718,7 +718,9 @@ export function createNet({
     }
   }
 
-  /** A square picture of [w, s, e, n], row 0 at the north edge; clear where there is no photo. Below 2048 pixels the coarser tiles are enough. */
+  /** A square picture of [w, s, e, n], row 0 at the north edge; clear where there is no photo. The tile zoom
+   *  rises with the size, so a bigger picture is sharper, not stretched: at 4096 the tiles are zoom 18
+   *  (about four times as many requests as 2048, for the one cell underfoot on a capable desktop). */
   async function aerial(bounds, signal, { size = 2048 } = {}) {
     const step = "photo";
     const [w, s, e, n] = bounds;
@@ -728,7 +730,7 @@ export function createNet({
     }
     onProgress({ step, state: "start" });
     try {
-      const plan = tilePlan(bounds, size, size >= 2048 ? 17 : 16);
+      const plan = tilePlan(bounds, size, size >= 4096 ? 18 : size >= 2048 ? 17 : 16);
       const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(size, size) : Object.assign(document.createElement("canvas"), { width: size, height: size });
       const pen = canvas.getContext("2d");
       const dates = new Set();

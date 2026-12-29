@@ -8,6 +8,7 @@ import { GRID, TOWN, streets, roofs, lots, beside, roofed, tile, whole } from ".
 import { createCityMap, createLampMap, noisePixels, CITY, LAMPS, LAMP_M, LAMP_HEIGHT, NOISE } from "./look/maps.js";
 import { start, ready, texture, seen } from "./look/gl.js";
 import { lampModel } from "./look/lamp.js";
+import { planterModel } from "./look/planter.js";
 import { SURFACE_VS, SURFACE_FS, DEPTH_VS, DEPTH_FS } from "./look/glsl-surface.js";
 import * as S from "./look/glsl-rest.js";
 import * as T from "./look/glsl-nature.js";
@@ -16,7 +17,7 @@ import { wavePixels, leafPixels, leafy, lensOf, sortProps, crownPixels, isTree, 
 const QUALITY = {
   low: { scale: 0.75, shadow: 1024, rooms: 0, pcf: 1, steps: 5, grow: "1.9", samples: 0, photo: 1024, lampReach: 220, whole: 26, most: 36, sprays: 110, card: 128, cards: 650, signals: 260 },
   medium: { scale: 1, shadow: 2048, rooms: 1, pcf: 9, steps: 7, grow: "1.6", samples: 4, photo: 2048, lampReach: 380, whole: 48, most: 110, sprays: 150, card: 256, cards: 1300, signals: 420 },
-  high: { scale: 1, shadow: 2048, rooms: 2, pcf: 9, steps: 9, grow: "1.45", samples: 4, photo: 2048, lampReach: 520, whole: 64, most: 150, sprays: 220, card: 256, cards: 1900, signals: 520 },
+  high: { scale: 1, shadow: 4096, rooms: 2, pcf: 9, steps: 9, grow: "1.45", samples: 4, photo: 4096, lampReach: 520, whole: 64, most: 150, sprays: 220, card: 256, cards: 1900, signals: 520 },
 };
 const UNITS = { tNoise: 0, tSky: 1, tShadow: 2, tCity: 3, tLamps: 4, tAerial: 5, tA: 6, tB: 7, tCover: 8, tCrown: 9, tWave: 10, tLeaf: 11, tCard: 12, tCardN: 13, tTown: 14 };
 /** The baked views of a tree: looking down by 0, 45 and 90 degrees; sine, cosine, half width, half height in tree units. */
@@ -30,14 +31,14 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 
 export function createLook(gl, options = {}) {
   const quality = QUALITY[options.quality] ?? QUALITY.medium, stride = options.vertexStride ?? 36, step = stride / 4;
-  const canvas = gl.canvas, cells = new Map(), sky = createSky(), cityMap = createCityMap(), lampMap = createLampMap(), noise = noisePixels(), waves = wavePixels(), leaves = leafPixels(), post = lampModel();
+  const canvas = gl.canvas, cells = new Map(), sky = createSky(), cityMap = createCityMap(), lampMap = createLampMap(), noise = noisePixels(), waves = wavePixels(), leafSize = quality.rooms ? LEAVES : 256, leaves = leafPixels(leafSize), post = lampModel(), planter = planterModel();
   const F = new Float32Array(160), VP = F.subarray(0, 16), SM = F.subarray(32, 48), W = 0.2126, LUMA = [W, 0.7152, 0.0722], tmp3 = new Float32Array(3), amb = new Float32Array(18), sum = new Float32Array(3);
-  const counts = { drawCalls: 0, triangles: 0, textureBytes: 0, bufferBytes: 0, keptBytes: 0, lamps: 0, trees: 0, wholeTrees: 0, signals: 0, floatTarget: false };
+  const counts = { drawCalls: 0, triangles: 0, textureBytes: 0, bufferBytes: 0, keptBytes: 0, lamps: 0, planters: 0, trees: 0, wholeTrees: 0, signals: 0, floatTarget: false };
   const order = new Array(256), near = new Float32Array(256), sorted = new Uint8Array(MAX_MOVERS * 32), sorted32 = new Uint32Array(sorted.buffer);
   const mCount = new Int32Array(256), mOff = new Int32Array(256), DOWN = new Float32Array(4), models = new Map();
   let plants = new Map(), nearAt = null, nearRing = 0, nearDetail = 0, arm, modelList = [], from = null, fromF = null, from32 = null, slot = 0;
   const put = (a, b, c, d) => { F[slot] = a; F[slot + 1] = b; F[slot + 2] = c; F[slot + 3] = d; slot += 4; };
-  let g = null, lost = gl.isContextLost(), models0 = [], stars0 = null, mapAt = null, lampAt = null, lampCount = 0, mapsDirty = true, cellList = [], movers = 0, disposed = false;
+  let g = null, lost = gl.isContextLost(), models0 = [], stars0 = null, mapAt = null, lampAt = null, lampCount = 0, planterCount = 0, mapsDirty = true, cellList = [], movers = 0, disposed = false;
 
   function build() {
     gl.getExtension("EXT_texture_filter_anisotropic");
@@ -52,12 +53,13 @@ export function createLook(gl, options = {}) {
       down: start(gl, defs, S.FULL_VS, S.DOWN_FS), up: start(gl, defs, S.FULL_VS, S.UP_FS), last: start(gl, defs, S.FULL_VS, S.LAST_FS),
     };
     g = { hdr, prog: {}, multi: gl.getExtension("WEBGL_multi_draw"), aniso: gl.getExtension("EXT_texture_filter_anisotropic"), w: 0, h: 0, empty: gl.createVertexArray() };
+    g.anisoMax = g.aniso ? gl.getParameter(g.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1;
     counts.floatTarget = hdr;
     for (const k in begun) g.prog[k] = ready(gl, k, begun[k], UNITS);
     g.noise = texture(gl, 0, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, NOISE, NOISE, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise); gl.generateMipmap(gl.TEXTURE_2D);
-    if (g.aniso) gl.texParameterf(gl.TEXTURE_2D, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    if (g.aniso) gl.texParameterf(gl.TEXTURE_2D, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, g.anisoMax));
     g.sky = texture(gl, 1, gl.LINEAR, gl.CLAMP_TO_EDGE); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, SKY_W, SKY_H); g.skyFresh = false;
     g.shadow = texture(gl, 2, gl.LINEAR, gl.CLAMP_TO_EDGE); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, quality.shadow, quality.shadow);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
@@ -68,11 +70,11 @@ export function createLook(gl, options = {}) {
     g.none = texture(gl, 5, gl.LINEAR, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([90, 88, 82, 255]));
     g.black = texture(gl, 8, gl.LINEAR, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     g.wave = texture(gl, 10, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WAVES, WAVES, 0, gl.RGBA, gl.UNSIGNED_BYTE, waves); gl.generateMipmap(gl.TEXTURE_2D);
-    if (g.aniso) gl.texParameterf(gl.TEXTURE_2D, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, quality.rooms ? 8 : 2);
-    g.leaf = layers(11, LEAVES, 2, leaves); g.nearTrees = gl.createBuffer(); nearAt = null;
+    if (g.aniso) gl.texParameterf(gl.TEXTURE_2D, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, quality.rooms > 1 ? Math.min(16, g.anisoMax) : quality.rooms ? Math.min(8, g.anisoMax) : 2);
+    g.leaf = layers(11, leafSize, 2, leaves); g.nearTrees = gl.createBuffer(); nearAt = null;
     g.frame = gl.createBuffer(); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, g.frame); gl.bufferData(gl.UNIFORM_BUFFER, F.byteLength, gl.DYNAMIC_DRAW);
     g.movers = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, g.movers); gl.bufferData(gl.ARRAY_BUFFER, sorted.byteLength, gl.DYNAMIC_DRAW);
-    g.lampPosts = gl.createBuffer();
+    g.lampPosts = gl.createBuffer(); g.planterPosts = gl.createBuffer();
     models.clear(); plants.clear(); addModels();
     g.blob = gl.createVertexArray(); gl.bindVertexArray(g.blob); instances(g.movers); gl.bindVertexArray(null);
     if (stars0) sendStars();
@@ -99,9 +101,9 @@ export function createLook(gl, options = {}) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     return [vb, ib];
   }
-  /** Cars, people and invented lamps go to `models`; trees, signals and mapped lamps to `plants`, which movers can never name. */
+  /** Cars, people, invented lamps and planters go to `models`; trees, signals and mapped lamps to `plants`, which movers can never name. */
   function addModels() {
-    for (const m of models0) if (m.kind < BROAD) addModel(m); addModel(post, g.lampPosts);
+    for (const m of models0) if (m.kind < BROAD) addModel(m); addModel(post, g.lampPosts); addModel(planter, g.planterPosts);
     for (const m of models0) if (m.kind >= BROAD) addPlant(m);
     const lamp = models0.find((m) => m.kind === LAMP); arm = lamp ? lensOf(lamp) : undefined;
     bakeCards(); nearAt = null; mapsDirty = true;
@@ -180,7 +182,8 @@ export function createLook(gl, options = {}) {
     c.photo = texture(gl, 5, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE); c.photoSize = image.width;
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, image); gl.generateMipmap(gl.TEXTURE_2D);
-    if (g.aniso) gl.texParameterf(gl.TEXTURE_2D, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, quality.rooms ? 8 : 2);
+    // Ground and roofs are seen at a slant: anisotropy is what keeps the photo sharp down the street.
+    if (g.aniso) gl.texParameterf(gl.TEXTURE_2D, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, quality.rooms > 1 ? Math.min(16, g.anisoMax) : quality.rooms ? Math.min(8, g.anisoMax) : 2);
     c.photoBytes = Math.round(image.width * image.height * 5.34);
   }
   function sendStars() {
@@ -189,12 +192,12 @@ export function createLook(gl, options = {}) {
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12); gl.bindVertexArray(null);
   }
   function measure() {
-    let t = NOISE * NOISE * 5.34 + SKY_W * SKY_H * 8 + quality.shadow ** 2 * 4 + CITY * CITY * 4 + LAMPS * LAMPS * 4 + WAVES * WAVES * 5.34 + LEAVES * LEAVES * 10.7 + (g?.card ? quality.card ** 2 * 9 * 10.7 : 0), b = sorted.byteLength + F.byteLength, kept = 0;
+    let t = NOISE * NOISE * 5.34 + SKY_W * SKY_H * 8 + quality.shadow ** 2 * 4 + CITY * CITY * 4 + LAMPS * LAMPS * 4 + WAVES * WAVES * 5.34 + leafSize * leafSize * 10.7 + (g?.card ? quality.card ** 2 * 9 * 10.7 : 0), b = sorted.byteLength + F.byteLength, kept = 0;
     if (g?.w) t += g.w * g.h * (g.hdr ? 8 : 4) * (1.35 + (g.samples ? g.samples * 1.5 : 0.5));
     for (const c of cells.values()) { t += (c.photo ? c.photoBytes : 0) + (c.wild ? c.cover.side ** 2 * 5.34 : 0) + (c.crowns ? CROWN * CROWN : 0) + (c.town ? TOWN * TOWN : 0); b += c.size + (c.props?.bytes.byteLength ?? 0); if (c.bytes) kept += c.size; }
     for (const m of [...models.values(), ...plants.values()]) b += m.bytes;
     if (stars0) b += stars0.byteLength;
-    counts.textureBytes = Math.round(t); counts.bufferBytes = b + lampCount * 32; counts.keptBytes = kept; counts.lamps = lampCount;
+    counts.textureBytes = Math.round(t); counts.bufferBytes = b + (lampCount + planterCount) * 32; counts.keptBytes = kept; counts.lamps = lampCount; counts.planters = planterCount;
   }
 
   function targets(w, h) {
@@ -235,9 +238,18 @@ export function createLook(gl, options = {}) {
     if (all || beyond(lampAt, x, y, 24)) {
       lampAt = [x, y]; yield* lampMap.build(x, y, list, arm);
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, g.lamps); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LAMPS, LAMPS, gl.RGBA, gl.UNSIGNED_BYTE, lampMap.pixels);
-      const reach = quality.lampReach, posts = [];
-      for (const { lamps, mapped } of list) if (!mapped) for (let l = 0; l < lamps.length; l += 4) if (Math.hypot(lamps[l] - x, lamps[l + 1] - y) < reach) posts.push(lamps[l], lamps[l + 1], lamps[l + 2], lamps[l + 3], 0, 20, 0, 0);
-      lampCount = posts.length / 8; gl.bindBuffer(gl.ARRAY_BUFFER, g.lampPosts); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(posts), gl.DYNAMIC_DRAW); measure();
+      const reach = quality.lampReach, posts = [], planters = [];
+      for (const { lamps, mapped } of list) if (!mapped) for (let l = 0; l < lamps.length; l += 4) if (Math.hypot(lamps[l] - x, lamps[l + 1] - y) < reach) {
+        posts.push(lamps[l], lamps[l + 1], lamps[l + 2], lamps[l + 3], 0, 20, 0, 0);
+        // Invented planters beside some invented lamps, on the pavement side and a little along the
+        // street. Which lamps get one is fixed by where they stand, so they do not come and go.
+        const h = Math.abs(Math.sin(lamps[l] * 12.9898 + lamps[l + 1] * 78.233) * 43758.5453) % 1;
+        if (h < 0.45) continue;
+        const [sh, ch] = [Math.sin(lamps[l + 3]), Math.cos(lamps[l + 3])], along = h < 0.72 ? 3.2 : -3.2;
+        planters.push(lamps[l] + ch * along - sh * 0.9, lamps[l + 1] - sh * along - ch * 0.9, lamps[l + 2], lamps[l + 3] + h * 0.6, 0, 21, 0, 0);
+      }
+      lampCount = posts.length / 8; gl.bindBuffer(gl.ARRAY_BUFFER, g.lampPosts); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(posts), gl.DYNAMIC_DRAW);
+      planterCount = planters.length / 8; gl.bindBuffer(gl.ARRAY_BUFFER, g.planterPosts); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(planters), gl.DYNAMIC_DRAW); measure();
     }
   }
   /** `ms`: how long the maps may take in this picture. Without it, and the first time, they are made at once. */
@@ -380,7 +392,7 @@ export function createLook(gl, options = {}) {
   const kindStart = new Int32Array(33), kindCount = new Int32Array(33), kinds = new Uint8Array(MAX_MOVERS), kindOf = (f, i) => { const k = Math.round(f[i * 8 + 5]); return k >= 0 && k < 32 ? k : 32; };
   /** Which shape a mover gets, 32 for none. A bus has its doors at the kerb: where everybody drives on the left it is another shape, by the block it is in. */
   const shapeOf = (f, i) => {
-    const k = kindOf(f, i); if (!models.has(k) || k === 20) return 32;
+    const k = kindOf(f, i); if (!models.has(k) || k === 20 || k === 21) return 32;
     if (k !== BUS || !models.has(BUS_LEFT)) return k;
     const x = f[i * 8], y = f[i * 8 + 1];
     for (const c of cellList) if (c.left && x >= c.box[0] && y >= c.box[1] && x < c.box[2] && y < c.box[3]) return BUS_LEFT;
@@ -401,10 +413,10 @@ export function createLook(gl, options = {}) {
   function drawMovers(prog) {
     gl.useProgram(prog.p);
     for (const m of modelList) {
-      const kind = m.kind, n = kind === 20 ? lampCount : kindCount[kind];
+      const kind = m.kind, n = kind === 20 ? lampCount : kind === 21 ? planterCount : kindCount[kind];
       if (!n) continue;
       gl.bindVertexArray(m.vao); gl.uniform1fv(prog.at.uAxle, m.axle);
-      if (kind !== 20) { const o = kindStart[kind] * 32; gl.bindBuffer(gl.ARRAY_BUFFER, g.movers); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 32, o); gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 32, o + 12); gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, 32, o + 24); gl.vertexAttribPointer(7, 1, gl.FLOAT, false, 32, o + 28); }
+      if (kind !== 20 && kind !== 21) { const o = kindStart[kind] * 32; gl.bindBuffer(gl.ARRAY_BUFFER, g.movers); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 32, o); gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 32, o + 12); gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, 32, o + 24); gl.vertexAttribPointer(7, 1, gl.FLOAT, false, 32, o + 28); }
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, n); counts.drawCalls++; counts.triangles += (m.count / 3) * n;
     }
   }
@@ -522,7 +534,7 @@ export function createLook(gl, options = {}) {
       for (const c of cells.values()) dropCell(c);
       dropModels(); g.free?.(); for (const p of Object.values(g.prog)) gl.deleteProgram(p.p);
       for (const t of [g.noise, g.sky, g.shadow, g.city, g.lamps, g.none, g.black, g.wave, g.leaf]) gl.deleteTexture(t);
-      for (const b of [g.frame, g.movers, g.lampPosts, g.nearTrees, g.starBuffer]) if (b) gl.deleteBuffer(b);
+      for (const b of [g.frame, g.movers, g.lampPosts, g.planterPosts, g.nearTrees, g.starBuffer]) if (b) gl.deleteBuffer(b);
       for (const v of [g.empty, g.blob, g.stars]) if (v) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(g.shadowTo); cells.clear(); cellList = []; g = null;
     },

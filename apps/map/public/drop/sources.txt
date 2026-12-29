@@ -73,6 +73,9 @@ INVENTED
   The last step of trees and lamps that are mapped just inside a road: they are moved to its edge.
   How wide rivers, canals and streams are where they are mapped only as a line without a width.
   Street lamps where none are mapped, and how all lamps look.
+  Planters with clipped shrubs beside some of those invented lamps, and how they look. The planter shape
+  was made with open-canvas, a local procedural generator (not model output); its canvas and the shape
+  itself are kept in assets/ beside this file, with a note on how they were made.
   Waves, and how deep the water looks. Its level is taken from the ground around it.
   The colour of the ground where there is no aerial photo. Where the map names no surface either, it is mostly paving
   between many houses and otherwise mostly earth and thin grass.
