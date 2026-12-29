@@ -59,8 +59,10 @@ struct Road<'a>(&'a City, f32);
 impl World for Road<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.under_wheels(x, y, self.1) }
     fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_out(x, y, z, r) } }
-    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32) -> [f32; 2] { self.0.push_wheels(x, y, z, under, r) }
-    fn bridge(&self, x: f32, y: f32, z: f32) -> bool { self.0.bridge(x, y, z) }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] { self.0.push_wheels(x, y, z, under, r, over) }
+    fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.0.over(z, circles, before, deep) }
+    fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.0.roof_of(x, y, over) }
+    fn bridge(&self, x: f32, y: f32, z: f32) -> Option<[f32; 3]> { self.0.bridge(x, y, z) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
     fn headroom(&self, x: f32, y: f32, z: f32, r: f32) -> Option<f32> { self.0.headroom(x, y, z, r) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.0.hanging_top(x, y, z) }
@@ -323,7 +325,7 @@ fn a_car_from_the_street_looks_over_the_edge_of_a_bridge() {
             let turning = x > 200.0;
             if turning {
                 out = out.max(20.0 - half - (y + 0.5 * long * heading.cos()));
-                back += usize::from(out > 0.5);
+                back += usize::from(out > 0.9);
                 if back > 90 || z < 4.9 { break; }
             }
             let ahead = if back > 0 { -0.5 } else if speed > if turning { 1.0 } else if x > 120.0 { 4.0 } else { 9.0 } { -0.2 } else { 0.3 };
@@ -333,6 +335,82 @@ fn a_car_from_the_street_looks_over_the_edge_of_a_bridge() {
             assert!(more < 0.36, "part of {top} m, picture {k}: {more} m more than it drove, from {:?} to {:?}", [x, y, z], d.player().pos);
         }
         assert!(out > 1.0 && back > 30, "part of {top} m: only {out} m out over the edge for {back} pictures, at the end at {:?}", d.player().pos);
+    }
+}
+
+/// The same with a part that is somewhat lower than the bridge or a good deal: along the edge and over it, the car lands on its roof. There
+/// one gets out, finds the car where it was left, drives on, and off the roof at its other end.
+#[test]
+fn a_car_from_the_street_goes_over_the_edge_of_a_bridge_on_to_a_roof() {
+    for top in [4.9, 3.0] {
+        let f = frame();
+        let road = |id: usize, from: f64, to: f64, bridge: bool| {
+            let line = [from, to].map(|x| { let g = f.to_geo([x, 20.0]); format!("[{:.8},{:.8}]", g[0], g[1]) }).join(",");
+            let level = if bridge { "1" } else { "null" };
+            format!(r#"{{"id":"osm:way:{id}","nodeIds":[{id},{}],"coordinates":[{line}],"highway":"residential","oneway":"both","bridge":{bridge},"tunnel":false,"level":{level}}}"#, id + 1)
+        };
+        let roads = [road(1, -300.0, 40.0, false), road(2, 40.0, 380.0, true), road(3, 380.0, 480.0, false)].join(",");
+        let scene = scene(&[([165.0, -40.0, 320.0, 80.0], 0.0, top)], As::Parts).replace(r#""roads":[]"#, &format!(r#""roads":[{roads}]"#));
+        let (flat, c) = (terrain(|_, _| 0.0), key().centre());
+        let mut d = Drop::open(c[0], c[1], 0.0, NOON).unwrap();
+        d.cell_add(key(), scene.as_bytes(), Some(flat.as_bytes())).unwrap();
+        for _ in 0..420 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+        take_a_car(&mut d);
+        let kind = d.player().car.unwrap().kind;
+        // One picture: nobody moves further than they drive.
+        let mut go = |d: &mut Drop, buttons: u32, ahead: f32, to: f32| {
+            let (was, speed) = (d.player().pos, was_speed(d.player()));
+            let side = d.player().car.map_or(0.0, |c| (2.0 * turn_to(c.heading, to)).clamp(-1.0, 1.0));
+            d.step(DT, buttons, ahead, side, 0.0, 0.0, 0.0);
+            let more = far(was, d.player().pos) - speed.max(was_speed(d.player())) * DT;
+            assert!(more < 0.36, "part of {top} m: {more} m more than it drove, from {was:?} to {:?}", d.player().pos);
+        };
+        let east = 0.5 * std::f32::consts::PI;
+        for _ in 0..60 * 120 {
+            let ([x, y, _], speed) = (d.player().pos, was_speed(d.player()));
+            if y < 8.0 || x > 300.0 { break; }
+            go(&mut d, 0, if speed > if x > 120.0 { 4.0 } else { 9.0 } { -0.2 } else { 0.3 }, east + if x > 200.0 { 0.2 } else { -(0.1 * (20.0 - y)).atan() });
+        }
+        for _ in 0..120 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
+        let on = d.player().pos;
+        assert!(on[1] < 8.0 && (on[2] - top as f32).abs() < 0.1, "part of {top} m: it stands at {on:?}");
+        // Out, about, and in again.
+        d.step(DT, button::ACTION, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for _ in 0..180 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+        let me = d.player().pos;
+        assert!(d.player().car.is_none() && far(on, me) > 1.0 && far(on, me) < 4.5 && (me[2] - top as f32).abs() < 0.05, "part of {top} m: car at {on:?}, driver at {me:?}");
+        let left: Vec<_> = d.movers().iter().filter(|m| m.kind == f32::from(kind) && far(m.pos, on) < 0.05).map(|m| m.pos[2] - on[2]).collect();
+        assert!(left.len() == 1 && left[0].abs() < 0.05, "part of {top} m: the car left at {on:?} is seen {left:?}");
+        d.step(DT, button::ACTION, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for _ in 0..60 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
+        let again = d.player().pos;
+        assert!(d.player().car.is_some() && far(on, again) < 0.05 && (again[2] - on[2]).abs() < 0.05, "part of {top} m: left at {on:?}, found at {again:?}");
+        // Slowly on until its middle is over the outer edge. It leans there, and is found leaning.
+        for _ in 0..60 * 60 {
+            if d.player().pos[1] < -39.9 { break; }
+            let ahead = if was_speed(d.player()) > 1.0 { -0.1 } else { 0.2 };
+            go(&mut d, 0, ahead, 2.0 * east);
+        }
+        for _ in 0..240 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
+        let leaning = d.player().car.unwrap();
+        assert!(leaning.pos[1] < -40.1 && leaning.pitch < -0.4 && leaning.pos[2] < top as f32 - 0.6, "part of {top} m: it stands at {leaning:?}");
+        d.step(DT, button::ACTION, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for _ in 0..60 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+        let me = d.player().pos;
+        assert!(d.player().car.is_none() && far(leaning.pos, me) < 4.5 && (me[2] - top as f32).abs() < 0.05, "part of {top} m: car at {leaning:?}, driver at {me:?}");
+        d.step(DT, button::ACTION, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for _ in 0..60 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
+        let found = d.player().car.unwrap();
+        assert!(far(leaning.pos, found.pos) < 0.1 && (leaning.pos[2] - found.pos[2]).abs() < 0.1, "part of {top} m: left at {leaning:?}, found at {found:?}");
+        for _ in 0..60 * 40 {
+            if d.player().pos[1] < -52.0 { break; }
+            let ahead = if was_speed(d.player()) > 6.0 { -0.2 } else { 0.4 };
+            go(&mut d, 0, ahead, 2.0 * east);
+        }
+        // It bounces, as after any such fall.
+        for _ in 0..60 * 6 { go(&mut d, button::BRAKE, 0.0, 2.0 * east); }
+        let end = d.player().pos;
+        assert!(end[1] < -45.0 && end[2].abs() < 0.3, "part of {top} m: it leaves the roof and ends at {end:?}");
     }
 }
 
@@ -395,8 +473,8 @@ fn a_low_part_of_a_larger_building_is_a_step_or_a_wall_by_its_own_ground() {
     }
 }
 
-/// A bridge over the middle of the cell on ground that climbs to the east, 260 m long, and below it a part of a building, or nothing.
-fn bridge(climb: f64, slab: Option<Slab>) -> City {
+/// A bridge over the middle of the cell on ground that climbs to the east, 260 m long, and there parts of buildings.
+fn bridge(climb: f64, slabs: &[Slab]) -> City {
     let line = |x: f64| { let g = frame().to_geo([x, 0.0]); format!("[{:.8},{:.8}]", g[0], g[1]) };
     let road = |id: u32, a: f64, b: f64, over: bool| format!(
         r#"{{"id":"osm:way:{id}","nodeIds":[{id},{}],"coordinates":[{},{}],"highway":"residential","oneway":"both","bridge":{over},"tunnel":false,"level":{}}}"#,
@@ -404,7 +482,7 @@ fn bridge(climb: f64, slab: Option<Slab>) -> City {
     );
     let roads = format!(r#""roads":[{}]"#, [road(1, -190.0, -130.0, false), road(2, -130.0, 130.0, true), road(3, 130.0, 190.0, false)].join(","));
     let mut city = City::default();
-    let text = scene(slab.as_slice(), As::Parts).replace(r#""roads":[]"#, &roads);
+    let text = scene(slabs, As::Parts).replace(r#""roads":[]"#, &roads);
     city.add(parse_cell(&mut frame(), key(), text.as_bytes(), Some(terrain(|x, _| climb * x).as_bytes())).unwrap());
     city
 }
@@ -417,7 +495,7 @@ fn what_is_below_a_bridge_is_nothing_to_a_car_on_it() {
     let (mut runs, mut over_the_edge) = ([0; 4], [0; 4]);
     for case in 0..240 {
         let (kind, hangs, climb) = (case % 4, case / 4 % 2 == 1, if case / 8 % 2 == 0 { 0.0 } else { dice(-0.16, 0.16) });
-        let bare = bridge(climb, None);
+        let bare = bridge(climb, &[]);
         let deck = |x: f64| f64::from(bare.under_wheels(x as f32, 0.0, 99.0).unwrap());
         let (x, y, w, d) = (dice(-90.0, 90.0), dice(-10.0, 10.0), dice(2.0, 40.0), dice(2.0, 30.0));
         let low = (0..=60).map(|i| x + (0.5 * w + 7.0) * (i as f64 / 30.0 - 1.0)).filter(|x| x.abs() < 129.0).map(deck).fold(f64::MAX, f64::min);
@@ -426,7 +504,7 @@ fn what_is_below_a_bridge_is_nothing_to_a_car_on_it() {
         let top = low - dice(0.1, if case % 3 == 0 { 0.4 } else { 3.0 }) - ground;
         let from = if hangs { 0.4 * top } else { 0.0 };
         if top < 0.6 { continue; }
-        let with = bridge(climb, Some(([x - 0.5 * w, y - 0.5 * d, x + 0.5 * w, y + 0.5 * d], from, top)));
+        let with = bridge(climb, &[([x - 0.5 * w, y - 0.5 * d, x + 0.5 * w, y + 0.5 * d], from, top)]);
         let b = &with.cells().next().unwrap().buildings[0];
         assert!(b.part && f64::from(b.from) == f64::from(from as f32));
         if f64::from(b.base + b.height) > low - 0.05 { continue; } // raised over the hill
@@ -463,6 +541,185 @@ fn what_is_below_a_bridge_is_nothing_to_a_car_on_it() {
         over_the_edge[kind] += out as u32;
     }
     assert!(runs.iter().all(|n| *n > 25) && over_the_edge.iter().all(|n| *n > 8), "{runs:?} drives, {over_the_edge:?} with an end over the edge");
+}
+
+/// A wheel goes over the edge of a bridge for a moment, and the car comes back or goes down. Below the bridge, as high as it is or somewhat
+/// lower, stands a part of a building: the car is over it then, lands on it, and is never put aside by it.
+#[test]
+fn a_car_with_a_wheel_over_the_edge_of_a_bridge_is_not_thrown_by_what_is_below() {
+    let mut seed = 11u64;
+    let mut dice = move |a: f64, b: f64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); a + (b - a) * ((seed >> 33) as f64 / (1u64 << 31) as f64) };
+    let (mut back, mut down) = ([0; 4], [0; 4]);
+    for (climb, below, hangs) in [(0.0, 0.16, false), (0.0, 0.66, true), (0.12, 0.05, false)] {
+        // On a hill a wide one would be raised over the ground at its upper end.
+        let x = if climb == 0.0 { [-20.0, 20.0] } else { [-9.0, 9.0] };
+        let deck = |x: f64| f64::from(bridge(climb, &[]).under_wheels(x as f32, 0.0, 99.0).unwrap());
+        // Its top is measured from its lowest ground, and is that much lower than the lowest place of the bridge over it.
+        let top = deck(x[0]) - below - climb * x[0];
+        let city = bridge(climb, &[([x[0], -20.0, x[1], 20.0], if hangs { 0.5 * top } else { 0.0 }, top)]);
+        let b = &city.cells().next().unwrap().buildings[0];
+        assert!(b.part && f64::from(b.base + b.height) < deck(x[0]), "{climb}");
+        let half = city.cells().next().unwrap().roads.iter().find(|r| r.bridge).unwrap().half_width + 2.2;
+        for case in 0..240 {
+            let kind = case % 4;
+            let [track, base] = [[1.56, 2.8], [1.64, 2.86], [1.7, 3.5], [2.1, 6.4]][kind];
+            // Along the edge and slowly over it, on the left of the bridge or on the right.
+            let up = dice(-1.0, 1.0).signum() as f32;
+            let (y, lean) = (half - 0.5 * track - 0.3, dice(0.04, 0.22) as f32);
+            let pos = [x[0] as f32 + dice(0.0, 6.0) as f32, up * y];
+            let mut p = Player::new([pos[0], pos[1], 0.0], 0.0);
+            let z = city.under_wheels(pos[0], pos[1], 99.0).unwrap();
+            let heading = 0.5 * std::f32::consts::PI - up * lean;
+            p.enter(Car { pos: [pos[0], pos[1], z], heading, pitch: 0.0, roll: 0.0, speed: dice(3.0, 9.0) as f32, steer: 0.0, wheel: 0.0, paint: 0, kind: kind as u8 });
+            // A third of them do not come back.
+            let (far_out, mut most_out) = (if case / 4 % 3 == 0 { f32::MAX } else { dice(0.05, 0.9) as f32 }, 0.0f32);
+            for k in 0..60 * 9 {
+                let (at, speed) = (p.pos, was_speed(&p));
+                // Back again as soon as a wheel is that far out.
+                let side = if most_out > far_out { up } else { 0.0 };
+                p.step(&Road(&city, at[2]), &Input { ahead: 0.2, side, ..Default::default() }, DT);
+                let more = far(at, p.pos) - speed.max(was_speed(&p)) * DT;
+                assert!(more < 0.36, "climb {climb}, case {case}, kind {kind}, picture {k}: {more} m more than it drove, from {at:?} to {:?}, top {}", p.pos, b.base + b.height);
+                let car = p.car.unwrap();
+                let (s, c) = car.heading.sin_cos();
+                let out = [[-0.5, 0.5], [0.5, 0.5], [-0.5, -0.5], [0.5, -0.5]].map(|[x, y]| up * (car.pos[1] + c * y * base - s * x * track) - half).into_iter().fold(f32::MIN, f32::max);
+                most_out = most_out.max(out);
+                // It never sinks into the part, and may well be off the bridge for the rest of the time.
+                assert!(p.pos[0] < x[0] as f32 + 3.3 || p.pos[0] > x[1] as f32 - 3.3 || p.pos[2] > b.base + b.height - 0.5, "climb {climb}, case {case}, kind {kind}, picture {k}: at {:?}, top {}", p.pos, b.base + b.height);
+                if up * car.pos[1] > half + 3.5 { down[kind] += 1; break; }
+                if most_out > far_out && out < -0.3 { back[kind] += 1; break; }
+            }
+        }
+    }
+    assert!(back.iter().all(|n| *n >= 5) && down.iter().all(|n| *n >= 5), "{back:?} came back, {down:?} went down on to it");
+}
+
+/// Over the edge of a bridge at any angle on to a part that begins below it: the rear of the car falls off the bridge when the front is on
+/// the roof, or the front reaches over its far end. In the end each wheel is on the roof or beside the part, none is inside, and whoever
+/// gets out and in again finds the car where it stood. (Here how far it leans to the side is kept as well. The game does not keep that, and
+/// a car that hung sideways over an edge may be put beside it when somebody gets in.)
+#[test]
+fn a_car_that_drops_off_a_bridge_has_no_wheel_inside_what_is_beside_it() {
+    let mut seed = 3u64;
+    let mut dice = move |a: f64, b: f64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); a + (b - a) * ((seed >> 33) as f64 / (1u64 << 31) as f64) };
+    let (mut on, mut across) = ([0; 4], 0);
+    for case in 0..400 {
+        let kind = case % 4;
+        let (deep, top, long) = (dice(4.0, 14.0), dice(2.5, 4.9), dice(20.0, 60.0));
+        let slab = [-0.5 * long, 4.8, 0.5 * long, 5.8 + deep];
+        let city = bridge(0.0, &[(slab, 0.0, top)]);
+        let (x, y, lean) = (dice(-0.5, 0.0) * long, dice(-1.0, 2.0), dice(0.1, 1.2) as f32);
+        let z = city.under_wheels(x as f32, y as f32, 99.0).unwrap();
+        let (pos, heading) = ([x as f32, y as f32, z], 0.5 * std::f32::consts::PI - lean);
+        let mut p = Player::new(pos, heading);
+        p.enter(Car { pos, heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: kind as u8 });
+        let (gas, go) = (dice(0.3, 0.9) as f32, dice(120.0, 420.0) as usize);
+        let mut calm = 0;
+        for k in 0..go + 60 * 12 {
+            let (at, speed) = (p.pos, was_speed(&p));
+            let input = if k < go { Input { ahead: gas, ..Default::default() } } else { Input { brake: true, ..Default::default() } };
+            p.step(&Road(&city, at[2]), &input, DT);
+            calm = if (p.pos[2] - at[2]).abs() < 1e-3 { calm + 1 } else { 0 };
+            let more = far(at, p.pos) - speed.max(was_speed(&p)) * DT;
+            assert!(more < 0.36, "case {case}, kind {kind}, picture {k}: {more} m more than it drove, from {at:?} to {:?}, slab {slab:.1?}, top {top}", p.pos);
+        }
+        let inside = |car: &Car| {
+            let [track, base] = [[1.56, 2.8], [1.64, 2.86], [1.7, 3.5], [2.1, 6.4]][kind];
+            let (s, c) = car.heading.sin_cos();
+            [[-0.5, 0.5], [0.5, 0.5], [-0.5, -0.5], [0.5, -0.5]].map(|[x, y]: [f32; 2]| {
+                let (lx, ly) = (x * track, y * base);
+                let q = [car.pos[0] + s * ly + c * lx, car.pos[1] + c * ly - s * lx, car.pos[2] + car.pitch.sin() * ly - car.roll.sin() * lx];
+                let within = f64::from(q[0]) > slab[0] + 0.1 && f64::from(q[0]) < slab[2] - 0.1 && f64::from(q[1]) > slab[1] + 0.1 && f64::from(q[1]) < slab[3] - 0.1;
+                within.then_some(f64::from(q[2]) - top)
+            })
+        };
+        let car = p.car.unwrap();
+        let wheels = inside(&car);
+        assert!(wheels.iter().flatten().all(|h| *h > -0.4), "case {case}, kind {kind}: stands at {car:?} with its wheels at {wheels:.2?} from the roof, slab {slab:.1?}, top {top}");
+        let up = wheels.iter().flatten().filter(|h| **h < 0.4).count();
+        if up == 0 || was_speed(&p) > 0.1 || calm < 30 { continue; }
+        on[kind] += 1;
+        across += usize::from(up < 4);
+        let left = p.leave(&Road(&city, p.pos[2])).unwrap();
+        for _ in 0..30 { p.step(&Road(&city, p.pos[2]), &Input::default(), DT); }
+        p.enter(left);
+        for _ in 0..60 { p.step(&Road(&city, p.pos[2]), &Input { brake: true, ..Default::default() }, DT); }
+        // One that leans as far as cars do creeps on, brakes or not.
+        assert!(far(p.pos, car.pos) < 0.03 + 2.0 * was_speed(&p) && (p.pos[2] - car.pos[2]).abs() < 0.1, "case {case}, kind {kind}: left at {:?}, found at {:?}, top {top}", car.pos, p.pos);
+    }
+    assert!(on.iter().all(|n| *n > 8) && across > 8, "{on:?} end on the roof, {across} of them not with all wheels");
+}
+/// Parts side by side, of one height or of several, on the ground or across a bridge and higher than that: whoever drives about up there, and
+/// down from one on to the next, is never put aside.
+#[test]
+fn a_car_that_drives_about_on_roofs_side_by_side_is_never_put_aside() {
+    let mut seed = 5u64;
+    let mut dice = move |a: f64, b: f64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); a + (b - a) * ((seed >> 33) as f64 / (1u64 << 31) as f64) };
+    let (mut up, mut down) = ([0; 4], [0; 4]);
+    for case in 0..480 {
+        let (kind, across, level) = (case % 4, case / 4 % 2 == 1, case / 8 % 2 == 1);
+        // The bridge is 5 m high here.
+        let top = if across { dice(5.3, 6.5) } else { dice(1.0, 6.0) };
+        let (deep, along) = (dice(4.0, 20.0), dice(0.0, 1.0) < 0.5);
+        let mut at = -dice(5.0, 20.0);
+        let mut slabs: Vec<Slab> = Vec::new();
+        for _ in 0..8 {
+            let wide = dice(0.6, 9.0);
+            let top = if level { top } else { (top + if dice(0.0, 1.0) < 0.5 { dice(-0.3, 0.3) } else { dice(-1.5, 1.5) }).max(0.8) };
+            slabs.push((if along { [at, -deep, at + wide, deep] } else { [-deep, at, deep, at + wide] }, 0.0, top));
+            at += wide;
+        }
+        let city = bridge(0.0, if across { &slabs } else { &[] });
+        let city = if across { city } else { self::city(&slabs, As::Parts, |_, _| 0.0) };
+        let highest = slabs.iter().map(|s| s.2).fold(5.1, f64::max) as f32;
+        let (pos, heading) = ([0.0, 0.0, highest + 0.2], dice(-3.1, 3.1) as f32);
+        let mut p = Player::new(pos, heading);
+        p.enter(Car { pos, heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: kind as u8 });
+        let (mut ahead, mut side) = (0.0, 0.0);
+        for k in 0..60 * 10 {
+            if k % 45 == 0 { (ahead, side) = ((dice(0.15, 0.8) * if dice(0.0, 1.0) < 0.65 { 1.0 } else { -1.0 }) as f32, dice(-1.0, 1.0) as f32); }
+            let (was, speed) = (p.pos, was_speed(&p));
+            let v = p.car.unwrap().speed;
+            let input = Input { ahead: if k < 30 { 0.0 } else if speed > 6.0 { -0.2 * v.signum() } else { ahead }, side, ..Default::default() };
+            p.step(&Road(&city, was[2]), &input, DT);
+            let more = far(was, p.pos) - speed.max(was_speed(&p)) * DT;
+            assert!(k < 3 || more < 0.36, "case {case}, kind {kind}, picture {k}: {more} m more than it drove, from {was:?} to {:?}, {slabs:.1?}", p.pos);
+            let on = slabs.iter().any(|([w, s, e, n], _, top)| (*w..*e).contains(&(p.pos[0] as f64)) && (*s..*n).contains(&(p.pos[1] as f64)) && (p.pos[2] as f64 - top).abs() < 0.1);
+            up[kind] += usize::from(on);
+        }
+        down[kind] += usize::from(p.pos[2] < 0.3);
+    }
+    assert!(up.iter().all(|n| *n > 9000) && down.iter().all(|n| *n > 9), "{up:?} pictures up there, {down:?} end on the ground");
+    // Straight along a row of them, 0.6 m above the bridge or a metre above the ground: one drives from one on to the next as on a street.
+    for (across, top) in [(true, 5.7), (false, 1.0)] {
+        let slabs: Vec<Slab> = (0..6).map(|k| ([-15.0 + 5.0 * f64::from(k), -4.0, -10.0 + 5.0 * f64::from(k), 4.0], 0.0, top)).collect();
+        let city = if across { bridge(0.0, &slabs) } else { self::city(&slabs, As::Parts, |_, _| 0.0) };
+        for kind in 0..4 {
+            let (pos, heading) = ([-7.0, 0.0, top as f32], std::f32::consts::FRAC_PI_2);
+            let mut p = Player::new(pos, heading);
+            p.enter(Car { pos, heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+            let mut slowest = f32::MAX;
+            for _ in 0..60 * 20 {
+                if p.pos[0] > 8.0 { break; }
+                let speed = was_speed(&p);
+                p.step(&Road(&city, p.pos[2]), &Input { ahead: if speed > 4.0 { 0.0 } else { 0.4 }, ..Default::default() }, DT);
+                if p.pos[0] > 0.0 { slowest = slowest.min(was_speed(&p)); }
+            }
+            assert!(p.pos[0] > 8.0 && slowest > 2.0 && (p.pos[2] - top as f32).abs() < 0.1, "kind {kind}, roofs at {top} m, across a bridge {across}: at {:?}, once at {slowest} m/s", p.pos);
+        }
+    }
+}
+
+/// A car from the street can stand with a corner in a wall. It is put beside it as ever, and does not drive through it.
+#[test]
+fn a_car_that_is_found_in_a_wall_is_not_over_it() {
+    let city = city(&[([-10.0, 5.0, 10.0, 25.0], 0.0, 6.0)], As::Parts, |_, _| 0.0);
+    for kind in 0..4u8 {
+        let long = [4.7, 4.75, 5.7, 12.0][kind as usize];
+        let mut p = at_the_wheel(&city, [0.0, 5.3 - 0.5 * long], 0.0, kind);
+        for _ in 0..60 * 4 { p.step(&Road(&city, p.pos[2]), &Input { ahead: 1.0, ..Default::default() }, DT); }
+        assert!(p.pos[1] + 0.5 * long < 5.05, "kind {kind}: {:?}", p.pos);
+    }
 }
 
 /// Made-up places over hills full of slabs, some on legs, some low and hardly above the ground: whoever runs, jumps and drives about in

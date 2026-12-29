@@ -323,7 +323,7 @@ fn what_hangs_and_lies_in_the_hill_stays_there() {
     assert!(b[0].height == 12.0 && b[1].height == 12.0 && b[2].height > 18.0, "{} {} {}", b[0].height, b[1].height, b[2].height);
     let meets = |x: f32, y: f32| {
         let z = city.surface(x, y, 100.0).expect("ground");
-        [city.push_out(x, y, z, 0.35) != [x, y], city.push_wheels(x, y, z, z, 1.0) != [x, y]]
+        [city.push_out(x, y, z, 0.35) != [x, y], city.push_wheels(x, y, z, z, 1.0, &[]) != [x, y]]
     };
     assert_eq!([meets(10.0, 1.0), meets(10.0, 10.0), meets(30.0, 10.0)], [[false; 2], [false; 2], [true; 2]]);
 }
@@ -358,7 +358,7 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     let level = |_: f64, _: f64| 0.0;
     let city = block(&level, &[], &[house([120.0, 140.0], [0.0, 20.0], Some(0.8), json!([]), false)]);
     // The middle of the car and the height at which it is carried over the place.
-    let moved = |x: f32, [z, under]: [f32; 2]| city.push_wheels(x, 0.5, z, under, 1.0) != [x, 0.5];
+    let moved = |x: f32, [z, under]: [f32; 2]| city.push_wheels(x, 0.5, z, under, 1.0, &[]) != [x, 0.5];
     // A step stays one for a car whose middle is below it already.
     assert_eq!([[0.0, 0.0], [-0.3, -0.3], [-2.0, -2.0], [0.0, -2.0]].map(|c| moved(10.0, c)), [false; 4], "a step of 0.4 m");
     assert_eq!([0.0, -0.3, -2.0].map(|z| city.push_out(10.0, 0.5, z, 1.0)), [[10.0, 0.5]; 3], "and for feet");
@@ -371,7 +371,7 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     assert_eq!([[3.1, 3.1], [5.0, 5.0], [2.0, 3.1]].map(|c| moved(90.0, c)), [false; 3], "and over it");
     // What has room for a car below it stops the end of one that is not below it: here the middle is over its top already.
     let gate = alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(12.0), json!([part([0.0, 20.0], [0.0, 20.0], 2.0, 2.4)]), true)]));
-    let gate = |[z, under]: [f32; 2]| gate.push_wheels(10.0, 0.5, z, under, 1.0) != [10.0, 0.5];
+    let gate = |[z, under]: [f32; 2]| gate.push_wheels(10.0, 0.5, z, under, 1.0, &[]) != [10.0, 0.5];
     assert_eq!([[0.0, 0.0], [0.2, 0.2], [2.2, 2.2], [4.0, 2.3], [4.0, 4.0]].map(gate), [false, true, true, true, false], "from 2 m to 2.4 m");
     // A whole house is measured as ever, at the middle.
     let b = city.cells().next().and_then(|c| c.buildings.last()).expect("a house");
@@ -386,15 +386,15 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     let other = alone(&read(&[shelf]));
     assert_eq!(other.cells().map(|c| c.buildings.iter().map(|b| (b.part, b.from, b.height)).collect::<Vec<_>>()).collect::<Vec<_>>(), [[(false, 0.25, 2.1)]]);
     assert_eq!(other.push_out(10.0, 0.5, 1.8, 1.0), [10.0, 0.5], "feet at 1.8 m are on top of it");
-    assert_ne!(other.push_wheels(10.0, 0.5, 1.8, 1.8, 1.0), [10.0, 0.5], "the front of a car is not");
+    assert_ne!(other.push_wheels(10.0, 0.5, 1.8, 1.8, 1.0, &[]), [10.0, 0.5], "the front of a car is not");
     // Water stops a car as it stops feet, with parts about and without.
     for parts in [json!([part([0.0, 20.0], [0.0, 20.0], 0.0, 0.8)]), json!([])] {
         let mut sea: Value = serde_json::from_str(&reply(&[house([0.0, 20.0], [0.0, 20.0], Some(12.0), parts, true)], &[])).expect("a reply");
         sea["data"]["areas"] = json!([{"id": "osm:way:8", "kind": "water", "rings": [ring([60.0, 120.0], [-40.0, 40.0])]}]);
         let city = alone(&parse_cell(&mut frame(), key(), sea.to_string().as_bytes(), None).expect("a cell"));
-        let [x, y] = city.push_wheels(62.0, 5.0, 0.0, 0.0, 1.0);
+        let [x, y] = city.push_wheels(62.0, 5.0, 0.0, 0.0, 1.0, &[]);
         assert!((58.5..59.5).contains(&x) && y == 5.0, "back on the shore at {x} {y}");
-        assert_eq!(city.push_wheels(62.0, 5.0, 0.0, 0.0, 1.0), city.push_out(62.0, 5.0, 0.0, 1.0));
+        assert_eq!(city.push_wheels(62.0, 5.0, 0.0, 0.0, 1.0, &[]), city.push_out(62.0, 5.0, 0.0, 1.0));
     }
     // Over a wall that is lower than a bridge one drives on the bridge, and the end of a car reaches out over its edge.
     let line = |y: f64, at: f64| json!(frame().to_geo([50.0 + at, y]));
@@ -404,12 +404,12 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     let city = block(&level, std::slice::from_ref(&road), &[under]);
     let deck = city.under_wheels(50.0, 31.0, 9.0).expect("a bridge");
     assert!((4.1..6.4).contains(&deck), "its deck is at {deck}");
-    assert_eq!(city.push_wheels(50.0, 31.0, deck, deck, 1.0), [50.0, 31.0], "on the bridge");
-    assert_ne!(city.push_wheels(50.0, 31.0, 0.0, 0.0, 1.0), [50.0, 31.0], "under it");
+    assert_eq!(city.push_wheels(50.0, 31.0, deck, deck, 1.0, &[]), [50.0, 31.0], "on the bridge");
+    assert_ne!(city.push_wheels(50.0, 31.0, 0.0, 0.0, 1.0, &[]), [50.0, 31.0], "under it");
     assert!(city.under_wheels(57.0, 31.0, deck).is_some_and(|z| z < 0.1), "beside it");
-    assert_eq!(city.push_wheels(57.0, 31.0, deck, deck, 1.0), [57.0, 31.0], "out over its edge");
+    assert_eq!(city.push_wheels(57.0, 31.0, deck, deck, 1.0, &[]), [57.0, 31.0], "out over its edge");
     // Up there it is a bridge that carries a wheel. The road under it, a street with its kerbs and a bridge for people on foot are not one.
-    assert!(city.bridge(50.0, 31.0, deck) && !city.bridge(57.0, 31.0, deck) && !city.bridge(50.0, 31.0, 0.0));
+    assert_eq!([city.bridge(50.0, 31.0, deck), city.bridge(57.0, 31.0, deck), city.bridge(50.0, 31.0, 0.0)], [Some([deck, 0.0, 0.0]), None, None]);
     let mut street = road.clone();
     (street["bridge"], street["level"]) = (json!(false), json!(null));
     let mut walkway: Value = serde_json::from_str(&reply(&[], &[])).expect("a reply");
@@ -417,7 +417,7 @@ fn a_low_part_is_a_step_or_a_wall_for_all_of_a_car() {
     walkway["data"]["footways"][0]["highway"] = json!("footway");
     let walkway = alone(&parse_cell(&mut frame(), key(), walkway.to_string().as_bytes(), None).expect("a cell"));
     for (city, on_foot) in [(block(&level, &[street], &[]), 0.1..0.3), (walkway, 4.0..6.4)] {
-        assert!((0..60).all(|k| !city.bridge(45.0 + 0.2 * f32::from(k as u8), 31.0, 6.4)), "up to {on_foot:?}");
+        assert!((0..60).all(|k| city.bridge(45.0 + 0.2 * f32::from(k as u8), 31.0, 6.4).is_none()), "up to {on_foot:?}");
         let most = (0..60).filter_map(|k| city.surface(45.0 + 0.2 * f32::from(k as u8), 31.0, 6.4)).fold(0.0, f32::max);
         assert!(on_foot.contains(&most), "{most} m up for people and not {on_foot:?}");
     }
@@ -498,7 +498,7 @@ fn a_low_part_is_the_same_for_people_and_for_every_circle_of_a_car() {
             let (feet, wheels) = (city.surface(x, y, g + 0.3).expect("a place"), city.under_wheels(x, y, g + 0.3).expect("a place"));
             stopped[(city.push_out(x, y, feet, 0.35) != [x, y]) as usize] += 1;
             for middle in [-2.2, -0.6, 0.0, 0.6, 2.2] {
-                stopped[(city.push_wheels(x, y, wheels + middle, wheels, 1.0) != [x, y]) as usize] += 1;
+                stopped[(city.push_wheels(x, y, wheels + middle, wheels, 1.0, &[]) != [x, y]) as usize] += 1;
             }
         }
         assert!(stopped.contains(&0), "case {case}: free and stopped {stopped:?} on ground {shape}, outline {outline:?}, from {from:.2}, top {top:.2}");
@@ -575,7 +575,7 @@ fn what_is_low_stays_what_it_is_beside_another_block() {
             for i in 0..100 {
                 let (x, y) = (edge as f32 - 43.0 + (i % 10) as f32 * 4.2, 1.0 + (i / 10) as f32 * 2.0);
                 let z = city.ground(x, y).expect("ground");
-                let (feet, wheels) = (city.push_out(x, y, z, 0.35), city.push_wheels(x, y, z, z, 0.35));
+                let (feet, wheels) = (city.push_out(x, y, z, 0.35), city.push_wheels(x, y, z, z, 0.35, &[]));
                 let stopped = [feet, wheels].map(|q| q != [x, y]);
                 assert_eq!(
                     stopped,
@@ -628,7 +628,7 @@ fn a_part_over_the_border_is_one_thing_in_both_blocks() {
                 for i in 0..240 {
                     let (x, y) = (x[0] as f32 + 1.0 + (i % 20) as f32 * 3.0, if i < 200 { 1.0 + (i / 20) as f32 * 2.0 } else { [-0.2, 20.2][i / 20 - 10] });
                     let z = city.ground(x, y).expect("ground");
-                    let stopped = [city.push_out(x, y, z, 0.35), city.push_wheels(x, y, z, z, 0.35)].map(|q| q != [x, y]);
+                    let stopped = [city.push_out(x, y, z, 0.35), city.push_wheels(x, y, z, z, 0.35, &[])].map(|q| q != [x, y]);
                     let should = stop != Stop::Step && (stop != Stop::Head || b.base + b.from < z + 1.9);
                     assert_eq!(stopped, [should; 2], "{stop:?} from {from} beside {gap} m, {slope}, first {first:?}, at {x} {y} on {z}");
                 }
@@ -735,4 +735,60 @@ fn a_real_monument_stands_on_its_piers() {
     };
     assert_eq!(room(&block), [0; 4]);
     assert!(room(&city).iter().all(|&n| n > 5), "{:?}", room(&city));
+}
+
+/// A car is over a part that does not reach up to it, and stands on its roof, until it has left it or is as far below that roof as below one
+/// of a house that stops it. What it ran into, what it only touches, houses, and what hangs over it are never below it.
+#[test]
+fn what_a_car_is_over_does_not_stop_it_and_a_wall_that_it_ran_into_does() {
+    let low = house([0.0, 20.0], [0.0, 20.0], Some(3.0), json!([part([0.0, 20.0], [0.0, 20.0], 0.0, 3.0)]), true);
+    let beside = house([20.0, 40.0], [0.0, 20.0], Some(9.0), json!([part([20.0, 40.0], [0.0, 20.0], 0.0, 9.0)]), true);
+    let mut city = alone(&read(&[low.clone(), beside]));
+    // The middle of a circle of 1 m, how high the wheels carry it, and what it was over.
+    let over = |x: f32, under: f32, before: &[u64]| city.over(under, &[[x, 10.0, under, 1.0]], before, true);
+    let one = over(10.0, 3.0, &[]);
+    assert_eq!((one.len(), over(10.0, 2.99, &[]).len()), (1, 0), "as high as its top, and lower");
+    assert_eq!((over(10.0, 0.0, &one), over(-0.9, 0.0, &one)), (one.clone(), one.clone()), "it sinks into it, and its end still reaches over it");
+    assert!(over(-0.96, 8.0, &[]).is_empty(), "who only touches it stands beside it");
+    assert_eq!((over(-0.99, 0.0, &one), over(-1.01, 0.0, &one)), (one.clone(), vec![]), "it stays over it until it has left it altogether");
+    assert_eq!(city.over(8.0, &[[-5.0, 10.0, 8.0, 1.0], [10.0, 10.0, 2.0, 1.0]], &[], true), [0u64; 0], "each end of the car for itself");
+    assert_eq!(city.over(0.0, &[[-5.0, 10.0, 0.0, 1.0], [10.0, 10.0, 0.0, 1.0]], &one, true), one, "one end is enough to stay over it");
+    // On its roof it stands until its middle is half a metre below that.
+    let later = |z: f32| city.over(z, &[[10.0, 10.0, 0.0, 1.0]], &one, false).len();
+    assert_eq!((later(2.51), later(2.49)), (1, 0));
+    // Its roof is there for whoever is over it, inside its outline, and for nobody else.
+    let roof = |x: f32, over: &[u64]| city.roof_of(x, 10.0, over);
+    assert_eq!((roof(10.0, &one), roof(-0.5, &one), roof(10.0, &[]), roof(30.0, &one)), (Some(3.0), None, None, None));
+    let corners: Value = [[0.0, 0.0], [20.0, 0.0], [0.0, 20.0], [0.0, 0.0]].iter().map(|p| json!(frame().to_geo(*p))).collect();
+    let half = json!({"rings": [corners], "fromM": 0.0, "heightM": 3.0});
+    let half = alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(3.0), json!([half]), true)]));
+    let on = half.over(3.0, &[[5.0, 5.0, 3.0, 1.0]], &[], true);
+    assert_eq!((on.len(), half.roof_of(5.0, 5.0, &on), half.roof_of(15.0, 15.0, &on)), (1, Some(3.0), None), "a triangle");
+    // Down in the low one, against the other: 3 m deep in the one it is not stopped, and by the other it is.
+    let push = |x: f32, over: &[u64]| city.push_wheels(x, 10.0, 0.0, 0.0, 1.0, over);
+    assert_eq!(push(10.0, &one), [10.0, 10.0]);
+    assert!(push(10.0, &[]) != [10.0, 10.0] && push(19.5, &one)[0] < 19.01, "{:?} {:?}", push(10.0, &[]), push(19.5, &one));
+    let both = over(19.5, 9.0, &[]);
+    assert!(both.len() == 2 && push(19.5, &both) == [19.5, 10.0] && over(19.5, 3.0, &[]) == one, "{both:?}");
+    // The first building of the next block has a number of its own.
+    let next = CellKey { cx: key().cx + 1, ..key() };
+    let far = house([560.0, 580.0], [0.0, 20.0], Some(3.0), json!([part([560.0, 580.0], [0.0, 20.0], 0.0, 3.0)]), true);
+    city.add(parse_cell(&mut frame(), next, reply(&[far], &[]).as_bytes(), None).expect("a cell"));
+    let there = city.over(3.0, &[[570.0, 10.0, 3.0, 1.0]], &[], false);
+    assert!(there.len() == 1 && there != one, "{there:?} {one:?}");
+    assert_ne!(city.push_wheels(570.0, 10.0, 0.0, 0.0, 1.0, &one), [570.0, 10.0]);
+    assert_eq!((city.roof_of(570.0, 10.0, &there), city.roof_of(570.0, 10.0, &one)), (Some(3.0), None));
+    // An ordinary house stops as it always did, and whoever has come down below what hangs there is not over it any more.
+    let whole = alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(3.0), json!([]), false)]));
+    assert!(whole.over(9.0, &[[10.0, 10.0, 9.0, 1.0]], &[], true).is_empty());
+    let hung = alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(8.0), json!([part([0.0, 20.0], [0.0, 20.0], 6.0, 8.0)]), true)]));
+    let above = hung.over(8.0, &[[10.0, 10.0, 8.0, 1.0]], &[], true);
+    let below = |z: f32| hung.over(z, &[[10.0, 10.0, z, 1.0]], &above, true).len();
+    assert_eq!((above.len(), below(4.2), below(4.0), hung.roof_of(10.0, 10.0, &above)), (1, 1, 0, Some(8.0)));
+    for parts in [[(0.0, 5.0), (5.0, 8.0)], [(5.0, 8.0), (0.0, 5.0)]] {
+        let tower = parts.map(|(from, top)| part([0.0, 20.0], [0.0, 20.0], from, top));
+        let tower = alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(8.0), json!(tower), true)]));
+        let both = tower.over(8.0, &[[10.0, 10.0, 8.0, 1.0]], &[], true);
+        assert_eq!((both.len(), tower.roof_of(10.0, 10.0, &both)), (2, Some(8.0)), "one on top of the other");
+    }
 }

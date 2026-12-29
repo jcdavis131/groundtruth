@@ -46,8 +46,10 @@ impl World for Streets<'_> {
         // A circle this thin is a question about walls and roofs: the shore has neither.
         if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
     }
-    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32) -> [f32; 2] { self.city.push_wheels(x, y, z, under, radius) }
-    fn bridge(&self, x: f32, y: f32, z: f32) -> bool { self.city.bridge(x, y, z) }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32, over: &[u64]) -> [f32; 2] { self.city.push_wheels(x, y, z, under, radius, over) }
+    fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.city.over(z, circles, before, deep) }
+    fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.city.roof_of(x, y, over) }
+    fn bridge(&self, x: f32, y: f32, z: f32) -> Option<[f32; 3]> { self.city.bridge(x, y, z) }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
     fn headroom(&self, x: f32, y: f32, z: f32, radius: f32) -> Option<f32> { self.city.headroom(x, y, z, radius) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.city.hanging_top(x, y, z) }
@@ -410,7 +412,7 @@ impl Drop {
         } else if let Some(m) = self.life.take_car(self.player.pos, 4.5) {
             // A car from here, and it stays one across a border.
             self.player.right_seat = self.city.cell(self.key_at(m.pos[0], m.pos[1])).is_some_and(|c| c.left);
-            self.player.enter(Car { pos: m.pos, heading: m.heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: m.phase, paint: m.paint, kind: m.kind as u8 });
+            self.player.enter(Car { pos: m.pos, heading: m.heading, pitch: m.pitch, roll: 0.0, speed: 0.0, steer: 0.0, wheel: m.phase, paint: m.paint, kind: m.kind as u8 });
         }
     }
 

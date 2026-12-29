@@ -30,12 +30,14 @@ pub(crate) const LOW: f32 = STEP - 0.1;
 
 /// Who asks for room: how high a wall has to be to stop them, how wide they are, and whether water stops them.
 #[derive(Clone, Copy)]
-struct Who {
+struct Who<'a> {
     floor: f32,
     r: f32,
     damp: bool,
     /// What has its top at most this high is below them, unless it is a house: their feet and half a metre, or how high a car is carried here.
     under: f32,
+    /// What a car is over, and is not stopped by, see `City::over`.
+    over: &'a [u64],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -73,6 +75,8 @@ struct Slot {
     widest: f32,
     /// Is there anything with a lower edge in the air?
     hanging: bool,
+    /// Is there anything that is lower than a house to whoever is above it?
+    low: bool,
     banks: Vec<Bank>,
     bank_bins: Bins,
 }
@@ -109,6 +113,7 @@ impl Slot {
             wall_bins: Bins::build(&wall_lines, false),
             body_bins: Bins::build(&bodies, true),
             hanging: cell.buildings.iter().any(|b| b.from > 0.0),
+            low: cell.buildings.iter().any(|b| matches!(b.stop, Stop::Wall | Stop::Head)),
             widest: cell.paths.iter().map(|p| p.half_width).fold(0.0, f32::max),
             piece_bins,
             paths,
@@ -120,6 +125,10 @@ impl Slot {
             banks,
             bank_bins,
         }
+    }
+    /// One of its buildings, by a number that no other block has.
+    fn id(&self, building: u32) -> u64 {
+        (self.cell.key.cx as u64 & 0xffff) << 48 | (self.cell.key.cy as u64 & 0xffff) << 32 | u64::from(building)
     }
     #[inline]
     fn holds(&self, x: f32, y: f32) -> bool {
@@ -134,16 +143,16 @@ impl Slot {
     fn solid_at(&self, p: F2, who: Who) -> Option<u32> {
         self.body_bins.point(p).iter().copied().find(|&k| {
             let b = &self.cell.buildings[k as usize];
-            who.meets(b.stop, b.base + b.from, b.base + b.height) && inside(&b.rings, p[0], p[1])
+            who.meets(b.stop, b.base + b.from, b.base + b.height) && !who.over.contains(&self.id(k)) && inside(&b.rings, p[0], p[1])
         })
     }
     /// Is this wall in the way of whoever steps over nothing higher than `floor`?
     #[inline]
     fn stops(&self, w: &Wall, who: Who) -> bool {
-        who.meets(w.stop, w.low, w.top)
+        who.meets(w.stop, w.low, w.top) && !who.over.contains(&self.id(w.building))
     }
 }
-impl Who {
+impl Who<'_> {
     /// Are they stopped by something with this lower edge and this top?
     #[inline]
     fn meets(&self, stop: Stop, low: f32, top: f32) -> bool {
@@ -268,23 +277,26 @@ impl City {
 
     /// What a foot at height `z` stands on: terrain, road, pavement, water, or the deck of a bridge it can step on to.
     pub fn surface(&self, x: f32, y: f32, z: f32) -> Option<f32> {
-        self.stood_upon(x, y, z, true)
+        self.stood_upon(x, y, z, true).map(|s| s.0)
     }
     /// The same for a tyre: it finds no deck that is for people on foot.
     pub fn under_wheels(&self, x: f32, y: f32, z: f32) -> Option<f32> {
-        self.stood_upon(x, y, z, false)
+        self.stood_upon(x, y, z, false).map(|s| s.0)
     }
-    /// Is it a bridge that carries a tyre here? A street and its kerbs lie at most 0.2 m above the ground.
-    pub fn bridge(&self, x: f32, y: f32, z: f32) -> bool {
-        self.under_wheels(x, y, z).zip(self.ground(x, y)).is_some_and(|(deck, ground)| deck > ground + 0.3)
+    /// The bridge that carries a tyre here: how high it is, and how much it climbs to the east and to the north. A street and its kerbs
+    /// lie at most 0.2 m above the ground.
+    pub fn bridge(&self, x: f32, y: f32, z: f32) -> Option<[f32; 3]> {
+        let (deck, [east, north]) = self.stood_upon(x, y, z, false)?;
+        (deck > self.ground(x, y)? + 0.3).then_some([deck, east, north])
     }
-    fn stood_upon(&self, x: f32, y: f32, z: f32, on_foot: bool) -> Option<f32> {
+    /// How high that is, and how much the bridge climbs to the east and to the north if it is the deck of one.
+    fn stood_upon(&self, x: f32, y: f32, z: f32, on_foot: bool) -> Option<(f32, [f32; 2])> {
         let ground = self.ground(x, y)?;
         let reach = 22.0;
         let mut best = ground;
         let (mut on_road, mut on_kerb) = (false, false);
         // Decks beside which the place lies, and those it only is near the end of.
-        let (mut deck, mut end) = (f32::MIN, f32::MIN);
+        let (mut deck, mut end) = ((f32::MIN, [0.0; 2]), (f32::MIN, [0.0; 2]));
         for s in &self.slots {
             s.piece_bins.near([x - reach, y - reach], [x + reach, y + reach], |k| {
                 let (r, i) = s.pieces[k as usize];
@@ -302,7 +314,11 @@ impl City {
                     let top = height + ROAD_LIFT + if on { 0.0 } else { KERB_HEIGHT };
                     if top <= z + 0.6 {
                         let to = if t > 0.0 && t < 1.0 { &mut deck } else { &mut end };
-                        *to = to.max(top);
+                        if top > to.0 {
+                            let e = [b[0] - a[0], b[1] - a[1]];
+                            let by = (b[2] - a[2]) / (e[0] * e[0] + e[1] * e[1]).max(1e-6);
+                            *to = (top, [e[0] * by, e[1] * by]);
+                        }
                     }
                 } else if on {
                     on_road = true;
@@ -313,7 +329,7 @@ impl City {
             });
         }
         // As drawn: what is for people on foot gives way to the other streets.
-        let street = deck.max(end);
+        let street = deck.0.max(end.0);
         for s in &self.slots {
             let reach = s.widest;
             s.path_bins.near([x - reach, y - reach], [x + reach, y + reach], |k| {
@@ -329,7 +345,7 @@ impl City {
                     // One a little higher than feet can step would only be in the way, where two flights part.
                     if on_foot && top <= z + STEP_UP && (top - street).abs() > 0.5 {
                         let to = if t > 0.0 && t < 1.0 { &mut deck } else { &mut end };
-                        *to = to.max(top);
+                        to.0 = to.0.max(top);
                     }
                 } else if (street - ground).abs() > 0.5 {
                     on_kerb = true;
@@ -345,10 +361,10 @@ impl City {
             best = water
         }
         // On a ramp the end of the next piece is higher, but its slope only starts there.
-        if deck == f32::MIN || end > deck + 1.0 {
-            deck = deck.max(end);
+        if deck.0 == f32::MIN || end.0 > deck.0 + 1.0 {
+            deck = end;
         }
-        Some(best.max(deck))
+        Some((best.max(deck.0), deck.1))
     }
 
     /// Height of the roof above a point inside a footprint, in the same z as everything else. What hangs so high that one
@@ -405,24 +421,66 @@ impl City {
     /// Nearest place where a circle with its feet at `z` is clear of every wall that rises more than 0.5 m above `z`,
     /// and of water: shores count as low walls, and so do the sides of a bridge over water for someone on it.
     pub fn push_out(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
-        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), z + STEP)
+        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), z + STEP, &[])
     }
     /// The same for one of the circles of a car, `z` being the height of its middle and `under` the height at which its wheels carry it here.
     /// What is lower than a house stops the circle by that: a bus on a slope would have its front over a low wall before its middle has come
-    /// down to it, and what is wholly below a bridge is not in the way of a car whose end reaches out over the edge.
-    pub fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32) -> [f32; 2] {
-        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), under)
+    /// down to it, and what is wholly below a bridge is not in the way of a car whose end reaches out over the edge. What it is `over`
+    /// does not stop it either: it stands on that, or an end of it hangs down there, and it would be put aside by as much as it is over it.
+    pub fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32, over: &[u64]) -> [f32; 2] {
+        self.push(x, y, z, radius, self.slots.iter().any(|s| s.cell.has_water()), under, over)
+    }
+    /// What a car is over, of all that is lower than a house: its middle is at `z`, and each of its circles is told as where it is, how
+    /// high the wheels carry it there and its radius. That is what does not reach up to one of them, and what it was over `before` as long
+    /// as one of them is above it, until its middle is as far below that roof as it has to be for a house to stop it, or however `deep` it
+    /// is. Whoever has run into a wall is not over it.
+    pub fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> {
+        let mut over = Vec::new();
+        for s in self.slots.iter().filter(|s| s.low) {
+            for &[x, y, under, r] in circles {
+                let mut take = |k: u32, here: &dyn Fn(&Building, f32) -> bool| {
+                    let b = &s.cell.buildings[k as usize];
+                    // Under what hangs one is not over it.
+                    let below = b.stop == Stop::Wall || b.stop == Stop::Head && b.base + b.from < z + STEP + HEAD;
+                    let (id, top) = (s.id(k), b.base + b.height);
+                    let still = before.contains(&id) && (deep || top <= z + STEP);
+                    // Who only touches it stands beside it. But once over it, it is so until nothing of it is above it: a wall never
+                    // begins to stop a car that is in it.
+                    let r = if still { r } else { r - 0.05 };
+                    if below && (top <= under || still) && !over.contains(&id) && here(b, r) {
+                        over.push(id);
+                    }
+                };
+                s.body_bins.point([x, y]).iter().for_each(|&k| take(k, &|b, _| inside(&b.rings, x, y)));
+                s.wall_bins.near([x - r, y - r], [x + r, y + r], |k| {
+                    let w = &s.walls[k as usize];
+                    take(w.building, &|_, r| dist2([x, y], closest([x, y], w.a, w.b).0) < r * r);
+                    true
+                });
+            }
+        }
+        over
+    }
+    /// Highest roof here of what a car is `over`: its wheels stand on it, however far below it they come from.
+    pub fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> {
+        if over.is_empty() {
+            return None;
+        }
+        let slots = self.slots.iter().filter(|s| s.low);
+        let here = slots.flat_map(|s| s.body_bins.point([x, y]).iter().map(move |&k| (s.id(k), &s.cell.buildings[k as usize])));
+        let tops = here.filter(|(id, b)| over.contains(id) && inside(&b.rings, x, y)).map(|(_, b)| b.base + b.height);
+        tops.max_by(f32::total_cmp)
     }
     /// The same for walls alone.
     pub fn push_walls(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
-        self.push(x, y, z, radius, false, z + STEP)
+        self.push(x, y, z, radius, false, z + STEP, &[])
     }
-    fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32) -> [f32; 2] {
+    fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32, over: &[u64]) -> [f32; 2] {
         let p = [x, y];
         if !(x.is_finite() && y.is_finite() && z.is_finite() && under.is_finite() && radius.is_finite()) {
             return p;
         }
-        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under };
+        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under, over };
         if self.free(p, who) {
             return p;
         }
