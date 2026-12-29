@@ -70,6 +70,14 @@ impl Bins {
         let k = (j * self.nx + i) as usize;
         &self.items[self.start[k] as usize..self.start[k + 1] as usize]
     }
+    /// The same bins as numbers, for `list`.
+    pub fn numbers(&self, lo: F2, hi: F2) -> impl Iterator<Item = u32> + use<> {
+        let ([i0, j0, i1, j1], nx) = (self.span(lo, hi).unwrap_or([0, 0, -1, -1]), self.nx);
+        (j0..=j1).flat_map(move |j| (i0..=i1).map(move |i| (j * nx + i) as u32))
+    }
+    pub fn list(&self, bin: u32) -> &[u32] {
+        &self.items[self.start[bin as usize] as usize..self.start[bin as usize + 1] as usize]
+    }
     #[inline]
     pub fn point(&self, p: F2) -> &[u32] {
         self.span(p, p).map_or(&[], |s| self.at(s[0], s[1]))

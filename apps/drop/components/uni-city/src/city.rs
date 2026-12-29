@@ -1,4 +1,4 @@
-//! The loaded cells and the questions asked of them every frame. None of the queries allocates.
+//! The loaded cells and the questions asked of them every frame. Only `over` and looking for room beside many walls allocate.
 use crate::ground::{Grid, SIDE};
 use crate::index::{Bins, F2, closest, dist2};
 use crate::parse::{across, clear_of, extent, ground_of};
@@ -7,7 +7,7 @@ use crate::props::Crossing;
 use crate::streets::Way;
 use crate::water::{Bank, FREEBOARD, banks};
 use crate::{Building, Cell, CellKey, KERB_HEIGHT, PAVEMENT_WIDTH, ROAD_LIFT, Road, Stop, together};
-use std::collections::HashMap;
+use std::{cell::Cell as Kept, collections::HashMap};
 
 /// How far inside a new cell its ground is bent to meet a neighbour already loaded, metres.
 const BLEND: f32 = 64.0;
@@ -37,12 +37,54 @@ struct Who<'a> {
     /// What has its top at most this high is below them, unless it is a house: their feet and half a metre, or how high a car is carried here.
     under: f32,
     /// What a car is over, and is not stopped by, see `City::over`.
-    over: &'a [u64],
+    over: &'a Told<'a>,
 }
 
-/// Is it in a list that `City::over` has made? Those rise.
-fn told(over: &[u64], id: u64) -> bool {
-    over.binary_search(&id).is_ok()
+/// A list that `City::over` has made. Its numbers rise.
+struct Told<'a> {
+    list: &'a [u64],
+    /// How many of them are lower than what was asked about last. What is asked about mostly rises too, so one goes on from there.
+    lower: Kept<usize>,
+}
+impl<'a> Told<'a> {
+    fn new(list: &'a [u64]) -> Self {
+        Self { list, lower: Kept::new(0) }
+    }
+    #[inline]
+    fn has(&self, id: u64) -> bool {
+        const STEPS: usize = 8;
+        let from = self.lower.get();
+        let on = self.list[from..].iter().take(STEPS).take_while(|&&o| o < id).count();
+        let far = on == STEPS || from > 0 && self.list[from - 1] >= id;
+        let n = if far { self.list.partition_point(|&o| o < id) } else { from + on };
+        self.lower.set(n);
+        self.list.get(n) == Some(&id)
+    }
+}
+
+/// For whoever looks for room, and so asks about hundreds of places close to each other.
+#[derive(Default)]
+struct Asked {
+    /// Of what lies in a bin, all that stops them, gone through when it is first asked for: block, whether it is walls, bin. In a pile of
+    /// parts most of it is what a car is over.
+    bins: Vec<(usize, bool, u32, Vec<u32>)>,
+    /// What was in the way last, the latest first: block, whether it is a wall, its number. The next place is mostly blocked by one of them.
+    last: Vec<(usize, bool, u32)>,
+}
+impl Asked {
+    /// So many bins at most, then it begins anew: a search that goes far does not come back.
+    const BINS: usize = 64;
+    const LAST: usize = 16;
+    fn list(&mut self, slot: usize, wall: bool, bin: u32, make: impl FnOnce() -> Vec<u32>) -> &[u32] {
+        let at = self.bins.iter().rposition(|b| (b.0, b.1, b.2) == (slot, wall, bin)).unwrap_or_else(|| {
+            if self.bins.len() == Self::BINS {
+                self.bins.clear();
+            }
+            self.bins.push((slot, wall, bin, make()));
+            self.bins.len() - 1
+        });
+        &self.bins[at].3
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -146,15 +188,16 @@ impl Slot {
         if self.cell.has_water() && self.holds(x, y) { self.cell.water(x, y) } else { None }
     }
     fn solid_at(&self, p: F2, who: Who) -> Option<u32> {
-        self.body_bins.point(p).iter().copied().find(|&k| {
-            let b = &self.cell.buildings[k as usize];
-            who.meets(b.stop, b.base + b.from, b.base + b.height) && !told(who.over, self.id(k)) && inside(&b.rings, p[0], p[1])
-        })
+        self.body_bins.point(p).iter().copied().find(|&k| self.solid(k, who) && inside(&self.cell.buildings[k as usize].rings, p[0], p[1]))
+    }
+    fn solid(&self, k: u32, who: Who) -> bool {
+        let b = &self.cell.buildings[k as usize];
+        who.meets(b.stop, b.base + b.from, b.base + b.height) && !who.over.has(self.id(k))
     }
     /// Is this wall in the way of whoever steps over nothing higher than `floor`?
     #[inline]
     fn stops(&self, w: &Wall, who: Who) -> bool {
-        who.meets(w.stop, w.low, w.top) && !told(who.over, self.id(w.building))
+        who.meets(w.stop, w.low, w.top) && !who.over.has(self.id(w.building))
     }
 }
 impl Who<'_> {
@@ -429,43 +472,43 @@ impl City {
     /// as one of them is above it, until its middle is as far below that roof as it has to be for a house to stop it, or however `deep` it
     /// is. Whoever has run into a wall is not over it.
     pub fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> {
-        let mut over: Vec<u64> = Vec::new();
+        let (mut over, before) = (Vec::new(), Told::new(before));
         for s in self.slots.iter().filter(|s| s.low) {
+            // One bit for each building: mostly every circle is over the same ones, and once found nothing more is asked about them.
+            let mut found = vec![0u64; s.cell.buildings.len().div_ceil(64)];
             for &[x, y, under, r] in circles {
-                let mut take = |k: u32, here: &dyn Fn(&Building, f32) -> bool| {
-                    let b = &s.cell.buildings[k as usize];
+                let mut take = |k: u32, stop: Stop, [low, top]: [f32; 2], here: &dyn Fn(f32) -> bool| {
+                    let (word, bit) = (k as usize / 64, 1 << (k % 64));
+                    if found[word] & bit != 0 {
+                        return;
+                    }
                     // Under what hangs one is not over it.
-                    let below = b.stop == Stop::Wall || b.stop == Stop::Head && b.base + b.from < z + STEP + HEAD;
-                    let (id, top) = (s.id(k), b.base + b.height);
+                    let below = stop == Stop::Wall || stop == Stop::Head && low < z + STEP + HEAD;
                     let may = deep || top <= z + STEP;
                     // Whether it is here at all comes first: that is quicker told than what is in a long list.
-                    if !below || !(may || top <= under) || !here(b, r) {
-                        return false;
+                    if !below || !(may || top <= under) || !here(r) {
+                        return;
                     }
                     // Who only touches it stands beside it. But once over it, it is so until nothing of it is above it: a wall never
                     // begins to stop a car that is in it.
-                    let is = may && told(before, id) || top <= under && here(b, r - 0.05);
-                    if is {
-                        // Most come in the order of their numbers, so few have to make room.
-                        if let Err(at) = over.binary_search(&id) {
-                            over.insert(at, id);
-                        }
+                    if may && before.has(s.id(k)) || top <= under && here(r - 0.05) {
+                        found[word] |= bit;
                     }
-                    is
                 };
-                s.body_bins.point([x, y]).iter().for_each(|&k| {
-                    take(k, &|b, _| inside(&b.rings, x, y));
-                });
-                // Walls come building by building, and one of them is enough.
-                let mut last = None;
+                for &k in s.body_bins.point([x, y]) {
+                    let b = &s.cell.buildings[k as usize];
+                    take(k, b.stop, [b.base + b.from, b.base + b.height], &|_| inside(&b.rings, x, y));
+                }
                 s.wall_bins.near([x - r, y - r], [x + r, y + r], |k| {
                     let w = &s.walls[k as usize];
-                    if last != Some(w.building) && take(w.building, &|_, r| dist2([x, y], closest([x, y], w.a, w.b).0) < r * r) {
-                        last = Some(w.building);
-                    }
+                    take(w.building, w.stop, [w.low, w.top], &|r| dist2([x, y], closest([x, y], w.a, w.b).0) < r * r);
                     true
                 });
             }
+            // The numbers of a block follow each other, and none of another lies between them.
+            let at = over.partition_point(|&id| id < s.id(0));
+            let words = (0..).zip(&found).filter(|w| *w.1 != 0);
+            over.splice(at..at, words.flat_map(|(n, w)| (0..64).filter(move |bit| w >> bit & 1 != 0).map(move |bit| s.id(64 * n + bit))));
         }
         over
     }
@@ -474,12 +517,12 @@ impl City {
         if over.is_empty() {
             return None;
         }
-        let mut best = None;
+        let (mut best, over) = (None, Told::new(over));
         for s in self.slots.iter().filter(|s| s.low) {
             for &k in s.body_bins.point([x, y]) {
                 let b = &s.cell.buildings[k as usize];
                 let top = b.base + b.height;
-                if best.is_none_or(|best| top > best) && told(over, s.id(k)) && inside(&b.rings, x, y) {
+                if best.is_none_or(|best| top > best) && over.has(s.id(k)) && inside(&b.rings, x, y) {
                     best = Some(top);
                 }
             }
@@ -495,7 +538,7 @@ impl City {
         if !(x.is_finite() && y.is_finite() && z.is_finite() && under.is_finite() && radius.is_finite()) {
             return p;
         }
-        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under, over };
+        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under, over: &Told::new(over) };
         if self.free(p, who) {
             return p;
         }
@@ -518,10 +561,11 @@ impl City {
         }
         // No free place can be nearer than straight out of the nearest wall.
         let least = dist2(p, out).sqrt();
-        if let Some(q) = self.squeeze(p, who, least, shore) {
+        let mut asked = Asked::default();
+        if let Some(q) = self.squeeze(p, who, least, shore, &mut asked) {
             return q;
         }
-        self.search(p, who, least)
+        self.search(p, who, least, &mut asked)
     }
 
     fn free(&self, p: F2, who: Who) -> bool {
@@ -536,6 +580,39 @@ impl City {
                 })
             })
             && (!damp || self.dry(p, who))
+    }
+
+    /// The same answer as `free`, for whoever asks about many places. `asked` is for the same `who`, whose radius alone may change.
+    fn room(&self, p: F2, who: Who, asked: &mut Asked) -> bool {
+        let r = who.r;
+        let keep = (r - 1e-3).max(0.0);
+        let hit = |slot: usize, wall: bool, k: u32| {
+            let s = &self.slots[slot];
+            if wall {
+                let w = &s.walls[k as usize];
+                dist2(p, closest(p, w.a, w.b).0) < keep * keep
+            } else {
+                inside(&s.cell.buildings[k as usize].rings, p[0], p[1])
+            }
+        };
+        if let Some(at) = asked.last.iter().position(|&(slot, wall, k)| hit(slot, wall, k)) {
+            asked.last[..=at].rotate_right(1);
+            return false;
+        }
+        for (slot, s) in self.slots.iter().enumerate() {
+            for (wall, bins, lo, hi) in [(false, &s.body_bins, p, p), (true, &s.wall_bins, [p[0] - r, p[1] - r], [p[0] + r, p[1] + r])] {
+                for bin in bins.numbers(lo, hi) {
+                    let stops = |k: &u32| if wall { s.stops(&s.walls[*k as usize], who) } else { s.solid(*k, who) };
+                    let list = asked.list(slot, wall, bin, || bins.list(bin).iter().copied().filter(stops).collect());
+                    if let Some(&k) = list.iter().find(|&&k| hit(slot, wall, k)) {
+                        asked.last.truncate(Asked::LAST - 1);
+                        asked.last.insert(0, (slot, wall, k));
+                        return false;
+                    }
+                }
+            }
+        }
+        !who.damp || self.dry(p, who)
     }
 
     /// Clear of shores, and not about to step off a bridge into the water.
@@ -684,7 +761,7 @@ impl City {
     }
 
     /// Tries every place where the circle rests against one or two of the walls close by, and keeps the nearest free one.
-    fn squeeze(&self, p: F2, who: Who, least: f32, shore: Option<F2>) -> Option<F2> {
+    fn squeeze(&self, p: F2, who: Who, least: f32, shore: Option<F2>, asked: &mut Asked) -> Option<F2> {
         let Who { floor, r, damp, .. } = who;
         let reach = least + 2.0 * r + 2.0;
         let enough = (least - 0.01).max(0.0).powi(2);
@@ -697,10 +774,7 @@ impl City {
                     return true;
                 }
                 let d = dist2(p, closest(p, a, b).0);
-                if d > reach * reach || found[..n].iter().any(|f| f.1 == a && f.2 == b) {
-                    return true;
-                }
-                if n == MOST && d >= found[n - 1].0 {
+                if d > reach * reach || n == MOST && d >= found[n - 1].0 || found[..n].iter().any(|f| f.1 == a && f.2 == b) {
                     return true;
                 }
                 if n < MOST {
@@ -732,7 +806,7 @@ impl City {
         let mut offer = |q: F2| {
             let d = dist2(p, q);
             // Nearly parallel walls cross far away, where nothing that was looked at counts.
-            if d >= enough && d <= reach * reach && best.is_none_or(|b| d < b.0) && self.free(q, Who { r: r - SLACK, ..who }) {
+            if d >= enough && d <= reach * reach && best.is_none_or(|b| d < b.0) && self.room(q, Who { r: r - SLACK, ..who }, asked) {
                 best = Some((d, q));
             }
         };
@@ -771,19 +845,19 @@ impl City {
     }
 
     /// Widening rings, for starts deep inside a row of touching buildings.
-    fn search(&self, p: F2, who: Who, least: f32) -> F2 {
+    fn search(&self, p: F2, who: Who, least: f32, asked: &mut Asked) -> F2 {
         let (mut near, mut far) = (0.0, least.max(0.1));
         while far < 2000.0 {
             let n = ((far * 6.3 / 0.8) as usize).clamp(12, 240);
             for k in 0..n {
                 let (sin, cos) = (k as f32 / n as f32 * core::f32::consts::TAU).sin_cos();
-                if !self.free([p[0] + cos * far, p[1] + sin * far], who) {
+                if !self.room([p[0] + cos * far, p[1] + sin * far], who, asked) {
                     continue;
                 }
                 let (mut lo, mut hi) = (near, far);
                 for _ in 0..12 {
                     let mid = 0.5 * (lo + hi);
-                    if self.free([p[0] + cos * mid, p[1] + sin * mid], who) { hi = mid } else { lo = mid }
+                    if self.room([p[0] + cos * mid, p[1] + sin * mid], who, asked) { hi = mid } else { lo = mid }
                 }
                 return [p[0] + cos * hi, p[1] + sin * hi];
             }

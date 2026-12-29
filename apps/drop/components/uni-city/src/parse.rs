@@ -195,9 +195,10 @@ struct Part {
 }
 /// Nobody walks or drives below a part that hangs lower than this.
 const CLEAR: f32 = 2.5;
-/// How many corners the parts of buildings may have in one square of the search, `BIN` metres wide: each part counts with all of its own
-/// in every square that the box around it touches. Whoever drives above them asks about each of them many times in a picture. The
-/// fullest square found on a map so far has 2,995 (the cathedral of Strasbourg, which has 1,470 or more wherever one is dropped in).
+/// How many corners the parts of buildings may have in one square of the search, `BIN` metres wide: each part counts with all of its own,
+/// and with four at least, in every square that the box around it touches. Whoever drives above them asks about each of them many times in
+/// a picture, about its corners and about the part itself. The fullest square found on a map so far has 2,995 (the cathedral of
+/// Strasbourg, which has 1,470 or more wherever one is dropped in).
 const PILE: u32 = 4_000;
 /// Squares from the middle of a block to the edge of the count. What lies further out counts there.
 const HALF: i32 = 64;
@@ -859,7 +860,7 @@ impl Shapes {
         // Counted from where the frame begins, so that two blocks have the same squares.
         let at = move |v: f32, k: usize| ((v / BIN).floor() as i32 - (here[k] / BIN).floor() as i32 + HALF).clamp(0, 2 * HALF - 1);
         s.parts.iter().map(|p| &p.rings).chain((s.from > 0.0).then_some(&s.rings)).flat_map(move |rings| {
-            let ((a, b), n) = (extent(&rings[0]), rings.iter().map(Vec::len).sum::<usize>() as u32);
+            let ((a, b), n) = (extent(&rings[0]), rings.iter().map(Vec::len).sum::<usize>().max(4) as u32);
             (at(a[1], 1)..=at(b[1], 1)).flat_map(move |j| (at(a[0], 0)..=at(b[0], 0)).map(move |i| ((j * 2 * HALF + i) as usize, n)))
         })
     }

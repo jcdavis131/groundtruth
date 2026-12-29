@@ -729,13 +729,41 @@ fn a_building_of_too_many_corners_in_one_place_is_one_block() {
         of_parts(&read(&[house([1.0, 11.0], [1.0, 11.0], Some(20.0), parts, true)]))
     };
     assert_eq!((stars(20), stars(21)), (20, 0));
-    // A house that begins above the ground counts too, and stands on it where that is too much.
-    let hung = |n: usize| {
+    // Whoever has three counts as four: asking about a part is work of its own.
+    let ring = |n: usize| -> Value {
+        let corners = [[1.0, 1.0], [5.0, 1.0], [5.0, 4.0], [3.0, 5.0], [1.0, 4.0]];
+        corners[..n].iter().chain(&corners[..1]).map(|p| json!(frame().to_geo(*p))).collect()
+    };
+    let mix = |of: &[(usize, usize)]| {
+        let parts = of.iter().flat_map(|&(n, corners)| (0..n).map(move |k| (k, corners)));
+        let parts: Value = parts.map(|(k, corners)| json!({"rings": [ring(corners)], "fromM": 0.0, "heightM": 3.0 + 0.01 * k as f64})).collect();
+        house([0.0, 6.0], [0.0, 6.0], Some(20.0), parts, true)
+    };
+    let mixed = |of: &[(usize, usize)]| of_parts(&read(&[mix(of)]));
+    assert_eq!((mixed(&[(1000, 3)]), mixed(&[(1001, 3)])), (1000, 0));
+    // One corner too many is too many.
+    assert_eq!((mixed(&[(999, 4), (1, 3)]), mixed(&[(999, 4), (1, 5)])), (1000, 0));
+    assert_eq!(of_parts(&read(&[mix(&[(999, 4), (1, 5)]), piled(7, [7.0, 1.0])])), 7, "and takes nothing from the others");
+    // A house that begins above the ground counts too, and stands on it where that is too much, whichever of the two is told first.
+    let hung = |n: usize, first: bool| {
         let mut b = house([0.5, 6.5], [0.5, 6.5], Some(9.0), json!([]), false);
         b["fromM"] = json!(4.0);
-        read(&[piled(n, [1.0, 1.0]), b]).buildings.last().map(|b| (b.part, b.from, b.height, b.stop))
+        let all = if first { [b, piled(n, [1.0, 1.0])] } else { [piled(n, [1.0, 1.0]), b] };
+        let cell = read(&all);
+        assert_eq!(of_parts(&cell), if n < 1000 { n } else { 0 }, "{n} {first}");
+        if first { cell.buildings.first() } else { cell.buildings.last() }.map(|b| (b.part, b.from, b.height, b.stop))
     };
-    assert_eq!((hung(999), hung(1000)), (Some((false, 4.0, 9.0, Stop::Head)), Some((false, 0.0, 9.0, Stop::House))));
+    for first in [false, true] {
+        assert_eq!((hung(999, first), hung(1000, first)), (Some((false, 4.0, 9.0, Stop::Head)), Some((false, 0.0, 9.0, Stop::House))), "{first}");
+    }
+    // So it does if it has the parts itself. One that stands on the ground does not, also where its parts are not all of it.
+    let own = |n: usize, from: f64, cover: bool| {
+        let mut b = house([0.0, 6.0], [0.0, 6.0], Some(20.0), pile(n, [1.0, 1.0]), cover);
+        b["fromM"] = json!(from);
+        of_parts(&read(&[b]))
+    };
+    assert_eq!((own(999, 2.0, false), own(1000, 2.0, false)), (999, 0));
+    assert_eq!((own(1000, 0.0, false), own(1001, 0.0, false)), (1000, 0));
 }
 /// Buildings that are too much only together are each one block, whichever comes first, and one that is too much alone takes nothing from
 /// the others. What does not touch the same square keeps its parts, on every side of it.
@@ -768,6 +796,26 @@ fn many_parts_of_several_buildings_count_together() {
     for to in [[-940.0, 0.0], [940.0, 0.0], [0.0, -940.0], [0.0, 940.0]] {
         assert_eq!([1000, 1001].map(|n| of_parts(&read(&[far(n, to), piled(1000, [1.0, 1.0])]))), [2000, 1000], "{to:?}");
     }
+}
+/// The squares begin where one was dropped in, wherever in the block that is, so that they are the same in every block.
+#[test]
+fn the_squares_begin_where_one_was_dropped_in() {
+    let [lat, lon] = key().centre();
+    let to = Frame::new(lat, lon).to_geo([17.0, -41.0]);
+    let dropped = Frame::new(to[1], to[0]);
+    // In squares from there both are in one, in squares from the middle of the block they are not.
+    let at = |[x, y]: [f64; 2], n: usize| {
+        let ring =
+            |r: f64, w: f64| -> Value { [[-r, -r], [w, -r], [w, w], [-r, w], [-r, -r]].iter().map(|p| json!(dropped.to_geo([x + p[0], y + p[1]]))).collect() };
+        let parts: Value = (0..n).map(|k| json!({"rings": [ring(0.0, 4.0)], "fromM": 0.0, "heightM": 3.0 + 0.01 * k as f64})).collect();
+        json!({"id": "osm:way:7", "rings": [ring(1.0, 5.0)], "heightM": 20.0, "heightSource": "published", "parts": parts, "partsCover": true})
+    };
+    let parts = |a: [f64; 2], b: [f64; 2]| {
+        let text = reply(&[at(a, 700), at(b, 301)], &[]);
+        of_parts(&parse_cell(&mut Frame::new(to[1], to[0]), key(), text.as_bytes(), None).expect("a cell"))
+    };
+    assert_eq!((parts([1.0, 1.0], [7.0, 1.0]), parts([1.0, 1.0], [1.0, 7.0])), (0, 0));
+    assert_eq!((parts([1.0, 1.0], [13.0, 1.0]), parts([1.0, 1.0], [1.0, 13.0])), (1001, 1001));
 }
 /// A building over the border that is too much is a block for the streets of the next block as well: they are as wide in both.
 #[test]
@@ -893,6 +941,9 @@ fn what_a_car_is_over_does_not_stop_it_and_a_wall_that_it_ran_into_does() {
     // The numbers rise, also when the second is met first, and none is told twice.
     let met = |a: f32, b: f32| city.over(9.0, &[[a, 10.0, 9.0, 1.0], [b, 10.0, 9.0, 1.0], [a, 10.0, 9.0, 1.0]], &[], true);
     assert!(both[0] < both[1] && met(30.0, 10.0) == both && met(10.0, 30.0) == both, "{:?}", met(30.0, 10.0));
+    // Over the second alone, the first is in its way as before.
+    let second = &both[1..];
+    assert!(push(10.0, second) != [10.0, 10.0] && push(30.0, second) == [30.0, 10.0] && roof(10.0, second).is_none(), "{:?}", push(10.0, second));
     // The first building of the next block has a number of its own.
     let next = CellKey { cx: key().cx + 1, ..key() };
     let far = house([560.0, 580.0], [0.0, 20.0], Some(3.0), json!([part([560.0, 580.0], [0.0, 20.0], 0.0, 3.0)]), true);
@@ -914,4 +965,169 @@ fn what_a_car_is_over_does_not_stop_it_and_a_wall_that_it_ran_into_does() {
         let both = tower.over(8.0, &[[10.0, 10.0, 8.0, 1.0]], &[], true);
         assert_eq!((both.len(), tower.roof_of(10.0, 10.0, &both)), (2, Some(8.0)), "one on top of the other");
     }
+}
+
+fn dice(seed: u32) -> impl FnMut() -> f32 {
+    let mut a = seed;
+    move || {
+        a = a.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (a >> 8) as f32 / (1 << 24) as f32
+    }
+}
+/// Is there room here for a circle of a car, and is there none nearer to where it began?
+fn is_nearest(city: &City, p: [f32; 2], z: [f32; 2], r: f32, over: &[u64]) -> Result<(), String> {
+    let push = |p: [f32; 2]| city.push_wheels(p[0], p[1], z[0], z[1], r, over);
+    let q = push(p);
+    if push(q) != q {
+        return Err(format!("{p:?} is put to {q:?}, and from there to {:?}", push(q)));
+    }
+    let far = (q[0] - p[0]).hypot(q[1] - p[1]);
+    for k in 1..(far / 0.1) as i32 {
+        let (d, n) = (k as f32 * 0.1, 8 + 8 * k);
+        for i in 0..n {
+            let (sin, cos) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+            let s = [p[0] + d * cos, p[1] + d * sin];
+            if push(s) == s {
+                return Err(format!("{p:?} is put {far} m to {q:?}, but {s:?} is only {d} m from it"));
+            }
+        }
+    }
+    Ok(())
+}
+/// All that a car is over is told, however many there are, and is found again in a long list.
+#[test]
+fn a_car_over_a_hundred_parts_is_over_each_of_them() {
+    let row: Value = (0..100).map(|k| part([2.0 * k as f64, 2.0 * k as f64 + 2.0], [0.0, 2.0], 0.0, 1.0 + 0.01 * k as f64)).collect();
+    let city = alone(&read(&[house([0.0, 200.0], [0.0, 2.0], Some(9.0), row, true)]));
+    let ends: Vec<[f32; 4]> = (0..100).map(|k| [2.0 * k as f32 + 1.0, 1.0, 3.0, 0.5]).collect();
+    let all = city.over(3.0, &ends, &[], true);
+    assert!(all.len() == 100 && all.is_sorted_by(|a, b| a < b), "{all:?}");
+    for (k, end) in ends.iter().enumerate() {
+        assert_eq!(city.over(3.0, &[*end], &[], true), all[k..=k], "{k}");
+    }
+    // Twenty in one place, of which only the first and the last are higher than the car is carried here: from the one to the other is far.
+    let pile: Value = (0..20).map(|k| part([0.0, 9.0], [0.0, 9.0], 0.0, if k % 19 == 0 { 3.0 } else { 1.0 } + 0.01 * k as f64)).collect();
+    let city = alone(&read(&[house([0.0, 9.0], [0.0, 9.0], Some(9.0), pile, true)]));
+    let all = city.over(4.0, &[[4.0, 4.0, 4.0, 1.0]], &[], true);
+    let push = |over: &[u64]| city.push_wheels(4.0, 4.0, 1.5, 1.5, 1.0, over) != [4.0, 4.0];
+    assert_eq!((all.len(), push(&all), push(&all[1..]), push(&all[..19]), push(&all[8..])), (20, false, true, true, true));
+}
+/// Whoever looks for room asks about hundreds of places, and mostly about the same few things around them. None of those may be forgotten
+/// on the way, of neither block, nor may what the car is over be in its way.
+#[test]
+fn a_car_among_many_parts_is_put_to_the_nearest_room() {
+    let edge = frame().to_local(key().bounds()[2], key().centre()[0])[0];
+    let mut dice = dice(7);
+    let mut of = |side: f64| {
+        let parts: Value = (0..60)
+            .map(|_| {
+                let [x, y, w, h, top] = [30.0, 40.0, 5.0, 5.0, 3.0].map(|v| dice() as f64 * v);
+                let x = if side < 0.0 { edge - x - w - 0.6 } else { edge + x };
+                part([x, x + w + 0.5], [y, y + h + 0.5], 0.0, 1.0 + top)
+            })
+            .collect();
+        house(if side < 0.0 { [edge - 40.0, edge] } else { [edge, edge + 40.0] }, [0.0, 50.0], Some(9.0), parts, true)
+    };
+    let (west, east) = (of(-1.0), of(1.0));
+    let read = |b: &Value, key: CellKey| parse_cell(&mut frame(), key, reply(std::slice::from_ref(b), &[]).as_bytes(), None).expect("a cell");
+    let mut city = City::default();
+    city.add(read(&west, key()));
+    city.add(read(&east, CellKey { cx: key().cx + 1, cy: key().cy }));
+    assert_eq!(city.cells().map(of_parts).collect::<Vec<_>>(), [60, 60]);
+    let (mut put, mut above) = (0, 0);
+    for _ in 0..600 {
+        let p = [edge as f32 - 12.0 + 24.0 * dice(), 40.0 * dice()];
+        let (z, r) = (4.0 * dice(), 0.3 + 0.8 * dice());
+        let over = city.over(z, &[[p[0], p[1], z, r]], &[], false);
+        above += !over.is_empty() as u32;
+        put += (city.push_wheels(p[0], p[1], z, z, r, &over) != p) as u32;
+        is_nearest(&city, p, [z, z], r, &over).unwrap();
+    }
+    assert!(put > 100 && above > 100, "{put} {above}");
+    // Two piles close to the border: what was found in the one block is not asked for in the other. They have 44 walls, and up to 48 are looked at.
+    let mut near = |n: usize, side: f64| {
+        let parts: Value = (0..n)
+            .map(|_| {
+                let [x, y, w, h, top] = [7.0, 9.0, 2.0, 2.0, 3.0].map(|v| dice() as f64 * v);
+                let x = if side < 0.0 { edge - x - w - 0.6 } else { edge + x };
+                part([x, x + w + 0.5], [y, y + h + 0.5], 0.0, 1.0 + top)
+            })
+            .collect();
+        house(if side < 0.0 { [edge - 12.0, edge] } else { [edge, edge + 12.0] }, [0.0, 12.0], Some(9.0), parts, true)
+    };
+    let (west, east) = (near(8, -1.0), near(3, 1.0));
+    let two = |first: usize| {
+        let mut city = City::default();
+        for k in [first, 1 - first] {
+            city.add(read([&west, &east][k], CellKey { cx: key().cx + k as i32, cy: key().cy }));
+        }
+        city
+    };
+    let (city, other) = (two(0), two(1));
+    assert_eq!(city.cells().map(of_parts).collect::<Vec<_>>(), [8, 3]);
+    for k in 0..1200 {
+        // Some of them are lower than its wheels, and some it is over.
+        let (p, z, r) = ([edge as f32 - 6.0 + 12.0 * dice(), 12.0 * dice()], 3.0 * dice(), 0.3 + 0.8 * dice());
+        let city = [&city, &other][k % 2];
+        is_nearest(city, p, [z, z], r, &city.over(z, &[[p[0], p[1], z, r]], &[], false)).unwrap();
+    }
+    // Over parts of both, their numbers rise whichever block came first.
+    let over = |city: &City| city.over(9.0, &[[edge as f32, 6.0, 9.0, 12.0]], &[], true);
+    assert!(over(&city).len() == 11 && over(&city).is_sorted() && over(&city) == over(&other), "{:?} {:?}", over(&city), over(&other));
+}
+/// Of the walls around them only the nearest are looked at, and not those that were told first.
+#[test]
+fn many_small_things_further_off_do_not_hide_the_way_out() {
+    let small = (0..15).map(|k| part([2.4 + 0.3 * k as f64, 2.7 + 0.3 * k as f64], [9.0, 9.3], 0.0, 3.0));
+    // Straight out of the first of these two one stands in the second, so the way is round the corner.
+    let parts: Value = small.chain([part([0.0, 6.0], [0.0, 6.0], 0.0, 3.0), part([6.5, 7.5], [0.0, 8.0], 0.0, 3.0)]).collect();
+    let city = alone(&read(&[house([0.0, 10.0], [0.0, 10.0], Some(9.0), parts, true)]));
+    let q = city.push_wheels(5.6, 5.0, 0.0, 0.0, 0.9, &[]);
+    assert!(close(q, [5.6, 6.9]), "{q:?}");
+}
+/// The same from deep inside of a quarter without a gap, where all that is near is looked through many times over.
+#[test]
+fn the_way_out_of_a_quarter_is_found() {
+    let houses: Vec<Value> = (0..900)
+        .map(|k| {
+            let (x, y) = ((k % 30) as f64 * 4.0, (k / 30) as f64 * 4.0);
+            let mut b = house([x, x + 4.0], [y, y + 4.0], Some(6.0 + (k % 7) as f64), json!([]), false);
+            b["id"] = json!(format!("osm:way:{k}"));
+            b
+        })
+        .collect();
+    let city = alone(&read(&houses));
+    for p in [[60.0, 60.0], [50.0, 58.0], [71.0, 66.0], [30.0, 90.5]] {
+        let q = city.push_wheels(p[0], p[1], 0.0, 0.0, 0.9, &[]);
+        assert_eq!(city.push_wheels(q[0], q[1], 0.0, 0.0, 0.9, &[]), q, "{p:?}");
+        let (out, far) = ([p[0], p[1], 120.0 - p[0], 120.0 - p[1]].into_iter().fold(f32::MAX, f32::min) + 0.9, (q[0] - p[0]).hypot(q[1] - p[1]));
+        assert!(far > out - 0.01 && far < 1.1 * out, "{p:?} is put {far} m to {q:?}, and {out} m are enough");
+    }
+}
+/// A car that is wedged among as many parts as there may be asks for room in every picture. It once took seconds.
+#[test]
+fn a_car_in_the_fullest_place_there_may_be_is_not_long_in_finding_room() {
+    let slabs = |x: f64, y: f64| {
+        (0..1000).map(move |k| {
+            let (u, v, top) = (0.1 + 0.07 * (k % 7) as f64, 0.1 + 0.07 * (k / 7 % 7) as f64, 4.3 + 0.01 * (k / 49) as f64);
+            let along = |s: f64, u: f64| if s > 0.0 { [u, u + 3.0] } else { [-u - 3.0, -u] };
+            part(along(x, u), along(y, v), 0.0, top)
+        })
+    };
+    let parts: Value = [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]].into_iter().flat_map(|[x, y]| slabs(x, y)).collect();
+    let cell = read(&[house([-20.0, 20.0], [-20.0, 20.0], Some(20.0), parts, true)]);
+    assert_eq!(of_parts(&cell), 4000);
+    let (city, mut dice) = (alone(&cell), dice(3));
+    let begun = std::time::Instant::now();
+    let mut far = 0.0f32;
+    for _ in 0..200 {
+        let [x, y] = [3.0 * dice() - 1.5, 3.0 * dice() - 1.5];
+        // It is over about half of them.
+        let over = city.over(4.4, &[[x, y, 4.4, 0.9]], &[], false);
+        let q = city.push_wheels(x, y, 4.4, 4.4, 0.9, &over);
+        far = far.max((q[0] - x).hypot(q[1] - y));
+    }
+    let took = begun.elapsed().as_secs_f32();
+    println!("200 times out of the fullest place, {far:.1} m at most: {took:.2} s");
+    assert!(took < 2.0, "{took} s");
 }
