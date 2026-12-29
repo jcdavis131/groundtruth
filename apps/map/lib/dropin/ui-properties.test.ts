@@ -53,17 +53,17 @@ describe("tilePlan properties (aerial sizing)", () => {
   it("tiles are finite, non-negative, and bounded in count", () => {
     forAll(cell, (c) => {
       const plan = tilePlan(bounds(c), c.size, c.z);
-      return plan.length > 0 && plan.length <= 4096 && plan.every((t: any) =>
+      return plan.length > 0 && plan.length <= 4096 && plan.every((t) =>
         [t.left, t.top, t.width, t.height, t.lon, t.lat].every(Number.isFinite) && t.width >= 0 && t.height >= 0);
     });
   });
   it("tiles cover the square: first tile starts <=0, last ends >=size (within rounding)", () => {
     forAll(cell, (c) => {
       const plan = tilePlan(bounds(c), c.size, c.z);
-      const minLeft = Math.min(...plan.map((t: any) => t.left));
-      const maxRight = Math.max(...plan.map((t: any) => t.left + t.width));
-      const minTop = Math.min(...plan.map((t: any) => t.top));
-      const maxBottom = Math.max(...plan.map((t: any) => t.top + t.height));
+      const minLeft = Math.min(...plan.map((t) => t.left));
+      const maxRight = Math.max(...plan.map((t) => t.left + t.width));
+      const minTop = Math.min(...plan.map((t) => t.top));
+      const maxBottom = Math.max(...plan.map((t) => t.top + t.height));
       return minLeft <= 0 && maxRight >= c.size - 1 && minTop <= 0 && maxBottom >= c.size - 1;
     });
   });
@@ -73,7 +73,7 @@ describe("tilePlan properties (aerial sizing)", () => {
   it("tile centres lie within the cell bounds (antimeridian/pole edges included)", () => {
     forAll(cell, (c) => {
       const [w, s, e, n] = bounds(c);
-      return tilePlan([w, s, e, n], c.size, c.z).every((t: any) =>
+      return tilePlan([w, s, e, n], c.size, c.z).every((t) =>
         t.lon >= w - 0.05 && t.lon <= e + 0.05 && t.lat >= s - 0.05 && t.lat <= n + 0.05);
     });
   });
