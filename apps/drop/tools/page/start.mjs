@@ -13,7 +13,7 @@ const LOST = "The page did not start. Check the connection, then reload.";
 /** For tests that wait for the landing: the picture is drawn in software. */
 const LITTLE = { width: 480, height: 270 };
 const PLACE = "?lat=30.2672&lon=-97.7431";
-const LOOK = ["look.js", ...["gl", "glsl-common", "glsl-facade", "glsl-nature", "glsl-rest", "glsl-surface", "lamp", "maps", "mesh", "nature", "sky"].map((name) => `look/${name}.js`)];
+const LOOK = ["look.js", ...["gl", "glsl-common", "glsl-facade", "glsl-nature", "glsl-rest", "glsl-surface", "lamp", "maps", "mesh", "nature", "planter", "sky"].map((name) => `look/${name}.js`)];
 
 // What can become of a file.
 const missing = (res) => res.writeHead(404, { "content-security-policy": POLICY }).end("Not found");

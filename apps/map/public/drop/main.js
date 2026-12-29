@@ -8,6 +8,18 @@ const ABI = 3;
 /** Milliseconds of loading work in one picture while playing: a quarter of what the picture took without it, so that a slow device
  *  gets its blocks in time too. A piece is only begun within them, so it can take a little longer. */
 export const pieceMs = (ms) => Math.min(25, Math.max(4, ms / 4));
+/** Which drawing quality this machine gets. A coarse pointer or little memory is a phone: low, as before.
+ *  A capable desktop gets high, which no machine was ever given: sharper aerial photo, bigger shadow map,
+ *  more trees and lamps. The frame scaler still shrinks the picture if the machine cannot keep up.
+ *  `deviceMemory` is unknown outside Chromium; unknown is not little. A card that cannot hold a
+ *  4096 picture cannot hold the high photo or shadow map either, and one under 2048 not even medium's.
+ *  A software renderer (a virtual machine, a blocklisted card) is a weak machine however fine its
+ *  pointer is: high there is a slideshow, so it is capped at medium. */
+export function pickQuality({ coarse = false, deviceMemory = 8, maxTexture = 8192, renderer = "" } = {}) {
+  if (coarse || deviceMemory <= 4 || maxTexture < 2048) return "low";
+  if (maxTexture < 4096 || /swiftshader|llvmpipe|software|basic render/i.test(renderer)) return "medium";
+  return "high";
+}
 /** Replies of blocks given up half made: that many are held on to, for whoever turns round once more. */
 const HELD = 6;
 /** Milliseconds of a picture for the renderer's two small maps of the surroundings, which follow the player. */
@@ -246,6 +258,8 @@ export async function start({ search = location.search, wasm = null, createLook 
 
   const gl = view.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance" });
   if (!gl) return over("This browser cannot draw the city: it has no WebGL 2, or graphics are switched off in its settings.");
+  const debug = gl.getExtension("WEBGL_debug_renderer_info");
+  const quality = pickQuality({ coarse: matchMedia("(pointer: coarse)").matches, deviceMemory: navigator.deviceMemory ?? 8, maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE), renderer: debug ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : "" });
   // From the start: a picture lost without this is never given back.
   view.addEventListener("webglcontextlost", (event) => event.preventDefault());
 
@@ -253,7 +267,7 @@ export async function start({ search = location.search, wasm = null, createLook 
   let look;
   const newLook = () => {
     // The engine keeps every cell, so the renderer need not.
-    const made = createLook(gl, { quality: small ? "low" : "medium", reducedMotion: calm.matches, keep: false });
+    const made = createLook(gl, { quality, reducedMotion: calm.matches, keep: false });
     made.setModels(engine.models());
     made.setStars(engine.stars());
     return made;
@@ -542,7 +556,7 @@ export async function start({ search = location.search, wasm = null, createLook 
     cells.delete(cell.key);
   }
 
-  const [fullPhoto, farPhoto] = small ? [1024, 512] : [2048, 1024];
+  const [fullPhoto, farPhoto] = quality === "high" ? [4096, 1024] : quality === "medium" ? [2048, 1024] : [1024, 512];
   function stream(now) {
     for (const [cx, cy] of engine.toDrop()) {
       const cell = cells.get(`${cx},${cy}`);
@@ -1000,5 +1014,5 @@ export async function start({ search = location.search, wasm = null, createLook 
   if (gl.isContextLost()) dropped();
   run();
 
-  return { stats: () => ({ frames, scale: scaler.scale, width: view.width, height: view.height, cells: count("in"), arrived: arrival.over, live, facing, ...look.stats() }), status: () => engine.status(), input };
+  return { stats: () => ({ frames, quality, scale: scaler.scale, width: view.width, height: view.height, cells: count("in"), arrived: arrival.over, live, facing, ...look.stats() }), status: () => engine.status(), input };
 }
