@@ -1,7 +1,7 @@
 //! A flat bin index: which walls, footprints or street pieces are near a point.
 pub(crate) type F2 = [f32; 2];
 
-const BIN: f32 = 12.0;
+pub(crate) const BIN: f32 = 12.0;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Bins {

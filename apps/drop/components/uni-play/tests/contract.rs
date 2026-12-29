@@ -708,9 +708,12 @@ fn the_world_is_told_again_what_a_car_is_over() {
             p.step(&w, &Input { ahead: 0.5, side: 0.4, ..Default::default() }, 1.0 / 120.0);
             let (told, asked, circles) = (w.told.get(), w.asked.borrow(), w.circles.borrow());
             // Once more at the start: it may have been left on a roof.
+            // The numbers rise: what is firm and what it has sunk past are one list.
             let (firm, first) = (vec![told - 1, 77], told == 2);
-            let all = if first { firm.clone() } else { vec![told - 1, 77, 9] };
-            assert_eq!((&*w.before.borrow(), &*w.past.borrow()), (&firm, &all), "kind {kind}");
+            let all = if first { firm.clone() } else { vec![told - 1, 9, 77] };
+            // What it is firmly over now is not asked about a second time.
+            let past: Vec<u64> = all.iter().copied().filter(|&id| id != 77).collect();
+            assert_eq!((&*w.before.borrow(), &*w.past.borrow()), (&firm, &past), "kind {kind}");
             // What it has sunk past eases it away, and stops it no further.
             let (ease, rest) = asked.split_at(if first { 0 } else { circles.len() });
             assert!(ease.iter().all(|a| a.1 == firm) && rest.iter().all(|a| a.1 == all), "kind {kind}: {firm:?} {all:?} {asked:?}");
@@ -725,7 +728,7 @@ fn the_world_is_told_again_what_a_car_is_over() {
         p.step(&w, &Input::default(), 1.0 / 120.0);
         let asked = w.asked.borrow();
         let whole: Vec<_> = asked.iter().filter(|a| (a.0[3] - reach).abs() < 0.01).collect();
-        let ways = [vec![5, 77], vec![5, 77, 9]];
+        let ways = [vec![5, 77], vec![5, 9, 77]];
         assert!(whole.len() == 1 && whole[0].1 == ways[1] && asked.iter().all(|a| ways.contains(&a.1)), "kind {kind}: {whole:?} of {}", asked.len());
         // Pushed aside on a slope, it is asked about anew as high as it is there.
         let off = asked.iter().filter(|a| a.0[3] < 0.9 * reach).map(|([x, y, under, _], _)| (under - 0.25 - 0.1 * x - 0.1 * y).abs()).fold(0.0, f32::max);

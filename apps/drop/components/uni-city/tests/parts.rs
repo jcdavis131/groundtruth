@@ -691,6 +691,139 @@ fn very_many_parts_are_read_in_steps() {
     assert!(steps > 150, "{steps} steps");
 }
 
+/// Slabs of four corners that lie over each other, `n` of them, each a little higher than the last so that none is told twice.
+fn pile(n: usize, at: [f64; 2]) -> Value {
+    (0..n).map(|k| part([at[0], at[0] + 4.0], [at[1], at[1] + 4.0], 0.0, 3.0 + 0.01 * k as f64)).collect()
+}
+/// A building around such slabs. In squares of 12 m from where one was dropped in they lie in one if `at` is 1 to 7 more than that.
+fn piled(n: usize, at: [f64; 2]) -> Value {
+    house([at[0] - 1.0, at[0] + 5.0], [at[1] - 1.0, at[1] + 5.0], Some(20.0), pile(n, at), true)
+}
+fn of_parts(cell: &Cell) -> usize {
+    cell.buildings.iter().filter(|b| b.part).count()
+}
+/// Whoever drives above parts asks each of them many times in a picture, and that costs as much as it has corners. So only so many may lie
+/// in one place: a building with more is one block, as if it had none.
+#[test]
+fn a_building_of_too_many_corners_in_one_place_is_one_block() {
+    let (all, block) = (read(&[piled(1000, [1.0, 1.0])]), read(&[piled(1001, [1.0, 1.0])]));
+    assert_eq!((all.buildings.len(), of_parts(&all), noted(&all, "one block each")), (1000, 1000, false), "{:?}", all.notes);
+    assert_eq!((block.buildings.len(), noted(&block, "1 buildings are one block each")), (1, true), "{:?}", block.notes);
+    let b = &block.buildings[0];
+    assert_eq!((b.part, b.from, b.height, b.stop), (false, 0.0, 20.0, Stop::House));
+    // Its walls are those of the outline.
+    assert_eq!((alone(&block).inside_building(0.5, 0.5), alone(&all).inside_building(0.5, 0.5)), (Some(20.0), None));
+    // Few parts of many corners are as much, those of a courtyard among them.
+    let star = |corners: usize, r: f64| -> Value {
+        let mut ring: Vec<Value> = (0..corners)
+            .map(|k| {
+                let (a, r) = (std::f64::consts::TAU * k as f64 / corners as f64, r + (k % 2) as f64 * 0.4);
+                json!(frame().to_geo([6.0 + r * a.cos(), 6.0 + r * a.sin()]))
+            })
+            .collect();
+        ring.push(ring[0].clone());
+        json!(ring)
+    };
+    let stars = |n: usize| {
+        let parts: Value = (0..n).map(|k| json!({"rings": [star(140, 4.5), star(60, 3.0)], "fromM": 0.0, "heightM": 3.0 + 0.1 * k as f64})).collect();
+        of_parts(&read(&[house([1.0, 11.0], [1.0, 11.0], Some(20.0), parts, true)]))
+    };
+    assert_eq!((stars(20), stars(21)), (20, 0));
+    // A house that begins above the ground counts too, and stands on it where that is too much.
+    let hung = |n: usize| {
+        let mut b = house([0.5, 6.5], [0.5, 6.5], Some(9.0), json!([]), false);
+        b["fromM"] = json!(4.0);
+        read(&[piled(n, [1.0, 1.0]), b]).buildings.last().map(|b| (b.part, b.from, b.height, b.stop))
+    };
+    assert_eq!((hung(999), hung(1000)), (Some((false, 4.0, 9.0, Stop::Head)), Some((false, 0.0, 9.0, Stop::House))));
+}
+/// Buildings that are too much only together are each one block, whichever comes first, and one that is too much alone takes nothing from
+/// the others. What does not touch the same square keeps its parts, on every side of it.
+#[test]
+fn many_parts_of_several_buildings_count_together() {
+    let parts = |of: &[(usize, [f64; 2])]| {
+        let mut houses: Vec<Value> = of.iter().map(|&(n, at)| piled(n, at)).collect();
+        let one = of_parts(&read(&houses));
+        houses.reverse();
+        assert_eq!(of_parts(&read(&houses)), one, "{of:?} the other way round");
+        one
+    };
+    assert_eq!(parts(&[(700, [1.0, 1.0]), (300, [7.0, 1.0])]), 1000);
+    assert_eq!(parts(&[(700, [1.0, 1.0]), (301, [7.0, 1.0])]), 0);
+    assert_eq!(parts(&[(700, [1.0, 1.0]), (301, [7.0, 1.0]), (7, [100.0, 1.0])]), 7);
+    assert_eq!(parts(&[(700, [1.0, 1.0]), (1001, [7.0, 1.0]), (300, [1.0, 7.0])]), 1000, "one is too much alone");
+    for beside in [[13.0, 1.0], [-11.0, 1.0], [1.0, 13.0], [1.0, -11.0]] {
+        assert_eq!(parts(&[(700, [1.0, 1.0]), (700, beside)]), 1400, "{beside:?}");
+    }
+    // An outline that cannot be used does not make the building before it count twice.
+    assert_eq!(of_parts(&read(&[piled(1000, [1.0, 1.0]), house([50.0, 51.0], [1.0, 2.0], None, json!([]), false)])), 1000);
+    // One that lies over the edge between two squares counts in both.
+    assert_eq!(parts(&[(700, [1.0, 1.0]), (700, [13.0, 1.0]), (301, [10.0, 7.0])]), 0);
+    // Whatever lies further out than the squares go counts in the last, on every side.
+    let far = |n: usize, to: [f64; 2]| {
+        let (x, y) = if to[0] == 0.0 { ([0.0, 6.0], [-950.0, 950.0]) } else { ([-950.0, 950.0], [0.0, 6.0]) };
+        let slabs: Value = (0..n).map(|k| part([to[0] + 1.0, to[0] + 5.0], [to[1] + 1.0, to[1] + 5.0], 0.0, 3.0 + 0.01 * k as f64)).collect();
+        house(x, y, Some(20.0), slabs, true)
+    };
+    for to in [[-940.0, 0.0], [940.0, 0.0], [0.0, -940.0], [0.0, 940.0]] {
+        assert_eq!([1000, 1001].map(|n| of_parts(&read(&[far(n, to), piled(1000, [1.0, 1.0])]))), [2000, 1000], "{to:?}");
+    }
+}
+/// A building over the border that is too much is a block for the streets of the next block as well: they are as wide in both.
+#[test]
+fn both_blocks_find_the_same_building_too_much() {
+    let edge = frame().to_local(key().bounds()[2], key().centre()[0])[0];
+    let beside = CellKey { cx: key().cx + 1, cy: key().cy };
+    // Its middle is in the first. It hangs over a street that goes from the one into the other, with its slabs on this side of the border
+    // or beyond it.
+    let street = json!({"id": "osm:way:1", "nodeIds": [1, 2], "coordinates": [frame().to_geo([edge - 90.0, 5.0]), frame().to_geo([edge + 60.0, 5.0])], "highway": "residential", "oneway": "both", "bridge": false, "level": 0, "widthM": 8.0});
+    for (at, more) in [(edge - 20.0, false), (edge + 4.0, false), (edge - 20.0, true)] {
+        for n in [100, 1001] {
+            let slab = |k: usize| part([at, at + 1.0], [1.0, 2.0], 6.0, 8.0 + 0.01 * k as f64);
+            let parts: Value = (0..if more { n - 100 } else { n }).map(slab).chain([part([edge - 40.0, edge + 16.0], [0.0, 10.0], 6.0, 12.0)]).collect();
+            let mut all = vec![house([edge - 40.0, edge + 16.0], [0.0, 10.0], Some(12.0), parts, true)];
+            if more {
+                // The rest belongs to a second building.
+                let rest: Value = (901..1001).map(slab).collect();
+                all.push(house([at - 1.0, at + 2.0], [0.5, 3.0], Some(30.0), rest, true));
+            }
+            let read = |key: CellKey| parse_cell(&mut frame(), key, reply(&all, std::slice::from_ref(&street)).as_bytes(), None).expect("a cell");
+            let narrowest = |c: &Cell| c.roads.iter().map(|r| r.half_width).fold(f32::MAX, f32::min);
+            let (own, next) = (read(key()), read(beside));
+            assert_eq!((next.buildings.len(), of_parts(&own) > 0), (0, n == 100), "{at} {more} {n}");
+            // Only the block that has the building says so.
+            assert_eq!([&own, &next].map(|c| noted(c, "one block each")), [n != 100, false], "{at} {more} {n}");
+            assert!(!own.roads.is_empty() && !next.roads.is_empty());
+            assert_eq!(narrowest(&own), narrowest(&next), "{at} {more} {n}");
+            assert_eq!(narrowest(&next) == 4.0, n == 100, "{at} {more} {n}: {}", narrowest(&next));
+        }
+    }
+}
+/// Looking at slabs as large as the block, 6,000 squares each, is work too: it is done in steps, once when they are read and once at the end.
+#[test]
+fn slabs_as_large_as_the_block_are_counted_in_steps() {
+    let wide = |b: usize| {
+        let y = 470.0 + 0.01 * b as f64;
+        let parts: Value = (0..40).map(|k| part([-479.0, 479.0], [-y, y], 0.0, 3.0 + 0.1 * k as f64)).collect();
+        house([-480.0, 480.0], [-480.0, y], Some(30.0), parts, true)
+    };
+    let steps = |n: usize| {
+        let text = reply(&(0..n).map(wide).collect::<Vec<_>>(), &[]);
+        let mut reading = Reading::open(&mut frame(), key(), text.as_bytes(), None).expect("a cell");
+        let mut steps = 1;
+        loop {
+            match reading.step() {
+                Some(cell) => return (steps, of_parts(&cell)),
+                None => steps += 1,
+            }
+        }
+    };
+    // 40 times four corners each: 25 buildings are 4,000 in every square.
+    let (few, more) = (steps(25), steps(26));
+    assert_eq!((few.1, more.1), (1000, 0));
+    assert!(few.0 > 50 && more.0 > 30, "{few:?} {more:?}");
+}
+
 /// The Scott Monument in Edinburgh as the map tells it: a spire over a platform, and four piers joined to it by arches.
 #[test]
 fn a_real_monument_stands_on_its_piers() {
@@ -757,6 +890,9 @@ fn what_a_car_is_over_does_not_stop_it_and_a_wall_that_it_ran_into_does() {
     assert!(push(10.0, &[]) != [10.0, 10.0] && push(19.5, &one)[0] < 19.01, "{:?} {:?}", push(10.0, &[]), push(19.5, &one));
     let both = over(19.5, 9.0, &[]);
     assert!(both.len() == 2 && push(19.5, &both) == [19.5, 10.0] && over(19.5, 3.0, &[]) == one, "{both:?}");
+    // The numbers rise, also when the second is met first, and none is told twice.
+    let met = |a: f32, b: f32| city.over(9.0, &[[a, 10.0, 9.0, 1.0], [b, 10.0, 9.0, 1.0], [a, 10.0, 9.0, 1.0]], &[], true);
+    assert!(both[0] < both[1] && met(30.0, 10.0) == both && met(10.0, 30.0) == both, "{:?}", met(30.0, 10.0));
     // The first building of the next block has a number of its own.
     let next = CellKey { cx: key().cx + 1, ..key() };
     let far = house([560.0, 580.0], [0.0, 20.0], Some(3.0), json!([part([560.0, 580.0], [0.0, 20.0], 0.0, 3.0)]), true);

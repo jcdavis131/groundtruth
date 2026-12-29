@@ -157,9 +157,9 @@ pub struct Rig {
     still: u32,
     /// The last place that was clear of walls, or where it was found.
     clear: ([f64; 2], f64),
-    /// What it was over there, see `World::over`: first that on whose roof it stands, so many, and then that past whose edge it has sunk.
+    /// What it was over there, see `World::over`: that on whose roof it stands, and with it that past whose edge it has sunk.
+    roofs: Vec<u64>,
     over: Vec<u64>,
-    firm: usize,
 }
 
 impl Rig {
@@ -193,13 +193,13 @@ impl Rig {
             fresh: Some(ok(car.pitch).clamp(-LEAN, LEAN)),
             still: 0,
             clear: ([at[0], at[1]], heading),
+            roofs: Vec::new(),
             over: Vec::new(),
-            firm: 0,
         }
     }
     /// What it can stand on, see `World::roof_of`.
     pub fn roofs(&self) -> &[u64] {
-        &self.over[..self.firm]
+        &self.roofs
     }
     pub fn finite(&self) -> bool {
         self.at
@@ -351,13 +351,21 @@ impl Rig {
             .map_while(|n| Self::circle(s, n))
             .map(|([lx, ly], r)| [x + sn * ly + cs * lx, y + cs * ly - sn * lx, middle + along * ly + right * lx, r].map(|v| v as f32));
         let circles: Vec<_> = circles.collect();
-        let mut over = w.0.over(z as f32, &circles, self.roofs(), false);
-        self.firm = over.len();
+        self.roofs = w.0.over(z as f32, &circles, &self.roofs, false);
+        // Only what it has sunk past is asked about once more. Mostly there is nothing of that kind.
+        self.over.retain(|id| self.roofs.binary_search(id).is_err());
         if !self.over.is_empty() {
-            let past = w.0.over(z as f32, &circles, &self.over, true);
-            over.extend(past.into_iter().filter(|id| !over[..self.firm].contains(id)).collect::<Vec<_>>());
+            self.over = w.0.over(z as f32, &circles, &self.over, true);
         }
-        self.over = over;
+        if self.over.is_empty() {
+            self.over.clone_from(&self.roofs);
+        } else {
+            for id in &self.roofs {
+                if let Err(k) = self.over.binary_search(id) {
+                    self.over.insert(k, *id);
+                }
+            }
+        }
     }
 
     /// The road there, and whether all that is known of it is a bridge overhead.
@@ -664,7 +672,7 @@ impl Rig {
         const EASE: f64 = 0.03;
         let mut carried = self.carried(w, s);
         // Sinking past the edge of a roof its wall appears all at once: ease away from it instead of jumping.
-        let past = if self.over.len() > self.firm { self.worst(w, s, carried, self.roofs()) } else { None };
+        let past = if self.over.len() > self.roofs.len() { self.worst(w, s, carried, self.roofs()) } else { None };
         if let Some((arm, d, _)) = past {
             // Across a thin wall the ends of the car are on two sides of it: all of it goes to where its middle is, which is not beyond
             // this circle. Along the wall both are on the same side.

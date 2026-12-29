@@ -40,6 +40,11 @@ struct Who<'a> {
     over: &'a [u64],
 }
 
+/// Is it in a list that `City::over` has made? Those rise.
+fn told(over: &[u64], id: u64) -> bool {
+    over.binary_search(&id).is_ok()
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Deck {
     On,
@@ -143,13 +148,13 @@ impl Slot {
     fn solid_at(&self, p: F2, who: Who) -> Option<u32> {
         self.body_bins.point(p).iter().copied().find(|&k| {
             let b = &self.cell.buildings[k as usize];
-            who.meets(b.stop, b.base + b.from, b.base + b.height) && !who.over.contains(&self.id(k)) && inside(&b.rings, p[0], p[1])
+            who.meets(b.stop, b.base + b.from, b.base + b.height) && !told(who.over, self.id(k)) && inside(&b.rings, p[0], p[1])
         })
     }
     /// Is this wall in the way of whoever steps over nothing higher than `floor`?
     #[inline]
     fn stops(&self, w: &Wall, who: Who) -> bool {
-        who.meets(w.stop, w.low, w.top) && !who.over.contains(&self.id(w.building))
+        who.meets(w.stop, w.low, w.top) && !told(who.over, self.id(w.building))
     }
 }
 impl Who<'_> {
@@ -424,7 +429,7 @@ impl City {
     /// as one of them is above it, until its middle is as far below that roof as it has to be for a house to stop it, or however `deep` it
     /// is. Whoever has run into a wall is not over it.
     pub fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> {
-        let mut over = Vec::new();
+        let mut over: Vec<u64> = Vec::new();
         for s in self.slots.iter().filter(|s| s.low) {
             for &[x, y, under, r] in circles {
                 let mut take = |k: u32, here: &dyn Fn(&Building, f32) -> bool| {
@@ -432,18 +437,32 @@ impl City {
                     // Under what hangs one is not over it.
                     let below = b.stop == Stop::Wall || b.stop == Stop::Head && b.base + b.from < z + STEP + HEAD;
                     let (id, top) = (s.id(k), b.base + b.height);
-                    let still = before.contains(&id) && (deep || top <= z + STEP);
+                    let may = deep || top <= z + STEP;
+                    // Whether it is here at all comes first: that is quicker told than what is in a long list.
+                    if !below || !(may || top <= under) || !here(b, r) {
+                        return false;
+                    }
                     // Who only touches it stands beside it. But once over it, it is so until nothing of it is above it: a wall never
                     // begins to stop a car that is in it.
-                    let r = if still { r } else { r - 0.05 };
-                    if below && (top <= under || still) && !over.contains(&id) && here(b, r) {
-                        over.push(id);
+                    let is = may && told(before, id) || top <= under && here(b, r - 0.05);
+                    if is {
+                        // Most come in the order of their numbers, so few have to make room.
+                        if let Err(at) = over.binary_search(&id) {
+                            over.insert(at, id);
+                        }
                     }
+                    is
                 };
-                s.body_bins.point([x, y]).iter().for_each(|&k| take(k, &|b, _| inside(&b.rings, x, y)));
+                s.body_bins.point([x, y]).iter().for_each(|&k| {
+                    take(k, &|b, _| inside(&b.rings, x, y));
+                });
+                // Walls come building by building, and one of them is enough.
+                let mut last = None;
                 s.wall_bins.near([x - r, y - r], [x + r, y + r], |k| {
                     let w = &s.walls[k as usize];
-                    take(w.building, &|_, r| dist2([x, y], closest([x, y], w.a, w.b).0) < r * r);
+                    if last != Some(w.building) && take(w.building, &|_, r| dist2([x, y], closest([x, y], w.a, w.b).0) < r * r) {
+                        last = Some(w.building);
+                    }
                     true
                 });
             }
@@ -455,10 +474,17 @@ impl City {
         if over.is_empty() {
             return None;
         }
-        let slots = self.slots.iter().filter(|s| s.low);
-        let here = slots.flat_map(|s| s.body_bins.point([x, y]).iter().map(move |&k| (s.id(k), &s.cell.buildings[k as usize])));
-        let tops = here.filter(|(id, b)| over.contains(id) && inside(&b.rings, x, y)).map(|(_, b)| b.base + b.height);
-        tops.max_by(f32::total_cmp)
+        let mut best = None;
+        for s in self.slots.iter().filter(|s| s.low) {
+            for &k in s.body_bins.point([x, y]) {
+                let b = &s.cell.buildings[k as usize];
+                let top = b.base + b.height;
+                if best.is_none_or(|best| top > best) && told(over, s.id(k)) && inside(&b.rings, x, y) {
+                    best = Some(top);
+                }
+            }
+        }
+        best
     }
     /// The same for walls alone.
     pub fn push_walls(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {

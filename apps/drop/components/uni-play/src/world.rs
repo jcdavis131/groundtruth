@@ -13,7 +13,8 @@ pub trait World {
     }
     /// What a car is over, by numbers of the world's own: its middle is at `z`, and each of its circles is told as where it is, how high
     /// its wheels carry it there and its radius. What it was over `before` it may still be over when it is lower than that, and
-    /// however `deep` it is if that is asked.
+    /// however `deep` it is if that is asked: then `before` holds only what it has sunk past. All these lists of numbers rise, and none is
+    /// in one twice.
     fn over(&self, _z: f32, _circles: &[[f32; 4]], _before: &[u64], _deep: bool) -> Vec<u64> {
         Vec::new()
     }
