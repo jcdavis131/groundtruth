@@ -4,7 +4,7 @@ import { MANIFEST } from "@/lib/places/registry";
 import { lineageCanonical } from "@/lib/lineage/seo";
 import { absoluteUrl } from "@/lib/seo/base";
 
-// The top of the sitemap tree: the globe, the three hubs and the catalogue, by hand.
+// The top of the sitemap tree: the globe, the welcome page, the three hubs and the catalogue, by hand.
 //
 // Everything else is sharded into its own segment — /place/sitemap/N.xml,
 // /metro/sitemap.xml, /state/sitemap.xml — and enumerated from app/robots.ts.
@@ -29,6 +29,7 @@ const LAST_MODIFIED = MANIFEST.pulled ?? BUILD_DATE;
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: absoluteUrl("/"), lastModified: LAST_MODIFIED, changeFrequency: "daily", priority: 1 },
+    { url: absoluteUrl("/welcome"), lastModified: BUILD_DATE, changeFrequency: "weekly", priority: 0.8 },
     { url: absoluteUrl("/place"), lastModified: LAST_MODIFIED, changeFrequency: "weekly", priority: 0.9 },
     { url: absoluteUrl("/metro"), lastModified: LAST_MODIFIED, changeFrequency: "weekly", priority: 0.9 },
     { url: absoluteUrl("/state"), lastModified: LAST_MODIFIED, changeFrequency: "weekly", priority: 0.9 },

@@ -31,7 +31,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return breakwaterRewrites(process.env.BREAKWATER_ORIGIN);
   },
-  // app/global-not-found.tsx: the app has two root layouts, so an unmatched
+  // app/global-not-found.tsx: the app has three root layouts, so an unmatched
   // URL needs its own themed 404 rather than the framework's white default.
   experimental: {
     globalNotFound: true,
