@@ -2067,16 +2067,17 @@ html:not([data-mode="desk"]) .timeline-range::-moz-range-thumb {
    a second rule. Motion is transform/opacity only: a slow drift on the art
    and one rise for the copy, both off under prefers-reduced-motion. */
 .papercraft-art {
-  object-position: 50% 36%;
+  object-position: 50% 14%;
 }
 .papercraft-veil {
   background:
     linear-gradient(
       to top,
-      color-mix(in oklab, var(--background) 96%, transparent) 0%,
-      color-mix(in oklab, var(--background) 88%, transparent) 34%,
-      color-mix(in oklab, var(--background) 30%, transparent) 62%,
-      transparent 82%
+      color-mix(in oklab, var(--background) 97%, transparent) 0%,
+      color-mix(in oklab, var(--background) 94%, transparent) 42%,
+      color-mix(in oklab, var(--background) 72%, transparent) 64%,
+      color-mix(in oklab, var(--background) 18%, transparent) 86%,
+      transparent 96%
     ),
     linear-gradient(
       to bottom,
