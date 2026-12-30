@@ -1132,6 +1132,65 @@ fn a_car_without_room_is_put_elsewhere_by_the_short_answer_first() {
     assert!(long.len() == 1 && !long[0].1 && (0.2..0.25).contains(&long[0].0), "{long:?}");
 }
 
+/// Which way is out is never soon found here: not for a car anywhere, or only not off the edge of something that it stands on until it is
+/// `sunk` and is then past.
+struct Vain {
+    sunk: Cell<Option<bool>>,
+    looked: Cell<u32>,
+}
+impl World for Vain {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn has_room(&self, _: f32, _: f32, _: f32, _: f32, wheels: Option<(f32, &[u64])>) -> bool {
+        wheels.is_none_or(|(_, over)| self.sunk.get().is_some() && over == [7])
+    }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        if !self.has_room(x, y, z, r, wheels) {
+            self.looked.set(self.looked.get() + core::mem::take(left));
+        }
+        [x, y]
+    }
+    fn over(&self, _: f32, _: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> {
+        match self.sunk.get() {
+            Some(sunk) if !deep && !sunk => vec![7],
+            Some(_) if deep => before.to_vec(),
+            _ => vec![],
+        }
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// A car that rests where it was not soon found which way is out does not ask again at every step: only when it has moved, and once a second,
+/// for a block that comes in may have changed the place.
+#[test]
+fn a_resting_car_does_not_ask_in_vain_over_and_over() {
+    for sunk in [None, Some(false)] {
+        let w = Vain { sunk: Cell::new(sunk), looked: Cell::default() };
+        let mut p = Player::new([0.0; 3], 0.0);
+        p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 2 });
+        let go = |p: &mut Player, n, ahead| (0..n).for_each(|_| p.step(&w, &Input { ahead, ..Default::default() }, 1.0 / 60.0));
+        go(&mut p, 60, 0.0);
+        if sunk.is_some() {
+            assert_eq!(w.looked.take(), 0);
+            w.sunk.set(Some(true));
+        }
+        go(&mut p, 240, 0.0);
+        w.looked.take();
+        go(&mut p, 600, 0.0);
+        let looked = w.looked.take();
+        assert!((9 * 60_000..=11 * 60_000).contains(&looked), "{sunk:?}: {looked} in ten seconds");
+        // With the foot down it wants out, and asks as soon as it has moved.
+        go(&mut p, 60, 0.5);
+        let looked = w.looked.take();
+        assert!(looked > 20 * 60_000, "{sunk:?}: {looked} in a second");
+    }
+}
+
 /// No room for a car anywhere and no way out at all, but as far as it was looked for in a step, one always seemed to be east.
 struct Mirage;
 impl World for Mirage {
