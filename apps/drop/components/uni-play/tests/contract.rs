@@ -46,11 +46,14 @@ fn the_wheel_and_the_door_are_on_the_right_where_told() {
 
 #[test]
 fn door_against_a_wall_uses_the_other_side() {
-    let w = Town { blocks: vec![Block { at: [-6.0, 0.0], half: [5.0, 20.0], turn: 0.0, top: 9.0 }], land: flat };
-    let mut p = driver([0.05, 0.0, 0.0], 0.0, 0.0, 0);
-    run(&mut p, &w, &Input::default(), 0.5);
-    p.leave(&w).unwrap();
-    assert!(p.pos[0] > 1.0, "{:?}", p.pos);
+    // Up to the door, and so near to it that somebody could stand there only with an arm in the wall.
+    for at in [-6.0, -6.55] {
+        let w = Town { blocks: vec![Block { at: [at, 0.0], half: [5.0, 20.0], turn: 0.0, top: 9.0 }], land: flat };
+        let mut p = driver([0.05, 0.0, 0.0], 0.0, 0.0, 0);
+        run(&mut p, &w, &Input::default(), 0.5);
+        p.leave(&w).unwrap();
+        assert!(p.pos[0] > 1.0, "{:?}", p.pos);
+    }
 }
 
 #[test]
