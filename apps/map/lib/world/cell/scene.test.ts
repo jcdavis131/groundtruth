@@ -100,6 +100,8 @@ describe("parts of buildings", () => {
     expect(b({ "building:levels": "37" }, { "building:levels": "7" })).toMatchObject({ heightM: 111, parts: [{ heightM: 21 }] });
     const covered = (...of: Parameters<typeof b>) => b(...of).partsCover;
     expect([covered({ height: "100" }, { height: "21" }), covered({ height: "100" }, { height: "21" }, { height: "89" }), covered({ height: "100" }, { height: "21" }, { height: "91" }), covered({ height: "100" }, { height: "130" })]).toEqual([undefined, undefined, true, true]);
+    // Heights worked out from storeys count like told ones, on both sides.
+    expect([covered({ "building:levels": "37" }, { "building:levels": "7" }), covered({ height: "111" }, { "building:levels": "7" }), covered({ "building:levels": "37" }, { "building:levels": "36" })]).toEqual([undefined, undefined, true]);
     // A part without a height is as high as the building; and a building without one says nothing against its parts.
     expect([covered({ height: "100" }, { height: "21" }, undefined), covered({}, { height: "4" })]).toEqual([true, true]);
   });
@@ -177,6 +179,9 @@ describe("parts of buildings", () => {
     expect(s.buildings.map((b) => [b.id, b.parts?.map((q) => q.heightM)])).toEqual([["osm:relation:6", [7]], ["osm:way:500", [9]]]);
     const twice = scene(way(1, { building: "yes" }, outer), way(700, { "building:part": "yes", height: "9" }, outer), rel(7, { "building:part": "yes", height: "9" }, [["outer", outer]]));
     expect(twice.buildings[0].parts).toHaveLength(1);
+    // A part that is mapped as a ruin takes its own ways with it too, whether it says a height or not.
+    const ruin = scene(way(1, { building: "yes" }, outer), way(700, { "building:part": "yes" }, outer), rel(7, { "building:part": "yes", ruins: "yes" }, [["outer", outer]]));
+    expect(ruin.buildings[0].parts).toHaveLength(1);
   });
   it("are not taken from below the street, from a no, or from a shape that crosses itself", () => {
     const s = scene(way(1, { building: "yes" }, box(0.2, 0.2, 0.2)), part(2, { location: "underground" }, box(0.2, 0.2, 0.1)), way(3, { "building:part": "no" }, box(0.2, 0.2, 0.1)), part(4, {}, [p(0.2, 0.2), p(0.3, 0.3), p(0.3, 0.2), p(0.2, 0.3), p(0.2, 0.2)]));
@@ -188,7 +193,7 @@ describe("parts of buildings", () => {
 it("lets a bridge mapped as a building stand only where it says how high it begins, and a ruin only where it says how high it is", () => {
   const list: [object, boolean][] = [
     [{ building: "bridge" }, false], [{ building: "bridge", height: "9" }, false], [{ building: "bridge", height: "9", min_height: "5" }, true], [{ building: "bridge", "building:min_level": "2" }, true],
-    [{ building: "yes", ruins: "yes" }, false], [{ building: "temple", ruins: "column" }, false], [{ building: "yes", ruins: "yes", height: "15" }, true], [{ building: "tower", ruins: "yes", "building:levels": "3" }, true], [{ building: "yes", ruins: "no" }, true],
+    [{ building: "yes", ruins: "yes" }, false], [{ building: "temple", ruins: "column" }, false], [{ building: "yes", ruins: "yes", min_height: "5" }, false], [{ building: "yes", ruins: "yes", height: "15" }, true], [{ building: "tower", ruins: "yes", "building:levels": "3" }, true], [{ building: "yes", ruins: "no" }, true],
   ];
   for (const [tags, stands] of list) for (const one of [way(1, tags, box(0.2, 0.2, 0.2)), rel(1, tags as Record<string, string>, [["outer", box(0.2, 0.2, 0.2)]])]) {
     const s = scene(one);
@@ -221,9 +226,20 @@ describe("bridges and ruins that do not say enough themselves", () => {
     }
   });
   it("are left out when all that has a height is too small or too high to be drawn, for then the outline would be", () => {
-    // 0.0002 of the cell is some 20 cm, 0.001 a metre.
-    for (const one of both({ building: "yes", ruins: "yes" })) expect([0.0002, 0.001].map((size) => scene(one, part(2, { height: "5" }, box(0.22, 0.22, size))).buildings.length)).toEqual([0, 1]);
+    // The engine draws nothing under 0.05 m2, the limit here is twice that: 0.00031 of the cell is a square of 31 cm, 0.00034 one of 34 cm.
+    for (const one of both({ building: "yes", ruins: "yes" })) expect([0.00031, 0.00034].map((size) => scene(one, part(2, { height: "5" }, box(0.22, 0.22, size))).buildings.length)).toEqual([0, 1]);
     expect(["999", "1100"].map((height) => scene(way(1, { building: "bridge" }, box(0.2, 0.2, 0.2)), part(2, { height }, box(0.22, 0.22, 0.05))).buildings.length)).toEqual([1, 0]);
+  });
+  it("are drawn from their parts alone past the window's edge too, where other buildings keep their outline", () => {
+    for (const [x, y] of [[-0.2, 0.4], [0.95, 0.4], [0.4, -0.2], [0.4, 0.95]]) for (const tags of [{ building: "bridge" }, { building: "yes", ruins: "yes" }]) {
+      const s = scene(way(1, tags, box(x, y, 0.25)), part(2, { height: "9" }, box(x + 0.1, y + 0.1, 0.05)));
+      expect(s.buildings, `${x}, ${y}`).toMatchObject([{ id: "osm:way:1", partsCover: true, parts: [{ heightM: 9 }] }]);
+    }
+  });
+  it("made of several outlines are left out or drawn from parts one by one", () => {
+    const s = scene(rel(1, { building: "yes", ruins: "yes" }, [["outer", box(0.2, 0.2, 0.1)], ["outer", box(0.4, 0.4, 0.1)], ["outer", box(0.6, 0.6, 0.1)]]), part(2, { height: "5" }, box(0.42, 0.42, 0.05)));
+    expect(s.buildings).toMatchObject([{ rings: [box(0.4, 0.4, 0.1).map(at)], partsCover: true, parts: [{ heightM: 5 }] }]);
+    expect(s.notes).toEqual([LEFT.replace("1", "2")]);
   });
   it("leave the ways of their outline alone, which can be buildings that do say it", () => {
     const outer = box(0.2, 0.2, 0.2);

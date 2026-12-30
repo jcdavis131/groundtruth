@@ -1506,3 +1506,29 @@ fn without_a_short_answer_the_way_out_is_all_of_it() {
     assert_eq!(Plain.way_out(1.0, 2.0, 4.0, 8.0, None, &mut left), [5.0, 10.0]);
     assert_eq!(Plain.way_out(1.0, 2.0, 4.0, 8.0, Some((16.0, &[3, 5])), &mut left), [-19.0, -8.0]);
 }
+
+/// Whether a car has room is asked for all of it: one that is backed into a thicket has its nose in the open for as long as it goes on.
+#[test]
+fn a_car_is_not_backed_into_what_its_tail_has_no_room_in() {
+    for kind in 0..4 {
+        let w = Thicket { top: 40.0, way: true, asked: Cell::new(0) };
+        let mut p = Player::new([-12.0, 0.0, 0.0], 0.0);
+        p.enter(Car {
+            pos: [-12.0, 0.0, 0.0],
+            heading: -core::f32::consts::FRAC_PI_2,
+            pitch: 0.0,
+            roll: 0.0,
+            speed: 0.0,
+            steer: 0.0,
+            wheel: 0.0,
+            paint: 0,
+            kind,
+        });
+        let (mut far, half) = (-12.0_f32, [2.35, 2.375, 2.85, 6.0][kind as usize]);
+        for _ in 0..600 {
+            p.step(&w, &Input { ahead: -1.0, ..Default::default() }, 1.0 / 60.0);
+            far = far.max(p.pos[0]);
+        }
+        assert!((-0.3..0.05).contains(&(far + half)) && w.asked.get() == 0, "kind {kind}: its tail got to {}, asked {} times", far + half, w.asked.get());
+    }
+}
