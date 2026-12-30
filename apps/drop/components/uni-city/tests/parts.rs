@@ -1165,15 +1165,20 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
     let mut text: Value = serde_json::from_str(&reply(&[house([0.0, 40.0], [0.0, 40.0], Some(9.0), some(60), true)], &[])).unwrap();
     text["data"]["areas"] = json!([{"id": "osm:way:8", "kind": "water", "rings": [ring([10.0, 60.0], [-10.0, 14.0])]}]);
     let shore = alone(&parse_cell(&mut frame(), key(), text.to_string().as_bytes(), None).expect("a cell"));
-    let (mut put, mut wet, mut other) = ([0; 3], 0, [0; 2]);
+    let (mut put, mut wet, mut other, mut straight) = ([0; 3], 0, [0; 2], 0);
     let mut dice = self::dice(10);
     for _ in 0..3000 {
         let ([x, y], z, r) = ([50.0 * dice() - 5.0, 50.0 * dice() - 10.0], 5.0 * dice(), 0.3 + dice());
         let over = shore.over(z, &[[x, y, z, r]], &[], false);
         let (wheels, dry, air) = (shore.push_wheels(x, y, 0.5 * z, z, r, &over), shore.push_out(x, y, z, r), shore.push_walls(x, y, z, r));
-        let way = |water: bool, wheels: Option<(f32, &[u64])>| shore.way_out(x, y, if wheels.is_some() { 0.5 * z } else { z }, r, water, wheels);
-        assert_eq!((way(true, None), way(false, None)), (dry, air), "at {x}, {y}, {z} m up, {r} m wide");
-        let soon = way(true, Some((z, &over)));
+        let way = |water: bool, wheels: Option<(f32, &[u64])>, mut left: u32| {
+            shore.way_out(x, y, if wheels.is_some() { 0.5 * z } else { z }, r, water, wheels, &mut left)
+        };
+        assert_eq!((way(true, None, 300_000), way(false, None, 300_000)), (dry, air), "at {x}, {y}, {z} m up, {r} m wide");
+        let [soon, none] = [30_000, 0].map(|left| way(true, Some((z, &over)), left));
+        // With nothing left it is still told of the way straight out, if there is room.
+        assert!(none == wheels || none == [x, y], "at {x}, {y}, {z} m up, {r} m wide: {none:?}, and room is at {wheels:?}");
+        straight += u32::from(none != [x, y]);
         // Between the shore and the walls it can be far to where a car has room. Then it is told of some that is not the nearest, or of none.
         let far = (wheels[0] - x).hypot(wheels[1] - y);
         let room = shore.push_wheels(soon[0], soon[1], 0.5 * z, z, r, &over) == soon;
@@ -1186,7 +1191,10 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
         }
         wet += u32::from(dry != air);
     }
-    assert!(put.iter().all(|&n| n > 300) && wet > 300 && other.iter().all(|n| (1..50).contains(n)), "{put:?} {wet} {other:?}");
+    assert!(
+        put.iter().all(|&n| n > 300) && wet > 300 && other.iter().all(|n| (1..50).contains(n)) && (100..put[0] - 100).contains(&straight),
+        "{put:?} {wet} {other:?} {straight}"
+    );
     let cell = read(&[house([0.0, 12.0], [0.0, 12.0], Some(40.0), pins(), true)]);
     assert_eq!(of_parts(&cell), 1000);
     let city = alone(&cell);
@@ -1194,9 +1202,12 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
         let p = [6.1, 6.1];
         let far = [city.push_wheels(p[0], p[1], 2.0, 2.0, r, &[]), city.push_out(p[0], p[1], 0.0, r)].map(|q| (q[0] - p[0]).hypot(q[1] - p[1]));
         assert!(far.iter().all(|far| (6.0..7.0).contains(far)), "{far:?}");
-        assert_eq!([city.way_out(p[0], p[1], 2.0, r, true, Some((2.0, &[]))), city.way_out(p[0], p[1], 0.0, r, true, None)], [p; 2], "{r} m wide");
+        let mut left = [60_000, 300_000];
+        let [car, person] = &mut left;
+        assert_eq!([city.way_out(p[0], p[1], 2.0, r, true, Some((2.0, &[])), car), city.way_out(p[0], p[1], 0.0, r, true, None, person)], [p; 2], "{r} m wide");
+        assert_eq!(left, [0; 2], "{r} m wide");
         // Above the hundred there is room beside the spot.
-        assert_ne!(city.way_out(p[0], p[1], 9.0, r, false, None), p);
+        assert_ne!(city.way_out(p[0], p[1], 9.0, r, false, None, &mut 300_000), p);
     }
     // Shores count like walls: between ponds of 0.6 m, one in every metre, nobody can stand.
     let ponds = (0..3600).map(|k| ((k % 60) as f64 - 30.0, (k / 60) as f64 - 30.0)).map(|(x, y)| ring([x, x + 0.6], [y, y + 0.6]));
@@ -1205,5 +1216,5 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
     let ponds = alone(&parse_cell(&mut frame(), key(), text.to_string().as_bytes(), None).expect("a cell"));
     let far = ponds.push_out(0.1, 0.1, 0.0, 0.4);
     assert!((28.0..34.0).contains(&far[0].hypot(far[1])), "{far:?}");
-    assert_eq!(ponds.way_out(0.1, 0.1, 0.0, 0.4, true, None), [0.1, 0.1]);
+    assert_eq!(ponds.way_out(0.1, 0.1, 0.0, 0.4, true, None, &mut 300_000), [0.1, 0.1]);
 }

@@ -668,8 +668,12 @@ struct Boxed {
     asked: std::cell::RefCell<Vec<([f32; 4], Vec<u64>)>>,
     before: std::cell::RefCell<Vec<u64>>,
     past: std::cell::RefCell<Vec<u64>>,
-    /// How many of them only wanted to know which way is out.
-    little: std::cell::Cell<usize>,
+    /// Those of them that only wanted to know which way is out: how much might be looked at for each.
+    little: std::cell::RefCell<Vec<u32>>,
+}
+/// All the circles of a car share what may be looked at in a step, and the next step has as much again.
+fn less(circles: usize) -> Vec<u32> {
+    (0..circles as u32).map(|k| 60_000u32.saturating_sub(5000 * k)).collect()
 }
 impl World for Boxed {
     fn ground(&self, x: f32, y: f32) -> Option<f32> {
@@ -682,8 +686,9 @@ impl World for Boxed {
         self.asked.borrow_mut().push(([x, y, under, r], over.to_vec()));
         if self.told.get() < 5 { [x, y] } else { [x + 0.02, y] }
     }
-    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] {
-        self.little.set(self.little.get() + 1);
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        self.little.borrow_mut().push(*left);
+        *left -= 5000.min(*left);
         let (under, over) = wheels.expect("a car");
         self.push_wheels(x, y, z, under, r, over)
     }
@@ -712,7 +717,7 @@ fn the_world_is_told_again_what_a_car_is_over() {
         p.enter(Car { pos: [0.0; 3], heading: 0.7, pitch: 0.0, roll: 0.0, speed: 3.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
         for _ in 0..4 {
             w.asked.borrow_mut().clear();
-            w.little.set(0);
+            w.little.borrow_mut().clear();
             p.step(&w, &Input { ahead: 0.5, side: 0.4, ..Default::default() }, 1.0 / 120.0);
             let (told, asked, circles) = (w.told.get(), w.asked.borrow(), w.circles.borrow());
             // Once more at the start: it may have been left on a roof.
@@ -725,7 +730,7 @@ fn the_world_is_told_again_what_a_car_is_over() {
             // What it has sunk past eases it away, and stops it no further.
             let (ease, rest) = asked.split_at(if first { 0 } else { circles.len() });
             // Only a little of the way is gone then, and all of it by whoever is stopped.
-            assert_eq!(w.little.get(), ease.len(), "kind {kind}");
+            assert_eq!(*w.little.borrow(), less(ease.len()), "kind {kind}");
             assert!(ease.iter().all(|a| a.1 == firm) && rest.iter().all(|a| a.1 == all), "kind {kind}: {firm:?} {all:?} {asked:?}");
             for asked in [ease, rest].into_iter().filter(|a| !a.is_empty()) {
                 assert!(
@@ -735,10 +740,10 @@ fn the_world_is_told_again_what_a_car_is_over() {
             }
         }
         w.asked.borrow_mut().clear();
-        w.little.set(0);
+        w.little.borrow_mut().clear();
         p.step(&w, &Input::default(), 1.0 / 120.0);
         // Nor is it only a little of the way when there is no room.
-        assert_eq!(w.little.get(), w.circles.borrow().len(), "kind {kind}");
+        assert_eq!(*w.little.borrow(), less(w.circles.borrow().len()), "kind {kind}");
         let asked = w.asked.borrow();
         let whole: Vec<_> = asked.iter().filter(|a| (a.0[3] - reach).abs() < 0.01).collect();
         let ways = [vec![5, 77], vec![5, 9, 77]];
@@ -925,8 +930,9 @@ impl World for Asks {
         self.0.set([all + u32::from(r > 1.0), little]);
         [x, y]
     }
-    fn way_out(&self, x: f32, y: f32, _: f32, r: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] {
-        assert!(wheels.is_none());
+    fn way_out(&self, x: f32, y: f32, _: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        // As much in every step, whatever the last one took.
+        assert_eq!((wheels, core::mem::take(left)), (None, 300_000));
         let [all, little] = self.0.get();
         self.0.set([all, little + 1]);
         [x + r, y]
@@ -976,6 +982,7 @@ impl World for Plain {
 }
 #[test]
 fn without_a_short_answer_the_way_out_is_all_of_it() {
-    assert_eq!(Plain.way_out(1.0, 2.0, 4.0, 8.0, None), [5.0, 10.0]);
-    assert_eq!(Plain.way_out(1.0, 2.0, 4.0, 8.0, Some((16.0, &[3, 5]))), [-19.0, -8.0]);
+    let mut left = 0;
+    assert_eq!(Plain.way_out(1.0, 2.0, 4.0, 8.0, None, &mut left), [5.0, 10.0]);
+    assert_eq!(Plain.way_out(1.0, 2.0, 4.0, 8.0, Some((16.0, &[3, 5])), &mut left), [-19.0, -8.0]);
 }

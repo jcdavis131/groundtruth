@@ -47,7 +47,7 @@ impl World for Streets<'_> {
         if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
     }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32, over: &[u64]) -> [f32; 2] { self.city.push_wheels(x, y, z, under, radius, over) }
-    fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] { self.city.way_out(x, y, z, radius, !self.flying, wheels) }
+    fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] { self.city.way_out(x, y, z, radius, !self.flying, wheels, left) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.city.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.city.roof_of(x, y, over) }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
@@ -514,7 +514,7 @@ mod tests {
         );
         let mut city = City::default();
         city.add(uni_city::parse_cell(&mut frame, key, text.as_bytes(), None).unwrap());
-        let mut n = [[0; 2]; 3];
+        let mut n = [[0; 3]; 3];
         for k in 0..3000 {
             let [x, y] = [(k % 61) as f32 * 0.75 - 22.5, (k / 61) as f32 * 0.55 - 13.5];
             let (z, r) = ([0.0, 4.7][k % 2], [0.4, 0.92, 1.2][k % 3]);
@@ -522,12 +522,14 @@ mod tests {
             for (who, flying, driving) in [(0, false, false), (1, true, false), (2, false, true)] {
                 let w = Streets { city: &city, z, flying, driving };
                 let all = if driving { w.push_wheels(x, y, z, z + 0.3, r, &over) } else { w.push_out(x, y, z, r) };
-                assert_eq!(w.way_out(x, y, z, r, driving.then_some((z + 0.3, &over[..]))), all, "{who} at {x}, {y}, {z}, {r} m wide");
+                let mut left = 300_000;
+                assert_eq!(w.way_out(x, y, z, r, driving.then_some((z + 0.3, &over[..])), &mut left), all, "{who} at {x}, {y}, {z}, {r} m wide");
                 let dry = city.push_walls(x, y, z, r);
                 n[who][0] += u32::from(all != [x, y]);
+                n[who][2] += u32::from(left < 300_000);
                 n[who][1] += u32::from(!driving && all != dry || driving && all != [x, y] && dry == [x, y]);
             }
         }
-        assert!(n.iter().all(|n| n[0] > 100) && n[0][1] > 100 && n[1][1] == 0 && n[2][1] > 100, "{n:?}");
+        assert!(n.iter().all(|n| n[0] > 100) && n[0][1] > 100 && n[1][1] == 0 && n[1][2] > 10 && n[2][1] > 100, "{n:?}");
     }
 }

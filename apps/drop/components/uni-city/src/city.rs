@@ -546,17 +546,20 @@ impl City {
     /// Which way is out, for whoever goes only a little of it and asks again at the next step: as `push_wheels` for one of the circles of a
     /// car, whose `under` and `over` are the `wheels`, else as `push_walls`, or `push_out` if water counts. Where that would take long it
     /// is the best that was found by then, which may not be the nearest, or the place itself: otherwise all of the way would be looked for
-    /// each time, and next to nothing of it gone.
-    pub fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, water: bool, wheels: Option<(f32, &[u64])>) -> [f32; 2] {
-        // A car has up to fifteen circles.
-        let (most, (under, over)) = (if wheels.is_some() { 30_000 } else { 300_000 }, wheels.unwrap_or((z + STEP, &[])));
-        self.push_within(x, y, z, radius, water && self.slots.iter().any(|s| s.cell.has_water()), under, over, most)
+    /// each time, and next to nothing of it gone. `left` is how much may still be looked at, and becomes less by what was.
+    #[allow(clippy::too_many_arguments)]
+    pub fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, water: bool, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        let (under, over) = wheels.unwrap_or((z + STEP, &[]));
+        let mut asked = Asked::at_most(u64::from(*left));
+        let out = self.push_within(x, y, z, radius, water && self.slots.iter().any(|s| s.cell.has_water()), under, over, &mut asked);
+        *left = asked.left as u32;
+        out
     }
     fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32, over: &[u64]) -> [f32; 2] {
-        self.push_within(x, y, z, radius, damp, under, over, u64::MAX)
+        self.push_within(x, y, z, radius, damp, under, over, &mut Asked::at_most(u64::MAX))
     }
     #[allow(clippy::too_many_arguments)]
-    fn push_within(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32, over: &[u64], most: u64) -> [f32; 2] {
+    fn push_within(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32, over: &[u64], asked: &mut Asked) -> [f32; 2] {
         let p = [x, y];
         if !(x.is_finite() && y.is_finite() && z.is_finite() && under.is_finite() && radius.is_finite()) {
             return p;
@@ -584,11 +587,10 @@ impl City {
         }
         // No free place can be nearer than straight out of the nearest wall.
         let least = dist2(p, out).sqrt();
-        let mut asked = Asked::at_most(most);
-        if let Some(q) = self.squeeze(p, who, least, shore, &mut asked) {
+        if let Some(q) = self.squeeze(p, who, least, shore, asked) {
             return q;
         }
-        self.search(p, who, least, &mut asked)
+        self.search(p, who, least, asked)
     }
 
     fn free(&self, p: F2, who: Who) -> bool {
@@ -599,7 +601,7 @@ impl City {
             && self.slots.iter().all(|s| {
                 s.wall_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
                     let w = &s.walls[k as usize];
-                    !s.stops(w, who) || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
+                    dist2(p, closest(p, w.a, w.b).0) >= keep * keep || !s.stops(w, who)
                 })
             })
             && (!damp || self.dry(p, who, &mut 0))

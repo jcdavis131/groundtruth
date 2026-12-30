@@ -60,7 +60,7 @@ impl World for Road<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.under_wheels(x, y, self.1) }
     fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_out(x, y, z, r) } }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] { self.0.push_wheels(x, y, z, under, r, over) }
-    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] { self.0.way_out(x, y, z, r, true, wheels) }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] { self.0.way_out(x, y, z, r, true, wheels, left) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.0.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.0.roof_of(x, y, over) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
@@ -839,7 +839,7 @@ impl World for Told<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.ground(x, y) }
     fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { let q = self.0.push_out(x, y, z, r); self.count(0, (q[0] - x).hypot(q[1] - y) > 1.0); q }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] { let q = self.0.push_wheels(x, y, z, under, r, over); self.count(0, (q[0] - x).hypot(q[1] - y) > 1.0); q }
-    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] { self.count(1, true); self.0.way_out(x, y, z, r, wheels) }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] { self.count(1, true); self.0.way_out(x, y, z, r, wheels, left) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.0.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.0.roof_of(x, y, over) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }

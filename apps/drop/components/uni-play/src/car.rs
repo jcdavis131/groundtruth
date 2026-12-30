@@ -104,6 +104,8 @@ const REDLINE: f64 = 6600.0;
 const SHIFT: f64 = 0.14;
 const SUB: usize = 2;
 const REVERSE: f64 = 11.0;
+/// How much the world may look at in a step to tell all the circles of a car which way is out, see `World::way_out`.
+const LOOK: u32 = 60_000;
 /// One wheel on a kerb tips all of the car: the far corner of a bus would be 0.08 m lower than the road that it stands on.
 const TIP: f64 = 0.25;
 /// No car leans further than this.
@@ -654,11 +656,13 @@ impl Rig {
         let (sn, cs) = self.heading.sin_cos();
         let mut out: Option<([f64; 2], [f64; 2], f64)> = None;
         let mut n = 0;
+        // One limit for all of them: a bus has fifteen.
+        let mut left = LOOK;
         while let Some(([lx, ly], r)) = Self::circle(s, n) {
             n += 1;
             let arm = [sn * ly + cs * lx, cs * ly - sn * lx];
             let (x, y, z, under) = (self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], middle + along * ly + right * lx);
-            let d = if ease { w.way_out_wheels(x, y, z, under, r, over) } else { w.push_wheels(x, y, z, under, r, over) };
+            let d = if ease { w.way_out_wheels(x, y, z, under, r, over, &mut left) } else { w.push_wheels(x, y, z, under, r, over) };
             let Some(d) = d else { continue };
             if out.is_none_or(|o| d[0].hypot(d[1]) > o.1[0].hypot(o.1[1])) {
                 out = Some((arm, d, r))
