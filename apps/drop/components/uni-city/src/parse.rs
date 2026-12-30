@@ -464,7 +464,8 @@ fn near_ground(cell: &Cell, calm: Option<&water::Heights>, ground: impl Fn([f64;
 
 /// The cell's own buildings, and how many of their heights are mapped.
 fn houses(scene: &Scene, shapes: &[Shape], bounds: &[f32; 4], near_ground: impl Fn(f32, f32) -> f32, notes: &mut Vec<String>) -> (Vec<Building>, u32) {
-    let told: Vec<Told> = shapes.iter().filter_map(|s| Some(Told { at: s.middle, area: s.area, height: s.known? as f64 })).collect();
+    let told: Vec<Told> =
+        shapes.iter().filter_map(|s| Some(Told { id: number(&scene.buildings[s.raw].id), at: s.middle, area: s.area, height: s.known? as f64 })).collect();
     let guess = Guess::new(&told);
     if told.is_empty() && shapes.iter().any(|s| s.owned) {
         notes.push("No mapped building heights nearby: all are estimated from footprint size.".into());

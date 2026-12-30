@@ -5,7 +5,13 @@ use uni_city::*;
 fn rows(city: &str, kind: &str) -> Vec<Told> {
     let all: Value = serde_json::from_str(include_str!("../../../tests-data/heights.json")).expect("the file");
     let n = |r: &Value, k: usize| r[k].as_f64().expect("a number");
-    all[city][kind].as_array().expect("a list").iter().map(|r| Told { at: [n(r, 0), n(r, 1)], area: n(r, 2).max(1.0), height: n(r, 3) }).collect()
+    all[city][kind]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .zip(1..)
+        .map(|(r, id)| Told { id, at: [n(r, 0), n(r, 1)], area: n(r, 2).max(1.0), height: n(r, 3) })
+        .collect()
 }
 /// Mean error of the logarithm, and by what factor the middle one is too high.
 fn off(asked: &[Told], by: impl Fn(&Told) -> f32) -> [f64; 2] {
@@ -21,7 +27,7 @@ fn before(told: &[Told], t: &Told) -> f32 {
 }
 /// Houses in a row, 20 m apart.
 fn street(n: usize, area: f64, height: impl Fn(usize) -> f64) -> Vec<Told> {
-    (0..n).map(|k| Told { at: [k as f64 * 20.0, 0.0], area, height: height(k) }).collect()
+    (0..n).map(|k| Told { id: k as u64, at: [k as f64 * 20.0, 0.0], area, height: height(k) }).collect()
 }
 
 #[test]
@@ -81,7 +87,7 @@ fn a_few_mapped_heights_decide_nothing() {
 fn sheds_and_towers_side_by_side_each_ask_their_own_kind() {
     // Behind every tower of 900 m² and 90 m stands a house of 100 m² and 9 m.
     let mut told = street(30, 900.0, |_| 90.0);
-    told.extend(street(30, 100.0, |_| 9.0).iter().map(|t| Told { at: [t.at[0], 30.0], ..*t }));
+    told.extend(street(30, 100.0, |_| 9.0).iter().map(|t| Told { id: t.id + 30, at: [t.at[0], 30.0], ..*t }));
     // One of them has a tower of its own, or a slip of the pen: it does not decide.
     told[40].height = 40.0;
     let guess = Guess::new(&told);
@@ -92,7 +98,7 @@ fn sheds_and_towers_side_by_side_each_ask_their_own_kind() {
     // Of its kind a larger one is a little higher.
     assert!((guess.height(200.0, [205.0, 15.0]) - 9.0 * 2f32.powf(0.2)).abs() < 0.01);
     // Two halls far away are too few to ask: a third one goes by the nine houses that are nearest, all small ones here.
-    told.extend([0.0, 200.0].map(|x| Told { at: [5000.0 + x, 5000.0], area: 9000.0, height: 40.0 }));
+    told.extend([0.0, 200.0].map(|x| Told { id: 1000 + x as u64, at: [5000.0 + x, 5000.0], area: 9000.0, height: 40.0 }));
     let guess = Guess::new(&told);
     assert_eq!(guess.rule, Rule::Alike);
     assert!((guess.height(9000.0, [205.0, 300.0]) - 9.0 * 90f32.powf(0.2)).abs() < 0.01);
@@ -129,9 +135,44 @@ fn the_engine_makes_heights_up_this_way() {
     }
 }
 
+/// The next reply for the same block may have its houses in another order. None of them may have grown by then.
+#[test]
+fn it_does_not_matter_in_which_order_the_houses_come() {
+    let key = CellKey::at(51.5, -0.12);
+    let c = key.centre();
+    let mut frame = Frame::new(c[0], c[1]);
+    for city in ["london", "paris"] {
+        let all = rows(city, "told");
+        let middle = [0, 1].map(|k| all.iter().map(|t| t.at[k]).sum::<f64>() / all.len() as f64);
+        let mut list: Vec<Value> = all.iter().zip(1..).map(|(t, id)| {
+            let (x, y, h) = (t.at[0] - middle[0], t.at[1] - middle[1], 0.5 * t.area.sqrt());
+            let ring = [[-h, -h], [h, -h], [h, h], [-h, h], [-h, -h]].map(|p| json!(frame.to_geo([x + p[0], y + p[1]])));
+            let known = id % 4 != 0;
+            json!({"id": format!("osm:way:{id}"), "rings": [ring], "heightM": known.then_some(t.height), "heightSource": if known { "published" } else { "unknown" }})
+        }).collect();
+        let mut read = |list: &[Value]| {
+            let reply = json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": [], "buildings": list}}).to_string();
+            let cell = parse_cell(&mut frame, key, reply.as_bytes(), None).expect("a cell");
+            let mut all: Vec<(u64, f32)> = cell.buildings.iter().map(|b| (b.id, b.height)).collect();
+            all.sort_by_key(|b| b.0);
+            (cell.known_heights, all)
+        };
+        let first = read(&list);
+        assert!(first.0 > 250 && first.1.len() > first.0 as usize + 80, "{city}: {} of {}", first.0, first.1.len());
+        let mut seed = 7u64;
+        for round in 0..20 {
+            for k in (1..list.len()).rev() {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                list.swap(k, (seed >> 33) as usize % (k + 1));
+            }
+            assert!(read(&list) == first, "{city}, order {round}");
+        }
+    }
+}
+
 #[test]
 fn odd_houses_do_not_break_it() {
-    let spot = Told { at: [0.0; 2], area: 1e-9, height: 1.0 };
+    let spot = Told { id: 0, at: [0.0; 2], area: 1e-9, height: 1.0 };
     let told: Vec<Told> = (0..300).map(|k| Told { area: [1e-9, 1.0, 1e9][k % 3], height: [1.0, 999.0][k % 2], ..spot }).collect();
     let guess = Guess::new(&told);
     for (area, at) in [(0.0, [0.0; 2]), (1e-12, [1e9, -1e9]), (1e12, [0.0; 2]), (50.0, [0.0; 2])] {

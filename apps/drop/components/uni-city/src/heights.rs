@@ -1,8 +1,9 @@
 //! Heights for houses that the map gives none for: made up from the size of the footprint and from the mapped heights around.
 
-/// A house whose height is mapped: its middle and height in metres, its footprint in square metres.
+/// A house whose height is mapped: its number on the map, its middle and height in metres, its footprint in square metres.
 #[derive(Clone, Copy, Debug)]
 pub struct Told {
+    pub id: u64,
     pub at: [f64; 2],
     pub area: f64,
     pub height: f64,
@@ -40,8 +41,8 @@ pub enum Rule {
 }
 
 /// Makes heights up for one block, by the rule that would have told its mapped heights best.
-pub struct Guess<'a> {
-    told: &'a [Told],
+pub struct Guess {
+    told: Vec<Told>,
     pub rule: Rule,
 }
 
@@ -72,17 +73,21 @@ fn middle(list: &mut [f64]) -> f64 {
     if list.len() % 2 == 1 { list[m] } else { (list[m - 1] + list[m]) / 2.0 }
 }
 
-impl<'a> Guess<'a> {
-    pub fn new(told: &'a [Told]) -> Guess<'a> {
+impl Guess {
+    pub fn new(told: &[Told]) -> Guess {
+        let mut told = told.to_vec();
+        // Mixed by their numbers: then the first are a fair sample, and the same one in whatever order a reply has them. A few houses
+        // more or less change it by as few.
+        told.sort_unstable_by_key(|t| t.id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut guess = Guess { told, rule: Rule::Footprint };
-        if told.len() < JUDGES {
+        if guess.told.len() < JUDGES {
             return guess;
         }
         // Each asked house is left out in turn.
         let mut off = [0.0; 3];
-        for i in (0..told.len()).step_by(told.len().div_ceil(ASKED)) {
-            for (sum, h) in off.iter_mut().zip(guess.all(told[i].area, told[i].at, i)) {
-                *sum += (h / told[i].height).ln().abs();
+        for (i, t) in guess.told.iter().enumerate().take(ASKED) {
+            for (sum, h) in off.iter_mut().zip(guess.all(t.area, t.at, i)) {
+                *sum += (h / t.height).ln().abs();
             }
         }
         let [footprint, around, alike] = off;
