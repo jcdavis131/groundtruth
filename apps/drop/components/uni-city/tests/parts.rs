@@ -1152,7 +1152,7 @@ fn pins() -> Value {
     spot.chain(single).map(|([x, y], top)| part([x, x + 0.25], [y, y + 0.25], 0.0, top)).collect()
 }
 /// Whoever goes only a little of the way out is told the same way as others are, on wheels, in the air and coming down, beside houses, parts
-/// and water. In the fullest place there may be they are told none, for they ask at every step.
+/// and water. In the fullest place there may be, and among many ponds, they are told none, for they ask at every step.
 #[test]
 fn the_way_out_is_looked_for_as_long_as_that_may_take() {
     let mut dice = dice(9);
@@ -1198,4 +1198,12 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
         // Above the hundred there is room beside the spot.
         assert_ne!(city.way_out(p[0], p[1], 9.0, r, false, None), p);
     }
+    // Shores count like walls: between ponds of 0.6 m, one in every metre, nobody can stand.
+    let ponds = (0..3600).map(|k| ((k % 60) as f64 - 30.0, (k / 60) as f64 - 30.0)).map(|(x, y)| ring([x, x + 0.6], [y, y + 0.6]));
+    text["data"]["buildings"] = json!([]);
+    text["data"]["areas"] = ponds.enumerate().map(|(k, ring)| json!({"id": format!("osm:way:{k}"), "kind": "water", "rings": [ring]})).collect();
+    let ponds = alone(&parse_cell(&mut frame(), key(), text.to_string().as_bytes(), None).expect("a cell"));
+    let far = ponds.push_out(0.1, 0.1, 0.0, 0.4);
+    assert!((28.0..34.0).contains(&far[0].hypot(far[1])), "{far:?}");
+    assert_eq!(ponds.way_out(0.1, 0.1, 0.0, 0.4, true, None), [0.1, 0.1]);
 }

@@ -252,6 +252,10 @@ impl Water {
     pub fn holds(&self, x: f32, y: f32) -> bool {
         self.region.contains([x as f64, y as f64])
     }
+    /// What has to be gone through to tell whether it holds this place: the stretches of shore in its square.
+    pub fn stretches(&self, x: f32, y: f32) -> usize {
+        self.region.lattice.square([x as f64, y as f64]).map_or(0, |[i, j]| (self.first[j * N + i + 1] - self.first[j * N + i]) as usize)
+    }
     /// Height of the surface at a place in the water or on its shore. A shore along a line of the lattice also counts to the
     /// dry square beyond, some of whose corners have no height: then those that have one tell.
     pub fn height(&self, x: f32, y: f32) -> f32 {

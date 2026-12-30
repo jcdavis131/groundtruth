@@ -64,8 +64,8 @@ impl<'a> Told<'a> {
 
 /// For whoever looks for room, and so asks about hundreds of places close to each other.
 struct Asked {
-    /// How much may still be looked at: walls, and the corners of what a place could be inside of. In a pile of small parts one place
-    /// can take thousands. It is counted and not timed, so that the answer is the same on every computer.
+    /// How much may still be looked at: walls, shores and streets, and the corners of what a place could be inside of. In a pile of small
+    /// parts one place can take thousands. It is counted and not timed, so that the answer is the same on every computer.
     left: u64,
     /// Of what lies in a bin, all that stops them, gone through when it is first asked for: block, whether it is walls, bin. In a pile of
     /// parts most of it is what a car is over.
@@ -326,7 +326,7 @@ impl City {
     }
     /// True when someone with their feet at `z` is in the water here, not on a bridge over it or high above.
     pub fn in_water(&self, x: f32, y: f32, z: f32) -> bool {
-        self.water(x, y).is_some_and(|w| z < w + FREEBOARD + OVER) && self.deck([x, y], z, 0.0).0 != Deck::On
+        self.water(x, y).is_some_and(|w| z < w + FREEBOARD + OVER) && self.deck([x, y], z, 0.0, &mut 0).0 != Deck::On
     }
     /// Crossings with traffic signals. Two cells can both name one that lies near their border.
     pub fn crossings(&self) -> impl Iterator<Item = &Crossing> {
@@ -602,7 +602,7 @@ impl City {
                     !s.stops(w, who) || dist2(p, closest(p, w.a, w.b).0) >= keep * keep
                 })
             })
-            && (!damp || self.dry(p, who))
+            && (!damp || self.dry(p, who, &mut 0))
     }
 
     /// The same answer as `free`, for whoever asks about many places. `asked` is for the same `who`, whose radius alone may change.
@@ -648,28 +648,36 @@ impl City {
                 }
             }
         }
+        let water = |s: &Slot| s.cell.area.water.as_ref().filter(|_| s.holds(p[0], p[1])).map_or(0, |w| w.stretches(p[0], p[1]));
+        let dry = !who.damp || {
+            looked += self.slots.iter().map(water).sum::<usize>();
+            self.dry(p, who, &mut looked)
+        };
         asked.look(looked);
-        !who.damp || self.dry(p, who)
+        dry
     }
 
-    /// Clear of shores, and not about to step off a bridge into the water.
-    fn dry(&self, p: F2, who: Who) -> bool {
+    /// Clear of shores, and not about to step off a bridge into the water. `looked` grows by the stretches of shore and street gone through.
+    fn dry(&self, p: F2, who: Who, looked: &mut usize) -> bool {
         let Who { floor, r, .. } = who;
         let keep = (r - 1e-3).max(0.0);
         let water = self.water(p[0], p[1]);
-        let near = || {
+        let mut banks = 0;
+        let mut near = || {
             !self.slots.iter().all(|s| {
                 s.bank_bins.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |k| {
+                    banks += 1;
                     let b = &s.banks[k as usize];
                     b.top <= floor || dist2(p, closest(p, b.a, b.b).0) >= keep * keep
                 })
             })
         };
         let wet = water.is_some_and(|w| floor - STEP < w + FREEBOARD + OVER) || near();
+        *looked += banks;
         if water.is_none() && !wet {
             return true;
         }
-        match self.deck(p, floor - STEP, r).0 {
+        match self.deck(p, floor - STEP, r, looked).0 {
             Deck::On => true,
             Deck::Edge => false,
             Deck::Off => !wet,
@@ -677,13 +685,14 @@ impl City {
     }
 
     /// Where a circle stands on the bridges it could be on, and the nearest place where one would hold it.
-    fn deck(&self, p: F2, z: f32, r: f32) -> (Deck, Option<F2>) {
+    fn deck(&self, p: F2, z: f32, r: f32, looked: &mut usize) -> (Deck, Option<F2>) {
         let reach = 22.0 + 2.0 * r;
         let mut found = Deck::Off;
         let mut best: Option<(f32, F2)> = None;
         let lists = self.slots.iter().flat_map(|s| [(&s.piece_bins, &s.pieces, &s.cell.roads), (&s.path_bins, &s.paths, &s.cell.paths)]);
         for (bins, pieces, roads) in lists {
             bins.near([p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach], |k| {
+                *looked += 1;
                 let (road, i) = pieces[k as usize];
                 let road = &roads[road as usize];
                 if !(road.bridge && road.level > 0) {
@@ -720,11 +729,11 @@ impl City {
 
     /// Straight out of the water, or back from its edge. None for a place that is dry.
     fn ashore(&self, p: F2, who: Who) -> Option<F2> {
-        if self.dry(p, who) {
+        if self.dry(p, who, &mut 0) {
             return None;
         }
         let Who { floor, r, .. } = who;
-        let deck = self.deck(p, floor - STEP, r).1;
+        let deck = self.deck(p, floor - STEP, r, &mut 0).1;
         let within = self.water(p[0], p[1]).is_some();
         let mut best: Option<(f32, F2, &Bank)> = None;
         let mut reach = r + 2.0;
@@ -1310,5 +1319,34 @@ mod tests {
         // Whoever looks for the walls around, and may look at no more than those, asks about no place any more.
         let found = |most| city.squeeze([7.0, 4.2], who, 0.15, None, &mut Asked::at_most(most)).is_some();
         assert_eq!([found(6), found(7)], [false, true]);
+    }
+
+    /// The same for whoever may not stand in water.
+    #[test]
+    fn shores_and_streets_that_are_looked_at_are_counted() {
+        let key = CellKey::at(40.0, -100.0);
+        let c = key.centre();
+        let mut frame = Frame::new(c[0], c[1]);
+        let line = |points: &[[f64; 2]]| points.iter().map(|p| json!(frame.to_geo(*p))).collect::<Value>();
+        let pond = json!([{"id": "osm:way:1", "kind": "water", "rings": [line(&[[3.0, 3.0], [9.0, 3.0], [9.0, 9.0], [3.0, 9.0], [3.0, 3.0]])]}]);
+        let street = json!([{"id": "osm:way:2", "nodeIds": [1, 2, 3], "coordinates": line(&[[-30.0, 20.0], [0.0, 20.0], [30.0, 20.0]]), "highway": "residential", "oneway": "both", "bridge": false, "level": 0, "widthM": 8.0}]);
+        let text = json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": street, "areas": pond, "buildings": []}}).to_string();
+        let mut city = City::default();
+        city.add(parse_cell(&mut frame, key, text.as_bytes(), None).unwrap());
+        let over = Told::new(&[]);
+        let who = Who { floor: STEP, r: 0.35, damp: true, under: STEP, over: &over };
+        let mut asked = Asked::at_most(100_000);
+        let mut cost = |p: F2, damp: bool| {
+            let was = asked.left;
+            (city.room(p, Who { damp, ..who }, &mut asked), was - asked.left)
+        };
+        // The shore comes in nine stretches, and the street in four. On the bank: two stretches in this square of the water, which is not here.
+        assert_eq!(cost([1.0, 6.0], true), (true, 20 + 2));
+        // Too close to the shore: six stretches to where one is too close, and whether a bridge would hold them. In the water nobody asks how far
+        // the shore is.
+        assert_eq!(cost([2.8, 6.0], true), (false, 20 + 2 + 6 + 4));
+        assert_eq!(cost([6.0, 6.0], true), (false, 20 + 5 + 4));
+        // Far from it, and for whoever may stand there, only the place counts.
+        assert_eq!([cost([100.0, 100.0], true), cost([2.8, 6.0], false), cost([6.0, 6.0], false)], [(true, 20); 3]);
     }
 }
