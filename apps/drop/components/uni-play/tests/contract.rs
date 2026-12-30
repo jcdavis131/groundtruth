@@ -920,22 +920,35 @@ fn a_car_that_comes_down_along_a_thin_wall_is_eased_off_it() {
 }
 
 /// Something as wide as it is long, high up, and nothing else: who goes all of the way out of it, and who asks for a little of it at each step.
-struct Asks(std::cell::Cell<[u32; 2]>);
+struct Asks {
+    /// Questions for all of the way, and for a little of it.
+    asked: Cell<[u32; 2]>,
+    /// How much has to be looked at to answer one.
+    needs: u32,
+    /// How much has been looked at.
+    looked: Cell<u32>,
+}
+impl Asks {
+    fn new(needs: u32) -> Self {
+        Self { asked: Cell::default(), needs, looked: Cell::default() }
+    }
+}
 impl World for Asks {
     fn ground(&self, _: f32, _: f32) -> Option<f32> {
         Some(0.0)
     }
     fn push_out(&self, x: f32, y: f32, _: f32, r: f32) -> [f32; 2] {
-        let [all, little] = self.0.get();
-        self.0.set([all + u32::from(r > 1.0), little]);
+        let [all, little] = self.asked.get();
+        self.asked.set([all + u32::from(r > 1.0), little]);
         [x, y]
     }
     fn way_out(&self, x: f32, y: f32, _: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
-        // As much in every step, whatever the last one took.
-        assert_eq!((wheels, core::mem::take(left)), (None, 300_000));
-        let [all, little] = self.0.get();
-        self.0.set([all, little + 1]);
-        [x + r, y]
+        assert_eq!((wheels, *left), (None, 600_000), "a question is given as much as any other, or is not asked");
+        let [all, little] = self.asked.get();
+        self.asked.set([all, little + 1]);
+        self.looked.set(self.looked.get() + self.needs.min(*left));
+        *left = left.saturating_sub(self.needs);
+        if *left > 0 { [x + r, y] } else { [x, y] }
     }
     fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
         1.0
@@ -945,23 +958,55 @@ impl World for Asks {
 /// which way that is, and not for all of it to be looked for each time.
 #[test]
 fn who_drifts_asks_for_the_way_and_not_for_room() {
-    let w = Asks(Default::default());
+    let w = Asks::new(200_000);
     let mut p = Player::new([0.0, 0.0, 30.0], 0.0);
     p.step(&w, &Input { fly: true, ..Default::default() }, 1.0 / 120.0);
-    w.0.set([0; 2]);
+    w.asked.set([0; 2]);
     for _ in 0..60 {
         p.step(&w, &Input::default(), 1.0 / 120.0);
     }
-    assert_eq!((p.mode, w.0.get()), (Mode::Fly, [0, 60]));
+    assert_eq!((p.mode, w.asked.get()), (Mode::Fly, [0, 60]));
     // 1.2 m to go, and at most 3 m of it in a second.
     assert!((p.pos[0] - 1.5).abs() < 0.05 && p.pos[1] == 0.0, "{:?}", p.pos);
     p.step(&w, &Input { fly: true, ..Default::default() }, 1.0 / 120.0);
-    let (was, asked) = (p.pos, w.0.get());
+    let (was, asked) = (p.pos, w.asked.get());
     for _ in 0..30 {
         p.step(&w, &Input::default(), 1.0 / 120.0);
     }
-    assert_eq!((w.0.get()[0], w.0.get()[1] - asked[1]), (0, 30), "{:?}", p.mode);
+    assert_eq!((w.asked.get()[0], w.asked.get()[1] - asked[1]), (0, 30), "{:?}", p.mode);
     assert!(p.pos[0] > was[0] + 0.1 && p.pos[2] < was[2], "{was:?} {:?}", p.pos);
+}
+/// In the air a dear question is answered now and then, and seven in a row to begin with. However long somebody hangs in a pile, no more is
+/// looked at than comes in with the steps, and somebody who comes down there has the same to live on.
+#[test]
+fn in_the_air_one_looks_much_at_once_but_not_for_long() {
+    for (needs, came) in [(150_000, true), (590_000, true), (2_000_000, false)] {
+        let w = Asks::new(needs);
+        let mut p = Player::new([0.0, 0.0, 30.0], 0.0);
+        let go = |p: &mut Player, fly| p.step(&w, &Input { fly, ..Default::default() }, 1.0 / 120.0);
+        let (mut sum, mut row) = (0, Some(0));
+        let mut look = |k: u32| {
+            let one = w.looked.take();
+            sum += one;
+            assert!(one <= 600_000 && sum <= 3_000_000 + 200_000 * k, "{one} at step {k}, {sum} in all");
+            row = row.filter(|_| one > 0).map(|n| n + 1);
+            if one == 0 { u32::MAX } else { row.unwrap_or(u32::MAX) }
+        };
+        let mut first = 0;
+        for k in 1..=240 {
+            go(&mut p, k == 1);
+            let n = look(k);
+            first = if n == u32::MAX { first } else { n };
+        }
+        assert_eq!(p.mode, Mode::Fly);
+        assert!(if needs < 200_000 { first == 240 } else { (6..=8).contains(&first) }, "{needs}: {first} in a row");
+        assert_eq!(p.pos[0] > 1.0, came, "{needs}: {:?}", p.pos);
+        for k in 241..=600 {
+            go(&mut p, k == 241);
+            look(k);
+        }
+        assert_eq!(p.mode, Mode::Walk);
+    }
 }
 
 /// A thicket up to `top`, from 0 to 10 m east, with gaps that are too narrow for anybody. Which way is out of it nobody is told soon, and whoever asks for all of it gets to 13 m, or
@@ -979,7 +1024,8 @@ impl World for Thicket {
         self.asked.set(self.asked.get() + 1);
         if !self.way || self.has_room(x, y, z, r, None) { [x, y] } else { [13.0, y] }
     }
-    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, _: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        assert!(*left <= if wheels.is_some() { 60_000 } else { 300_000 }, "{left}");
         if !self.has_room(x, y, z, r, None) {
             *left = 0;
         }
@@ -1004,6 +1050,10 @@ fn all_of_the_way_out_is_asked_for_once() {
     let mut p = Player::new([-2.0, 0.0, 0.0], FRAC_PI_2);
     go(&mut p, &w, &ahead, 3);
     assert!((-0.5..-0.34).contains(&p.pos[0]) && w.asked.get() == 0, "{:?}, asked {} times", p.pos, w.asked.get());
+    // They stand there, and do not go on running on the spot.
+    let stride = p.stride;
+    go(&mut p, &w, &ahead, 1);
+    assert!(p.stride == stride && p.speed < 0.1, "{stride} {} {}", p.stride, p.speed);
     go(&mut p, &w, &Input { ahead: -1.0, ..Default::default() }, 1);
     assert!(p.pos[0] < -1.0, "and away from it again: {:?}", p.pos);
 
@@ -1080,6 +1130,34 @@ fn a_car_without_room_is_put_elsewhere_by_the_short_answer_first() {
     assert!(short.len() >= 30 && short.iter().all(|a| a.1 && a.0.abs() < 0.01), "{short:?}");
     let long = go(30_000);
     assert!(long.len() == 1 && !long[0].1 && (0.2..0.25).contains(&long[0].0), "{long:?}");
+}
+
+/// No room for a car anywhere and no way out at all, but as far as it was looked for in a step, one always seemed to be east.
+struct Mirage;
+impl World for Mirage {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn has_room(&self, _: f32, _: f32, _: f32, _: f32, wheels: Option<(f32, &[u64])>) -> bool {
+        wheels.is_none()
+    }
+    fn way_out(&self, x: f32, y: f32, _: f32, _: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        if wheels.is_some() && core::mem::take(left) > 0 { [x + 0.3, y] } else { [x, y] }
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// What was not looked for to the end is no way out for a car: the other circles were not asked about any more.
+#[test]
+fn a_car_does_not_follow_half_an_answer() {
+    let mut p = Player::new([0.0; 3], 0.0);
+    p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 1 });
+    (0..60).for_each(|_| p.step(&Mirage, &Input::default(), 1.0 / 60.0));
+    assert_eq!(p.pos, [0.0; 3]);
 }
 
 /// A world that has no short answer to which way is out gives the long one, to a car as to a car.

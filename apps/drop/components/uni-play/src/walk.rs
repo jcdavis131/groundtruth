@@ -17,8 +17,13 @@ const STEEP: f64 = 1.1;
 const FLY: f64 = 14.0;
 const FLY_FAST: f64 = 60.0;
 const CEILING: f64 = 1500.0;
-/// How much the world may look at in a step to tell somebody which way is out, see `World::way_out`.
+/// How much the world may look at in a step to tell somebody on foot which way is out, see `World::way_out`.
 const LOOK: u32 = 300_000;
+/// The same in the air, where a circle is wider and one flies right through houses. Most questions need a hundredth of it, and only so much
+/// more comes in with each step: `SAVED` at most. Nothing is asked before there is enough for a whole question.
+const LOOK_UP: u32 = 600_000;
+const EACH: u32 = 200_000;
+const SAVED: u32 = 3_000_000;
 /// Ground this far overhead is a bridge deck being passed under, not a step.
 pub const DECK: f64 = 2.2;
 /// Where rays cannot tell a deck from the land: farther than this under it, the ground really is up there.
@@ -52,6 +57,8 @@ pub struct Walker {
     roof: Option<f64>,
     under: f64,
     level: f64,
+    /// How much the world may still look at in the air.
+    saved: u32,
 }
 
 /// Coming down from the sky.
@@ -81,7 +88,19 @@ impl Walker {
             roof: None,
             under: 0.0,
             level: at[2],
+            saved: SAVED,
         }
+    }
+    /// Which way is out for somebody in the air at height `z`. None also when that is not soon found, or has been asked too much lately.
+    fn way_down(&mut self, w: &Safe, z: f64, radius: f64) -> Option<[f64; 2]> {
+        self.saved = (self.saved + EACH).min(SAVED);
+        if self.saved < LOOK_UP {
+            return None;
+        }
+        let mut left = LOOK_UP;
+        let way = w.way_out(self.at[0], self.at[1], z, radius, &mut left);
+        self.saved -= LOOK_UP - left;
+        way
     }
     pub fn press_jump(&mut self) {
         self.want = 0.0
@@ -363,7 +382,7 @@ impl Walker {
             *v = damp(*v, d * top, 8.0, dt)
         }
         let mut drift = [0.0; 2];
-        if let Some(d) = w.way_out(self.at[0], self.at[1], self.at[2], 1.2, &mut { LOOK }) {
+        if let Some(d) = self.way_down(w, self.at[2], 1.2) {
             let far = d[0].hypot(d[1]);
             let k = (far * 6.0).min(3.0) / far;
             drift = [d[0] * k, d[1] * k];
@@ -416,7 +435,7 @@ impl Arrival {
         m.want = 1.0;
         let Some(g) = w.ground(m.at[0], m.at[1]) else { return false };
         if self.roof.is_none()
-            && let Some(d) = w.way_out(m.at[0], m.at[1], g, RADIUS + 0.05, &mut { LOOK })
+            && let Some(d) = m.way_down(w, g, RADIUS + 0.05)
         {
             let k = 1.0 - (-3.0 * dt).exp();
             m.at[0] += d[0] * k;

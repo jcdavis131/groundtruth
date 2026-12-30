@@ -117,6 +117,33 @@ impl Other {
     }
 }
 
+/// How much of the city they look at in a step to find ways out of walls, and whose turn it is when that is not enough for all.
+#[derive(Clone, Debug, Default)]
+pub struct Looks {
+    /// In this step so far.
+    pub done: u32,
+    /// Who comes first in this step: those before them had their answers in the last one.
+    first: usize,
+    /// The first for whom too little was left in this step.
+    short: Option<usize>,
+}
+impl Looks {
+    fn begin(&mut self) {
+        *self = Self { first: self.short.unwrap_or(0), ..Self::default() };
+    }
+    /// The `i`th of them asks, and is given what may be `left` to look at.
+    fn with<T>(&mut self, i: usize, ask: impl FnOnce(&mut u32) -> T) -> T {
+        let may = if i < self.first { 0 } else { LOOK.min(CROWD - self.done) };
+        let mut left = may;
+        let answer = ask(&mut left);
+        self.done += may - left;
+        if i >= self.first && may < LOOK && left == 0 {
+            self.short.get_or_insert(i);
+        }
+        answer
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct People {
     pub list: Vec<Person>,
@@ -128,8 +155,7 @@ pub struct People {
     next_id: u32,
     tick: u32,
     pub fresh: bool,
-    /// How much of the city was looked at in the last step to find ways out of walls.
-    pub looked: u32,
+    pub looks: Looks,
 }
 
 /// The phase to draw for one that grows evenly with the ground walked. The page's swing is a sine, under which a planted
@@ -417,7 +443,7 @@ impl People {
 
     pub fn step(&mut self, net: &Net, city: &City, traffic: &Traffic, other: Other, rng: &mut Rng, dt: f32) {
         self.tick = self.tick.wrapping_add(1);
-        self.looked = 0;
+        self.looks.begin();
         let n = self.list.len();
         self.push.clear();
         self.push.resize(n, [0.0; 2]);
@@ -580,10 +606,7 @@ impl People {
                 }
             }
             if (self.tick + p.id).is_multiple_of(4) || p.fright > 0.0 || p.stuck > 0.2 || p.walled {
-                let may = LOOK.min(CROWD - self.looked);
-                let mut left = may;
-                let free = city.way_out(to[0], to[1], p.now.pos[2], BODY, true, None, &mut left);
-                self.looked += may - left;
+                let free = self.looks.with(i, |left| city.way_out(to[0], to[1], p.now.pos[2], BODY, true, None, left));
                 let d = sub(free, to);
                 let l = len(d);
                 p.walled = l > 1e-3;
@@ -860,4 +883,37 @@ pub(crate) fn led_along(net: &Net) -> (usize, Vec<(u32, f32)>) {
         }
     }
     (all, closed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Many who would all look at more than there is get it one after the other, and not the first of them at every step. As long as there is
+    /// enough for all nobody waits.
+    #[test]
+    fn everybody_has_their_turn_to_look() {
+        let mut looks = Looks::default();
+        let ask = |looks: &mut Looks, i, needs: u32| {
+            looks.with(i, |left| {
+                let whole = *left >= needs;
+                *left = left.saturating_sub(needs);
+                whole
+            })
+        };
+        for need in [44_000, 90_000] {
+            let mut had = [0; 120];
+            for _ in 0..120 {
+                looks.begin();
+                (0..120).for_each(|i| had[i] += u32::from(looks.with(i, |left| core::mem::replace(left, left.saturating_sub(need)) == LOOK)));
+                assert!((LOOK..=CROWD).contains(&looks.done), "{}", looks.done);
+            }
+            assert!(had.iter().all(|n| (2..=4).contains(n)), "{need}: {had:?}");
+        }
+        looks = Looks::default();
+        for _ in 0..3 {
+            looks.begin();
+            assert!((0..120).all(|i| ask(&mut looks, i, 900)) && looks.done == 108_000);
+        }
+    }
 }

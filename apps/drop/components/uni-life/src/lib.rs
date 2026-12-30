@@ -299,7 +299,7 @@ impl Life {
             moving: self.traffic.cars.len(),
             parked: self.traffic.parked.len(),
             people: self.people.list.len(),
-            looked: self.people.looked,
+            looked: self.people.looks.done,
             lanes: of(net::Way::Lane),
             turns: of(net::Way::Turn),
             shut: self.net.shut as usize,
