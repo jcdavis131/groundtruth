@@ -945,8 +945,9 @@ impl World for Asks {
         self.asked.set([all + u32::from(r > 1.0), little]);
         [x, y]
     }
-    fn way_out(&self, x: f32, y: f32, _: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
-        assert_eq!((wheels, *left), (None, 600_000), "a question is given as much as any other, or is not asked");
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        let given = *left == 600_000 || *left == 300_000 && z == 0.0;
+        assert!(given && wheels.is_none(), "a question in the air is given as much as any other, or is not asked: {left} at {z} m");
         let [all, little] = self.asked.get();
         self.asked.set([all, little + 1]);
         self.looked.set(self.looked.get() + self.needs.min(*left));
@@ -1010,6 +1011,32 @@ fn in_the_air_one_looks_much_at_once_but_not_for_long() {
         }
         assert_eq!(p.mode, Mode::Walk);
     }
+}
+
+/// Who lands, walks and takes off again is not led the way that was told in the flight before, when the first steps cannot ask yet.
+#[test]
+fn a_new_flight_begins_without_the_way_of_the_last_one() {
+    let mut unasked = 0;
+    for wait in 0..3 {
+        let w = Asks::new(590_000);
+        let mut p = Player::new([0.0, 0.0, 30.0], 0.0);
+        let go = |p: &mut Player, fly| p.step(&w, &Input { fly, ..Default::default() }, 1.0 / 120.0);
+        go(&mut p, true);
+        (0..240 + wait).for_each(|_| go(&mut p, false));
+        go(&mut p, true);
+        (0..600).for_each(|_| go(&mut p, false));
+        assert_eq!(p.mode, Mode::Walk);
+        w.looked.take();
+        let x = p.pos[0];
+        // What is shown is a step behind.
+        go(&mut p, true);
+        go(&mut p, false);
+        if w.looked.take() == 0 {
+            unasked += 1;
+            assert_eq!((p.mode, p.pos[0]), (Mode::Fly, x));
+        }
+    }
+    assert!(unasked > 0);
 }
 
 /// A house from 0 to 60 m east and as long as one likes to the north, where the way out has to be looked for a while.
@@ -1407,6 +1434,35 @@ fn a_car_that_only_rocks_on_its_springs_stands_still() {
     let (asked, heights) = go(1200);
     assert!(heights > 100, "{heights}");
     assert!((9 * one..=11 * one).contains(&asked), "{asked} in ten seconds, {one} in a step");
+}
+
+/// A floor that can give way, and walls 1 m below it, from as far west as one likes to 3 m east.
+struct Cellar(Cell<f32>);
+impl World for Cellar {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(self.0.get())
+    }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] {
+        if z < -1.0 { [x.max(3.0 + r), y] } else { [x, y] }
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// But one that sinks without moving to any side is somewhere else at each step.
+#[test]
+fn a_car_that_sinks_where_it_stood_is_put_out_of_what_it_sinks_into() {
+    for stood in [60, 100, 140, 180] {
+        let w = Cellar(Cell::new(0.0));
+        let mut p = Player::new([0.0; 3], 0.0);
+        p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+        (0..stood).for_each(|_| p.step(&w, &Input::default(), 1.0 / 120.0));
+        w.0.set(-9.0);
+        while p.pos[2] > -1.5 {
+            p.step(&w, &Input::default(), 1.0 / 120.0);
+        }
+        assert!(p.pos[0] > 3.0 && p.pos[2] > -2.0, "stood {stood} steps: {:?}", p.pos);
+    }
 }
 
 /// What was not looked for to the end is no way out for a car, neither from between walls nor off an edge: its other circles were not asked
