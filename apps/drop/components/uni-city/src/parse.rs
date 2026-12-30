@@ -2,6 +2,7 @@
 use crate::city::{HEAD, LOW, STEP};
 use crate::cover::{Painter, channel};
 use crate::ground::{Grid, SIDE, Survey};
+use crate::heights::{Guess, Told};
 use crate::index::{closest, dist2};
 use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
 use crate::props::{self, RawTree, Site};
@@ -156,18 +157,6 @@ fn path_kind(highway: &str) -> f32 {
         "path" => 0.75,
         _ => 1.0,
     }
-}
-
-/// Height for a footprint that has none, from its area and the mean of the five nearest known heights.
-/// Least squares on the logarithms of 322 known heights in central Austin. Ten-fold test there: log error 0.73,
-/// against 0.96 for the neighbours alone. Other cities have not been measured.
-pub fn estimate_height(area: f64, nearby_mean: Option<f64>) -> f32 {
-    let a = area.max(1.0).ln();
-    let h = match nearby_mean {
-        Some(m) => -0.535 + 0.391 * a + 0.246 * m.max(1.0).ln(),
-        None => -0.370 + 0.472 * a,
-    };
-    h.exp().clamp(3.0, 60.0) as f32
 }
 
 struct Shape {
@@ -475,15 +464,17 @@ fn near_ground(cell: &Cell, calm: Option<&water::Heights>, ground: impl Fn([f64;
 
 /// The cell's own buildings, and how many of their heights are mapped.
 fn houses(scene: &Scene, shapes: &[Shape], bounds: &[f32; 4], near_ground: impl Fn(f32, f32) -> f32, notes: &mut Vec<String>) -> (Vec<Building>, u32) {
-    let known: Vec<([f64; 2], f64)> = shapes.iter().filter_map(|s| Some((s.middle, s.known? as f64))).collect();
-    if known.is_empty() && shapes.iter().any(|s| s.owned) {
+    let told: Vec<Told> =
+        shapes.iter().filter_map(|s| Some(Told { id: number(&scene.buildings[s.raw].id), at: s.middle, area: s.area, height: s.known? as f64 })).collect();
+    let guess = Guess::new(&told);
+    if told.is_empty() && shapes.iter().any(|s| s.owned) {
         notes.push("No mapped building heights nearby: all are estimated from footprint size.".into());
     }
     let (mut raised, mut mapped, mut buildings) = (0, 0, Vec::new());
     let most = across(shapes.iter().filter(|s| s.owned).flat_map(|s| s.parts.iter().map(|p| &p.rings).chain((s.from > 0.0).then_some(&s.rings))), bounds);
     for s in shapes.iter().filter(|s| s.owned) {
         let raw = &scene.buildings[s.raw];
-        let height = s.known.unwrap_or_else(|| estimate_height(s.area, five_nearest(&known, s.middle)));
+        let height = s.known.unwrap_or_else(|| guess.height(s.area, s.middle));
         let (mut low, mut high) = (f32::MAX, f32::MIN);
         for ring in &s.rings {
             for i in 0..ring.len() {
@@ -880,24 +871,6 @@ impl Shapes {
             notes.push(format!("{} building parts were left out: their outlines or heights cannot be used.", self.odd));
         }
     }
-}
-
-fn five_nearest(known: &[([f64; 2], f64)], at: [f64; 2]) -> Option<f64> {
-    let mut best = [(f64::MAX, 0.0); 5];
-    for &(p, h) in known {
-        let d = (p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2);
-        if d >= best[4].0 {
-            continue;
-        }
-        let mut i = 4;
-        while i > 0 && best[i - 1].0 > d {
-            best[i] = best[i - 1];
-            i -= 1;
-        }
-        best[i] = (d, h);
-    }
-    let n = known.len().min(5);
-    (n > 0).then(|| best[..n].iter().map(|b| b.1).sum::<f64>() / n as f64)
 }
 
 /// `lift` puts a bridge that has no layer on the first one: it has to clear what it was built over.
