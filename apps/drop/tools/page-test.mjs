@@ -858,7 +858,7 @@ test("net", "the store: a place with no USGS heights opens from it, and copies o
     const got = await quick(s.api, { cache }).net.cell(spot);
     assert.equal(got.about.cached, false, "an old copy never comes back");
     await got.keep();
-    assert.deepEqual([await cache.get(old), await cache.count(), (await cache.get("2|-9399,3363")).streets.plain], [undefined, 1, false]);
+    assert.deepEqual([await cache.get(old), await cache.count(), (await cache.get("3|-9399,3363")).streets.plain], [undefined, 1, false]);
     const before = s.seen.length;
     const again = await quick(s.api, { cache }).net.cell(spot);
     assert.deepEqual([again.about.ground, again.about.cached, s.seen.length], ["tiles", true, before]);
@@ -1219,10 +1219,10 @@ test("page", "the browser's store: copies of the older form go, the rest stay", 
   const left = await v.page.evaluate(async () => {
     const { browserCache, createNet } = await import("./net.js");
     const cache = browserCache({ name: "form-test" });
-    for (const key of ["1|30.2715,-97.7444,560", "0|x", "2|1,2", "3|1,2", "k"]) await cache.put({ key, at: 1, scene: new ArrayBuffer(8) });
+    for (const key of ["1|30.2715,-97.7444,560", "0|x", "2|1,2", "3|1,2", "4|1,2", "k"]) await cache.put({ key, at: 1, scene: new ArrayBuffer(8) });
     const net = createNet({ cache, fetch: async () => new Response("{}", { status: 400 }) });
     await net.cell({ cx: 0, cy: 0, lat: 0.0045, lon: 0.0045, radius: 560 }).catch(() => {});
-    return [await cache.count(), Boolean(await cache.get("2|1,2"))];
+    return [await cache.count(), Boolean(await cache.get("3|1,2"))];
   });
   assert.deepEqual(left, [1, true]);
   await v.close();

@@ -11,10 +11,10 @@ describe("buildMapQuery", () => {
   const q = buildMapQuery(windowOf({ cx: -9399, cy: 3363 }));
   it("asks one box, with the publisher's own limits, for what the scene has a place for", () => {
     expect(q).toMatch(/\[bbox:30\.\d{7},-97\.\d{7},30\.\d{7},-97\.\d{7}\]/);
-    for (const s of ["[timeout:25]", "[maxsize:", "motorway_link", "living_street", "natural=tree", "street_lamp", "traffic_signals", "coastline", "waterway", "amenity=parking", "rel[type=multipolygon]", "out geom qt"]) expect(q).toContain(s);
+    for (const s of ["[timeout:25]", "[maxsize:", "motorway_link", "living_street", "natural=tree", "street_lamp", "traffic_signals", "coastline", "waterway", "amenity=parking", "rel[type=multipolygon]", 'way.w["building:part"]["building:part"!=no];', 'rel.r["building:part"]["building:part"!=no];', "out geom qt"]) expect(q).toContain(s);
   });
   it("does not ask for what would only be thrown away", () => {
-    for (const s of ["building:part", "footway)$\"];", "cycleway", "railway", "barrier", "power", "bench"]) expect(q).not.toContain(s);
+    for (const s of ["footway)$\"];", "cycleway", "railway", "barrier", "power", "bench"]) expect(q).not.toContain(s);
   });
 });
 

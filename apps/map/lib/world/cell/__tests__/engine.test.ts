@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 import { METRES_PER_LEVEL } from "@/lib/liveWorld/sceneSource";
 import { cellBox, type CellId } from "../grid";
 import { readMapReply } from "../osm";
-import { pointInside, type Line } from "../rings";
+import { pointInside, within, type Line } from "../rings";
 import { buildScene, fitScene } from "../scene";
 
 type Point = Line[number];
@@ -28,6 +28,7 @@ const load = (file: string) => JSON.parse(readFileSync(join(__dirname, file), "u
 const CITIES = [
   { name: "Austin: streets and houses", cell: { cx: -9399, cy: 3363 }, answer: load("austin.json") },
   { name: "Paris: bridges, a river, a pond, a courtyard, trees, lamps and signals", cell: { cx: 170, cy: 5428 }, answer: load("paris.json") },
+  { name: "Hong Kong: a tower made of parts, a house that begins above the ground, a tower with one more on its roof", cell: { cx: 11768, cy: 2475 }, answer: load("central.json") },
   { name: "Shibuya: a high road, a passage through a house, wood and sand", cell: { cx: 12585, cy: 3962 }, answer: load("shibuya.json") },
 ];
 
@@ -91,12 +92,12 @@ function read(cell: CellId, text: string) {
   const objects = Array.from({ length: standing }, (_, k) => [0, 4, 16, 20].map((i) => view.getFloat32(props + 32 * k + i, true)));
   return {
     status,
-    /** The faces of one kind over or under a point: how high, and the engine's notes on them. */
-    drawn(kind: number, p: Point) {
+    /** The faces of one kind over or under a point, seen from above or from below: how high, and the engine's notes on them. */
+    drawn(kind: number, p: Point, fromBelow = false) {
       const [x, y] = local(p);
       const over = (f: typeof faces[number]) => [0, 1, 2].every((i) => {
         const [a, b] = [f[i], f[(i + 1) % 3]];
-        return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) >= 0;
+        return ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) * (fromBelow ? -1 : 1) >= 0;
       });
       return faces.filter((f) => f[0].kind === kind && over(f)).map((f) => ({ high: Math.max(...f.map((c) => c.z)), data: f[0].data }));
     },
@@ -113,6 +114,8 @@ function read(cell: CellId, text: string) {
   };
 }
 
+/** Metres as this recording has them, or storeys. */
+const metres = (high: string | undefined, levels: string | undefined) => (high ? Number(high) : Number(levels ?? 0) * METRES_PER_LEVEL);
 const lineOf = (spots: Spot[]): Line => spots.map((q) => [q.lon, q.lat]);
 const middles = (l: Line) => l.slice(1).map((q, i): Point => [(q[0] + l[i][0]) / 2, (q[1] + l[i][1]) / 2]);
 
@@ -125,8 +128,10 @@ function faults({ cell, answer }: { cell: CellId; answer: { elements: Recorded[]
   const wrong: string[] = [];
   const want = (ok: boolean, what: string) => { if (!ok) wrong.push(what); };
   let [houses, told] = [0, 0];
+  const pieces = answer.elements.filter((el) => el.tags["building:part"]).map((el) => ({ el, at: pointInside(lineOf(el.geometry!))! }));
   for (const el of answer.elements) {
     const t = el.tags;
+    if (t["building:part"]) continue; // looked at with its building
     const name = `${el.type} ${el.id}`;
     const at: Point = [el.lon, el.lat];
     const parts = (role: string) => (el.members ?? []).filter((m) => m.role === role).map((m) => lineOf(m.geometry));
@@ -138,9 +143,20 @@ function faults({ cell, answer }: { cell: CellId; answer: { elements: Recorded[]
       const corners = line.slice(1);
       if (!here([0, 1].map((i) => corners.reduce((sum, c) => sum + c[i], 0) / corners.length) as Point)) continue; // the next cell's
       houses++;
-      const high = t.height ? Number(t.height) : Number(t["building:levels"]) * METRES_PER_LEVEL;
-      if (high) told++;
+      const [high, from] = [metres(t.height, t["building:levels"]), metres(t.min_height, t["building:min_level"])];
+      const own = pieces.filter((q) => within(q.at, [line]));
+      if (high || own.length) told++; // every recorded part has its height
+      for (const { el: { id, tags }, at: spot } of own) {
+        const [top, low] = [metres(tags.height, tags["building:levels"]), metres(tags.min_height, tags["building:min_level"])];
+        want(seen.drawn(DRAWN.roof, spot).some((r) => Math.abs(r.high - top) < 0.1), `part ${id}: a roof at ${top} m`);
+        want(!low || seen.drawn(DRAWN.roof, spot, true).some((r) => Math.abs(r.high - low) < 0.1), `part ${id}: an underside at ${low} m`);
+      }
+      if (own.length && !high) {
+        want(seen.drawn(DRAWN.roof, own[0].at).every((r) => own.some(({ el: { tags } }) => Math.abs(r.high - metres(tags.height, tags["building:levels"])) < 0.1)), `${name}: no block around its parts`);
+        continue;
+      }
       const roofs = seen.drawn(DRAWN.roof, pointInside(line)!);
+      want(!from || seen.drawn(DRAWN.roof, pointInside(line)!, true).some((r) => Math.abs(r.high - from) < 0.1), `${name}: an underside at ${from} m`);
       want(roofs.some((r) => !high || Math.abs(r.high - high) < 0.1), `${name}: a roof${high ? ` at ${high} m` : ""}`);
       for (const court of parts("inner")) want(!seen.drawn(DRAWN.roof, pointInside(court)!).length, `${name}: an open courtyard`);
     } else if (t.highway && !t.area) {
@@ -176,7 +192,7 @@ describe("the service's scene in the page's engine", () => {
     // It reads them and tells nobody. The page looks for "observedAt", "fetchedAt" and "complete" in the text itself.
     "complete", "source", "source.observedAt",
     // It says "unknown" only where heightM is empty as well.
-    "buildings.heightSource",
+    "buildings.heightSource", "buildings.parts.heightSource",
     // No recorded river has its width on the map.
     "lines.widthM",
   ];
@@ -185,14 +201,12 @@ describe("the service's scene in the page's engine", () => {
     type Json = Record<string, unknown>;
     const scenes = CITIES.map((city) => (JSON.parse(reply(city.cell, city.answer)) as { data: Json }).data);
     const rows = (v: unknown) => (Array.isArray(v) ? v : [v]).filter((r): r is Json => !!r && typeof r === "object" && !Array.isArray(r));
-    const names = new Set(scenes.flatMap((scene) => Object.entries(scene).flatMap(([k, v]) => [k, ...rows(v).flatMap((r) => Object.keys(r).map((f) => `${k}.${f}`))])));
-    const other = (o: Json, name: string) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k === name ? `${k}X` : k, v]));
-    const renamed = (scene: Json, name: string) => {
-      const [top, field] = name.split(".");
-      const part = scene[top];
-      return field ? { ...scene, [top]: Array.isArray(part) ? part.map((r: Json) => other(r, field)) : other(part as Json, field) } : other(scene, top);
-    };
-    const missed = [...names].filter((name) => CITIES.every((city, i) => !faults(city, JSON.stringify({ data: renamed(scenes[i], name) })).length));
+    const namesIn = (o: Json): string[] => Object.entries(o).flatMap(([k, v]) => [k, ...rows(v).flatMap((r) => namesIn(r).map((f) => `${k}.${f}`))]);
+    const names = new Set(scenes.flatMap(namesIn));
+    /** The same reply with one field called differently, however deep it lies. */
+    const renamed = (o: Json, [name, ...rest]: string[]): Json => Object.fromEntries(Object.entries(o).map(([k, v]) => k !== name ? [k, v] : !rest.length ? [`${k}X`, v]
+      : [k, Array.isArray(v) ? v.map((r: Json) => renamed(r, rest)) : renamed(v as Json, rest)]));
+    const missed = [...names].filter((name) => CITIES.every((city, i) => !faults(city, JSON.stringify({ data: renamed(scenes[i], name.split(".")) })).length));
     expect(missed.sort()).toEqual(UNSEEN.sort());
   }, 60_000);
 });

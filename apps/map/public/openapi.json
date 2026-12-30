@@ -7529,6 +7529,60 @@
                     "unknown"
                   ],
                   "description": "As mapped, 3 metres per mapped level, or unknown."
+                },
+                "fromM": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The lower edge of a building that does not begin at the ground, in metres above it: as mapped, or 3 metres per mapped level below it."
+                },
+                "parts": {
+                  "type": "array",
+                  "minItems": 1,
+                  "description": "Pieces of the building that are mapped with edges of their own (building:part): towers, domes, halls between them. Heights count from the ground at the building.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "rings",
+                      "heightM",
+                      "heightSource"
+                    ],
+                    "properties": {
+                      "rings": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "array",
+                          "minItems": 4,
+                          "items": {
+                            "$ref": "#/components/schemas/WorldScenePoint"
+                          }
+                        }
+                      },
+                      "heightM": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "The upper edge in metres, or null."
+                      },
+                      "heightSource": {
+                        "enum": [
+                          "published",
+                          "levels",
+                          "unknown"
+                        ]
+                      },
+                      "fromM": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "The lower edge in metres; without it the part stands on the ground."
+                      }
+                    }
+                  }
+                },
+                "partsCover": {
+                  "const": true,
+                  "description": "The parts are all of the building: they stand in for its outline."
                 }
               }
             }

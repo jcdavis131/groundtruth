@@ -168,13 +168,18 @@ export function roadMeasurements(tags: Fields): RoadMeasurements {
   return { tunnel, widthM, widthSource: widthM === null ? "unknown" : "osm-width" };
 }
 
+/** A height as people write it on the map, `12`, `12.5 m`, `40'` or `40'6"`, in metres; at most 1200. */
+export function mappedHeight(value: unknown): number | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  const metres = /^(\d+(?:\.\d+)?)\s*m?$/.exec(text);
+  const imperial = /^(\d+)'(?:(\d(?:\.\d+)?|1[01](?:\.\d+)?)")?$/.exec(text);
+  const high = metres ? Number(metres[1]) : imperial ? Number(imperial[1]) * 0.3048 + Number(imperial[2] ?? 0) * 0.0254 : NaN;
+  return high <= 1200 ? high : null;
+}
+
 export function buildingHeight(tags: Fields): Pick<SceneBuilding, "heightM" | "heightSource"> {
-  const value = typeof tags.height === "string" ? tags.height.trim() : "";
-  const metres = /^(\d+(?:\.\d+)?)\s*m?$/.exec(value);
-  const imperial = /^(\d+)'(?:(\d(?:\.\d+)?|1[01](?:\.\d+)?)")?$/.exec(value);
-  let heightM = metres ? Number(metres[1]) : NaN;
-  if (imperial) heightM = Number(imperial[1]) * 0.3048 + Number(imperial[2] ?? 0) * 0.0254;
-  if (heightM > 0 && heightM <= 1200) return { heightM, heightSource: "published" };
+  const heightM = mappedHeight(tags.height);
+  if (heightM) return { heightM, heightSource: "published" };
 
   const raw = tags["building:levels"];
   const levels = typeof raw === "string" && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : NaN;

@@ -15,7 +15,7 @@ const NATURAL = "^(water|wood|scrub|grassland|heath|sand|beach|shingle)$";
 const LANDUSE = "^(grass|forest|meadow|recreation_ground|village_green|cemetery|flowerbed|basin|reservoir)$";
 const LEISURE = "^(park|garden|pitch|playground|golf_course)$";
 
-// Only what the reply has a place for. Paths, rails, building parts and the like would double the answer.
+// Only what the reply has a place for. Paths, rails and the like would double the answer.
 // The box is searched once for ways (w) and once for areas made of several ways (r); the rest picks from those.
 const AREAS = [
   `rel.r[natural~"${NATURAL}"];rel.r[waterway~"^(riverbank|dock)$"];`,
@@ -25,6 +25,7 @@ const WANTED = [
   `way.w[highway~"^(${HIGHWAYS.join("|")})$"][area!=yes];`,
   'way.w[building][building!~"^(no|construction|demolished|ruins)$"];',
   'rel.r[building][building!~"^(no|construction|demolished|ruins)$"];',
+  'way.w["building:part"]["building:part"!=no];rel.r["building:part"]["building:part"!=no];',
   'node[natural=tree];node[highway~"^(traffic_signals|street_lamp)$"];',
   `way.w[natural~"${NATURAL}"];way.w[natural=coastline];`,
   'way.w[waterway~"^(river|stream|canal|riverbank|dock)$"];',
@@ -42,7 +43,7 @@ export function buildMapQuery([w, s, e, n]: Box): string {
  * addresses, owners and what a house is used for are not read at all.
  */
 const TAGS = new Set([
-  "type", "area", "layer", "location", "bridge", "tunnel", "covered", "indoor", "height", "width", "width:carriageway", "building", "building:levels",
+  "type", "area", "layer", "location", "bridge", "tunnel", "covered", "indoor", "height", "width", "width:carriageway", "building", "building:levels", "building:part", "min_height", "building:min_level", "ruins",
   "highway", "junction", "oneway", "oneway:motorcar", "oneway:motor_vehicle", "access", "vehicle", "motor_vehicle", "motorcar",
   "access:conditional", "vehicle:conditional", "motor_vehicle:conditional", "motorcar:conditional", "oneway:conditional", "oneway:motor_vehicle:conditional", "oneway:motorcar:conditional",
   "natural", "waterway", "landuse", "leisure", "place", "aeroway", "surface", "sport", "leaf_type", "genus", "species", "taxon", "diameter_crown",
