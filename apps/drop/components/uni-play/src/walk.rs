@@ -17,6 +17,13 @@ const STEEP: f64 = 1.1;
 const FLY: f64 = 14.0;
 const FLY_FAST: f64 = 60.0;
 const CEILING: f64 = 1500.0;
+/// How much the world may look at in a step to tell somebody on foot which way is out, see `World::way_out`.
+const LOOK: u32 = 300_000;
+/// The same in the air, where a circle is wider and one flies right through houses. Most questions need a hundredth of it, and only so much
+/// more comes in with each step: `SAVED` at most. Nothing is asked before there is enough for a whole question.
+const LOOK_UP: u32 = 600_000;
+const EACH: u32 = 200_000;
+const SAVED: u32 = 3_000_000;
 /// Ground this far overhead is a bridge deck being passed under, not a step.
 pub const DECK: f64 = 2.2;
 /// Where rays cannot tell a deck from the land: farther than this under it, the ground really is up there.
@@ -50,6 +57,10 @@ pub struct Walker {
     roof: Option<f64>,
     under: f64,
     level: f64,
+    /// How much the world may still look at in the air.
+    saved: u32,
+    /// Which way was told last in the air.
+    told: Option<[f64; 2]>,
 }
 
 /// Coming down from the sky.
@@ -79,7 +90,20 @@ impl Walker {
             roof: None,
             under: 0.0,
             level: at[2],
+            saved: SAVED,
+            told: None,
         }
+    }
+    /// Which way is out for somebody in the air at height `z`. None also when that is not soon found. When too much has been asked lately it
+    /// is what was told last, for two steps at most.
+    fn way_down(&mut self, w: &Safe, z: f64, radius: f64) -> Option<[f64; 2]> {
+        self.saved = (self.saved + EACH).min(SAVED);
+        if self.saved >= LOOK_UP {
+            let mut left = LOOK_UP;
+            self.told = w.way_out(self.at[0], self.at[1], z, radius, &mut left);
+            self.saved -= LOOK_UP - left;
+        }
+        self.told
     }
     pub fn press_jump(&mut self) {
         self.want = 0.0
@@ -164,11 +188,17 @@ impl Walker {
     /// Out of walls, keeping the speed along them.
     fn clear(&mut self, w: &Safe, from: [f64; 2]) {
         let [x, y, z] = self.at;
-        let Some(mut d) = w.push(x, y, z, RADIUS) else { return };
+        let mut left = LOOK;
+        let Some(mut d) = w.way_out(x, y, z, RADIUS, &mut left) else {
+            if left == 0 {
+                self.wedged(w, from);
+            }
+            return;
+        };
         let far = d[0].hypot(d[1]);
         let n = [d[0] / far, d[1] / far];
         // Sinking past a roof edge the wall appears all at once: ease away from it instead of jumping.
-        if far > 0.06 && w.push(x, y, z, 0.02).is_none() {
+        if far > 0.06 && w.has_room(x, y, z, 0.02) {
             d = [n[0] * 0.06, n[1] * 0.06]
         }
         self.at[0] += d[0];
@@ -178,7 +208,7 @@ impl Walker {
             self.vel[0] -= n[0] * into;
             self.vel[1] -= n[1] * into;
         }
-        let stuck = |p: [f64; 2]| w.push(p[0], p[1], z, 0.02).is_some();
+        let stuck = |p: [f64; 2]| !w.has_room(p[0], p[1], z, 0.02);
         if stuck([self.at[0], self.at[1]]) && !stuck(from) {
             self.at[0] = from[0];
             self.at[1] = from[1];
@@ -187,7 +217,24 @@ impl Walker {
         }
     }
 
+    /// It would take long to find the way out: back to where there was room a moment ago. If there is none, something has come up round the
+    /// feet, and then all of the way is gone at once: whoever has room does not have to ask again at the next step.
+    fn wedged(&mut self, w: &Safe, from: [f64; 2]) {
+        let [x, y, z] = self.at;
+        if w.has_room(from[0], from[1], z, RADIUS) {
+            self.at = [from[0], from[1], z];
+        } else if self.on {
+            let d = w.push(x, y, z, RADIUS).unwrap_or([0.0; 2]);
+            self.at = [x + d[0], y + d[1], z];
+        } else {
+            // Falling, one sinks past more and more of it. It is asked about at the ground.
+            return;
+        }
+        self.vel = [0.0, 0.0, self.vel[2]];
+    }
+
     pub fn walk(&mut self, w: &Safe, i: &Steering, dt: f64) {
+        self.told = None;
         let from = [self.at[0], self.at[1]];
         let (old_z, was_on) = (self.at[2], self.on);
         let (s, c) = self.look.sin_cos();
@@ -339,7 +386,7 @@ impl Walker {
             *v = damp(*v, d * top, 8.0, dt)
         }
         let mut drift = [0.0; 2];
-        if let Some(d) = w.push(self.at[0], self.at[1], self.at[2], 1.2) {
+        if let Some(d) = self.way_down(w, self.at[2], 1.2) {
             let far = d[0].hypot(d[1]);
             let k = (far * 6.0).min(3.0) / far;
             drift = [d[0] * k, d[1] * k];
@@ -392,7 +439,7 @@ impl Arrival {
         m.want = 1.0;
         let Some(g) = w.ground(m.at[0], m.at[1]) else { return false };
         if self.roof.is_none()
-            && let Some(d) = w.push(m.at[0], m.at[1], g, RADIUS + 0.05)
+            && let Some(d) = m.way_down(w, g, RADIUS + 0.05)
         {
             let k = 1.0 - (-3.0 * dt).exp();
             m.at[0] += d[0] * k;

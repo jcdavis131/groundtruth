@@ -104,6 +104,8 @@ const REDLINE: f64 = 6600.0;
 const SHIFT: f64 = 0.14;
 const SUB: usize = 2;
 const REVERSE: f64 = 11.0;
+/// How much the world may look at in a step to tell all the circles of a car which way is out, see `World::way_out`.
+const LOOK: u32 = 60_000;
 /// One wheel on a kerb tips all of the car: the far corner of a bus would be 0.08 m lower than the road that it stands on.
 const TIP: f64 = 0.25;
 /// No car leans further than this.
@@ -157,9 +159,13 @@ pub struct Rig {
     still: u32,
     /// The last place that was clear of walls, or where it was found.
     clear: ([f64; 2], f64),
-    /// What it was over there, see `World::over`: first that on whose roof it stands, so many, and then that past whose edge it has sunk.
+    /// It has been put where it is because there was no room at the clear place either, and there is none here.
+    lost: bool,
+    /// Where asking again would be in vain: as long as it goes and turns no further than that, and for how many steps.
+    vain: Option<([f64; 6], f64, u32)>,
+    /// What it was over there, see `World::over`: that on whose roof it stands, and with it that past whose edge it has sunk.
+    roofs: Vec<u64>,
     over: Vec<u64>,
-    firm: usize,
 }
 
 impl Rig {
@@ -193,13 +199,15 @@ impl Rig {
             fresh: Some(ok(car.pitch).clamp(-LEAN, LEAN)),
             still: 0,
             clear: ([at[0], at[1]], heading),
+            lost: false,
+            vain: None,
+            roofs: Vec::new(),
             over: Vec::new(),
-            firm: 0,
         }
     }
     /// What it can stand on, see `World::roof_of`.
     pub fn roofs(&self) -> &[u64] {
-        &self.over[..self.firm]
+        &self.roofs
     }
     pub fn finite(&self) -> bool {
         self.at
@@ -351,13 +359,21 @@ impl Rig {
             .map_while(|n| Self::circle(s, n))
             .map(|([lx, ly], r)| [x + sn * ly + cs * lx, y + cs * ly - sn * lx, middle + along * ly + right * lx, r].map(|v| v as f32));
         let circles: Vec<_> = circles.collect();
-        let mut over = w.0.over(z as f32, &circles, self.roofs(), false);
-        self.firm = over.len();
+        self.roofs = w.0.over(z as f32, &circles, &self.roofs, false);
+        // Only what it has sunk past is asked about once more. Mostly there is nothing of that kind.
+        self.over.retain(|id| self.roofs.binary_search(id).is_err());
         if !self.over.is_empty() {
-            let past = w.0.over(z as f32, &circles, &self.over, true);
-            over.extend(past.into_iter().filter(|id| !over[..self.firm].contains(id)).collect::<Vec<_>>());
+            self.over = w.0.over(z as f32, &circles, &self.over, true);
         }
-        self.over = over;
+        if self.over.is_empty() {
+            self.over.clone_from(&self.roofs);
+        } else {
+            for id in &self.roofs {
+                if let Err(k) = self.over.binary_search(id) {
+                    self.over.insert(k, *id);
+                }
+            }
+        }
     }
 
     /// The road there, and whether all that is known of it is a bridge overhead.
@@ -640,17 +656,17 @@ impl Rig {
         (k < 4).then(|| ([if k & 1 == 0 { -1.0 } else { 1.0 } * (0.5 * w - C), if k < 2 { 1.0 } else { -1.0 } * (0.5 * l - C)], C))
     }
 
-    /// The circle deepest in a wall: where it is in the car's frame turned to the world, the way out, and its radius.
-    fn worst(&self, w: &Safe, s: &Spec, [middle, along, right]: [f64; 3], over: &[u64]) -> Option<([f64; 2], [f64; 2], f64)> {
+    /// The circle deepest in a wall: where it is in the car's frame turned to the world, the way out, and its radius. With nothing `left`
+    /// it is not known, see `World::way_out`, and the others are not asked about: that is one limit for all of them, for a bus has fifteen.
+    fn worst(&self, w: &Safe, s: &Spec, [middle, along, right]: [f64; 3], over: &[u64], left: &mut u32) -> Option<([f64; 2], [f64; 2], f64)> {
         let (sn, cs) = self.heading.sin_cos();
         let mut out: Option<([f64; 2], [f64; 2], f64)> = None;
         let mut n = 0;
-        while let Some(([lx, ly], r)) = Self::circle(s, n) {
+        while let Some(([lx, ly], r)) = Self::circle(s, n).filter(|_| *left > 0) {
             n += 1;
             let arm = [sn * ly + cs * lx, cs * ly - sn * lx];
-            let Some(d) = w.push_wheels(self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], middle + along * ly + right * lx, r, over) else {
-                continue;
-            };
+            let (x, y, z, under) = (self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], middle + along * ly + right * lx);
+            let Some(d) = w.way_out_wheels(x, y, z, under, r, over, left) else { continue };
             if out.is_none_or(|o| d[0].hypot(d[1]) > o.1[0].hypot(o.1[1])) {
                 out = Some((arm, d, r))
             }
@@ -658,14 +674,34 @@ impl Rig {
         out
     }
 
+    /// Is there room for all of its circles?
+    fn fits(&self, w: &Safe, s: &Spec) -> bool {
+        let ([middle, along, right], (sn, cs)) = (self.carried(w, s), self.heading.sin_cos());
+        (0..).map_while(|n| Self::circle(s, n)).all(|([lx, ly], r)| {
+            let (x, y) = (self.at[0] + sn * ly + cs * lx, self.at[1] + cs * ly - sn * lx);
+            w.room_for_wheels(x, y, self.at[2], middle + along * ly + right * lx, r, &self.over)
+        })
+    }
+
     /// Slide along walls: stop the motion into them, scrub some off along them, and let the hit turn the nose.
     fn walls(&mut self, w: &Safe, s: &Spec) {
         // Metres in a step.
         const EASE: f64 = 0.03;
+        // Steps after which even a car that has not moved asks again: a second, as a block that comes in may have changed the place.
+        const AGAIN: u32 = 120;
+        let from = self.pose();
+        // On its springs it may rock a little.
+        let same = |v: &[f64; 6], far: f64| (0..6).all(|k| (v[k] - from[k]).abs() <= if k < 3 { far } else { 1e-3 });
+        self.vain = self.vain.filter(|(v, far, n)| *n > 0 && same(v, *far)).map(|(v, far, n)| (v, far, n - 1));
+        if self.vain.is_some() {
+            return;
+        }
+        let was = (self.over.clone(), self.roofs.clone());
         let mut carried = self.carried(w, s);
         // Sinking past the edge of a roof its wall appears all at once: ease away from it instead of jumping.
-        let past = if self.over.len() > self.firm { self.worst(w, s, carried, self.roofs()) } else { None };
-        if let Some((arm, d, _)) = past {
+        let mut edge = LOOK;
+        let past = if self.over.len() > self.roofs.len() { self.worst(w, s, carried, self.roofs(), &mut edge) } else { None };
+        if let Some((arm, d, _)) = past.filter(|_| edge > 0) {
             // Across a thin wall the ends of the car are on two sides of it: all of it goes to where its middle is, which is not beyond
             // this circle. Along the wall both are on the same side.
             let far = d[0].hypot(d[1]);
@@ -678,15 +714,20 @@ impl Rig {
             }
             carried = self.carried(w, s);
         }
+        let mut left = LOOK;
         for round in 0..6 {
-            let Some((arm, d, r)) = self.worst(w, s, carried, &self.over) else { break };
-            self.still = 0;
-            self.apart = 0.0;
-            if round == 5 {
-                self.give_up(w, s);
-                carried = self.carried(w, s);
+            let worst = self.worst(w, s, carried, &self.over, &mut left);
+            if worst.is_none() && left > 0 {
+                self.settled();
                 break;
             }
+            self.still = 0;
+            self.apart = 0.0;
+            let Some((arm, d, r)) = worst.filter(|_| left > 0 && round < 5) else {
+                self.give_up(w, s, &mut left);
+                carried = self.carried(w, s);
+                break;
+            };
             let far = d[0].hypot(d[1]);
             let n = [d[0] / far, d[1] / far];
             self.at[0] += d[0];
@@ -694,27 +735,56 @@ impl Rig {
             self.knock([arm[0] - n[0] * r, arm[1] - n[1] * r], n, s);
             carried = self.carried(w, s);
         }
-        self.clear = ([self.at[0], self.at[1]], self.heading);
         self.look_down(w, s, carried);
+        if edge == 0 || left == 0 {
+            self.vain = Some((self.pose(), 1e-3, AGAIN));
+        } else if self.pose() == from && self.over == was.0 && self.roofs == was.1 {
+            self.vain = Some((from, 0.0, AGAIN));
+        }
     }
 
-    /// No room in a tight corner: go back to the last clear place. If a building appeared on top of the car even that
-    /// is taken, so move out as one piece.
-    fn give_up(&mut self, w: &Safe, s: &Spec) {
+    /// Where it is, which way it looks and how it stands there.
+    fn pose(&self) -> [f64; 6] {
+        let [x, y, z] = self.at;
+        [x, y, self.heading, z, self.pitch, self.roll]
+    }
+
+    /// Here it has room.
+    fn settled(&mut self) {
+        self.clear = ([self.at[0], self.at[1]], self.heading);
+        self.lost = false;
+    }
+
+    /// No room in a tight corner, or none that is soon found: go back to the last clear place. If a building appeared on top of the car
+    /// even that is taken, so move out as one piece, by what is `left` to look at. If that does not do, all of the way is asked for once,
+    /// and not again until the car has room.
+    fn give_up(&mut self, w: &Safe, s: &Spec, left: &mut u32) {
         self.vel = self.vel.map(|v| v * 0.2);
         self.turn = 0.0;
-        if self.worst(w, s, self.carried(w, s), &self.over).is_none() {
-            return;
+        if self.fits(w, s) {
+            return self.settled();
         }
         ([self.at[0], self.at[1]], self.heading) = self.clear;
-        if self.worst(w, s, self.carried(w, s), &self.over).is_none() {
-            return;
+        if self.fits(w, s) {
+            return self.settled();
         }
-        let reach = 0.5 * s.size[0].hypot(s.size[1]);
-        if let Some(d) = w.push_wheels(self.at[0], self.at[1], self.at[2], self.at[2], reach, &self.over) {
-            self.at[0] += d[0];
-            self.at[1] += d[1];
+        let ([x, y, z], reach) = (self.at, 0.5 * s.size[0].hypot(s.size[1]));
+        let mut way = w.way_out_wheels(x, y, z, z, reach, &self.over, left);
+        let once = way.is_none() && *left == 0;
+        if once {
+            if self.lost {
+                return;
+            }
+            // Where it is held lowest: what stops any part of it stops it there, and so it has room afterwards.
+            let [middle, along, right] = self.carried(w, s);
+            let under = middle - 0.5 * (along.abs() * s.size[1] + right.abs() * s.size[0]);
+            way = w.push_wheels(x, y, z, under, reach, &self.over);
         }
+        let [dx, dy] = way.unwrap_or([0.0; 2]);
+        (self.at[0], self.at[1]) = (x + dx, y + dy);
+        let was = self.lost;
+        self.settled();
+        self.lost = (once || was) && !self.fits(w, s);
     }
 
     /// Impulse at `arm` from the middle along `n`, with a dead bounce and scraping friction.

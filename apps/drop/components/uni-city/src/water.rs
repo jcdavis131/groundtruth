@@ -252,6 +252,10 @@ impl Water {
     pub fn holds(&self, x: f32, y: f32) -> bool {
         self.region.contains([x as f64, y as f64])
     }
+    /// What has to be gone through to tell whether it holds this place: the stretches of shore in its square.
+    pub fn stretches(&self, x: f32, y: f32) -> usize {
+        self.region.lattice.square([x as f64, y as f64]).map_or(0, |[i, j]| (self.first[j * N + i + 1] - self.first[j * N + i]) as usize)
+    }
     /// Height of the surface at a place in the water or on its shore. A shore along a line of the lattice also counts to the
     /// dry square beyond, some of whose corners have no height: then those that have one tell.
     pub fn height(&self, x: f32, y: f32) -> f32 {
@@ -440,7 +444,7 @@ pub(crate) fn banks(water: &Water, bounds: [f32; 4], ground: impl Fn(f32, f32) -
         })
         .map(|[a, b]| Bank { a, b, top: ground((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5) + OVER })
         .collect();
-    let bins = Bins::build(&list.iter().map(|s| (s.a, s.b)).collect::<Vec<_>>(), false);
+    let bins = Bins::fine(&list.iter().map(|s| (s.a, s.b)).collect::<Vec<_>>(), false);
     (list, bins)
 }
 

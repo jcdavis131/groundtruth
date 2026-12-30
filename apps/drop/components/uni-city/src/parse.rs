@@ -3,7 +3,7 @@ use crate::city::{HEAD, LOW, STEP};
 use crate::cover::{Painter, channel};
 use crate::ground::{Grid, SIDE, Survey};
 use crate::heights::{Guess, Told};
-use crate::index::{closest, dist2};
+use crate::index::{BIN, closest, dist2};
 use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
 use crate::props::{self, RawTree, Site};
 use crate::region::Region;
@@ -184,10 +184,23 @@ struct Part {
 }
 /// Nobody walks or drives below a part that hangs lower than this.
 const CLEAR: f32 = 2.5;
+/// How many corners the parts of buildings may have in one square of the search, `BIN` metres wide: each part counts with all of its own,
+/// and with four at least, in every square that the box around it touches. Whoever drives above them asks about each of them many times in
+/// a picture, about its corners and about the part itself. The fullest square found on a map so far has 2,995 (the cathedral of
+/// Strasbourg, which has 1,470 or more wherever one is dropped in).
+const PILE: u32 = 4_000;
+/// Squares from the middle of a block to the edge of the count. What lies further out counts there.
+const HALF: i32 = 64;
 impl Shape {
     /// Is the outline drawn?
     fn drawn(&self) -> bool {
         !self.covered || self.parts.is_empty()
+    }
+    /// Without its parts, and standing on the ground. Returns 1 for one of the cell's own.
+    fn flatten(&mut self) -> usize {
+        self.parts.clear();
+        self.from = 0.0;
+        self.owned as usize
     }
     /// The outlines of what stands on the ground.
     fn feet(&self) -> impl Iterator<Item = &Vec<Vec<[f32; 2]>>> {
@@ -720,13 +733,32 @@ struct Shapes {
     holes: usize,
     uncovered: usize,
     odd: usize,
+    /// Corners in each square, of all buildings that are not too much alone, and of the one read last. Empty until there is a part.
+    piles: [Vec<u32>; 2],
+    /// Of `out`, looked at for squares that are too full.
+    looked: usize,
+    piled: usize,
 }
 impl Shapes {
     fn new(frame: &Frame, key: CellKey, count: usize) -> Self {
         // Measured from the cell, which can be a long drive from the drop point.
         let [lat, lon] = key.centre();
         let here = frame.to_local(lon, lat).map(|v| v as f32);
-        Self { out: Vec::with_capacity(count), next: 0, parts: None, seen: Default::default(), here, dropped: 0, twice: 0, holes: 0, uncovered: 0, odd: 0 }
+        Self {
+            out: Vec::with_capacity(count),
+            next: 0,
+            parts: None,
+            seen: Default::default(),
+            here,
+            dropped: 0,
+            twice: 0,
+            holes: 0,
+            uncovered: 0,
+            odd: 0,
+            piles: Default::default(),
+            looked: 0,
+            piled: 0,
+        }
     }
     /// Reads on until about that many corners are done. True once all are.
     fn read(&mut self, frame: &Frame, key: CellKey, raw: &[RawBuilding], corners: usize) -> bool {
@@ -746,9 +778,21 @@ impl Shapes {
                 k += 1;
             }
             self.parts = (k < parts.len()).then_some(k);
-            self.next += self.parts.is_none() as usize;
+            if self.parts.is_none() {
+                done += self.settle();
+                self.next += 1;
+            }
         }
-        self.next == raw.len()
+        if self.next < raw.len() {
+            return false;
+        }
+        while !self.piles[0].is_empty() && self.looked < self.out.len() {
+            if done >= corners {
+                return false;
+            }
+            done += self.look();
+        }
+        true
     }
     fn one(&mut self, frame: &Frame, key: CellKey, k: usize, b: &RawBuilding) {
         let Some(first) = b.rings.first().filter(|r| r.len() >= 3) else {
@@ -801,6 +845,53 @@ impl Shapes {
             _ => self.odd += owned as usize,
         }
         work
+    }
+    /// The squares that the parts of a building touch, or its outline if it hangs: numbers of `piles`, each with the corners of the part.
+    fn squares<'a>(here: [f32; 2], s: &'a Shape) -> impl Iterator<Item = (usize, u32)> + 'a {
+        // Counted from where the frame begins, so that two blocks have the same squares.
+        let at = move |v: f32, k: usize| ((v / BIN).floor() as i32 - (here[k] / BIN).floor() as i32 + HALF).clamp(0, 2 * HALF - 1);
+        s.parts.iter().map(|p| &p.rings).chain((s.from > 0.0).then_some(&s.rings)).flat_map(move |rings| {
+            let ((a, b), n) = (extent(&rings[0]), rings.iter().map(Vec::len).sum::<usize>().max(4) as u32);
+            (at(a[1], 1)..=at(b[1], 1)).flat_map(move |j| (at(a[0], 0)..=at(b[0], 0)).map(move |i| ((j * 2 * HALF + i) as usize, n)))
+        })
+    }
+    /// Now that all parts of the building read last are known: if they fill a square alone, it is one block. Otherwise they count for those
+    /// that they touch. Returns how much work it was, in corners.
+    fn settle(&mut self) -> usize {
+        let Some(s) = self.out.last_mut().filter(|s| s.raw == self.next && (s.from > 0.0 || !s.parts.is_empty())) else { return 0 };
+        let [all, own] = &mut self.piles;
+        if all.is_empty() {
+            (*all, *own) = (vec![0; (4 * HALF * HALF) as usize], vec![0; (4 * HALF * HALF) as usize]);
+        }
+        let mut work = 0;
+        let fits = Self::squares(self.here, s).all(|(k, n)| {
+            work += 1;
+            own[k] = own[k].saturating_add(n);
+            own[k] <= PILE
+        });
+        for (k, n) in Self::squares(self.here, s).take(work) {
+            own[k] = 0;
+            all[k] = all[k].saturating_add(if fits { n } else { 0 });
+        }
+        if !fits {
+            self.piled += s.flatten();
+        }
+        work / 50
+    }
+    /// One more building: where a square is too full with all that touch it, each of them is one block. It depends neither on their order nor
+    /// on which of them are the cell's own, so the next block finds the same wherever it knows the same buildings.
+    fn look(&mut self) -> usize {
+        let s = &mut self.out[self.looked];
+        let mut work = 0;
+        let full = Self::squares(self.here, s).any(|(k, _)| {
+            work += 1;
+            self.piles[0][k] > PILE
+        });
+        if full {
+            self.piled += s.flatten();
+        }
+        self.looked += 1;
+        work / 50
     }
     fn part_of(&mut self, frame: &Frame, p: &RawPart) -> Option<Part> {
         let from = p.from_m.unwrap_or(0.0).max(0.0) as f32;
@@ -866,6 +957,9 @@ impl Shapes {
         }
         if self.twice > 0 {
             notes.push(format!("{} buildings mapped twice were drawn once.", self.twice));
+        }
+        if self.piled > 0 {
+            notes.push(format!("{} buildings are one block each: too many parts were mapped in one place.", self.piled));
         }
         if self.odd > 0 {
             notes.push(format!("{} building parts were left out: their outlines or heights cannot be used.", self.odd));

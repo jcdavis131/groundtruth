@@ -1397,7 +1397,7 @@ impl Net {
                         city.inside_building(p[0], p[1]).is_none()
                             && !in_street(city, p, street)
                             && !self.passed(near, p, OVER, |z| (z - street).abs() < 2.5)
-                            && dist(city.push_out(p[0], p[1], z, 0.35), p) < 0.02
+                            && city.room_near(p[0], p[1], z, 0.35, 0.02)
                     });
             }
         }

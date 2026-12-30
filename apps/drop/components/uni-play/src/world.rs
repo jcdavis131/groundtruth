@@ -11,9 +11,29 @@ pub trait World {
     fn push_wheels(&self, x: f32, y: f32, z: f32, _under: f32, radius: f32, _over: &[u64]) -> [f32; 2] {
         self.push_out(x, y, z, radius)
     }
+    /// Which way is out, for whoever goes a few centimetres of it and asks again at the next step: the same as `push_wheels` for a circle of
+    /// a car, whose `under` and `over` are the `wheels`, else as `push_out`. Where that would take long the world may answer a way that is
+    /// not the shortest, or the place itself: `left` is how much it may still look at, for all that is asked in a step of the game, and it
+    /// takes off what it did.
+    fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, wheels: Option<(f32, &[u64])>, _left: &mut u32) -> [f32; 2] {
+        match wheels {
+            Some((under, over)) => self.push_wheels(x, y, z, under, radius, over),
+            None => self.push_out(x, y, z, radius),
+        }
+    }
+    /// Is there room for the circle where it is, so that `push_wheels` would leave it there if it is one of a car, whose `under` and `over`
+    /// are the `wheels`, and else `push_out`? Whoever does not go the way out should not ask which it is.
+    fn has_room(&self, x: f32, y: f32, z: f32, radius: f32, wheels: Option<(f32, &[u64])>) -> bool {
+        let to = match wheels {
+            Some((under, over)) => self.push_wheels(x, y, z, under, radius, over),
+            None => self.push_out(x, y, z, radius),
+        };
+        Safe::way(x, y, to).is_none()
+    }
     /// What a car is over, by numbers of the world's own: its middle is at `z`, and each of its circles is told as where it is, how high
     /// its wheels carry it there and its radius. What it was over `before` it may still be over when it is lower than that, and
-    /// however `deep` it is if that is asked.
+    /// however `deep` it is if that is asked: then `before` holds only what it has sunk past. All these lists of numbers rise, and none is
+    /// in one twice.
     fn over(&self, _z: f32, _circles: &[[f32; 4]], _before: &[u64], _deep: bool) -> Vec<u64> {
         Vec::new()
     }
@@ -52,6 +72,22 @@ impl Safe<'_> {
     pub fn push_wheels(&self, x: f64, y: f64, z: f64, under: f64, radius: f64, over: &[u64]) -> Option<[f64; 2]> {
         Self::way(x as f32, y as f32, self.0.push_wheels(x as f32, y as f32, z as f32, under as f32, radius as f32, over))
     }
+    /// Which way is out, see `World::way_out`: not to be gone at once, and maybe none where it is not soon found.
+    pub fn way_out(&self, x: f64, y: f64, z: f64, radius: f64, left: &mut u32) -> Option<[f64; 2]> {
+        Self::way(x as f32, y as f32, self.0.way_out(x as f32, y as f32, z as f32, radius as f32, None, left))
+    }
+    /// The same for a circle of a car.
+    #[allow(clippy::too_many_arguments)]
+    pub fn way_out_wheels(&self, x: f64, y: f64, z: f64, under: f64, radius: f64, over: &[u64], left: &mut u32) -> Option<[f64; 2]> {
+        Self::way(x as f32, y as f32, self.0.way_out(x as f32, y as f32, z as f32, radius as f32, Some((under as f32, over)), left))
+    }
+    pub fn has_room(&self, x: f64, y: f64, z: f64, radius: f64) -> bool {
+        self.0.has_room(x as f32, y as f32, z as f32, radius as f32, None)
+    }
+    /// The same for a circle of a car.
+    pub fn room_for_wheels(&self, x: f64, y: f64, z: f64, under: f64, radius: f64, over: &[u64]) -> bool {
+        self.0.has_room(x as f32, y as f32, z as f32, radius as f32, Some((under as f32, over)))
+    }
     pub fn roof_of(&self, x: f64, y: f64, over: &[u64]) -> Option<f64> {
         self.0.roof_of(x as f32, y as f32, over).filter(|h| h.is_finite()).map(f64::from)
     }
@@ -71,7 +107,7 @@ impl Safe<'_> {
 
     /// Is there a building over this point whose roof is above `z`?
     pub fn roof_above(&self, x: f64, y: f64, z: f64) -> bool {
-        self.push(x, y, z - OVER, 0.02).is_some()
+        !self.has_room(x, y, z - OVER, 0.02)
     }
 
     /// Height of the roof here, known to be above `lo` and not above `hi`. The trait has no roofs, but walls that stop

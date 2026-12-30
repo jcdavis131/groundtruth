@@ -433,7 +433,7 @@ fn exit_spot(w: &Safe, rig: &Rig, right_seat: bool) -> [f64; 3] {
     };
     // Seen from a metre above `from`, and at most `most` higher or lower than the middle of the car.
     let clear = |p: [f64; 2], level: f64, from: f64, most: f64| {
-        let open = (level - z).abs() < most && w.push(p[0], p[1], level, RADIUS).is_none();
+        let open = (level - z).abs() < most && w.has_room(p[0], p[1], level, RADIUS);
         (open && w.ray([x, y, from + 1.0], [p[0], p[1], level + 1.0]) >= 1.0).then_some([p[0], p[1], level])
     };
     // On the ground, or on the roof that the car stands on or leans over the edge of.
