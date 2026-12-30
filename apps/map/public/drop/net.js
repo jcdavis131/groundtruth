@@ -5,7 +5,7 @@ const DAY = 86_400_000;
 export const CACHE_DAYS = 7;
 export const CACHE_CELLS = 60;
 /** Goes before every stored key. Change it when what is stored, or what the engine makes of it, changes. */
-const CACHE_FORM = "3|";
+const CACHE_FORM = "4|";
 /** The lower 48 states (west, south, east, north), the window of the site's own terrain route. */
 const LOWER_48 = [-125, 24, -66, 50];
 /**
@@ -339,14 +339,17 @@ export function createNet({
   /** When this site was last out of reach. Then it is the visitor's own line that is away, and silence says nothing about USGS. Another host may be blocked, so only this site tells. */
   let lineAway = 0;
 
-  async function once(url, signal, within = timeoutMs) {
+  /** This page keeps the blocks itself, for a week and by their form. The browser's own copy of the last hour could be of an older form, or the broken one a second try is meant to replace. */
+  const anew = { cache: "no-cache" };
+
+  async function once(url, signal, within = timeoutMs, cache) {
     const stop = new AbortController();
     const cancel = () => stop.abort(signal.reason);
     signal?.throwIfAborted();
     signal?.addEventListener("abort", cancel, { once: true });
     const timer = setTimeout(() => stop.abort(new NetError("timeout", "The source took too long to answer.")), Math.min(within, timeoutMs));
     try {
-      const reply = await get(url, { signal: stop.signal });
+      const reply = await get(url, { signal: stop.signal, ...(cache && { cache }) });
       return { reply, body: new Uint8Array(await reply.arrayBuffer()) };
     } catch (error) {
       if (stop.signal.aborted) throw stop.signal.reason;
@@ -366,7 +369,7 @@ export function createNet({
   }
 
   /** Asks until `read` accepts the reply. Waits grow, and are never shorter than the server's own Retry-After. `faults`: how many failures other than "busy" it takes. */
-  async function ask(url, { step, key, signal, through, read, tries = attempts, source = step, within, faults = tries }) {
+  async function ask(url, { step, key, signal, through, read, tries = attempts, source = step, within, faults = tries, cache }) {
     let faulty = 0;
     for (let attempt = 1; ; attempt++) {
       let leave;
@@ -382,7 +385,7 @@ export function createNet({
       }
       let failure;
       try {
-        const answer = await once(url, signal, within);
+        const answer = await once(url, signal, within, cache);
         if (!answer.reply.ok) throw refusal(answer);
         return { bytes: answer.body, ...read(answer.body) };
       } catch (error) {
@@ -404,7 +407,7 @@ export function createNet({
   /** The full reply; when that fails and it is neither a refusal of the place nor a request to wait, the older one, once. */
   async function streets({ cx, cy, query, plainToo = true }, key, signal) {
     onProgress({ step: "streets", key, state: "start" });
-    const full = async () => ({ ...await ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}`, { step: "streets", key, signal, through: cellGate, read: readScene, faults: Math.min(3, attempts) }), plain: false });
+    const full = async () => ({ ...await ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}`, { ...anew, step: "streets", key, signal, through: cellGate, read: readScene, faults: Math.min(3, attempts) }), plain: false });
     const plain = async () => ({ ...await ask(`${api}/api/world/scene?${query}`, { step: "streets", source: "scene", key, signal, through: sceneGate, read: readScene, tries: 1 }), plain: true });
     try {
       let got;
@@ -512,7 +515,7 @@ export function createNet({
       if (got.state === "unavailable" || got.state === "none") throw new NetError("server", "The height source is not answering right now.");
       return got;
     };
-    return limited(signal, heightsMs, (both) => ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}&part=ground`, { step: "heights", source: "tiles", key, signal: both.signal, through: heightGate, read, tries: Math.min(4, attempts) }));
+    return limited(signal, heightsMs, (both) => ask(`${api}/api/world/cell?cx=${cx}&cy=${cy}&part=ground`, { ...anew, step: "heights", source: "tiles", key, signal: both.signal, through: heightGate, read, tries: Math.min(4, attempts) }));
   }
 
   /** Answers with a state: ready, partial, stale, none (USGS has no heights there) or failed. Never a NetError. */
