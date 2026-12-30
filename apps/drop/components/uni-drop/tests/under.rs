@@ -864,9 +864,10 @@ fn a_car_that_rests_in_the_fullest_place_there_may_be_does_not_look_for_all_of_t
         assert!(told[0] <= 1 && told[1] > 500 && p.pos[2] < 4.3, "kind {kind} from {pos:?} to {:?}: {told:?}", p.pos);
     } }
 }
-/// Neither does somebody who hovers among them, in the whole game: they are not led away from walls that are too close, as beside a house.
+/// Somebody who hovers among them, in the whole game, is led out from between walls that are too close, a little at each picture and until
+/// there is room, as beside a house. What that takes is limited (`in_the_air_one_looks_much_at_once_but_not_for_long` in uni-play).
 #[test]
-fn whoever_hovers_in_the_fullest_place_there_may_be_does_not_either() {
+fn whoever_hovers_in_the_fullest_place_there_may_be_is_led_out_of_it() {
     let c = key().centre();
     let mut moved = [0.0f32; 2];
     for (k, slabs) in [pins([36.0, 0.0]), vec![([33.0, -3.0, 35.5, 3.0], 0.0, 4.5)]].iter().enumerate() {
@@ -876,11 +877,16 @@ fn whoever_hovers_in_the_fullest_place_there_may_be_does_not_either() {
         d.step(DT, button::FLY, 0.0, 0.0, 0.0, 0.0, 0.0);
         for _ in 0..200 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 1.0); }
         for _ in 0..1500 { let p = d.player().pos; d.step(DT, 0, 0.0, ((36.0 - p[0]) / 8.0).clamp(-1.0, 1.0), 0.0, 0.0, 0.0); }
-        for _ in 0..300 { let z = d.player().pos[2]; d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, ((2.0 - z) / 4.0).clamp(-1.0, 1.0)); }
+        for _ in 0..900 {
+            let was = d.player().pos;
+            d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, ((2.0 - was[2]) / 4.0).clamp(-1.0, 1.0));
+            let p = d.player().pos;
+            assert!((p[0] - was[0]).hypot(p[1] - was[1]) < 0.055, "from {was:?} to {p:?}");
+        }
         let p = d.player().pos;
         assert!((p[2] - 2.0).abs() < 0.1 && p[1].abs() < 0.1, "{p:?}");
         moved[k] = (p[0] - 36.0).abs();
     }
-    // From the one house until the wall is 1.2 m away.
-    assert!(moved[0] < 0.1 && (moved[1] - 0.7).abs() < 0.05, "{moved:?}");
+    // Out of all four squares of 12 m, and from the one house until the wall is 1.2 m away.
+    assert!((12.3..13.2).contains(&moved[0]) && (moved[1] - 0.7).abs() < 0.05, "{moved:?}");
 }
