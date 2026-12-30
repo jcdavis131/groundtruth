@@ -1127,9 +1127,10 @@ fn who_has_nothing_left_when_room_is_found_goes_there() {
     let all = way(u32::MAX);
     let least = (0..24).rev().fold(1 << 24, |n, k| if way(n - (1 << k)).0 == [41.0, 52.0] { n } else { n - (1 << k) });
     let (some, left) = way(least);
-    println!("{least} looks: {some:?}, {} m; all: {:?}, {} m, {} looks", far(some), all.0, far(all.0), u32::MAX - all.1);
+    // On the rings around them that lie within the houses there are 4,000 places and more, and each counts as twenty walls at least.
+    assert!(far(some) > 41.0 && least > 80_000, "{least} looks, {} m", far(some));
     assert_eq!((left, way(least - 1).0), (0, [41.0, 52.0]));
-    assert!(far(some) > far(all.0) + 0.05 && far(some) < far(all.0) + 3.0);
+    assert!(far(some) > far(all.0) + 0.05 && far(some) < far(all.0) + 3.0, "{} m, and all of the way is {} m", far(some), far(all.0));
 }
 /// A car that is wedged among as many parts as there may be asks for room in every picture. It once took seconds.
 #[test]
