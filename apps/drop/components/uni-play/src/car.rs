@@ -699,7 +699,7 @@ impl Rig {
         // Sinking past the edge of a roof its wall appears all at once: ease away from it instead of jumping.
         let mut edge = LOOK;
         let past = if self.over.len() > self.roofs.len() { self.worst(w, s, carried, self.roofs(), &mut edge) } else { None };
-        if let Some((arm, d, _)) = past {
+        if let Some((arm, d, _)) = past.filter(|_| edge > 0) {
             // Across a thin wall the ends of the car are on two sides of it: all of it goes to where its middle is, which is not beyond
             // this circle. Along the wall both are on the same side.
             let far = d[0].hypot(d[1]);

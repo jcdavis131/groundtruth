@@ -1137,6 +1137,8 @@ fn a_car_without_room_is_put_elsewhere_by_the_short_answer_first() {
 struct Vain {
     sunk: Cell<Option<bool>>,
     looked: Cell<u32>,
+    /// How far east it seemed to be, as far as it was looked for.
+    seems: f32,
 }
 impl World for Vain {
     fn ground(&self, _: f32, _: f32) -> Option<f32> {
@@ -1150,7 +1152,9 @@ impl World for Vain {
     }
     fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
         if !self.has_room(x, y, z, r, wheels) {
-            self.looked.set(self.looked.get() + core::mem::take(left));
+            let looked = core::mem::take(left);
+            self.looked.set(self.looked.get() + looked);
+            return if looked > 0 { [x + self.seems, y] } else { [x, y] };
         }
         [x, y]
     }
@@ -1170,7 +1174,7 @@ impl World for Vain {
 #[test]
 fn a_resting_car_does_not_ask_in_vain_over_and_over() {
     for sunk in [None, Some(false)] {
-        let w = Vain { sunk: Cell::new(sunk), looked: Cell::default() };
+        let w = Vain { sunk: Cell::new(sunk), looked: Cell::default(), seems: 0.0 };
         let mut p = Player::new([0.0; 3], 0.0);
         p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 2 });
         let go = |p: &mut Player, n, ahead| (0..n).for_each(|_| p.step(&w, &Input { ahead, ..Default::default() }, 1.0 / 60.0));
@@ -1191,32 +1195,23 @@ fn a_resting_car_does_not_ask_in_vain_over_and_over() {
     }
 }
 
-/// No room for a car anywhere and no way out at all, but as far as it was looked for in a step, one always seemed to be east.
-struct Mirage;
-impl World for Mirage {
-    fn ground(&self, _: f32, _: f32) -> Option<f32> {
-        Some(0.0)
-    }
-    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
-        [x, y]
-    }
-    fn has_room(&self, _: f32, _: f32, _: f32, _: f32, wheels: Option<(f32, &[u64])>) -> bool {
-        wheels.is_none()
-    }
-    fn way_out(&self, x: f32, y: f32, _: f32, _: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
-        if wheels.is_some() && core::mem::take(left) > 0 { [x + 0.3, y] } else { [x, y] }
-    }
-    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
-        1.0
-    }
-}
-/// What was not looked for to the end is no way out for a car: the other circles were not asked about any more.
+/// What was not looked for to the end is no way out for a car, neither from between walls nor off an edge: its other circles were not asked
+/// about any more.
 #[test]
 fn a_car_does_not_follow_half_an_answer() {
-    let mut p = Player::new([0.0; 3], 0.0);
-    p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 1 });
-    (0..60).for_each(|_| p.step(&Mirage, &Input::default(), 1.0 / 60.0));
-    assert_eq!(p.pos, [0.0; 3]);
+    for sunk in [None, Some(false)] {
+        let w = Vain { sunk: Cell::new(sunk), looked: Cell::default(), seems: 0.3 };
+        let mut p = Player::new([0.0; 3], 0.0);
+        p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 1 });
+        for k in 0..120 {
+            if k == 60 && sunk.is_some() {
+                w.sunk.set(Some(true));
+            }
+            p.step(&w, &Input::default(), 1.0 / 60.0);
+        }
+        assert!(w.looked.get() > 0);
+        assert_eq!([p.pos[0], p.pos[1]], [0.0; 2], "{sunk:?}");
+    }
 }
 
 /// A world that has no short answer to which way is out gives the long one, to a car as to a car.
