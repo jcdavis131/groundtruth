@@ -13,7 +13,7 @@ import { METRES_PER_LEVEL } from "@/lib/liveWorld/sceneSource";
 import { provenance, type Provenance } from "@/lib/provenance/types";
 import { quarters, windowOf, type CellId, type CellPart } from "./grid";
 import { mergeElements } from "./osm";
-import { buildScene, fitScene } from "./scene";
+import { buildScene, fitScene, STEPPED } from "./scene";
 import { askGround, askMap, CellError, SOURCES, type Asker, type GroundAnswer, type MapAnswer } from "./sources";
 
 const zip = promisify(gzip);
@@ -165,7 +165,7 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
         const packed = k.life(made) === KEEP_MS ? await k.pack(made) : "";
         if (!packed || packed.length > PACKED_MOST) throw new NotKept(made);
         return packed;
-      }, { toString: () => "world-cell" }), ["world-cell-1", key], { revalidate: KEEP_S, tags: ["world-cell", key] });
+      }, { toString: () => "world-cell" }), ["world-cell-2", key], { revalidate: KEEP_S, tags: ["world-cell", key] });
       try {
         value = await k.unpack(await shared());
       } catch (error) {
@@ -200,7 +200,7 @@ async function recall<T>(key: string, k: Keeper<T>, make: () => Promise<T>): Pro
 const REPLY_MS = 54_000;
 
 type Receipt = Pick<MapAnswer, "observedAt" | "service" | "url" | "at">;
-interface Built { text: string; receipts: Receipt[]; sure: boolean; old: boolean; levels: boolean; sea: boolean }
+interface Built { text: string; receipts: Receipt[]; sure: boolean; old: boolean; levels: boolean; steps: boolean; sea: boolean }
 
 /** `sure`: not an empty place on one service's word. An old copy with something in it is, for an hour. */
 const lifeOf = (v: { sure: boolean; old: boolean }) => (!v.sure ? UNSURE_MS : v.old ? BRIEF_MS : KEEP_MS);
@@ -253,7 +253,7 @@ async function sceneOf(c: CellId, who: Visitor, endsAt: number): Promise<Built> 
   const text = fitScene(scene);
   if (!text) throw new CellError(502, "The streets, buildings and water of this cell are too much for one reply.", 600);
   const receipts = new Map(parts.map((p) => [`${p.url} ${p.observedAt}`, { observedAt: p.observedAt, service: p.service, url: p.url, at: p.at }]));
-  return { text, receipts: [...receipts.values()], sure, old, levels: scene.buildings.some((b) => b.heightSource === "levels"), sea: scene.areas.some((a) => a.id === "osm:coastline") };
+  return { text, receipts: [...receipts.values()], sure, old, levels: scene.buildings.some((b) => b.heightSource === "levels" || b.parts?.some((p) => p.heightSource)), steps: scene.notes.includes(STEPPED), sea: scene.areas.some((a) => a.id === "osm:coastline") };
 }
 
 // ------------------------------------------------------------------------------------- the reply
@@ -273,6 +273,7 @@ function sceneReceipts(v: Built): Provenance[] {
       notes: [`Read through ${p.service}. Roads and buildings that touch the window, whole; areas and waterways cut to it. Names, addresses and uses are left out.`],
     })),
     ...(v.levels ? [estimate(`Building heights marked "levels": building:levels x ${METRES_PER_LEVEL} m.`)] : []),
+    ...(v.steps ? [estimate("Roofs mapped as pyramidal, cone, dome or onion: up to 24 flat steps between eaves and top, each the outline drawn smaller about its middle. Without a mapped roof:height a dome or onion is as high as half its width.")] : []),
     ...(v.sea ? [estimate("The area osm:coastline: coastline ways, land on their left, closed along the window.")] : []),
   ];
 }
