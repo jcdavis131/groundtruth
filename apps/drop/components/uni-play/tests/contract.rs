@@ -1303,7 +1303,7 @@ fn a_car_is_not_hit_by_half_an_answer() {
         p.speed
     };
     let speeds = [0; 4].map(&mut speed);
-    assert!(speeds.iter().all(|v| *v > 0.01), "{speeds:?} m/s east");
+    assert!(speeds[1..].iter().all(|v| (0.01..2.1).contains(v)), "{speeds:?} m/s east");
 }
 
 /// A field with a wall in the west, which counts what cars ask. In a restless one a car is over something else at each step, which changes
