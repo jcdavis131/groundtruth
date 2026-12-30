@@ -858,7 +858,7 @@ test("net", "the store: a place with no USGS heights opens from it, and copies o
     const got = await quick(s.api, { cache }).net.cell(spot);
     assert.equal(got.about.cached, false, "an old copy never comes back");
     await got.keep();
-    assert.deepEqual([await cache.get(old), await cache.count(), (await cache.get("3|-9399,3363")).streets.plain], [undefined, 1, false]);
+    assert.deepEqual([await cache.get(old), await cache.count(), (await cache.get("4|-9399,3363")).streets.plain], [undefined, 1, false]);
     const before = s.seen.length;
     const again = await quick(s.api, { cache }).net.cell(spot);
     assert.deepEqual([again.about.ground, again.about.cached, s.seen.length], ["tiles", true, before]);
@@ -1219,13 +1219,37 @@ test("page", "the browser's store: copies of the older form go, the rest stay", 
   const left = await v.page.evaluate(async () => {
     const { browserCache, createNet } = await import("./net.js");
     const cache = browserCache({ name: "form-test" });
-    for (const key of ["1|30.2715,-97.7444,560", "0|x", "2|1,2", "3|1,2", "4|1,2", "k"]) await cache.put({ key, at: 1, scene: new ArrayBuffer(8) });
+    for (const key of ["1|30.2715,-97.7444,560", "0|x", "2|1,2", "3|1,2", "4|1,2", "5|1,2", "k"]) await cache.put({ key, at: 1, scene: new ArrayBuffer(8) });
     const net = createNet({ cache, fetch: async () => new Response("{}", { status: 400 }) });
     await net.cell({ cx: 0, cy: 0, lat: 0.0045, lon: 0.0045, radius: 560 }).catch(() => {});
-    return [await cache.count(), Boolean(await cache.get("3|1,2"))];
+    return [await cache.count(), Boolean(await cache.get("4|1,2"))];
   });
   assert.deepEqual(left, [1, true]);
   await v.close();
+});
+test("page", "a block is asked past the browser's own copy, which may be of an older form or broken", async () => {
+  // A true server and no `route`: with that Playwright turns the browser's own copies off.
+  const lasts = { "cache-control": "public, max-age=3600" };
+  const say = (n) => JSON.stringify({ data: { ...JSON.parse(scene).data, notes: [`answer ${n}`] } });
+  const s = await fakeServer((path, n) => (path === "/" ? [200, "<!doctype html>", { "content-type": "text/html" }] : path === "/net.js" ? [200, code, { "content-type": "text/javascript" }] : isStreets(path) ? [200, say(n), lasts] : isTiles(path) ? [200, tiles, lasts] : [404, ""]));
+  const code = await readFile(join(root, "../map/public/drop/net.js"));
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${s.api}/`);
+    const got = await page.evaluate(async () => {
+      const { createNet, memoryCache } = await import("./net.js");
+      const place = { cx: 5, cy: 5, lat: 0.0495, lon: 0.0495, radius: 560 };
+      const streets = async (net, more) => { const r = await net.cell({ ...place, ...more }); await r.keep(); return JSON.parse(new TextDecoder().decode(r.scene)).data.notes[0]; };
+      const net = createNet({ heightsUrl: null, cache: memoryCache() });
+      const said = [await streets(net), await streets(net), await streets(net, { fresh: true }), await streets(createNet({ heightsUrl: null, cache: memoryCache() }))];
+      // The browser does hold a copy: whoever asks plainly gets it.
+      const plain = await (await fetch("/api/world/cell?cx=5&cy=5")).json();
+      return [...said, plain.data.notes[0]];
+    });
+    assert.deepEqual(got, ["answer 1", "answer 1", "answer 2", "answer 3", "answer 3"]);
+    assert.deepEqual([s.seen.filter(isStreets).length, s.seen.filter(isTiles).length], [3, 3]);
+  } finally { await ctx.close(); s.close(); }
 });
 test("page", "without the new route the city still opens, says what is missing, and is swapped when the route answers", async () => {
   let up = false;
