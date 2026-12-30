@@ -1045,6 +1045,51 @@ fn a_step_that_cannot_ask_in_the_air_goes_the_way_told_last() {
     assert!((0..3).all(|k| (cheap[k] - dear[k]).abs() < 1e-3), "{cheap:?} {dear:?}");
 }
 
+/// Walls along the north, 3 m high, each from so far east to so far east. Whoever is lower is put to the nearest place between or beside them.
+struct Rows(&'static [[f32; 2]]);
+impl World for Rows {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] {
+        let free = |x: f32| z >= 3.0 || self.0.iter().all(|w| x <= w[0] - r || x >= w[1] + r);
+        let to = self.0.iter().flat_map(|w| [w[0] - r, w[1] + r]).filter(|&x| free(x)).min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()));
+        [if free(x) { x } else { to.unwrap_or(x) }, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// How far east somebody is at each step who comes down from `z` at `x`.
+fn comes_down(w: &Rows, x: f32, z: f32) -> Vec<f32> {
+    let mut p = Player::new([x, 0.0, z], 0.0);
+    let at = |_| {
+        p.step(w, &Input::default(), 1.0 / 120.0);
+        p.pos[0]
+    };
+    let all = (0..240).map(at).collect();
+    assert!(p.mode == Mode::Walk && p.pos[2] < 0.01, "{:?}", p.pos);
+    all
+}
+#[test]
+fn whoever_sinks_past_the_edge_of_a_roof_is_eased_off_it() {
+    let all = comes_down(&Rows(&[[-10.0, 0.0]]), 0.05, 5.0);
+    assert!((all[239] - 0.35).abs() < 1e-3 && all[0] == 0.05, "{all:?}");
+    assert!(all.windows(2).all(|x| (0.0..0.0601).contains(&(x[1] - x[0]))), "{all:?}");
+}
+#[test]
+fn whoever_is_inside_a_wall_is_out_of_it_at_once() {
+    let all = comes_down(&Rows(&[[-10.0, 0.0]]), -2.0, 0.0);
+    // The first picture lies between where they were and the first step.
+    assert!((all[1] - 0.35).abs() < 1e-3, "{all:?}");
+}
+/// The nearest place with room is behind a wall, and nobody goes through one.
+#[test]
+fn whoever_falls_into_a_gap_too_narrow_for_them_is_not_eased_through_its_wall() {
+    let all = comes_down(&Rows(&[[-0.4, -0.3], [0.3, 0.4]]), 0.1, 5.0);
+    assert!(all.iter().all(|x| x.abs() < 0.3), "{all:?}");
+}
+
 /// A thicket up to `top`, from 0 to 10 m east, with gaps that are too narrow for anybody. Which way is out of it nobody is told soon, and whoever asks for all of it gets to 13 m, or
 /// stays where they are if there is no way.
 struct Thicket {

@@ -60,6 +60,20 @@ fn lands_in_an_alley_where_there_are_no_other_streets() {
 
 /// Whoever asks for a place on a bridge lands beside it, not on it: the deck may be high up, or not there yet.
 #[test]
+fn lands_on_the_other_side_of_the_street_where_a_house_stands_on_this_one() {
+    for (houses, side) in [(vec![], 1.0f32), (vec![vec![[-60.0, 2.0], [60.0, 2.0], [60.0, 20.0], [-60.0, 20.0]]], -1.0)] {
+        let mut l = Land::empty(45.4339, 12.3379);
+        l.street("residential", false, &[(1, -300.0, 0.0), (2, 0.0, 0.0), (3, 300.0, 0.0)]);
+        l.houses = houses;
+        let mut d = drop_from(&l, [0.0, 8.0]);
+        d.step(1.0 / 60.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        // The street runs 8 m south of where one asked to be.
+        let off = (d.player().pos[1] + 8.0) * side;
+        assert!(d.placed() && (2.5..6.0).contains(&off), "{off} m from the middle of the street");
+    }
+}
+
+#[test]
 fn does_not_land_on_a_foot_bridge() {
     let mut d = drop_at(&islands(), 0.0, 30.0);
     for _ in 0..360 { d.step(1.0 / 60.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
