@@ -1229,6 +1229,20 @@ fn a_car_without_room_is_put_elsewhere_by_the_short_answer_first() {
     assert!(long.len() == 1 && !long[0].1 && (0.2..0.25).contains(&long[0].0), "{long:?}");
 }
 
+/// All of the way is asked for when no short answer comes for the first time, however long short ones came before that and did not help. It is not
+/// asked for again as long as the car has no room, however often short ones come in between.
+#[test]
+fn a_car_without_room_remembers_that_all_of_the_way_did_not_help() {
+    let mut p = Player::new([0.0; 3], 0.0);
+    p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.2_f32.atan(), roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let whole = [1, 30_000, 1, 30_000].map(|dear| {
+        let w = Full { dear, asked: RefCell::default() };
+        (0..180).for_each(|_| p.step(&w, &Input::default(), 1.0 / 60.0));
+        w.asked.take().iter().filter(|a| !a.1).count()
+    });
+    assert_eq!(whole, [0, 1, 0, 0]);
+}
+
 /// Which way is out is never soon found here: not for a car anywhere, or only not off the edge of something that it stands on until it is
 /// `sunk` and is then past.
 struct Vain {
