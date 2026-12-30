@@ -6,7 +6,7 @@
 import { useEffect, useRef } from "react";
 import type * as CesiumNS from "cesium";
 import { loadCesium, setViewer } from "@/lib/globe/cesium";
-import { addBaseImagery, addNightLights, setGoogleTiles, setTerrain, terrainLogText } from "@/lib/globe/imagery";
+import { addBaseImagery, addNightLights, nightLightsAlpha, setGoogleTiles, setTerrain, terrainLogText } from "@/lib/globe/imagery";
 import { allRenderers, getRenderer } from "@/lib/globe/registry";
 import type { PickId } from "@/lib/globe/renderer";
 import { cinematicTick, followTick } from "@/lib/globe/camera";
@@ -114,6 +114,11 @@ export default function CesiumGlobe() {
       addBaseImagery(viewer);
       const night = prefs.nightLights ? addNightLights(viewer) : null;
       let nightLayer: CesiumNS.ImageryLayer | null = night;
+      // Night lights fade out close in (see nightLightsAlpha), so they never cover a city in flat grey.
+      const fadeNight = () => {
+        if (nightLayer) nightLayer.alpha = nightLightsAlpha(viewer!.camera.positionCartographic.height);
+      };
+      fadeNight();
 
       void setGoogleTiles(viewer, keys.GOOGLE_MAPS_API_KEY, prefs.googleTiles).then((r) => {
         if (r.active) useGlobe.getState().pushLog({ level: "info", text: "Google Photorealistic 3D Tiles online" });
@@ -182,7 +187,9 @@ export default function CesiumGlobe() {
       viewer.camera.percentageChanged = 0.01;
       const offChanged = viewer.camera.changed.addEventListener(() => pushView());
       const offMoveEnd = viewer.camera.moveEnd.addEventListener(() => pushView(true));
-      cleanups.push(offChanged, offMoveEnd);
+      // Every frame, not on camera changes: a view set in one jump (a flight, a shared link) fires no change until the next move.
+      const offNightFade = viewer.scene.preRender.addEventListener(fadeNight);
+      cleanups.push(offChanged, offMoveEnd, offNightFade);
       pushView(true);
 
       // Clock -> store (2 Hz)
@@ -495,7 +502,10 @@ export default function CesiumGlobe() {
           globe.showGroundAtmosphere = p.atmosphere;
         }
         if (p.nightLights !== q.nightLights) {
-          if (p.nightLights && !nightLayer) nightLayer = addNightLights(viewer);
+          if (p.nightLights && !nightLayer) {
+            nightLayer = addNightLights(viewer);
+            if (viewer) nightLayer.alpha = nightLightsAlpha(viewer.camera.positionCartographic.height);
+          }
           else if (!p.nightLights && nightLayer) {
             viewer.imageryLayers.remove(nightLayer, true);
             nightLayer = null;

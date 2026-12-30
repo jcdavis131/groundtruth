@@ -10,7 +10,7 @@ vi.mock("./cesium", async () => {
   return { getCesium: () => C, loadCesium: async () => C };
 });
 
-import { addBaseImagery, addNightLights, GIBS_BLACK_MARBLE_URL } from "./imagery";
+import { addBaseImagery, addNightLights, GIBS_BLACK_MARBLE_URL, nightLightsAlpha, NIGHT_FADE_FROM_M, NIGHT_FADE_TO_M } from "./imagery";
 
 // TileMatrixSet "500m", read 2026-12-23 from GIBS's own
 // https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml:
@@ -134,5 +134,37 @@ describe("night lights on GIBS's 500m matrix set", () => {
     // Every tile GIBS has at the levels used, so there is no hole either.
     const counts = GIBS_500M.map((_, z) => tiles.filter((t) => t.z === z).length);
     expect(counts).toEqual(GIBS_500M.map(([w, h], z) => (z < 2 ? 0 : w * h)));
+  });
+});
+
+describe("night lights fade out close in", () => {
+  // Recorded on the live site (2026-12-30): at 08:00Z over Austin the layer drew one flat grey
+  // (stddev 3 to 6 over the view) at 2.5 km and 5 km, and showed light detail (stddev 18) at 15 km.
+  it("is off at and below 6 km, on from 12 km, and linear between", () => {
+    expect(NIGHT_FADE_FROM_M).toBe(6_000);
+    expect(NIGHT_FADE_TO_M).toBe(12_000);
+    expect(nightLightsAlpha(2_500)).toBe(0);
+    expect(nightLightsAlpha(5_000)).toBe(0);
+    expect(nightLightsAlpha(6_000)).toBe(0);
+    expect(nightLightsAlpha(9_000)).toBeCloseTo(0.5, 10);
+    expect(nightLightsAlpha(12_000)).toBe(1);
+    expect(nightLightsAlpha(15_000)).toBe(1);
+    expect(nightLightsAlpha(45_000_000)).toBe(1);
+  });
+
+  it("never leaves 0 to 1 and never falls as the camera rises", () => {
+    let last = -1;
+    for (let h = 0; h <= 60_000; h += 250) {
+      const a = nightLightsAlpha(h);
+      expect(a).toBeGreaterThanOrEqual(0);
+      expect(a).toBeLessThanOrEqual(1);
+      expect(a).toBeGreaterThanOrEqual(last);
+      last = a;
+    }
+  });
+
+  it("a height that is not a number shows the layer, as it did before the fade", () => {
+    expect(nightLightsAlpha(Number.NaN)).toBe(1);
+    expect(nightLightsAlpha(Number.POSITIVE_INFINITY)).toBe(1);
   });
 });

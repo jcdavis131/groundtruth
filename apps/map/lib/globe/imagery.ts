@@ -34,6 +34,21 @@ export function addBaseImagery(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
   return layer;
 }
 
+/**
+ * How much of the night-lights layer to show at a camera height (metres).
+ * Close in, GIBS's coarsest level (5) is stretched over a whole block and the
+ * layer draws one flat grey over the city, so it fades out below 6 km and is
+ * fully shown from 12 km up, where its lights read. Linear in between.
+ */
+export const NIGHT_FADE_FROM_M = 6_000;
+export const NIGHT_FADE_TO_M = 12_000;
+export function nightLightsAlpha(heightM: number): number {
+  if (!Number.isFinite(heightM)) return 1;
+  if (heightM <= NIGHT_FADE_FROM_M) return 0;
+  if (heightM >= NIGHT_FADE_TO_M) return 1;
+  return (heightM - NIGHT_FADE_FROM_M) / (NIGHT_FADE_TO_M - NIGHT_FADE_FROM_M);
+}
+
 export function addNightLights(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
   const C = getCesium();
   // GIBS's EPSG:4326 "500m" matrix set is 2x1, 3x2, 5x3, 10x5, 20x10, ...:
