@@ -3,6 +3,7 @@
 mod city;
 mod cover;
 mod ground;
+mod heights;
 mod index;
 mod mesh;
 mod parse;
@@ -16,8 +17,9 @@ mod water;
 pub use city::{City, RoadHit};
 pub use cover::COVER;
 pub use ground::Grid;
+pub use heights::{Guess, Rule, Told, estimate_height};
 pub use mesh::{Mesh, Meshing, Vertex, mesh_cell};
-pub use parse::{Reading, estimate_height, parse_cell, road_kind};
+pub use parse::{Reading, parse_cell, road_kind};
 pub use poly::{ring_area, triangulate};
 pub use props::{Crossing, Prop, kind};
 
