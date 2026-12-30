@@ -80,8 +80,10 @@ impl Asked {
     fn at_most(left: u64) -> Self {
         Self { left, bins: Vec::new(), last: Vec::new() }
     }
-    fn look(&mut self, at: usize) {
+    /// Whether any more may be looked at after this.
+    fn look(&mut self, at: usize) -> bool {
         self.left = self.left.saturating_sub(at as u64);
+        self.left > 0
     }
     fn list(&mut self, slot: usize, wall: bool, bin: u32, make: impl FnOnce() -> Vec<u32>) -> &[u32] {
         let at = self.bins.iter().rposition(|b| (b.0, b.1, b.2) == (slot, wall, bin)).unwrap_or_else(|| {
@@ -805,9 +807,9 @@ impl City {
         let mut n = 0;
         for s in &self.slots {
             let mut take = |a: F2, b: F2, stops: bool| {
-                asked.look(1);
-                if !stops {
-                    return true;
+                // Without anything left no place is asked about, so the other walls need not be known.
+                if !asked.look(1) || !stops {
+                    return asked.left > 0;
                 }
                 let d = dist2(p, closest(p, a, b).0);
                 if d > reach * reach || n == MOST && d >= found[n - 1].0 || found[..n].iter().any(|f| f.1 == a && f.2 == b) {
@@ -895,6 +897,9 @@ impl City {
                 }
                 let (mut lo, mut hi) = (near, far);
                 for _ in 0..12 {
+                    if asked.left == 0 {
+                        break;
+                    }
                     let mid = 0.5 * (lo + hi);
                     if self.room([p[0] + cos * mid, p[1] + sin * mid], who, asked) { hi = mid } else { lo = mid }
                 }
