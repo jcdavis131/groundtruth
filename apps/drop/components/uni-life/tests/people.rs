@@ -1,4 +1,6 @@
 mod common;
+#[path = "../../uni-city/tests/scene3/mod.rs"]
+mod scene3;
 use common::*;
 use uni_city::Building;
 use uni_life::math::*;
@@ -165,4 +167,62 @@ fn a_crowd_in_a_pile_looks_for_a_way_out_within_limits() {
     println!("{usual} on the pavements, {most} in the pile, {} people", life.counts().people);
     assert!(usual < 3_000, "{usual}");
     assert!((60_000..=120_000).contains(&most), "{most}");
+}
+
+/// Houses stand close to the northern kerb of a street. Who comes there has room for their shoulders, not only for their feet.
+#[test]
+fn nobody_comes_with_a_shoulder_in_a_wall() {
+    let mut l = scene3::Land::empty(45.4339, 12.3379);
+    l.street("residential", false, &[(1, -300.0, 0.0), (2, 0.0, 0.0), (3, 300.0, 0.0)]).width = Some(7.0);
+    l.houses.push(vec![[-300.0, 5.0], [300.0, 5.0], [300.0, 15.0], [-300.0, 15.0]]);
+    let city = l.city(&[l.key]);
+    let (mut came, mut worst) = (0, 0.0f32);
+    for seed in 0..8 {
+        let mut life = Life::new(seed);
+        life.cells_changed(&city);
+        let mut known = std::collections::BTreeSet::new();
+        for t in 0..1200 {
+            life.step(&city, [1.4 * t as f32 * TICK - 30.0, 0.0, 0.2], [1.4, 0.0], false, TICK);
+            for w in life.walkers().filter(|w| known.insert(w.id) && w.pos[1] > 0.0) {
+                came += 1;
+                worst = worst.max(dist(city.push_out(w.pos[0], w.pos[1], w.pos[2], 0.27), flat(w.pos)));
+            }
+        }
+    }
+    println!("{came} came, at most {worst:.3} m in the wall");
+    assert!(came > 50 && worst < 0.1, "{came} came, at most {worst} m in the wall");
+}
+
+/// Railings round each block, less than a shoulder's width in from the kerb: there is nowhere to stand and wait, and so nobody crosses.
+#[test]
+fn nobody_crosses_where_there_is_no_room_to_wait() {
+    let crossing = |railings: bool| {
+        let mut cell = town().cells().next().unwrap().clone();
+        cell.buildings.clear();
+        let (across, along) = ([3.6, 5.0, 6.0, 5.0, 3.6], [5.0, 3.6, 6.0, 3.6, 4.2]);
+        for (i, k) in (0..16).map(|n| (n / 4, n % 4)).filter(|_| railings) {
+            let at = |i: usize| (i as f32 - 2.0) * 105.0;
+            let round = |by: f32| {
+                let (w, e) = (at(i) + across[i] + by, at(i + 1) - across[i + 1] - by);
+                let (s, n) = (at(k) + along[k] + by, at(k + 1) - along[k + 1] - by);
+                vec![[w, s], [e, s], [e, n], [w, n]]
+            };
+            let rail = house((i * 4 + k + 1) as u64, 0.0, 0.0, 1.0, 1.0);
+            cell.buildings.push(Building { rings: vec![round(0.72), round(0.8)], height: 1.2, whole: 1.2, ..rail });
+        }
+        let mut city = uni_city::City::default();
+        city.add(cell);
+        let mut life = Life::new(8);
+        life.cells_changed(&city);
+        let mut over = [0u32; 2];
+        for _ in 0..1800 {
+            life.step(&city, [8.0, 60.0, 0.0], [0.0; 2], false, TICK);
+            life.walkers().for_each(|w| over[usize::from(w.crossing)] += 1);
+        }
+        over
+    };
+    let (free, held) = (crossing(false), crossing(true));
+    println!("{free:?} without and {held:?} with railings, on and off the pavement");
+    // The few that are left are on the lanes round the town, which have no railings.
+    assert!(free[1] > 5000 && held[0] > 100_000 && held[1] * 20 < free[1], "{free:?} {held:?}");
 }
