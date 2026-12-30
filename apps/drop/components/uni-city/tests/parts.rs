@@ -1116,6 +1116,21 @@ fn the_way_out_of_a_quarter_is_found() {
         assert!(far > out - 0.01 && far < 1.1 * out, "{p:?} is put {far} m to {q:?}, and {out} m are enough");
     }
 }
+/// When the last that may be looked at goes for the first place with room, that is the answer. How much nearer it could be is not looked for
+/// any more, for each place that is asked about costs as much as the one before.
+#[test]
+fn who_has_nothing_left_when_room_is_found_goes_there() {
+    let rows: Vec<Value> = (0..20).map(|k| house([0.0, 100.0], [5.0 * k as f64, 5.0 * k as f64 + 5.0], Some(9.0), json!([]), false)).collect();
+    let city = alone(&read(&rows));
+    let way = |mut left: u32| (city.way_out(41.0, 52.0, 0.0, 0.35, true, None, &mut left), left);
+    let far = |q: [f32; 2]| (q[0] - 41.0).hypot(q[1] - 52.0);
+    let all = way(u32::MAX);
+    let least = (0..24).rev().fold(1 << 24, |n, k| if way(n - (1 << k)).0 == [41.0, 52.0] { n } else { n - (1 << k) });
+    let (some, left) = way(least);
+    println!("{least} looks: {some:?}, {} m; all: {:?}, {} m, {} looks", far(some), all.0, far(all.0), u32::MAX - all.1);
+    assert_eq!((left, way(least - 1).0), (0, [41.0, 52.0]));
+    assert!(far(some) > far(all.0) + 0.05 && far(some) < far(all.0) + 3.0);
+}
 /// A car that is wedged among as many parts as there may be asks for room in every picture. It once took seconds.
 #[test]
 fn a_car_in_the_fullest_place_there_may_be_is_not_long_in_finding_room() {
