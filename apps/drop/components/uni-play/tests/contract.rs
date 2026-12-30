@@ -1161,6 +1161,19 @@ fn all_of_the_way_out_is_asked_for_once() {
     }
 }
 
+/// A car that no way out was found for is not given up for good: once it has had room, all of the way is asked for again.
+#[test]
+fn a_car_that_had_room_again_is_put_out_of_the_next_thicket() {
+    let mut p = Player::new([5.0, 0.0, 0.0], 0.0);
+    p.enter(Car { pos: [5.0, 0.0, 0.0], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    // Nowhere to go, then nothing there at all, then a thicket with a way out.
+    for (top, way, asked, to) in [(40.0, false, 1, 5.0), (-9.0, false, 0, 5.0), (40.0, true, 1, 13.0)] {
+        let w = Thicket { top, way, asked: Cell::new(0) };
+        (0..240).for_each(|_| p.step(&w, &Input::default(), 1.0 / 60.0));
+        assert!(w.asked.get() == asked && (p.pos[0] - to).abs() < 0.5, "up to {top}: {:?}, asked {} times", p.pos, w.asked.get());
+    }
+}
+
 /// A slope with no room for a car anywhere. What is asked for the car as one piece is noted: how much lower than its middle it was held,
 /// and whether the question had a limit.
 struct Full {
@@ -1277,6 +1290,20 @@ fn a_resting_car_does_not_ask_in_vain_over_and_over() {
         let looked = w.looked.take();
         assert!(looked > 20 * 60_000, "{sunk:?}: {looked} in a second");
     }
+}
+
+/// Nor does a wall hit it that it may not have met: it only loses speed where it is held up.
+#[test]
+fn a_car_is_not_hit_by_half_an_answer() {
+    let w = Vain { sunk: Cell::new(None), looked: Cell::default(), seems: -0.5 };
+    let mut p = Player::new([0.0; 3], core::f32::consts::FRAC_PI_2);
+    p.enter(Car { pos: [0.0; 3], heading: core::f32::consts::FRAC_PI_2, pitch: 0.0, roll: 0.0, speed: 10.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let mut speed = |_| {
+        p.step(&w, &Input::default(), 1.0 / 120.0);
+        p.speed
+    };
+    let speeds = [0; 4].map(&mut speed);
+    assert!(speeds.iter().all(|v| *v > 0.01), "{speeds:?} m/s east");
 }
 
 /// A field with a wall in the west, which counts what cars ask. In a restless one a car is over something else at each step, which changes
