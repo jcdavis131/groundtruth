@@ -161,7 +161,7 @@ pub struct Rig {
     clear: ([f64; 2], f64),
     /// It has been put where it is because there was no room at the clear place either, and there is none here.
     lost: bool,
-    /// Where asking again would be in vain: as long as it moves no further than that, and for how many steps.
+    /// Where asking again would be in vain: as long as it goes and turns no further than that, and for how many steps.
     vain: Option<([f64; 6], f64, u32)>,
     /// What it was over there, see `World::over`: that on whose roof it stands, and with it that past whose edge it has sunk.
     roofs: Vec<u64>,
@@ -690,7 +690,8 @@ impl Rig {
         // Steps after which even a car that has not moved asks again: a second, as a block that comes in may have changed the place.
         const AGAIN: u32 = 120;
         let from = self.pose();
-        let same = |v: &[f64; 6], far: f64| v.iter().zip(&from).all(|(a, b)| (a - b).abs() <= far);
+        // On its springs it may rock a little.
+        let same = |v: &[f64; 6], far: f64| (0..6).all(|k| (v[k] - from[k]).abs() <= if k < 3 { far } else { 1e-3 });
         self.vain = self.vain.filter(|(v, far, n)| *n > 0 && same(v, *far)).map(|(v, far, n)| (v, far, n - 1));
         if self.vain.is_some() {
             return;
@@ -736,14 +737,13 @@ impl Rig {
         }
         self.look_down(w, s, carried);
         if edge == 0 || left == 0 {
-            // On its springs it may rock a little.
             self.vain = Some((self.pose(), 1e-3, AGAIN));
         } else if self.pose() == from && self.over == was.0 && self.roofs == was.1 {
             self.vain = Some((from, 0.0, AGAIN));
         }
     }
 
-    /// Where it is and how it stands there.
+    /// Where it is, which way it looks and how it stands there.
     fn pose(&self) -> [f64; 6] {
         let [x, y, z] = self.at;
         [x, y, self.heading, z, self.pitch, self.roll]

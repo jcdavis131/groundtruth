@@ -1281,6 +1281,41 @@ fn a_car_that_stands_still_does_not_ask_at_every_step_whether_it_has_room() {
     }
 }
 
+/// The same field, and the ground trembles by half a millimetre.
+struct Trembling(Field, Cell<u32>);
+impl World for Trembling {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        self.1.set(self.1.get() + 1);
+        Some(if self.1.get() / 400 % 2 == 0 { 0.0 } else { 5e-4 })
+    }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] {
+        self.0.push_out(x, y, z, r)
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// A car wedged at an angle may rock on its springs for good, by less than anybody can see. That is standing still, too.
+#[test]
+fn a_car_that_only_rocks_on_its_springs_stands_still() {
+    let w = Trembling(Field { asked: Cell::default(), pushed: Cell::default(), restless: false }, Cell::default());
+    let mut p = Player::new([0.0; 3], 0.0);
+    p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+    let mut go = |n| {
+        let mut z = std::collections::BTreeSet::new();
+        for _ in 0..n {
+            p.step(&w, &Input::default(), 1.0 / 120.0);
+            z.insert(p.pos[2].to_bits());
+        }
+        (w.0.asked.take(), z.len())
+    };
+    let one = go(1).0;
+    go(600);
+    let (asked, heights) = go(1200);
+    assert!(heights > 100, "{heights}");
+    assert!((9 * one..=11 * one).contains(&asked), "{asked} in ten seconds, {one} in a step");
+}
+
 /// What was not looked for to the end is no way out for a car, neither from between walls nor off an edge: its other circles were not asked
 /// about any more.
 #[test]
