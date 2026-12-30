@@ -1532,3 +1532,55 @@ fn a_car_is_not_backed_into_what_its_tail_has_no_room_in() {
         assert!((-0.3..0.05).contains(&(far + half)) && w.asked.get() == 0, "kind {kind}: its tail got to {}, asked {} times", far + half, w.asked.get());
     }
 }
+
+/// The quarter of the land east of 0 and further to one side than `beside`: only one corner of a car that comes along y = 0 meets it.
+struct Corner {
+    beside: f32,
+    side: f32,
+}
+impl World for Corner {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        if !self.has_room(x, y, z, r, wheels) {
+            *left = 0;
+        }
+        [x, y]
+    }
+    fn has_room(&self, x: f32, y: f32, _: f32, r: f32, _: Option<(f32, &[u64])>) -> bool {
+        (-x).max(0.0).hypot((self.beside - y * self.side).max(0.0)) >= r
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+#[test]
+fn a_car_is_not_backed_into_what_one_corner_has_no_room_in() {
+    for (kind, [wide, long]) in [[1.84, 4.7], [1.94, 4.75], [2.02, 5.7], [2.54, 12.0_f32]].into_iter().enumerate() {
+        for side in [1.0, -1.0] {
+            let w = Corner { beside: 0.4 * wide, side };
+            let mut p = Player::new([-12.0, 0.0, 0.0], 0.0);
+            p.enter(Car {
+                pos: [-12.0, 0.0, 0.0],
+                heading: -core::f32::consts::FRAC_PI_2,
+                pitch: 0.0,
+                roll: 0.0,
+                speed: 0.0,
+                steer: 0.0,
+                wheel: 0.0,
+                paint: 0,
+                kind: kind as _,
+            });
+            let mut far = -12.0_f32;
+            for _ in 0..600 {
+                p.step(&w, &Input { ahead: -1.0, ..Default::default() }, 1.0 / 60.0);
+                far = far.max(p.pos[0]);
+            }
+            assert!((-0.3..0.05).contains(&(far + 0.5 * long)), "kind {kind}, side {side}: its tail got to {}", far + 0.5 * long);
+        }
+    }
+}

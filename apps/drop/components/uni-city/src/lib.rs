@@ -17,7 +17,7 @@ mod water;
 pub use city::{City, RoadHit};
 pub use cover::COVER;
 pub use ground::Grid;
-pub use heights::{Guess, Rule, Told, estimate_height};
+pub use heights::{Guess, Rule, Told, canopy_height, estimate_height};
 pub use mesh::{Mesh, Meshing, Vertex, mesh_cell};
 pub use parse::{Reading, parse_cell, road_kind};
 pub use poly::{ring_area, triangulate};

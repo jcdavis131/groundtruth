@@ -135,6 +135,50 @@ fn the_engine_makes_heights_up_this_way() {
     }
 }
 
+/// Bus shelters and canopies beside towers. The map calls them roofs, and would else have them stand there as houses of their size.
+#[test]
+fn a_roof_is_low_whatever_stands_around_it() {
+    let key = CellKey::at(48.0, 2.0);
+    let c = key.centre();
+    let mut frame = Frame::new(c[0], c[1]);
+    let mut list = Vec::new();
+    let mut add = |frame: &Frame, x: f64, y: f64, [wide, deep]: [f64; 2], height: Option<f64>, kind: Option<&str>| {
+        let ring: Vec<Value> =
+            [[0.0, 0.0], [wide, 0.0], [wide, deep], [0.0, deep], [0.0, 0.0]].iter().map(|p| json!(frame.to_geo([x + p[0], y + p[1]]))).collect();
+        let mut b = json!({"id": format!("osm:way:{}", list.len() + 1), "rings": [ring], "heightM": height, "heightSource": if height.is_some() { "published" } else { "unknown" }});
+        if let Some(kind) = kind {
+            b["kind"] = json!(kind);
+        }
+        list.push(b);
+    };
+    for k in 0..40 {
+        add(&frame, (k % 8) as f64 * 30.0 - 100.0, (k / 8) as f64 * 30.0 - 200.0, [20.0, 12.0], Some(60.0), None);
+    }
+    add(&frame, -150.0, 0.0, [80.0, 2.4], None, Some("roof"));
+    add(&frame, -150.0, 40.0, [80.0, 2.4], None, None);
+    add(&frame, -150.0, 80.0, [40.0, 24.9], None, Some("roof"));
+    add(&frame, -150.0, 120.0, [40.0, 25.1], None, Some("roof"));
+    add(&frame, -150.0, 160.0, [4.0, 2.0], None, Some("roof"));
+    add(&frame, -50.0, 0.0, [30.0, 20.0], Some(18.0), Some("roof"));
+    add(&frame, -50.0, 40.0, [80.0, 2.4], None, Some("something new"));
+    add(&frame, -50.0, 80.0, [30.0, 20.0], None, Some("roof"));
+    list[47]["fromM"] = json!(6.0);
+    let reply =
+        json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": [], "buildings": list, "source": {"observedAt": "2026-01-01"}}}).to_string();
+    let cell = parse_cell(&mut frame, key, reply.as_bytes(), None).expect("a cell");
+    let of = |id: u64| cell.buildings.iter().find(|b| b.id == id).map(|b| (b.height, b.height_known)).expect("the building");
+    let house = of(42).0;
+    assert!(house > 30.0, "a house of that size is made up among them: {house} m");
+    assert_eq!(
+        [of(41), of(43), of(44), of(45)],
+        [(5.0, false), (5.0, false), (9.5, false), (3.0, false)],
+        "at most 5 m, from 1,000 square metres on 9.5; never raised"
+    );
+    assert_eq!((of(46), of(47)), ((18.0, true), (house, false)), "a mapped height stays, and a kind it does not know changes nothing");
+    assert_eq!(of(48), (9.0, false), "one that begins at 6 m still has 3 m of its own");
+    assert_eq!(cell.known_heights, 41);
+}
+
 /// The next reply for the same block may have its houses in another order. None of them may have grown by then.
 #[test]
 fn it_does_not_matter_in_which_order_the_houses_come() {

@@ -7580,6 +7580,10 @@
                     }
                   }
                 },
+                "kind": {
+                  "const": "roof",
+                  "description": "The building is only a roof on posts, open at the sides. Not said of any other."
+                },
                 "partsCover": {
                   "const": true,
                   "description": "The parts are all of the building: they stand in for its outline."
