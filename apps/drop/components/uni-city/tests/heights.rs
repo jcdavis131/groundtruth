@@ -160,9 +160,13 @@ fn a_roof_is_low_whatever_stands_around_it() {
     add(&frame, -150.0, 120.0, [40.0, 25.1], None, Some("roof"));
     add(&frame, -150.0, 160.0, [4.0, 2.0], None, Some("roof"));
     add(&frame, -50.0, 0.0, [30.0, 20.0], Some(18.0), Some("roof"));
-    add(&frame, -50.0, 40.0, [80.0, 2.4], None, Some("something new"));
+    add(&frame, -50.0, 40.0, [80.0, 2.4], None, Some("roofless"));
     add(&frame, -50.0, 80.0, [30.0, 20.0], None, Some("roof"));
+    add(&frame, -50.0, 120.0, [40.0, 30.0], None, Some("roof"));
     list[47]["fromM"] = json!(6.0);
+    let yard: Vec<Value> =
+        [[10.0, 5.0], [10.0, 20.0], [30.0, 20.0], [30.0, 5.0], [10.0, 5.0]].iter().map(|p| json!(frame.to_geo([p[0] - 50.0, p[1] + 120.0]))).collect();
+    list[48]["rings"].as_array_mut().expect("rings").push(json!(yard));
     let reply =
         json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": [], "buildings": list, "source": {"observedAt": "2026-01-01"}}}).to_string();
     let cell = parse_cell(&mut frame, key, reply.as_bytes(), None).expect("a cell");
@@ -176,6 +180,7 @@ fn a_roof_is_low_whatever_stands_around_it() {
     );
     assert_eq!((of(46), of(47)), ((18.0, true), (house, false)), "a mapped height stays, and a kind it does not know changes nothing");
     assert_eq!(of(48), (9.0, false), "one that begins at 6 m still has 3 m of its own");
+    assert_eq!(of(49), (5.0, false), "1,200 square metres around a courtyard of 300 are 900");
     assert_eq!(cell.known_heights, 41);
 }
 
