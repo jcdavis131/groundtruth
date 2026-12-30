@@ -170,6 +170,32 @@ fn it_does_not_matter_in_which_order_the_houses_come() {
     }
 }
 
+/// Which houses judge goes by their numbers. They are enough for the same rule to win whatever numbers the houses have.
+#[test]
+fn it_does_not_matter_which_numbers_the_houses_have() {
+    for (city, rule) in [("london", Rule::Around), ("paris", Rule::Alike), ("shinjuku", Rule::Alike), ("hongkong", Rule::Alike), ("austin", Rule::Footprint)] {
+        let mut told = rows(city, "told");
+        for round in 1..=60 {
+            told.iter_mut().for_each(|t| t.id += 1_000_000);
+            assert_eq!(Guess::new(&told).rule, rule, "{city}, numbers {round}");
+        }
+    }
+}
+
+/// One quarter is mapped in one go, and its houses have numbers in a row. The others are asked as well.
+#[test]
+fn the_quarter_that_was_mapped_first_does_not_judge_alone() {
+    let mut told = street(200, 120.0, |_| 12.0);
+    assert_eq!(Guess::new(&told).rule, Rule::Around);
+    // Elsewhere stand towers with small houses between them.
+    let other = (0..400).map(|k| {
+        let (area, height) = [(900.0, 90.0), (100.0, 9.0)][k % 2];
+        Told { id: 200 + k as u64, at: [(k / 2) as f64 * 20.0, 5000.0 + (k % 2) as f64 * 30.0], area, height }
+    });
+    told.extend(other);
+    assert_eq!(Guess::new(&told).rule, Rule::Alike);
+}
+
 #[test]
 fn odd_houses_do_not_break_it() {
     let spot = Told { id: 0, at: [0.0; 2], area: 1e-9, height: 1.0 };
