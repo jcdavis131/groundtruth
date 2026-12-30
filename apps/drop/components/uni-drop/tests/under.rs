@@ -832,21 +832,23 @@ fn one(slabs: &[Slab], around: [f64; 4]) -> String {
     let whole = format!(r#"{{"id":"osm:way:1","rings":{},"heightM":40,"heightSource":"published","partsCover":true,"parts":[{}]}}"#, ring(around), parts.join(","));
     format!(r#"{{"data":{{"schema":"arxiviq.scene/3","complete":true,"roads":[],"buildings":[{whole}]}}}}"#)
 }
-/// Counts how often somebody is told all of the way out and it is longer than a metre, and how often only which way it is.
+/// Counts how often somebody is told all of the way out and it is longer than a metre, and how often it was not soon found which way it is.
 struct Told<'a>(Road<'a>, std::cell::Cell<[u32; 2]>);
 impl Told<'_> { fn count(&self, k: usize, is: bool) { let mut n = self.1.get(); n[k] += u32::from(is); self.1.set(n); } }
 impl World for Told<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.ground(x, y) }
     fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { let q = self.0.push_out(x, y, z, r); self.count(0, (q[0] - x).hypot(q[1] - y) > 1.0); q }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] { let q = self.0.push_wheels(x, y, z, under, r, over); self.count(0, (q[0] - x).hypot(q[1] - y) > 1.0); q }
-    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] { self.count(1, true); self.0.way_out(x, y, z, r, wheels, left) }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] { let q = self.0.way_out(x, y, z, r, wheels, left); self.count(1, *left == 0); q }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.0.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.0.roof_of(x, y, over) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
     fn headroom(&self, x: f32, y: f32, z: f32, r: f32) -> Option<f32> { self.0.headroom(x, y, z, r) }
     fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.0.hanging_top(x, y, z) }
 }
-/// A car that has come down among them stands there for good, and asks in every picture. That once took half a second each time.
+/// A car that has come down among them stands there for good. To ask for all of the way out in every picture once took half a second each
+/// time. Now it asks which way that is, and once it has stopped bouncing
+/// on its springs, in less than four seconds, it does so every second only.
 #[test]
 fn a_car_that_rests_in_the_fullest_place_there_may_be_does_not_look_for_all_of_the_way() {
     let mut city = City::default();
@@ -855,13 +857,15 @@ fn a_car_that_rests_in_the_fullest_place_there_may_be_does_not_look_for_all_of_t
         let pos = [at[0], at[1], 4.6];
         let mut p = Player::new(pos, heading);
         p.enter(Car { pos, heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
-        let mut told = [0; 2];
-        for _ in 0..60 {
+        let (mut all, mut asked) = (0, [0; 2]);
+        for k in 0..540 {
             let w = Told(Road(&city, p.pos[2]), Default::default());
             p.step(&w, &Input::default(), DT);
-            for (sum, n) in told.iter_mut().zip(w.1.get()) { *sum += n; }
+            let [whole, vain] = w.1.get();
+            all += whole;
+            asked[usize::from(k >= 240)] += u32::from(vain > 0);
         }
-        assert!(told[0] <= 1 && told[1] > 500 && p.pos[2] < 4.3, "kind {kind} from {pos:?} to {:?}: {told:?}", p.pos);
+        assert!(all <= 1 && asked[0] > 0 && asked[1] <= 6 && p.pos[2] < 4.3, "kind {kind} from {pos:?} to {:?}: {all}, {asked:?}", p.pos);
     } }
 }
 /// Somebody who hovers among them, in the whole game, is led out from between walls that are too close, a little at each picture and until

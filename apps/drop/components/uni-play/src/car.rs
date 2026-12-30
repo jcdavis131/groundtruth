@@ -690,7 +690,7 @@ impl Rig {
         // Steps after which even a car that has not moved asks again: a second, as a block that comes in may have changed the place.
         const AGAIN: u32 = 120;
         let from = self.pose();
-        let same = |v: &[f64; 6]| v[..3] == from[..3] && v.iter().zip(&from).all(|(a, b)| (a - b).abs() < 1e-3);
+        let same = |v: &[f64; 6]| v.iter().zip(&from).all(|(a, b)| (a - b).abs() < 1e-3);
         self.vain = self.vain.filter(|(v, n)| *n > 0 && same(v)).map(|(v, n)| (v, n - 1));
         if self.vain.is_some() {
             return;
@@ -739,7 +739,7 @@ impl Rig {
         }
     }
 
-    /// Where it is and how it stands there, the place and the way it looks first.
+    /// Where it is and how it stands there.
     fn pose(&self) -> [f64; 6] {
         let [x, y, z] = self.at;
         [x, y, self.heading, z, self.pitch, self.roll]
