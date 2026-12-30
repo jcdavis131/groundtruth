@@ -150,7 +150,8 @@ fn a_crowd_in_a_pile_looks_for_a_way_out_within_limits() {
         life.step(&city, player, [0.0; 2], false, TICK);
         usual = usual.max(life.counts().looked);
     }
-    let mut cell = city.cells().next().unwrap().clone();
+    let plain = city.cells().next().unwrap().clone();
+    let mut cell = plain.clone();
     for (n, w) in life.walkers().enumerate() {
         let [x, y] = flat(w.pos);
         for k in 0..900 {
@@ -167,6 +168,10 @@ fn a_crowd_in_a_pile_looks_for_a_way_out_within_limits() {
     println!("{usual} on the pavements, {most} in the pile, {} people", life.counts().people);
     assert!(usual < 3_000, "{usual}");
     assert!((60_000..=120_000).contains(&most), "{most}");
+    // Each step has the same to spend, and when the pile is gone little of it is used.
+    city.add(plain);
+    life.step(&city, player, [0.0; 2], false, TICK);
+    assert!(life.counts().looked < 3_000, "{} after it", life.counts().looked);
 }
 
 /// Houses stand close to the northern kerb of a street. Who comes there has room for their shoulders, not only for their feet.
