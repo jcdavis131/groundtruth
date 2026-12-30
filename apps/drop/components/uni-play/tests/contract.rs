@@ -1009,6 +1009,42 @@ fn in_the_air_one_looks_much_at_once_but_not_for_long() {
     }
 }
 
+/// A house from 0 to 60 m east and as long as one likes to the north, where the way out has to be looked for a while.
+struct Hall(u32, Cell<u32>);
+impl World for Hall {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn way_out(&self, x: f32, y: f32, _: f32, r: f32, _: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        self.1.set(self.1.get() + 1);
+        *left -= self.0;
+        if x > -r { [-r, y] } else { [x, y] }
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// Whoever races through a large house is led out of it in the same way where not every step can ask: the others go the way that was told last.
+#[test]
+fn a_step_that_cannot_ask_in_the_air_goes_the_way_told_last() {
+    let race = |needs| {
+        let (w, mut p) = (Hall(needs, Cell::new(0)), Player::new([20.0, 0.0, 30.0], 0.0));
+        for k in 0..360 {
+            p.step(&w, &Input { fly: k == 0, ahead: 1.0, run: true, ..Default::default() }, 1.0 / 120.0);
+        }
+        assert_eq!(p.mode, Mode::Fly);
+        (p.pos, w.1.get())
+    };
+    let ((cheap, all), (dear, some)) = (race(10), race(290_000));
+    assert_eq!(all, 360);
+    assert!((245..280).contains(&some), "{some}");
+    assert!(cheap[0] < 11.5 && cheap[1] > 150.0, "{cheap:?}");
+    assert!((0..3).all(|k| (cheap[k] - dear[k]).abs() < 1e-3), "{cheap:?} {dear:?}");
+}
+
 /// A thicket up to `top`, from 0 to 10 m east, with gaps that are too narrow for anybody. Which way is out of it nobody is told soon, and whoever asks for all of it gets to 13 m, or
 /// stays where they are if there is no way.
 struct Thicket {

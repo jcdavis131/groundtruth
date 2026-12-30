@@ -59,6 +59,8 @@ pub struct Walker {
     level: f64,
     /// How much the world may still look at in the air.
     saved: u32,
+    /// Which way was told last in the air.
+    told: Option<[f64; 2]>,
 }
 
 /// Coming down from the sky.
@@ -89,18 +91,19 @@ impl Walker {
             under: 0.0,
             level: at[2],
             saved: SAVED,
+            told: None,
         }
     }
-    /// Which way is out for somebody in the air at height `z`. None also when that is not soon found, or has been asked too much lately.
+    /// Which way is out for somebody in the air at height `z`. None also when that is not soon found. When too much has been asked lately it
+    /// is what was told last, for two steps at most.
     fn way_down(&mut self, w: &Safe, z: f64, radius: f64) -> Option<[f64; 2]> {
         self.saved = (self.saved + EACH).min(SAVED);
-        if self.saved < LOOK_UP {
-            return None;
+        if self.saved >= LOOK_UP {
+            let mut left = LOOK_UP;
+            self.told = w.way_out(self.at[0], self.at[1], z, radius, &mut left);
+            self.saved -= LOOK_UP - left;
         }
-        let mut left = LOOK_UP;
-        let way = w.way_out(self.at[0], self.at[1], z, radius, &mut left);
-        self.saved -= LOOK_UP - left;
-        way
+        self.told
     }
     pub fn press_jump(&mut self) {
         self.want = 0.0
@@ -231,6 +234,7 @@ impl Walker {
     }
 
     pub fn walk(&mut self, w: &Safe, i: &Steering, dt: f64) {
+        self.told = None;
         let from = [self.at[0], self.at[1]];
         let (old_z, was_on) = (self.at[2], self.on);
         let (s, c) = self.look.sin_cos();
