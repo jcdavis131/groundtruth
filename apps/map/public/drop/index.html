@@ -92,7 +92,7 @@
   <div class="body">
   <h3>Real</h3>
   <dl class="facts">
-    <dt>Streets, building outlines, water and green areas, where mapped trees and lamps stand, and which crossings have mapped signals</dt>
+    <dt>Streets, building outlines and mapped building parts, water and green areas, where mapped trees and lamps stand, and which crossings have mapped signals</dt>
     <dd><a href="https://www.openstreetmap.org/copyright" rel="noopener" target="_blank">OpenStreetMap contributors</a>, <a href="https://opendatacommons.org/licenses/odbl/" rel="noopener" target="_blank">ODbL</a>. <span id="osm-date">Date not loaded yet.</span> <span id="osm-gaps">Not everything is mapped.</span></dd>
     <dt>Ground heights</dt>
     <dd><span id="heights-usgs" hidden><a href="https://www.usgs.gov/3d-elevation-program" rel="noopener" target="_blank">USGS 3DEP</a>, public domain.</span><span id="heights-tiles" hidden><a href="https://registry.opendata.aws/terrain-tiles/" rel="noopener" target="_blank">Terrain Tiles</a> (AWS Open Data; <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" rel="noopener" target="_blank">sources credited by Tilezen Joerd</a>). Coarser than a survey; false hills over dense building are smoothed out.</span> <span id="heights-date">Not loaded yet.</span></dd>
@@ -105,8 +105,9 @@
   </dl>
   <h3>Invented</h3>
   <ul>
-    <li>Walls, windows and doors.</li>
-    <li>Building heights that are not mapped. <span id="heights-known"></span></li>
+    <li>Walls, windows and doors, and the colours and materials of buildings, also where the map names them.</li>
+    <li>Building heights that are not mapped. Where only storeys are mapped, each counts as 3 metres. <span id="heights-known"></span></li>
+    <li>The curve of domes and spires: they are built up in steps from their mapped outline and height. Domes whose own height is not mapped are half as high as they are wide. Other sloping roofs are drawn flat.</li>
     <li>Road widths, except the few that are mapped; roads are drawn narrower where buildings stand close. All kerbs, pavements and road paint.</li>
     <li>How high bridges are. Low roofs on steep ground are raised to clear it.</li>
     <li>Shapes and sizes of trees, and the single trees inside mapped woods.</li>

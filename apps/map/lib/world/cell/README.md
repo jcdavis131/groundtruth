@@ -18,15 +18,18 @@ The fields are in `public/openapi.json`.
 
 ## The scene
 
-`osm.ts` asks and reads, `scene.ts` converts, `rings.ts` does the geometry.
+`osm.ts` asks and reads, `scene.ts` converts, `parts.ts` does building parts and roofs, `rings.ts` does the geometry.
 
 - Roads, heights and what counts as a sound outline follow `lib/liveWorld/sceneSource.ts`, by the same functions.
 - Roads and buildings come whole. Areas and waterways are cut to the window. Area rings follow the even-odd rule.
-- A building made of several ways is joined from them, with its courtyards. Building parts are not asked for.
+- A building made of several ways is joined from them, with its courtyards.
+- Building parts (`building:part`) go to the outline they stand in, and pointed and round roofs are stacks of steps: the
+  rules are in `apps/drop/CELL3.md`. A cell gets the parts that touch its window, so of a building that reaches more than
+  66 m out of its cell some can be missing; then its outline is drawn as well.
 - The sea comes from coastline ways, land on their left, closed along the window. Where that would need a guess it is left
   out, `complete` is false and a note says so.
 - Names, shops, offices, addresses, owners and uses are not read at all (`TAGS` in `osm.ts`).
-- Above 3.5 MB lamps go first, then trees, grass, woods, sand and paved ground. Streets, buildings and water never do: when
+- Above 3.5 MB building parts go first and their outlines stay, then lamps, trees, grass, woods, sand and paved ground. Streets, buildings and water never do: when
   they alone are too much the answer is a 502.
 
 Known gaps: the map services find what has a point or an edge in the window, so a cell wholly inside a lake, a forest or
@@ -52,7 +55,7 @@ or 9 stands in, and a note says so.
   again before.
 - Good cells also lie in the store that all processes on the host share, and stay there through deploys: a week, then the
   old one is served while a new one is made. A deploy does not empty this store. So when what is kept changes, raise the
-  number in `world-cell-1` (`service.ts`), or old cells go on being served. When the store is full, Vercel drops what was
+  number in `world-cell-2` (`service.ts`), or old cells go on being served. When the store is full, Vercel drops what was
   asked for least lately. Each cell carries the tags `world-cell` and its own key, such as `scene/-9399/3363` or `ground/-9399/3363`, so that `revalidateTag` can
   throw it away. Nothing calls that yet, and it does not reach the copies at the edge and in running processes: those go
   with the next deploy.
@@ -90,3 +93,11 @@ One run each, on a shared machine: samples, not promises. Map service, bytes and
 
 The services fail often: VK Maps answered 504 within a second or so on several of the questions. The ground took 0.3 to 1.6 s.
 Not measured: the CDN, several processes, and the quarters against a real service.
+
+With building parts, 30 December 2026, one run each through FOSSGIS. "Answer" is without spaces; "scene" is before and after parts.
+
+| Cell | Answer | Of it parts | Scene | gzip | Parts and steps sent |
+|---|---|---|---|---|---|
+| Austin, Capitol | 1.1 MB in 1.0 s | 4 % | 437 to 482 kB | 90 to 98 kB | 104 |
+| Florida, a castle in a park | 1.8 MB in 1.1 s | 19 % | 659 to 824 kB | 149 to 173 kB | 388 |
+| Midtown Manhattan | 2.0 MB in 1.2 s | 36 % | 590 to 829 kB | 113 to 149 kB | 859 |

@@ -7529,6 +7529,53 @@
                     "unknown"
                   ],
                   "description": "As mapped, 3 metres per mapped level, or unknown."
+                },
+                "fromM": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Lower edge in metres above the ground, where the building does not begin at the ground."
+                },
+                "parts": {
+                  "type": "array",
+                  "minItems": 1,
+                  "description": "What the map tells of the building in parts (building:part), and pointed or round roofs as steps.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "rings"
+                    ],
+                    "properties": {
+                      "rings": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "The outline, then its courtyards.",
+                        "items": {
+                          "type": "array",
+                          "minItems": 4,
+                          "items": {
+                            "$ref": "#/components/schemas/WorldScenePoint"
+                          }
+                        }
+                      },
+                      "heightM": {
+                        "type": "number",
+                        "description": "Upper edge in metres above the ground at the building. Missing: as high as the building."
+                      },
+                      "fromM": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Lower edge in metres above the ground at the building. Missing: it stands on the ground."
+                      },
+                      "heightSource": {
+                        "const": "levels",
+                        "description": "Only where the height is worked out from mapped levels."
+                      }
+                    }
+                  }
+                },
+                "partsCover": {
+                  "const": true,
+                  "description": "The parts are all of the building; its outline need not be drawn."
                 }
               }
             }

@@ -116,6 +116,17 @@ function read(cell: CellId, text: string) {
 const lineOf = (spots: Spot[]): Line => spots.map((q) => [q.lon, q.lat]);
 const middles = (l: Line) => l.slice(1).map((q, i): Point => [(q[0] + l[i][0]) / 2, (q[1] + l[i][1]) / 2]);
 
+/** The middle of an outline by area. */
+function middleOf(l: Line): Point {
+  let [sum, x, y] = [0, 0, 0];
+  for (let i = 1; i < l.length; i++) {
+    const [a, b] = [l[i - 1], l[i]].map((q) => [q[0] - l[0][0], q[1] - l[0][1]]);
+    const cross = a[0] * b[1] - b[0] * a[1];
+    [sum, x, y] = [sum + cross, x + (a[0] + b[0]) * cross, y + (a[1] + b[1]) * cross];
+  }
+  return [l[0][0] + x / (3 * sum), l[0][1] + y / (3 * sum)];
+}
+
 /** Everything the engine tells or draws otherwise than the map has it. */
 function faults({ cell, answer }: { cell: CellId; answer: { elements: Recorded[] } }, text: string): string[] {
   const seen = read(cell, text);
@@ -162,6 +173,26 @@ function faults({ cell, answer }: { cell: CellId; answer: { elements: Recorded[]
   want(seen.status.heightsKnown === told, `${told} houses of a known height, not ${seen.status.heightsKnown}`);
   return wrong;
 }
+
+/** The highest roof of the castle, as mapped, and the walls it stands on. */
+it("draws a castle from its parts, spires and all", () => {
+  const cell = { cx: -7999, cy: 3157 };
+  const answer = load("castle.json");
+  const seen = read(cell, reply(cell, answer));
+  if (typeof seen === "string") throw new Error(seen);
+  expect(seen.status).toMatchObject({ buildings: 1, heightsKnown: 1 });
+  for (const el of answer.elements) {
+    if (!el.tags["building:part"]) continue;
+    const highest = Math.max(...seen.drawn(DRAWN.roof, middleOf(lineOf(el.geometry!))).map((r) => r.high));
+    // Another part may stand over this one, but nothing ends lower than it is mapped.
+    expect(highest, `way ${el.id}`).toBeGreaterThan(Number(el.tags.height) - 0.06);
+  }
+  const spire = answer.elements.find((el) => el.tags.height === "55")!;
+  const roofs = seen.drawn(DRAWN.roof, middleOf(lineOf(spire.geometry!))).map((r) => r.high).sort((a, b) => a - b);
+  expect(roofs.at(-1)).toBeCloseTo(55, 1);
+  // Thirteen steps over the eaves at 42 m, a metre each.
+  for (let z = 43; z <= 55; z++) expect(roofs.some((r) => Math.abs(r - z) < 0.06), `a step at ${z} m`).toBe(true);
+});
 
 describe("the service's scene in the page's engine", () => {
   it.each(CITIES)("$name", (city) => {

@@ -7,6 +7,7 @@ import { buildingHeight, OSM_LICENSE, publicRoad, roadDirection, roadLevel, road
 import { source } from "@/lib/provenance/sources";
 import { windowOf, type Box, type CellId } from "./grid";
 import type { MapElement } from "./osm";
+import { CELL_STEPS, covers, drawPart, edgesOf, homesOf, roofSteps, type Edges, type MappedPart, type Roof, type ScenePart } from "./parts";
 import { closed, cutLine, cutRing, outsideOf, pointInside, seaOf, stitch, within, type Line } from "./rings";
 
 export type AreaKind = "water" | "grass" | "wood" | "sand" | "paved";
@@ -16,6 +17,9 @@ export interface SceneLine { id: string; kind: "river" | "stream" | "canal"; coo
 type Leaf = 0 | 1 | 2 | 3;
 export type SceneTree = [lon: number, lat: number, heightM: number | null, crownM: number | null, leaf: Leaf];
 
+/** What the map tells in parts, or in the air, has some of these; see apps/drop/CELL3.md. */
+export interface CellBuilding extends SceneBuilding { fromM?: number; parts?: ScenePart[]; partsCover?: true }
+
 export interface CellScene {
   schema: "arxiviq.scene/3";
   cell: CellId;
@@ -24,7 +28,7 @@ export interface CellScene {
   fetchedAt: number;
   source: { name: string; publisher: string; url: string; license: string; observedAt: string };
   roads: SceneRoad[];
-  buildings: SceneBuilding[];
+  buildings: CellBuilding[];
   areas: SceneArea[];
   lines: SceneLine[];
   trees: SceneTree[];
@@ -42,6 +46,9 @@ const yes = (v: string | undefined) => v !== undefined && v !== "" && v !== "no"
 const NO_BUILDING = new Set(["", "no", "construction", "demolished", "ruins"]);
 /** A station under the street is mapped as a building too, but nobody can see it. */
 const isBuilding = (t: Tags) => t.building !== undefined && !NO_BUILDING.has(t.building) && t.location !== "underground";
+/** What is a building of its own as well is taken as that. */
+const isPart = (t: Tags) => !isBuilding(t) && t["building:part"] !== undefined && !NO_BUILDING.has(t["building:part"]) && t.location !== "underground";
+export const STEPPED = "Pointed and round roofs are drawn in steps: the map has their kind and height, not the curve.";
 
 const HARD = /^(paved|asphalt|concrete|paving_stones|sett|acrylic|tartan|rubber|metal|wood)/;
 /** Named one by one: a bay, a glacier or a coastline is natural too, and no lawn. */
@@ -105,6 +112,14 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
   const nodes = new Map<number, ScenePoint>();
   /** Outlines that a relation has already given, with their courtyards. */
   const taken = new Set<number>();
+  const takenParts = new Set<number>();
+  const parts: MappedPart[] = [];
+  /** The tags of each building, in the order of `scene.buildings`. */
+  const tagsOf: Tags[] = [];
+  const build = (id: string, rings: Line[], t: Tags) => {
+    scene.buildings.push({ id, rings, ...buildingHeight(t) });
+    tagsOf.push(t);
+  };
 
   const area = (id: string, kind: AreaKind, rings: readonly Line[]) => {
     const cut = rings.map((r) => cutRing(r, box)).filter((r) => r !== null);
@@ -121,7 +136,8 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
     // A "site" or "building" relation only groups things that are there on their own.
     if (el.tags.type !== "multipolygon") continue;
     const id = `osm:relation:${el.id}`;
-    if (isBuilding(el.tags)) {
+    const whole = isBuilding(el.tags);
+    if (whole || isPart(el.tags)) {
       const outer = stitch(el.members.filter((m) => m.role !== "inner").map((m) => m.line));
       const inner = stitch(el.members.filter((m) => m.role === "inner").map((m) => m.line));
       const outlines = outer.rings.filter(sound).map((ring) => [ring]);
@@ -133,9 +149,9 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
         if (home) home.push(yard);
         else unsound++;
       }
-      scene.buildings.push(...outlines.map((rings, k) => ({ id: numbered(id, k), rings, ...buildingHeight(el.tags) })));
+      outlines.forEach((rings, k) => (whole ? build(numbered(id, k), rings, el.tags) : parts.push({ id: numbered(id, k), rings, tags: el.tags })));
       // An outline that could not be joined may still be there as a way of its own.
-      if (outlines.length && !outer.open) for (const m of el.members) if (m.role !== "inner") taken.add(m.ref);
+      if (outlines.length && !outer.open) for (const m of el.members) if (m.role !== "inner") (whole ? taken : takenParts).add(m.ref);
       continue;
     }
     const kind = areaKind(el.tags);
@@ -172,7 +188,13 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
     }
     if (isBuilding(t)) {
       if (taken.has(el.id)) continue;
-      if (usableRing(el.nodes, el.line)) scene.buildings.push({ id, rings: [el.line], ...buildingHeight(t) });
+      if (usableRing(el.nodes, el.line)) build(id, [el.line], t);
+      else unsound++;
+      continue;
+    }
+    if (isPart(t)) {
+      if (takenParts.has(el.id)) continue;
+      if (usableRing(el.nodes, el.line)) parts.push({ id, rings: [el.line], tags: t });
       else unsound++;
       continue;
     }
@@ -184,6 +206,8 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
     const kind = closed(el.line) ? areaKind(t) : null;
     if (kind) area(id, kind, [el.line]);
   }
+
+  unsound += raise(scene, tagsOf, parts);
 
   const sea = seaOf(coast, box);
   if ("why" in sea) {
@@ -204,8 +228,66 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
   return scene;
 }
 
+/** Gives the buildings their parts, pointed and round roofs and lower edges. Returns how many parts cannot be drawn. */
+function raise(scene: CellScene, tagsOf: Tags[], mapped: readonly MappedPart[]): number {
+  let lost = 0;
+  /** Everything with a height, by the number of its building. A building without parts can still have a roof. */
+  const all: { home: number; rings: Line[]; tags: Tags; edges: Edges; own: boolean; roof: Roof | null }[] = [];
+  const homes = homesOf(mapped, scene.buildings);
+  const told = new Set(homes);
+  scene.buildings.forEach((b, home) => {
+    const edges = edgesOf(tagsOf[home]);
+    if (!edges) return;
+    if (edges.from) b.fromM = edges.from;
+    if (!told.has(home)) all.push({ home, rings: b.rings, tags: tagsOf[home], edges, own: true, roof: null });
+  });
+  mapped.forEach(({ id, rings, tags }, i) => {
+    const edges = edgesOf(tags);
+    if (!edges) {
+      lost++;
+      return;
+    }
+    let home = homes[i];
+    if (home === null) {
+      // The engine knows no part without a building, so this one is a building of its own.
+      const { heightSource } = buildingHeight(tags);
+      home = scene.buildings.push({ id, rings, heightM: edges.top, heightSource, ...(edges.from ? { fromM: edges.from } : {}) }) - 1;
+      all.push({ home, rings, tags, edges, own: true, roof: null });
+    } else all.push({ home, rings, tags, edges, own: false, roof: null });
+  });
+
+  let left = CELL_STEPS;
+  let [stepped, guessed, flat] = [false, false, 0];
+  for (const one of [...all].sort((a, b) => (b.edges.top ?? 0) - (a.edges.top ?? 0))) {
+    const roof = roofSteps(one.rings, one.tags, one.edges);
+    if (!roof) continue;
+    if (roof.steps.length > left) {
+      flat++;
+      continue;
+    }
+    left -= roof.steps.length;
+    one.roof = roof;
+    stepped = true;
+    guessed ||= roof.guessed;
+  }
+
+  const under = new Map<number, Line[][]>();
+  for (const { home, rings, edges, own, roof } of all) {
+    if (own && !roof) continue;
+    const b = scene.buildings[home];
+    (b.parts ??= []).push(...drawPart(rings, edges, roof));
+    under.set(home, [...(under.get(home) ?? []), rings]);
+  }
+  for (const [home, rings] of under) if (covers(scene.buildings[home].rings, rings)) scene.buildings[home].partsCover = true;
+  if (stepped) scene.notes.push(STEPPED);
+  if (guessed) scene.notes.push("Domes without a mapped height of their own are drawn half as high as they are wide.");
+  if (flat) scene.notes.push(`${flat} pointed or round roofs are drawn flat, because this cell has too many of them.`);
+  return lost;
+}
+
 /** What may go when a scene is too heavy, first to last. Streets, buildings and water are not on the list. */
 const SPARE: [string, (s: CellScene) => CellScene][] = [
+  ["building parts", (s) => ({ ...s, buildings: s.buildings.map((b) => ({ ...b, parts: undefined, partsCover: undefined })) })],
   ["street lamps", (s) => ({ ...s, lamps: [] })],
   ["trees", (s) => ({ ...s, trees: [] })],
   ...(["grass", "wood", "sand", "paved"] as const).map((kind): [string, (s: CellScene) => CellScene] => [
@@ -220,7 +302,10 @@ export function fitScene(scene: CellScene, most = MAX_SCENE_BYTES): string | nul
   let left = scene;
   for (const [name, without] of SPARE) {
     if (Buffer.byteLength(text) <= most) return text;
-    left = without(left);
+    const less = without(left);
+    // Only what was there is named.
+    if (JSON.stringify(less) === JSON.stringify(left)) continue;
+    left = less;
     gone.push(name);
     text = JSON.stringify({ ...left, complete: false, notes: [...scene.notes, `Left out, because this cell is too full for one reply: ${gone.join(", ")}.`] });
   }
