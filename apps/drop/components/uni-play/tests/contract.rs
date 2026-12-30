@@ -1299,6 +1299,10 @@ fn a_resting_car_does_not_ask_in_vain_over_and_over() {
         go(&mut p, 600, 0.0);
         let looked = w.looked.take();
         assert!((9 * 60_000..=11 * 60_000).contains(&looked), "{sunk:?}: {looked} in ten seconds");
+        // With the foot hardly on the pedal it moves by less than a millimetre at a step, and does not ask at each.
+        go(&mut p, 60, 0.05);
+        let looked = w.looked.take();
+        assert!((2 * 60_000..60 * 60_000).contains(&looked), "{sunk:?}: {looked} in a second");
         // With the foot down it wants out, and asks as soon as it has moved.
         go(&mut p, 60, 0.5);
         let looked = w.looked.take();
