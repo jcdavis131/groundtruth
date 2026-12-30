@@ -53,11 +53,13 @@ function lowerEdge(t: Tags): { fromM?: number } {
 /** A station under the street is mapped as a building too, but nobody can see it. */
 const isBuilding = (t: Tags) => t.building !== undefined && !NO_BUILDING.has(t.building) && !hidden(t);
 /**
- * Buildings that would be drawn as something they are known not to be. A bridge would stand as a house across its own
- * street; one between two houses has a lower edge. A ruin would be a whole house with windows: most of those without a
- * height are columns and pieces of wall, and which of the others still stand is not mapped.
+ * Buildings whose outline would be drawn as something they are known not to be. A bridge would stand as a house across its
+ * own street; one between two houses has a lower edge. A ruin would be a whole house with windows: most of those without a
+ * height are columns and pieces of wall, and which of the others still stand is not mapped. They come only by their parts.
  */
 const isUnsaid = (t: Tags) => (t.building === "bridge" && !lowerEdge(t).fromM) || (yes(t.ruins) && !buildingHeight(t).heightM);
+/** Those of them that are in a scene. */
+const unsaid = new WeakSet<CellBuilding>();
 const isPart = (t: Tags) => yes(t["building:part"]) && !yes(t.building) && !hidden(t);
 
 const HARD = /^(paved|asphalt|concrete|paving_stones|sett|acrylic|tartan|rubber|metal|wood)/;
@@ -109,27 +111,42 @@ const inBox = ([x, y]: ScenePoint, [w, s, e, n]: Box) => x >= w && x <= e && y >
 const TRIES = 32;
 /** From here on the parts are all of a building. The map's own rule is "all of it"; people leave a porch or a crack. */
 const COVERED = 0.9;
+/** One of the parts is this much of the building's height, or they are not all of it: often only a base is mapped, or a car park below a tower. */
+const AS_HIGH = 0.9;
 
 /** Parts reach over the outline here and there. The page's engine takes none that goes on for more than 20 m. */
 const REACH_M = 19;
 /** Whole parts only: with less between its edges there is nothing to draw. Without a height it is as high as the building, if it stands. */
 const solid = (q: BuildingPart) => (q.heightM === null ? !q.fromM : q.heightM - (q.fromM ?? 0) > 0.11);
 
-/** Every part goes to the smallest building that holds it. What lies in none is left out and counted: nothing says what it is a part of. */
+/** The page's engine draws an outline when it can draw none of its parts: those below 0.05 m² or from 1,000 m up. So a ruin or a bridge needs one that is clearly neither. */
+const LEAST_M2 = 0.1;
+const MOST_M = 1000;
+
+/**
+ * Every part goes to the smallest building that holds it. What lies in none is left out and counted: nothing says what it
+ * is a part of. The `unsaid` take only parts that say how high they are, and are never drawn from their outline.
+ */
 function giveParts(buildings: CellBuilding[], parts: readonly BuildingPart[], window: Box): number {
   const homes = buildings.map((building) => ({ building, box: boxOf(building.rings[0]), size: Math.abs(area2(building.rings[0])), parts: [] as BuildingPart[] })).sort((a, b) => a.size - b.size);
-  const y = REACH_M / 111_320, x = y / Math.cos((window[1] * Math.PI) / 180);
+  const cos = Math.cos((window[1] * Math.PI) / 180), y = REACH_M / 111_320, x = y / cos;
   let strays = 0;
   for (const part of parts) {
     const p = pointInside(part.rings[0], part.rings.slice(1));
     const [w, s, e, n] = boxOf(part.rings[0]);
-    const home = p && homes.find(({ box: b, building }) => w >= b[0] - x && s >= b[1] - y && e <= b[2] + x && n <= b[3] + y && inBox(p, b) && within(p, building.rings));
+    const tells = part.heightM !== null && part.heightM < MOST_M && (Math.abs(area2(part.rings[0])) / 2) * 111_320 ** 2 * cos > LEAST_M2;
+    const home = p && homes.find(({ box: b, building }) => (tells || !unsaid.has(building)) && w >= b[0] - x && s >= b[1] - y && e <= b[2] + x && n <= b[3] + y && inBox(p, b) && within(p, building.rings));
     if (home) home.parts.push(part);
     else strays++;
   }
   for (const { building, box: [w, s, e, n], parts: own } of homes) {
     if (!own.length) continue;
     building.parts = own;
+    if (unsaid.has(building)) {
+      building.partsCover = true;
+      continue;
+    }
+    if (building.heightM && own.every((q) => q.heightM !== null && q.heightM < AS_HIGH * building.heightM!)) continue;
     // Past the window's edge parts can be missing, and what hangs in the air alone holds nothing up.
     if (w < window[0] || s < window[1] || e > window[2] || n > window[3] || !own.some((q) => (q.fromM ?? 0) <= (building.fromM ?? 0))) continue;
     const near = own.map((q) => ({ box: boxOf(q.rings[0]), rings: q.rings }));
@@ -156,7 +173,7 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
     source: { name: src.name, publisher: src.publisher, url: src.url, license: OSM_LICENSE, observedAt: facts.observedAt },
     roads: [], buildings: [], areas: [], lines: [], trees: [], signals: [], lamps: [], complete: true, notes: [],
   };
-  let unsound = facts.broken, unsaid = 0;
+  let unsound = facts.broken;
   let openWater = 0;
   let huge = 0;
   const coast: Line[] = [];
@@ -165,6 +182,10 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
   /** Outlines that a relation has already given, with their courtyards: of buildings, and of parts. */
   const [taken, takenParts] = [new Set<number>(), new Set<number>()];
   const parts: BuildingPart[] = [];
+  const building = (b: CellBuilding, t: Tags) => {
+    scene.buildings.push(b);
+    if (isUnsaid(t)) unsaid.add(b);
+  };
 
   const area = (id: string, kind: AreaKind, rings: readonly Line[]) => {
     const cut = rings.map((r) => cutRing(r, box)).filter((r) => r !== null);
@@ -183,10 +204,6 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
     const id = `osm:relation:${el.id}`;
     const part = isPart(el.tags);
     if (part || isBuilding(el.tags)) {
-      if (!part && isUnsaid(el.tags)) {
-        unsaid++;
-        continue;
-      }
       const outer = stitch(el.members.filter((m) => m.role !== "inner").map((m) => m.line));
       const inner = stitch(el.members.filter((m) => m.role === "inner").map((m) => m.line));
       const outlines = outer.rings.filter(sound).map((ring) => [ring]);
@@ -200,9 +217,9 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
       }
       const high = { ...buildingHeight(el.tags), ...lowerEdge(el.tags) };
       if (part) parts.push(...outlines.map((rings) => ({ rings, ...high })));
-      else scene.buildings.push(...outlines.map((rings, k) => ({ id: numbered(id, k), rings, ...high })));
-      // An outline that could not be joined may still be there as a way of its own.
-      if (outlines.length && !outer.open) for (const m of el.members) if (m.role !== "inner") (part ? takenParts : taken).add(m.ref);
+      else outlines.forEach((rings, k) => building({ id: numbered(id, k), rings, ...high }, el.tags));
+      // An outline that could not be joined may still be there as a way of its own, and that of a ruin or a bridge may say more than the whole.
+      if (outlines.length && !outer.open && (part || !isUnsaid(el.tags))) for (const m of el.members) if (m.role !== "inner") (part ? takenParts : taken).add(m.ref);
       continue;
     }
     const kind = areaKind(el.tags);
@@ -239,15 +256,11 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
     }
     const part = isPart(t);
     if (part || isBuilding(t)) {
-      if (!part && isUnsaid(t)) {
-        unsaid++;
-        continue;
-      }
       if ((part ? takenParts : taken).has(el.id)) continue;
       const shape = { rings: [el.line], ...buildingHeight(t), ...lowerEdge(t) };
       if (!usableRing(el.nodes, el.line)) unsound++;
       else if (part) parts.push(shape);
-      else scene.buildings.push({ id, ...shape });
+      else building({ id, ...shape }, t);
       continue;
     }
     if (t.natural === "coastline") coast.push(el.line);
@@ -261,6 +274,9 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
 
   const usable = parts.filter(solid);
   const strays = giveParts(scene.buildings, usable, box);
+  const all = scene.buildings.length;
+  scene.buildings = scene.buildings.filter((b) => b.parts || !unsaid.has(b));
+  const untold = all - scene.buildings.length;
 
   const sea = seaOf(coast, box);
   if ("why" in sea) {
@@ -277,18 +293,18 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
   if (openWater || huge) scene.complete = false;
   if (openWater) scene.notes.push(`${openWater} water areas are left out: their shores do not close on the map.`);
   if (huge) scene.notes.push(`${huge} very large areas, which can be water, are left out.`);
-  if (unsaid) scene.notes.push(`${unsaid} ruins and bridges that are mapped as buildings are left out: they do not say how high they are or begin.`);
+  if (untold) scene.notes.push(`${untold} ruins and bridges that are mapped as buildings are left out: they do not say how high they are or begin.`);
   if (usable.length < parts.length) scene.notes.push(`${parts.length - usable.length} mapped parts of buildings are left out: they say no height between their lower and upper edge.`);
   if (strays) scene.notes.push(`${strays} mapped parts of buildings lie in no mapped building and are left out.`);
   if (unsound) scene.notes.push(`${unsound} mapped shapes with unusable geometry are left out.`);
   return scene;
 }
 
-/** What may go when a scene is too heavy, first to last. Streets, buildings and water are not on the list. */
+/** What may go when a scene is too heavy, first to last. Streets, water and buildings with an outline to draw are not on the list. */
 const SPARE: [string, (s: CellScene) => CellScene][] = [
   ["street lamps", (s) => ({ ...s, lamps: [] })],
   ["trees", (s) => ({ ...s, trees: [] })],
-  ["the parts of buildings", (s) => ({ ...s, buildings: s.buildings.map(({ parts: _parts, partsCover: _all, ...b }) => b) })],
+  ["the parts of buildings, with the ruins and bridges that only they describe", (s) => ({ ...s, buildings: s.buildings.filter((b) => !unsaid.has(b)).map(({ parts: _parts, partsCover: _all, ...b }) => b) })],
   ...(["grass", "wood", "sand", "paved"] as const).map((kind): [string, (s: CellScene) => CellScene] => [
     { grass: "green areas", wood: "woods", sand: "sand", paved: "paved areas" }[kind], (s) => ({ ...s, areas: s.areas.filter((a) => a.kind !== kind) }),
   ]),

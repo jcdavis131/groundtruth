@@ -94,6 +94,15 @@ describe("parts of buildings", () => {
     expect(b({}, "22")).not.toHaveProperty("partsCover");
     expect(b({ min_height: "16" }, "16")).toMatchObject({ fromM: 16, partsCover: true });
   });
+  it("leave the outline standing when none of them is about as high as the building is mapped", () => {
+    // A tower of which only the base is mapped as a part, or a car park that reaches a little beyond it.
+    const b = (tags: object, ...heights: (object | undefined)[]) => only(way(1, { building: "yes", ...tags }, box(0.2, 0.2, 0.2)), ...heights.map((t, i) => part(2 + i, t ?? {}, box(0.2, 0.2, 0.2))));
+    expect(b({ "building:levels": "37" }, { "building:levels": "7" })).toMatchObject({ heightM: 111, parts: [{ heightM: 21 }] });
+    const covered = (...of: Parameters<typeof b>) => b(...of).partsCover;
+    expect([covered({ height: "100" }, { height: "21" }), covered({ height: "100" }, { height: "21" }, { height: "89" }), covered({ height: "100" }, { height: "21" }, { height: "91" }), covered({ height: "100" }, { height: "130" })]).toEqual([undefined, undefined, true, true]);
+    // A part without a height is as high as the building; and a building without one says nothing against its parts.
+    expect([covered({ height: "100" }, { height: "21" }, undefined), covered({}, { height: "4" })]).toEqual([true, true]);
+  });
   it("leave the outline standing past the window's edge, where some may be missing", () => {
     for (const [x, y] of [[-0.2, 0.4], [0.95, 0.4], [0.4, -0.2], [0.4, 0.95]]) {
       const b = only(way(1, { building: "yes" }, box(x, y, 0.25)), part(2, { height: "9" }, box(x, y, 0.25)));
@@ -118,6 +127,10 @@ describe("parts of buildings", () => {
     const beyond = (more: number) => [strip(0.3, 0.3, 0.1 + more, 0.1), strip(0.3 - more, 0.3, 0.1 + more, 0.1), strip(0.3, 0.3, 0.1, 0.1 + more), strip(0.3, 0.3 - more, 0.1, 0.1 + more)]
       .map((ring) => only(way(1, { building: "yes" }, box(0.3, 0.3, 0.1)), part(2, { height: "9" }, ring)).parts?.length);
     expect([beyond(0.01), beyond(0.03)]).toEqual([[1, 1, 1, 1], [undefined, undefined, undefined, undefined]]);
+    // 18 m and 20 m, eastwards as well as northwards.
+    const [east, north] = [111_320 * Math.cos((S * Math.PI) / 180) * (E - W), 111_320 * (N - S)];
+    const by = (m: number) => [strip(0.3, 0.3, 0.1 + m / east, 0.1), strip(0.3, 0.3, 0.1, 0.1 + m / north)].map((ring) => only(way(1, { building: "yes" }, box(0.3, 0.3, 0.1)), part(2, { height: "9" }, ring)).parts?.length);
+    expect([by(18), by(20)]).toEqual([[1, 1], [undefined, undefined]]);
   });
   it("are left out, and cover nothing, when their edges leave nothing between them", () => {
     const s = scene(way(1, { building: "yes" }, box(0.2, 0.2, 0.2)), part(2, { height: "9" }, strip(0.2, 0.2, 0.1, 0.2)), part(3, { "building:levels": "3", "building:min_level": "3" }, strip(0.3, 0.2, 0.1, 0.2)), part(4, { "building:min_level": "1" }, box(0.3, 0.2, 0.05)), part(5, { height: "4.1", min_height: "4" }, box(0.3, 0.3, 0.05)));
@@ -129,6 +142,25 @@ describe("parts of buildings", () => {
     const [outer, yard] = [box(0.2, 0.2, 0.4), box(0.3, 0.3, 0.2)];
     const s = scene(rel(1, { building: "yes" }, [["outer", outer], ["inner", yard]]), way(2, { building: "yes" }, box(0.35, 0.35, 0.1)), rel(3, { "building:part": "yes", height: "9" }, [["outer", outer], ["inner", yard]]));
     expect(s.buildings.map((b) => [b.id, b.parts?.length, b.partsCover])).toEqual([["osm:relation:1", 1, true], ["osm:way:2", undefined, undefined]]);
+  });
+  it("in a courtyard are not the building's, and their own courtyards are not covered", () => {
+    const [outer, yard] = [box(0.2, 0.2, 0.4), box(0.3, 0.3, 0.2)];
+    const s = scene(rel(1, { building: "yes" }, [["outer", outer], ["inner", yard]]), part(2, { height: "9" }, box(0.35, 0.35, 0.05)));
+    expect([s.buildings[0].parts, s.notes]).toEqual([undefined, ["1 mapped parts of buildings lie in no mapped building and are left out."]]);
+    const open = scene(way(1, { building: "yes" }, outer), rel(3, { "building:part": "yes", height: "9" }, [["outer", outer], ["inner", yard]]));
+    expect([open.buildings[0].parts?.[0].rings.length, open.buildings[0].partsCover]).toEqual([2, undefined]);
+  });
+  it("made of several outlines all come", () => {
+    const s = scene(way(1, { building: "yes" }, box(0.2, 0.2, 0.3)), rel(2, { "building:part": "yes", height: "9" }, [["outer", box(0.2, 0.2, 0.1)], ["outer", box(0.35, 0.35, 0.1)]]));
+    expect(s.buildings[0].parts!.map((q) => q.rings[0][0])).toEqual([at(p(0.2, 0.2)), at(p(0.35, 0.35))]);
+  });
+  it("are no ground, also when a lawn is mapped on them", () => {
+    const s = scene(way(1, { building: "yes" }, box(0.2, 0.2, 0.3)), part(2, { height: "9", leisure: "garden" }, box(0.2, 0.2, 0.1)));
+    expect([s.areas, s.buildings[0].parts?.length]).toEqual([[], 1]);
+  });
+  it("begin at the ground when their lowest storey is no number", () => {
+    const from = (level: string) => only(way(1, { building: "yes" }, box(0.2, 0.2, 0.3)), part(2, { height: "9", "building:min_level": level }, box(0.2, 0.2, 0.1))).parts![0].fromM;
+    expect([from("2"), from("0;1"), from("-1"), from("1.5"), from("ground")]).toEqual([6, undefined, undefined, undefined, undefined]);
   });
   it("made of several ways hang where they are mapped, and so do buildings", () => {
     const s = scene(rel(1, { building: "yes", height: "40", min_height: "8" }, [["outer", box(0.2, 0.2, 0.2)]]), rel(2, { "building:part": "yes", height: "40", "building:min_level": "4" }, [["outer", box(0.2, 0.2, 0.2)]]));
@@ -163,6 +195,41 @@ it("lets a bridge mapped as a building stand only where it says how high it begi
     expect(s.buildings.length, JSON.stringify(tags)).toBe(Number(stands));
     expect(s.notes.filter((n) => n.includes("ruins")), JSON.stringify(tags)).toEqual(stands ? [] : ["1 ruins and bridges that are mapped as buildings are left out: they do not say how high they are or begin."]);
   }
+});
+
+describe("bridges and ruins that do not say enough themselves", () => {
+  const part = (id: number, tags: object, ring: P[]) => way(id, { "building:part": "yes", ...tags }, ring);
+  const both = (tags: Record<string, string>) => [way(1, tags, box(0.2, 0.2, 0.2)), rel(1, tags, [["outer", box(0.2, 0.2, 0.2)]])];
+  const LEFT = "1 ruins and bridges that are mapped as buildings are left out: they do not say how high they are or begin.";
+
+  it("are drawn from the parts that say how high they are, and never from their outline", () => {
+    // The Rialto Bridge is mapped like the first, Trajan's Column like the second.
+    for (const tags of [{ building: "bridge", layer: "1" }, { building: "yes", ruins: "yes" }, { building: "bridge", height: "16" }] as Record<string, string>[]) for (const one of both(tags)) {
+      const s = scene(one, part(2, { height: "9", min_height: "2" }, box(0.22, 0.22, 0.05)), part(3, { height: "14", min_height: "6" }, box(0.3, 0.3, 0.05)));
+      expect(s.buildings, JSON.stringify(tags)).toMatchObject([{ id: `osm:${one.type}:1`, partsCover: true, parts: [{ heightM: 9, fromM: 2 }, { heightM: 14, fromM: 6 }] }]);
+      expect(s.notes).toEqual([]);
+    }
+  });
+  it("take no part without a height: it would be as high as something nobody knows", () => {
+    for (const one of both({ building: "yes", ruins: "yes" })) {
+      const none = scene(one, part(2, {}, box(0.22, 0.22, 0.05)));
+      expect([none.buildings, none.notes.slice(-2)]).toEqual([[], [LEFT, "1 mapped parts of buildings lie in no mapped building and are left out."]]);
+      const some = scene(one, part(2, {}, box(0.22, 0.22, 0.05)), part(3, { height: "5" }, box(0.3, 0.3, 0.05)));
+      expect(some.buildings.map((b) => b.parts?.map((q) => q.heightM))).toEqual([[5]]);
+      const around = scene(one, way(9, { building: "yes", height: "20" }, box(0.1, 0.1, 0.4)), part(2, {}, box(0.22, 0.22, 0.05)));
+      expect(around.buildings.map((b) => [b.id, b.parts?.length])).toEqual([["osm:way:9", 1]]);
+    }
+  });
+  it("are left out when all that has a height is too small or too high to be drawn, for then the outline would be", () => {
+    // 0.0002 of the cell is some 20 cm, 0.001 a metre.
+    for (const one of both({ building: "yes", ruins: "yes" })) expect([0.0002, 0.001].map((size) => scene(one, part(2, { height: "5" }, box(0.22, 0.22, size))).buildings.length)).toEqual([0, 1]);
+    expect(["999", "1100"].map((height) => scene(way(1, { building: "bridge" }, box(0.2, 0.2, 0.2)), part(2, { height }, box(0.22, 0.22, 0.05))).buildings.length)).toEqual([1, 0]);
+  });
+  it("leave the ways of their outline alone, which can be buildings that do say it", () => {
+    const outer = box(0.2, 0.2, 0.2);
+    const s = scene(way(500, { building: "yes", ruins: "crepidoma", height: "0.3" }, outer), rel(5, { building: "yes", ruins: "yes" }, [["outer", outer]]));
+    expect(s.buildings.map((b) => [b.id, b.heightM])).toEqual([["osm:way:500", 0.3]]);
+  });
 });
 
 describe("areas and waterways", () => {
@@ -257,6 +324,14 @@ describe("fitScene", () => {
     expect(seen.length).toBeGreaterThan(1);
     expect(seen).toEqual(order.filter((k) => seen.includes(k)));
     expect(seen.at(-1)).toBe("water");
+  });
+  it("gives up a bridge or a ruin with its parts, when only they say what it is", () => {
+    const parts = Array.from({ length: 20 }, (_, i) => way(10 + i, { "building:part": "yes", height: "9", min_height: "4" }, box(0.21 + i / 200, 0.21, 0.004)));
+    const s = scene(way(1, { building: "bridge", height: "9" }, box(0.2, 0.2, 0.2)), way(2, { building: "yes", height: "9" }, box(0.6, 0.2, 0.1)), way(3, { "building:part": "yes", height: "9" }, box(0.6, 0.2, 0.1)), ...parts);
+    expect(s.buildings.map((b) => [b.id, b.parts?.length, b.partsCover])).toEqual([["osm:way:1", 20, true], ["osm:way:2", 1, true]]);
+    const less = JSON.parse(fitScene(s, 1500)!);
+    expect(less.buildings).toEqual([{ id: "osm:way:2", rings: [box(0.6, 0.2, 0.1).map(at)], heightM: 9, heightSource: "published" }]);
+    expect(less.notes.at(-1)).toContain("the parts of buildings, with the ruins and bridges that only they describe");
   });
   it("gives no text rather than half a city", () => {
     expect(fitScene(full, 500)).toBeNull();

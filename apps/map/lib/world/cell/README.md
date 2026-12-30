@@ -24,19 +24,21 @@ The fields are in `public/openapi.json`.
 - Roads and buildings come whole. Areas and waterways are cut to the window. Area rings follow the even-odd rule.
 - A building made of several ways is joined from them, with its courtyards.
 - Parts of buildings (`building:part`) come with the smallest building that holds them, and stand in for its outline
-  (`partsCover`) when they cover nine tenths of it, one of them begins where the building does, and all of it lies in the
-  window. Left out, with a note that says how many: parts in no mapped building, and parts that say no height between
-  their lower and upper edge. A part that reaches 19 m beyond a building is not that one's. The page's engine draws neither
-  (`CELL3.md` in `apps/drop`), and what it does not draw must not stand in for an outline.
+  (`partsCover`) when they cover nine tenths of it, one of them begins where the building does, one is at least nine tenths
+  as high as the building is mapped, and all of it lies in the window. Left out, with a note that says how many: parts in no
+  mapped building, and parts that say no height between their lower and upper edge. A part that reaches 19 m beyond a
+  building is not that one's. The page's engine draws neither (`CELL3.md` in `apps/drop`), and what it does not draw must
+  not stand in for an outline.
 - A bridge mapped as a building comes only with a lower edge (`min_height`, `building:min_level`): otherwise it would stand
-  across its own street. A ruin comes only with a height: otherwise it would be a whole house with windows. Of 1,087 such
-  ruins in the recorded cell of the Roman Forum 703 are smaller than 5 m², but some of the others do stand, such as the
-  Temple of Antoninus and Faustina, and are missing now. A note says how many of both are left out.
+  across its own street. A ruin comes only with a height: otherwise it would be a whole house with windows. Either comes
+  without them when it has parts that say how high they are, as the Rialto Bridge and Trajan's Column do, and then only as
+  those parts, as far as they lie in the window. Of 1,087 left out in the recorded cell of the Roman Forum 703 are smaller than 5 m², but some of the others
+  do stand, such as the Temple of Antoninus and Faustina, and are missing now. A note says how many are left out.
 - The sea comes from coastline ways, land on their left, closed along the window. Where that would need a guess it is left
   out, `complete` is false and a note says so.
 - Names, shops, offices, addresses, owners and uses are not read at all (`TAGS` in `osm.ts`).
-- Above 3.5 MB lamps go first, then trees, parts of buildings, grass, woods, sand and paved ground. Streets, buildings and water never do: when
-  they alone are too much the answer is a 502.
+- Above 3.5 MB lamps go first, then trees, parts of buildings (with the ruins and bridges that only they describe), grass,
+  woods, sand and paved ground. Streets, other buildings and water never do: when they alone are too much the answer is a 502.
 
 Known gaps: the map services find what has a point or an edge in the window, so a cell wholly inside a lake, a forest or
 the open sea says nothing about it. An area of more than 2,000 ways is not fetched, and is counted in a note.
@@ -61,7 +63,7 @@ or 9 stands in, and a note says so.
   again before.
 - Good cells also lie in the store that all processes on the host share, and stay there through deploys: a week, then the
   old one is served while a new one is made. A deploy does not empty this store. So when what is kept changes, raise the
-  number in the name of its store (`service.ts`: `world-cell-2` for scenes, `world-cell-1` for grounds), or old cells go on being served. When the store is full, Vercel drops what was
+  number in the name of its store (`service.ts`: `world-cell-3` for scenes, `world-cell-1` for grounds), or old cells go on being served. When the store is full, Vercel drops what was
   asked for least lately. Each cell carries the tags `world-cell` and its own key, such as `scene/-9399/3363` or `ground/-9399/3363`, so that `revalidateTag` can
   throw it away. Nothing calls that yet, and it does not reach the copies at the edge and in running processes: those go
   with the next deploy.
@@ -77,7 +79,7 @@ overpass-api.de, a sixth of that at once. `/api/world/scene` (the same first two
 count. overpass-api.de asks its users to stay under about 10,000 requests and 1 GB a day (its
 [manual](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), read for draft #335 on 23 December 2026). 60 an hour is
 1,440 a day; at the 1 to 8 MB (unpacked) measured below a full day comes near 1 GB packed, so do not raise it. The parts of
-buildings, asked for since 27 December 2026 and not in that table, make an answer 2 to 48 % larger, packed, on nine recorded
+buildings, asked for since the end of December 2026 and not in that table, make an answer 2 to 48 % larger, packed, on nine recorded
 cells; Westminster came in 5.0 s from VK Maps, 3.7 MB unpacked and 0.67 MB packed. The other two numbers are our own choice. Several processes multiply all of them.
 
 One visitor may cause 24 new cells at once and some 130 in the first hour, and holds at most 4 of the 16 waiting places; who has had little comes first. A new ground is a sum of 0.1 to 0.7 s, so grounds are worked out one after the other, at most 4

@@ -208,7 +208,7 @@ const vouched = (p: MapAnswer) => p.sure || (p.old && p.elements.length > 0);
 const packed = async (v: unknown) => (await zip(JSON.stringify(v))).toString("base64");
 const unpacked = async (s: string) => JSON.parse((await unzip(Buffer.from(s, "base64"))).toString()) as unknown;
 
-const sceneKeeper: Keeper<Built> = { store: "world-cell-2", bytes: (v) => v.text.length * 2 + 500, life: lifeOf, pack: packed, unpack: async (s) => (await unpacked(s)) as Built };
+const sceneKeeper: Keeper<Built> = { store: "world-cell-3", bytes: (v) => v.text.length * 2 + 500, life: lifeOf, pack: packed, unpack: async (s) => (await unpacked(s)) as Built };
 /** One quarter of a full cell, so that a second request only asks for what is still missing. Some 100 bytes a point. */
 const quarterKeeper: Keeper<MapAnswer> = {
   store: null, life: (v) => Math.min(lifeOf({ sure: vouched(v), old: v.old }), BRIEF_MS), pack: packed, unpack: async (s) => (await unpacked(s)) as MapAnswer,

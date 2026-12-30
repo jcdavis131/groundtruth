@@ -5,7 +5,7 @@ const DAY = 86_400_000;
 export const CACHE_DAYS = 7;
 export const CACHE_CELLS = 60;
 /** Goes before every stored key. Change it when what is stored, or what the engine makes of it, changes. */
-const CACHE_FORM = "2|";
+const CACHE_FORM = "3|";
 /** The lower 48 states (west, south, east, north), the window of the site's own terrain route. */
 const LOWER_48 = [-125, 24, -66, 50];
 /**
