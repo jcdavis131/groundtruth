@@ -444,7 +444,7 @@ pub(crate) fn banks(water: &Water, bounds: [f32; 4], ground: impl Fn(f32, f32) -
         })
         .map(|[a, b]| Bank { a, b, top: ground((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5) + OVER })
         .collect();
-    let bins = Bins::build(&list.iter().map(|s| (s.a, s.b)).collect::<Vec<_>>(), false);
+    let bins = Bins::fine(&list.iter().map(|s| (s.a, s.b)).collect::<Vec<_>>(), false);
     (list, bins)
 }
 

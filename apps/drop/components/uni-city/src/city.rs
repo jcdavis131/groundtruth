@@ -167,8 +167,8 @@ impl Slot {
         let (banks, bank_bins) = cell.area.water.as_ref().map_or_else(Default::default, |w| banks(w, cell.area.bounds, |x, y| cell.ground(x, y)));
         let wall_lines: Vec<(F2, F2)> = walls.iter().map(|w| (w.a, w.b)).collect();
         Self {
-            wall_bins: Bins::build(&wall_lines, false),
-            body_bins: Bins::build(&bodies, true),
+            wall_bins: Bins::fine(&wall_lines, false),
+            body_bins: Bins::fine(&bodies, true),
             hanging: cell.buildings.iter().any(|b| b.from > 0.0),
             low: cell.buildings.iter().any(|b| matches!(b.stop, Stop::Wall | Stop::Head)),
             widest: cell.paths.iter().map(|p| p.half_width).fold(0.0, f32::max),
@@ -555,6 +555,28 @@ impl City {
         *left = asked.left as u32;
         out
     }
+    /// Is there room for a circle where it is? The question is the one of `way_out`, but not which way it would have to go, and that is
+    /// what takes long.
+    pub fn has_room(&self, x: f32, y: f32, z: f32, radius: f32, water: bool, wheels: Option<(f32, &[u64])>) -> bool {
+        let (under, over) = wheels.unwrap_or((z + STEP, &[]));
+        if ![x, y, z, under, radius].iter().all(|v| v.is_finite()) {
+            return true;
+        }
+        let damp = water && self.slots.iter().any(|s| s.cell.has_water());
+        self.held([x, y], Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under, over: &Told::new(over) }).is_none()
+    }
+    /// Would `push_out` move a circle by less than `most` metres? Only that far is looked, so it is as quick as `has_room`.
+    pub fn room_near(&self, x: f32, y: f32, z: f32, radius: f32, most: f32) -> bool {
+        if ![x, y, z, radius].iter().all(|v| v.is_finite()) {
+            return true;
+        }
+        let (p, damp) = ([x, y], self.slots.iter().any(|s| s.cell.has_water()));
+        let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under: z + STEP, over: &Told::new(&[]) };
+        self.held(p, who).is_none_or(|(out, shore)| {
+            let least = dist2(p, out).sqrt();
+            least < most && (self.free(out, who) || self.squeeze(p, who, least, shore, most, &mut Asked::at_most(u64::MAX)).is_some())
+        })
+    }
     fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32, over: &[u64]) -> [f32; 2] {
         self.push_within(x, y, z, radius, damp, under, over, &mut Asked::at_most(u64::MAX))
     }
@@ -565,32 +587,32 @@ impl City {
             return p;
         }
         let who = Who { floor: z + STEP, r: radius.clamp(0.01, 20.0), damp, under, over: &Told::new(over) };
-        if self.free(p, who) {
-            return p;
-        }
         // One wall or one outer corner: the way straight out is the nearest.
-        let shore = if damp { self.ashore(p, who) } else { None };
-        let out = match (self.straight_out(p, who), shore) {
-            (None, None) => return p,
-            // Both have to be left behind, so the longer way is the least there is.
-            (Some(a), Some(b)) => {
-                if dist2(p, a) > dist2(p, b) {
-                    a
-                } else {
-                    b
-                }
-            }
-            (a, b) => a.or(b).unwrap_or(p),
-        };
+        let Some((out, shore)) = self.held(p, who) else { return p };
         if self.free(out, who) {
             return out;
         }
         // No free place can be nearer than straight out of the nearest wall.
         let least = dist2(p, out).sqrt();
-        if let Some(q) = self.squeeze(p, who, least, shore, asked) {
+        if let Some(q) = self.squeeze(p, who, least, shore, f32::INFINITY, asked) {
             return q;
         }
         self.search(p, who, least, asked)
+    }
+
+    /// The way straight out of what a circle is in, and the way out of the water alone. None where there is room.
+    fn held(&self, p: F2, who: Who) -> Option<(F2, Option<F2>)> {
+        if self.free(p, who) {
+            return None;
+        }
+        let shore = if who.damp { self.ashore(p, who) } else { None };
+        let out = match (self.straight_out(p, who), shore) {
+            // Both have to be left behind, so the longer way is the least there is.
+            (Some(a), Some(b)) if dist2(p, a) > dist2(p, b) => a,
+            (Some(_), Some(b)) => b,
+            (a, b) => a.or(b)?,
+        };
+        Some((out, shore))
     }
 
     fn free(&self, p: F2, who: Who) -> bool {
@@ -808,11 +830,11 @@ impl City {
         Some([c[0] + out[0] * (r + SLACK), c[1] + out[1] * (r + SLACK)])
     }
 
-    /// Tries every place where the circle rests against one or two of the walls close by, and keeps the nearest free one.
-    fn squeeze(&self, p: F2, who: Who, least: f32, shore: Option<F2>, asked: &mut Asked) -> Option<F2> {
+    /// Tries every place nearer than `most` where the circle rests against one or two of the walls close by, and keeps the nearest free one.
+    fn squeeze(&self, p: F2, who: Who, least: f32, shore: Option<F2>, most: f32, asked: &mut Asked) -> Option<F2> {
         let Who { floor, r, damp, .. } = who;
         let reach = least + 2.0 * r + 2.0;
-        let enough = (least - 0.01).max(0.0).powi(2);
+        let (enough, most) = ((least - 0.01).max(0.0).powi(2), most.min(reach).powi(2));
         const MOST: usize = 48;
         let mut found = [(f32::MAX, [0.0f32; 2], [0.0f32; 2], [0.0f32; 2]); MOST];
         let mut n = 0;
@@ -855,7 +877,7 @@ impl City {
         let mut offer = |q: F2| {
             let d = dist2(p, q);
             // Nearly parallel walls cross far away, where nothing that was looked at counts.
-            if d >= enough && d <= reach * reach && best.is_none_or(|b| d < b.0) && asked.left > 0 && self.room(q, Who { r: r - SLACK, ..who }, asked) {
+            if d >= enough && d <= most && best.is_none_or(|b| d < b.0) && asked.left > 0 && self.room(q, Who { r: r - SLACK, ..who }, asked) {
                 best = Some((d, q));
             }
         };
@@ -1319,8 +1341,37 @@ mod tests {
         assert!(!cost([3.0, 6.0]).0);
         assert_eq!(cost([3.0, 6.1]), (false, 20 + 6));
         // Whoever looks for the walls around, and may look at no more than those, asks about no place any more.
-        let found = |most| city.squeeze([7.0, 4.2], who, 0.15, None, &mut Asked::at_most(most)).is_some();
+        let found = |most| city.squeeze([7.0, 4.2], who, 0.15, None, f32::INFINITY, &mut Asked::at_most(most)).is_some();
         assert_eq!([found(6), found(7)], [false, true]);
+    }
+
+    /// In a pile of parts or of ponds a square of 12 m holds hundreds of them. Whoever asks about a place in the middle, where just they have
+    /// room, goes through those that are close.
+    #[test]
+    fn in_a_pile_only_what_is_close_is_looked_through() {
+        let key = CellKey::at(40.0, -100.0);
+        let c = key.centre();
+        let mut frame = Frame::new(c[0], c[1]);
+        let geo =
+            |b: [f64; 4]| [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]].iter().map(|p| json!(frame.to_geo(*p))).collect::<Value>();
+        let many = |n: usize, gap: f64, size: f64| {
+            let low = (0..n * n).map(|k| [(k % n) as f64 * gap, (k / n) as f64 * gap]).filter(|p| p.iter().any(|v| (v + 0.5 * size - 4.4).abs() > 0.8));
+            low.map(|[x, y]| geo([x, y, x + size, y + size])).collect::<Vec<_>>()
+        };
+        let pins: Vec<_> = many(31, 0.38, 0.24).iter().map(|r| json!({"rings": [r], "heightM": 9.0})).collect();
+        let ponds: Vec<_> =
+            many(14, 0.85, 0.6).iter().enumerate().map(|(k, r)| json!({"id": format!("osm:way:{}", k + 9), "kind": "water", "rings": [r]})).collect();
+        let house = json!([{"id": "osm:way:1", "rings": [geo([-1.0, -1.0, 13.0, 13.0])], "heightM": 9.0, "heightSource": "published", "partsCover": true, "parts": pins}]);
+        let over = Told::new(&[]);
+        for (what, areas, buildings, most) in [("parts", json!([]), house, 2500), ("ponds", json!(ponds), json!([]), 900)] {
+            let text = json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": [], "areas": areas, "buildings": buildings}}).to_string();
+            let mut city = City::default();
+            city.add(parse_cell(&mut frame, key, text.as_bytes(), None).unwrap());
+            let mut asked = Asked::at_most(1_000_000);
+            let room = city.room([4.4, 4.4], Who { floor: STEP, r: 0.35, damp: true, under: STEP, over: &over }, &mut asked);
+            let cost = 1_000_000 - asked.left;
+            assert!(room && cost < most, "{what}: {cost} looked at, room {room}");
+        }
     }
 
     /// The same for whoever may not stand in water.

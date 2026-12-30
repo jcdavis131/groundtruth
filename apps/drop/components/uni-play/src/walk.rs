@@ -17,7 +17,7 @@ const STEEP: f64 = 1.1;
 const FLY: f64 = 14.0;
 const FLY_FAST: f64 = 60.0;
 const CEILING: f64 = 1500.0;
-/// How much the world may look at in a step to tell somebody in the air which way is out, see `World::way_out`.
+/// How much the world may look at in a step to tell somebody which way is out, see `World::way_out`.
 const LOOK: u32 = 300_000;
 /// Ground this far overhead is a bridge deck being passed under, not a step.
 pub const DECK: f64 = 2.2;
@@ -166,11 +166,17 @@ impl Walker {
     /// Out of walls, keeping the speed along them.
     fn clear(&mut self, w: &Safe, from: [f64; 2]) {
         let [x, y, z] = self.at;
-        let Some(mut d) = w.push(x, y, z, RADIUS) else { return };
+        let mut left = LOOK;
+        let Some(mut d) = w.way_out(x, y, z, RADIUS, &mut left) else {
+            if left == 0 {
+                self.wedged(w, from);
+            }
+            return;
+        };
         let far = d[0].hypot(d[1]);
         let n = [d[0] / far, d[1] / far];
         // Sinking past a roof edge the wall appears all at once: ease away from it instead of jumping.
-        if far > 0.06 && w.push(x, y, z, 0.02).is_none() {
+        if far > 0.06 && w.has_room(x, y, z, 0.02) {
             d = [n[0] * 0.06, n[1] * 0.06]
         }
         self.at[0] += d[0];
@@ -180,13 +186,29 @@ impl Walker {
             self.vel[0] -= n[0] * into;
             self.vel[1] -= n[1] * into;
         }
-        let stuck = |p: [f64; 2]| w.push(p[0], p[1], z, 0.02).is_some();
+        let stuck = |p: [f64; 2]| !w.has_room(p[0], p[1], z, 0.02);
         if stuck([self.at[0], self.at[1]]) && !stuck(from) {
             self.at[0] = from[0];
             self.at[1] = from[1];
             self.vel[0] = 0.0;
             self.vel[1] = 0.0;
         }
+    }
+
+    /// It would take long to find the way out: back to where there was room a moment ago. If there is none, something has come up round the
+    /// feet, and then all of the way is gone at once: whoever has room does not have to ask again at the next step.
+    fn wedged(&mut self, w: &Safe, from: [f64; 2]) {
+        let [x, y, z] = self.at;
+        if w.has_room(from[0], from[1], z, RADIUS) {
+            self.at = [from[0], from[1], z];
+        } else if self.on {
+            let d = w.push(x, y, z, RADIUS).unwrap_or([0.0; 2]);
+            self.at = [x + d[0], y + d[1], z];
+        } else {
+            // Falling, one sinks past more and more of it. It is asked about at the ground.
+            return;
+        }
+        self.vel = [0.0, 0.0, self.vel[2]];
     }
 
     pub fn walk(&mut self, w: &Safe, i: &Steering, dt: f64) {

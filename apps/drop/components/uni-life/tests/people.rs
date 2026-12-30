@@ -1,5 +1,6 @@
 mod common;
 use common::*;
+use uni_city::Building;
 use uni_life::math::*;
 use uni_life::{Life, TICK};
 
@@ -132,4 +133,36 @@ fn people_run_from_a_car_on_the_pavement() {
     assert!(ran > 10, "{ran} ran");
     // The wall is 1.8 m from the middle of the car on this pavement, so escape is into the road.
     assert!(struck * 5 <= near, "{struck} of {near} struck");
+}
+
+/// A pile of thin posts comes up round everybody at once, as when a block arrives late. There is no room between them, and to find that out for
+/// each would take the better part of a picture: they look only so much, all together.
+#[test]
+fn a_crowd_in_a_pile_looks_for_a_way_out_within_limits() {
+    let mut city = town();
+    let mut life = Life::new(24);
+    life.cells_changed(&city);
+    let player = [8.0, 60.0, 0.0];
+    let mut usual = 0;
+    for _ in 0..900 {
+        life.step(&city, player, [0.0; 2], false, TICK);
+        usual = usual.max(life.counts().looked);
+    }
+    let mut cell = city.cells().next().unwrap().clone();
+    for (n, w) in life.walkers().enumerate() {
+        let [x, y] = flat(w.pos);
+        for k in 0..900 {
+            let (x, y) = (x + ((k % 30) as f32 - 14.7) * 0.4, y + ((k / 30) as f32 - 14.7) * 0.4);
+            cell.buildings.push(Building { height: 3.0, whole: 3.0, ..house((10_000 + 900 * n + k) as u64, x, y, x + 0.25, y + 0.25) });
+        }
+    }
+    city.add(cell);
+    let mut most = 0;
+    for _ in 0..90 {
+        life.step(&city, player, [0.0; 2], false, TICK);
+        most = most.max(life.counts().looked);
+    }
+    println!("{usual} on the pavements, {most} in the pile, {} people", life.counts().people);
+    assert!(usual < 3_000, "{usual}");
+    assert!((60_000..=120_000).contains(&most), "{most}");
 }

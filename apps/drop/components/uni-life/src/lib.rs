@@ -60,6 +60,8 @@ pub struct Counts {
     pub shut: usize,
     /// Longest any car has now been standing, seconds.
     pub standing: f32,
+    /// How much of the city was looked at in the last step to find people's ways out of walls, see `City::way_out`.
+    pub looked: u32,
 }
 
 /// A moving car as the traffic itself sees it.
@@ -297,6 +299,7 @@ impl Life {
             moving: self.traffic.cars.len(),
             parked: self.traffic.parked.len(),
             people: self.people.list.len(),
+            looked: self.people.looked,
             lanes: of(net::Way::Lane),
             turns: of(net::Way::Turn),
             shut: self.net.shut as usize,

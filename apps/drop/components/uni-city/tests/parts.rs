@@ -1152,7 +1152,8 @@ fn pins() -> Value {
     spot.chain(single).map(|([x, y], top)| part([x, x + 0.25], [y, y + 0.25], 0.0, top)).collect()
 }
 /// Whoever goes only a little of the way out is told the same way as others are, on wheels, in the air and coming down, beside houses, parts
-/// and water. In the fullest place there may be, and among many ponds, they are told none, for they ask at every step.
+/// and water. In the fullest place there may be, and among many ponds, they are told none, for they ask at every step. Whether there is room
+/// at all, or some very near, is known everywhere.
 #[test]
 fn the_way_out_is_looked_for_as_long_as_that_may_take() {
     let mut dice = dice(9);
@@ -1165,7 +1166,7 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
     let mut text: Value = serde_json::from_str(&reply(&[house([0.0, 40.0], [0.0, 40.0], Some(9.0), some(60), true)], &[])).unwrap();
     text["data"]["areas"] = json!([{"id": "osm:way:8", "kind": "water", "rings": [ring([10.0, 60.0], [-10.0, 14.0])]}]);
     let shore = alone(&parse_cell(&mut frame(), key(), text.to_string().as_bytes(), None).expect("a cell"));
-    let (mut put, mut wet, mut other, mut straight) = ([0; 3], 0, [0; 2], 0);
+    let (mut put, mut wet, mut other, mut straight, mut near) = ([0; 3], 0, [0; 2], 0, [0; 3]);
     let mut dice = self::dice(10);
     for _ in 0..3000 {
         let ([x, y], z, r) = ([50.0 * dice() - 5.0, 50.0 * dice() - 10.0], 5.0 * dice(), 0.3 + dice());
@@ -1189,12 +1190,18 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
         for (n, q) in put.iter_mut().zip([wheels, dry, air]) {
             *n += u32::from(q != [x, y]);
         }
+        let room = [shore.has_room(x, y, 0.5 * z, r, true, Some((z, &over))), shore.has_room(x, y, z, r, true, None), shore.has_room(x, y, z, r, false, None)];
+        assert_eq!(room, [wheels, dry, air].map(|q| q == [x, y]), "at {x}, {y}, {z} m up, {r} m wide");
+        let (most, off) = (1.5 * dice(), (dry[0] - x).hypot(dry[1] - y));
+        assert_eq!(shore.room_near(x, y, z, r, most), off < most, "at {x}, {y}, {z} m up, {r} m wide: {most} m, and room is {off} m off");
+        near[usize::from(off > 0.0) + usize::from(off > 0.0 && off < most)] += 1;
         wet += u32::from(dry != air);
     }
     assert!(
         put.iter().all(|&n| n > 300) && wet > 300 && other.iter().all(|n| (1..50).contains(n)) && (100..put[0] - 100).contains(&straight),
         "{put:?} {wet} {other:?} {straight}"
     );
+    assert!(near.iter().all(|&n| n > 100), "{near:?}");
     let cell = read(&[house([0.0, 12.0], [0.0, 12.0], Some(40.0), pins(), true)]);
     assert_eq!(of_parts(&cell), 1000);
     let city = alone(&cell);
@@ -1202,7 +1209,7 @@ fn the_way_out_is_looked_for_as_long_as_that_may_take() {
         let p = [6.1, 6.1];
         let far = [city.push_wheels(p[0], p[1], 2.0, 2.0, r, &[]), city.push_out(p[0], p[1], 0.0, r)].map(|q| (q[0] - p[0]).hypot(q[1] - p[1]));
         assert!(far.iter().all(|far| (6.0..7.0).contains(far)), "{far:?}");
-        let mut left = [60_000, 300_000];
+        let mut left = [60_000; 2];
         let [car, person] = &mut left;
         assert_eq!([city.way_out(p[0], p[1], 2.0, r, true, Some((2.0, &[])), car), city.way_out(p[0], p[1], 0.0, r, true, None, person)], [p; 2], "{r} m wide");
         assert_eq!(left, [0; 2], "{r} m wide");

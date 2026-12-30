@@ -1,7 +1,7 @@
 //! How the host uses the crate, and what it may throw at it.
 mod common;
 use common::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use uni_play::*;
 
 #[test]
@@ -668,12 +668,13 @@ struct Boxed {
     asked: std::cell::RefCell<Vec<([f32; 4], Vec<u64>)>>,
     before: std::cell::RefCell<Vec<u64>>,
     past: std::cell::RefCell<Vec<u64>>,
-    /// Those of them that only wanted to know which way is out: how much might be looked at for each.
+    /// Those of them that wanted to know which way is out: how much might be looked at for each.
     little: std::cell::RefCell<Vec<u32>>,
 }
-/// All the circles of a car share what may be looked at in a step, and the next step has as much again.
+/// All the circles of a car share what may be looked at in a step to ease it away, and as much again to stop it. With nothing left the others
+/// are not asked about, and the next step has as much again.
 fn less(circles: usize) -> Vec<u32> {
-    (0..circles as u32).map(|k| 60_000u32.saturating_sub(5000 * k)).collect()
+    (0..circles.min(20) as u32).map(|k| 60_000 - 3000 * k).collect()
 }
 impl World for Boxed {
     fn ground(&self, x: f32, y: f32) -> Option<f32> {
@@ -688,7 +689,7 @@ impl World for Boxed {
     }
     fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
         self.little.borrow_mut().push(*left);
-        *left -= 5000.min(*left);
+        *left = left.saturating_sub(3000);
         let (under, over) = wheels.expect("a car");
         self.push_wheels(x, y, z, under, r, over)
     }
@@ -729,8 +730,7 @@ fn the_world_is_told_again_what_a_car_is_over() {
             assert_eq!((&*w.before.borrow(), &*w.past.borrow()), (&firm, &past), "kind {kind}");
             // What it has sunk past eases it away, and stops it no further.
             let (ease, rest) = asked.split_at(if first { 0 } else { circles.len() });
-            // Only a little of the way is gone then, and all of it by whoever is stopped.
-            assert_eq!(*w.little.borrow(), less(ease.len()), "kind {kind}");
+            assert_eq!(*w.little.borrow(), [less(ease.len()), less(rest.len())].concat(), "kind {kind}");
             assert!(ease.iter().all(|a| a.1 == firm) && rest.iter().all(|a| a.1 == all), "kind {kind}: {firm:?} {all:?} {asked:?}");
             for asked in [ease, rest].into_iter().filter(|a| !a.is_empty()) {
                 assert!(
@@ -742,8 +742,8 @@ fn the_world_is_told_again_what_a_car_is_over() {
         w.asked.borrow_mut().clear();
         w.little.borrow_mut().clear();
         p.step(&w, &Input::default(), 1.0 / 120.0);
-        // Nor is it only a little of the way when there is no room.
-        assert_eq!(*w.little.borrow(), less(w.circles.borrow().len()), "kind {kind}");
+        // One round after the other there is no room, until nothing is left to look at. Then it is asked about as one piece.
+        assert_eq!(*w.little.borrow(), [less(w.circles.borrow().len()), less(99), vec![0]].concat(), "kind {kind}");
         let asked = w.asked.borrow();
         let whole: Vec<_> = asked.iter().filter(|a| (a.0[3] - reach).abs() < 0.01).collect();
         let ways = [vec![5, 77], vec![5, 9, 77]];
@@ -962,6 +962,124 @@ fn who_drifts_asks_for_the_way_and_not_for_room() {
     }
     assert_eq!((w.0.get()[0], w.0.get()[1] - asked[1]), (0, 30), "{:?}", p.mode);
     assert!(p.pos[0] > was[0] + 0.1 && p.pos[2] < was[2], "{was:?} {:?}", p.pos);
+}
+
+/// A thicket up to `top`, from 0 to 10 m east, with gaps that are too narrow for anybody. Which way is out of it nobody is told soon, and whoever asks for all of it gets to 13 m, or
+/// stays where they are if there is no way.
+struct Thicket {
+    top: f32,
+    way: bool,
+    asked: Cell<u32>,
+}
+impl World for Thicket {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] {
+        self.asked.set(self.asked.get() + 1);
+        if !self.way || self.has_room(x, y, z, r, None) { [x, y] } else { [13.0, y] }
+    }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, _: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        if !self.has_room(x, y, z, r, None) {
+            *left = 0;
+        }
+        [x, y]
+    }
+    fn has_room(&self, x: f32, _: f32, z: f32, r: f32, _: Option<(f32, &[u64])>) -> bool {
+        r < 0.1 || z + 0.5 >= self.top || x <= -r || x >= 10.0 + r
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// Nobody walks or drives into what they would not soon find the way out of. Who is in it all the same is put out of it at once and has not
+/// to ask again: people when they are at the ground, however long they fall through it.
+#[test]
+fn all_of_the_way_out_is_asked_for_once() {
+    use core::f32::consts::FRAC_PI_2;
+    let go = |p: &mut Player, w: &Thicket, i: &Input, seconds: i32| (0..60 * seconds).for_each(|_| p.step(w, i, 1.0 / 60.0));
+    let thicket = |top, way| Thicket { top, way, asked: Cell::new(0) };
+    let ahead = Input { ahead: 1.0, run: true, ..Default::default() };
+    let w = thicket(40.0, true);
+    let mut p = Player::new([-2.0, 0.0, 0.0], FRAC_PI_2);
+    go(&mut p, &w, &ahead, 3);
+    assert!((-0.5..-0.34).contains(&p.pos[0]) && w.asked.get() == 0, "{:?}, asked {} times", p.pos, w.asked.get());
+    go(&mut p, &w, &Input { ahead: -1.0, ..Default::default() }, 1);
+    assert!(p.pos[0] < -1.0, "and away from it again: {:?}", p.pos);
+
+    // From above into it.
+    let w = thicket(5.0, true);
+    let mut p = Player::new([5.0, 0.0, 6.0], 0.0);
+    while p.pos[2] > 0.1 {
+        assert_eq!((p.pos[0], w.asked.get()), (5.0, 0), "{:?}", p.pos);
+        p.step(&w, &Input::default(), 1.0 / 120.0);
+    }
+    go(&mut p, &w, &ahead, 1);
+    assert!((12.9..13.1).contains(&p.pos[0]) && w.asked.get() == 1, "{:?}, asked {} times", p.pos, w.asked.get());
+
+    let car = |x| Car { pos: [x, 0.0, 0.0], heading: FRAC_PI_2, pitch: 0.0, roll: 0.0, speed: 6.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 };
+    for (way, x, to) in [(true, -5.0, -3.5..-2.3), (true, 5.0, 12.5..99.0), (false, 5.0, 4.9..5.1)] {
+        let w = thicket(40.0, way);
+        let mut p = Player::new([x, 0.0, 0.0], 0.0);
+        p.enter(car(x));
+        go(&mut p, &w, &Input { ahead: 0.5, ..Default::default() }, 3);
+        assert!(to.contains(&p.pos[0]) && w.asked.get() == u32::from(x > 0.0), "from {x} to {:?}, asked {} times", p.pos, w.asked.get());
+    }
+}
+
+/// A slope with no room for a car anywhere. What is asked for the car as one piece is noted: how much lower than its middle it was held,
+/// and whether the question had a limit.
+struct Full {
+    /// How much is looked at for each circle.
+    dear: u32,
+    asked: RefCell<Vec<(f32, bool)>>,
+}
+impl World for Full {
+    fn ground(&self, _: f32, y: f32) -> Option<f32> {
+        Some(0.2 * y)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, _: f32) -> [f32; 2] {
+        [x, y]
+    }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, _: &[u64]) -> [f32; 2] {
+        assert!(r > 2.0, "only the car as one piece is asked about without a limit");
+        self.asked.borrow_mut().push((z - under, false));
+        [x + 1.0, y]
+    }
+    fn has_room(&self, _: f32, _: f32, _: f32, _: f32, wheels: Option<(f32, &[u64])>) -> bool {
+        wheels.is_none()
+    }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] {
+        let Some((under, _)) = wheels else { return [x, y] };
+        if *left <= self.dear {
+            *left = 0;
+            return [x, y];
+        }
+        *left -= self.dear;
+        if r > 2.0 {
+            self.asked.borrow_mut().push((z - under, true));
+        }
+        [x + 0.01, y]
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// A car without room is asked about where its middle is, step after step, as long as that is soon told. Only when it is not, all of the way
+/// is asked for: once, and from where the car is held lowest.
+#[test]
+fn a_car_without_room_is_put_elsewhere_by_the_short_answer_first() {
+    let go = |dear| {
+        let w = Full { dear, asked: RefCell::default() };
+        let mut p = Player::new([0.0; 3], 0.0);
+        p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.2_f32.atan(), roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind: 0 });
+        (0..30).for_each(|_| p.step(&w, &Input::default(), 1.0 / 60.0));
+        w.asked.take()
+    };
+    let short = go(1);
+    assert!(short.len() >= 30 && short.iter().all(|a| a.1 && a.0.abs() < 0.01), "{short:?}");
+    let long = go(30_000);
+    assert!(long.len() == 1 && !long[0].1 && (0.2..0.25).contains(&long[0].0), "{long:?}");
 }
 
 /// A world that has no short answer to which way is out gives the long one, to a car as to a car.

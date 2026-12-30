@@ -48,6 +48,7 @@ impl World for Streets<'_> {
     }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32, over: &[u64]) -> [f32; 2] { self.city.push_wheels(x, y, z, under, radius, over) }
     fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, wheels: Option<(f32, &[u64])>, left: &mut u32) -> [f32; 2] { self.city.way_out(x, y, z, radius, !self.flying, wheels, left) }
+    fn has_room(&self, x: f32, y: f32, z: f32, radius: f32, wheels: Option<(f32, &[u64])>) -> bool { self.city.has_room(x, y, z, radius, wheels.is_some() || !(self.flying || radius < 0.1), wheels) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.city.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.city.roof_of(x, y, over) }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
@@ -331,11 +332,7 @@ impl Drop {
             // The side of the street that the chosen point is on, unless a building stands there.
             let sign = if right[0] * at[0] + right[1] * at[1] > 0.0 { -1.0 } else { 1.0 };
             let place = |s: f32| [at[0] + right[0] * side * s, at[1] + right[1] * side * s];
-            let free = |p: [f32; 2]| {
-                let q = self.city.push_out(p[0], p[1], ground, 0.35);
-                (q[0] - p[0]).hypot(q[1] - p[1]) < 0.3
-            };
-            spot = [sign, -sign].map(place).into_iter().find(|&p| free(p)).unwrap_or(at);
+            spot = [sign, -sign].map(place).into_iter().find(|p| self.city.room_near(p[0], p[1], ground, 0.35, 0.3)).unwrap_or(at);
             along = Some(heading);
         }
         let z = self.level(spot[0], spot[1]).unwrap_or(ground);
@@ -496,7 +493,7 @@ mod tests {
     use super::*;
 
     /// Whoever goes only a little of the way out is led the same way as whoever goes all of it: also off the water on foot and at the wheel,
-    /// and not in the air.
+    /// and not in the air. And there is room where nobody is led away from, also for a circle so thin that it only asks about walls.
     #[test]
     fn a_little_of_the_way_is_the_same_way() {
         let key = CellKey::at(40.0, -100.0);
@@ -525,6 +522,10 @@ mod tests {
                 let mut left = 300_000;
                 assert_eq!(w.way_out(x, y, z, r, driving.then_some((z + 0.3, &over[..])), &mut left), all, "{who} at {x}, {y}, {z}, {r} m wide");
                 let dry = city.push_walls(x, y, z, r);
+                assert_eq!(w.has_room(x, y, z, r, driving.then_some((z + 0.3, &over[..]))), all == [x, y], "{who} at {x}, {y}, {z}, {r} m wide");
+                if !driving {
+                    assert_eq!(w.has_room(x, y, z, 0.02, None), w.push_out(x, y, z, 0.02) == [x, y], "{who} at {x}, {y}, {z}");
+                }
                 n[who][0] += u32::from(all != [x, y]);
                 n[who][2] += u32::from(left < 300_000);
                 n[who][1] += u32::from(!driving && all != dry || driving && all != [x, y] && dry == [x, y]);

@@ -16,6 +16,11 @@ const SWING: f32 = 0.52;
 pub const STRIDE: f32 = 4.0 * crate::model::HIP * 0.4969;
 const FAR: f32 = 210.0;
 const BODY: f32 = 0.27;
+/// How much the city may look at to tell one of them which way is out of a wall, see `City::way_out`. They go a little of it at a time.
+const LOOK: u32 = 45_000;
+/// And for all of them together at one step, when a pile of small parts has come up round many. With nothing left they are still told the
+/// shortest way out of a wall, as nearly everybody who walks into one.
+const CROWD: u32 = 120_000;
 /// How many of those who pass the mouth of a foot street turn into it.
 const TURN_IN: f32 = 0.4;
 
@@ -123,6 +128,8 @@ pub struct People {
     next_id: u32,
     tick: u32,
     pub fresh: bool,
+    /// How much of the city was looked at in the last step to find ways out of walls.
+    pub looked: u32,
 }
 
 /// The phase to draw for one that grows evenly with the ground walked. The page's swing is a sine, under which a planted
@@ -410,6 +417,7 @@ impl People {
 
     pub fn step(&mut self, net: &Net, city: &City, traffic: &Traffic, other: Other, rng: &mut Rng, dt: f32) {
         self.tick = self.tick.wrapping_add(1);
+        self.looked = 0;
         let n = self.list.len();
         self.push.clear();
         self.push.resize(n, [0.0; 2]);
@@ -572,7 +580,10 @@ impl People {
                 }
             }
             if (self.tick + p.id).is_multiple_of(4) || p.fright > 0.0 || p.stuck > 0.2 || p.walled {
-                let free = city.push_out(to[0], to[1], p.now.pos[2], BODY);
+                let may = LOOK.min(CROWD - self.looked);
+                let mut left = may;
+                let free = city.way_out(to[0], to[1], p.now.pos[2], BODY, true, None, &mut left);
+                self.looked += may - left;
                 let d = sub(free, to);
                 let l = len(d);
                 p.walled = l > 1e-3;
@@ -740,8 +751,8 @@ impl People {
         if d > FAR || d < if first { 7.0 } else { 15.0 } {
             return;
         }
-        let free = city.push_out(at[0], at[1], pos[2], BODY);
-        if dist(free, at) > 0.05 || city.inside_building(at[0], at[1]).is_some() || self.list.iter().any(|p| dist(p.at(), at) < 1.2) {
+        if !city.room_near(at[0], at[1], pos[2], BODY, 0.05) || city.inside_building(at[0], at[1]).is_some() || self.list.iter().any(|p| dist(p.at(), at) < 1.2)
+        {
             return;
         }
         if traffic.cars.iter().map(|c| c.body()).chain(traffic.parked.iter().map(|c| c.body())).any(|b| overlap(b, (at, 0.0, 0.5, 0.5)) > 0.0) {
