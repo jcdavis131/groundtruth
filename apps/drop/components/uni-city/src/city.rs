@@ -63,8 +63,10 @@ impl<'a> Told<'a> {
 }
 
 /// For whoever looks for room, and so asks about hundreds of places close to each other.
-#[derive(Default)]
 struct Asked {
+    /// How much may still be looked at: walls, and the corners of what a place could be inside of. In a pile of small parts one place
+    /// can take thousands. It is counted and not timed, so that the answer is the same on every computer.
+    left: u64,
     /// Of what lies in a bin, all that stops them, gone through when it is first asked for: block, whether it is walls, bin. In a pile of
     /// parts most of it is what a car is over.
     bins: Vec<(usize, bool, u32, Vec<u32>)>,
@@ -75,6 +77,12 @@ impl Asked {
     /// So many bins at most, then it begins anew: a search that goes far does not come back.
     const BINS: usize = 64;
     const LAST: usize = 16;
+    fn at_most(left: u64) -> Self {
+        Self { left, bins: Vec::new(), last: Vec::new() }
+    }
+    fn look(&mut self, at: usize) {
+        self.left = self.left.saturating_sub(at as u64);
+    }
     fn list(&mut self, slot: usize, wall: bool, bin: u32, make: impl FnOnce() -> Vec<u32>) -> &[u32] {
         let at = self.bins.iter().rposition(|b| (b.0, b.1, b.2) == (slot, wall, bin)).unwrap_or_else(|| {
             if self.bins.len() == Self::BINS {
@@ -533,7 +541,20 @@ impl City {
     pub fn push_walls(&self, x: f32, y: f32, z: f32, radius: f32) -> [f32; 2] {
         self.push(x, y, z, radius, false, z + STEP, &[])
     }
+    /// Which way is out, for whoever goes only a little of it and asks again at the next step: as `push_wheels` for one of the circles of a
+    /// car, whose `under` and `over` are the `wheels`, else as `push_walls`, or `push_out` if water counts. Where that would take long it
+    /// is the best that was found by then, which may not be the nearest, or the place itself: otherwise all of the way would be looked for
+    /// each time, and next to nothing of it gone.
+    pub fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, water: bool, wheels: Option<(f32, &[u64])>) -> [f32; 2] {
+        // A car has up to fifteen circles.
+        let (most, (under, over)) = (if wheels.is_some() { 30_000 } else { 300_000 }, wheels.unwrap_or((z + STEP, &[])));
+        self.push_within(x, y, z, radius, water && self.slots.iter().any(|s| s.cell.has_water()), under, over, most)
+    }
     fn push(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32, over: &[u64]) -> [f32; 2] {
+        self.push_within(x, y, z, radius, damp, under, over, u64::MAX)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn push_within(&self, x: f32, y: f32, z: f32, radius: f32, damp: bool, under: f32, over: &[u64], most: u64) -> [f32; 2] {
         let p = [x, y];
         if !(x.is_finite() && y.is_finite() && z.is_finite() && under.is_finite() && radius.is_finite()) {
             return p;
@@ -561,7 +582,7 @@ impl City {
         }
         // No free place can be nearer than straight out of the nearest wall.
         let least = dist2(p, out).sqrt();
-        let mut asked = Asked::default();
+        let mut asked = Asked::at_most(most);
         if let Some(q) = self.squeeze(p, who, least, shore, &mut asked) {
             return q;
         }
@@ -586,32 +607,46 @@ impl City {
     fn room(&self, p: F2, who: Who, asked: &mut Asked) -> bool {
         let r = who.r;
         let keep = (r - 1e-3).max(0.0);
-        let hit = |slot: usize, wall: bool, k: u32| {
+        // Asking about a place at all costs about as much as twenty walls.
+        let mut looked = 20;
+        let mut hit = |slot: usize, wall: bool, k: u32| {
             let s = &self.slots[slot];
             if wall {
                 let w = &s.walls[k as usize];
+                looked += 1;
                 dist2(p, closest(p, w.a, w.b).0) < keep * keep
             } else {
-                inside(&s.cell.buildings[k as usize].rings, p[0], p[1])
+                let rings = &s.cell.buildings[k as usize].rings;
+                looked += rings.iter().map(Vec::len).sum::<usize>();
+                inside(rings, p[0], p[1])
             }
         };
         if let Some(at) = asked.last.iter().position(|&(slot, wall, k)| hit(slot, wall, k)) {
             asked.last[..=at].rotate_right(1);
+            asked.look(looked);
             return false;
         }
         for (slot, s) in self.slots.iter().enumerate() {
             for (wall, bins, lo, hi) in [(false, &s.body_bins, p, p), (true, &s.wall_bins, [p[0] - r, p[1] - r], [p[0] + r, p[1] + r])] {
                 for bin in bins.numbers(lo, hi) {
                     let stops = |k: &u32| if wall { s.stops(&s.walls[*k as usize], who) } else { s.solid(*k, who) };
-                    let list = asked.list(slot, wall, bin, || bins.list(bin).iter().copied().filter(stops).collect());
-                    if let Some(&k) = list.iter().find(|&&k| hit(slot, wall, k)) {
+                    let mut new = 0;
+                    let list = asked.list(slot, wall, bin, || {
+                        new = bins.list(bin).len();
+                        bins.list(bin).iter().copied().filter(stops).collect()
+                    });
+                    let found = list.iter().copied().find(|&k| hit(slot, wall, k));
+                    asked.look(new);
+                    if let Some(k) = found {
                         asked.last.truncate(Asked::LAST - 1);
                         asked.last.insert(0, (slot, wall, k));
+                        asked.look(looked);
                         return false;
                     }
                 }
             }
         }
+        asked.look(looked);
         !who.damp || self.dry(p, who)
     }
 
@@ -770,6 +805,7 @@ impl City {
         let mut n = 0;
         for s in &self.slots {
             let mut take = |a: F2, b: F2, stops: bool| {
+                asked.look(1);
                 if !stops {
                     return true;
                 }
@@ -806,7 +842,7 @@ impl City {
         let mut offer = |q: F2| {
             let d = dist2(p, q);
             // Nearly parallel walls cross far away, where nothing that was looked at counts.
-            if d >= enough && d <= reach * reach && best.is_none_or(|b| d < b.0) && self.room(q, Who { r: r - SLACK, ..who }, asked) {
+            if d >= enough && d <= reach * reach && best.is_none_or(|b| d < b.0) && asked.left > 0 && self.room(q, Who { r: r - SLACK, ..who }, asked) {
                 best = Some((d, q));
             }
         };
@@ -844,12 +880,15 @@ impl City {
         best.map(|b| b.1)
     }
 
-    /// Widening rings, for starts deep inside a row of touching buildings.
+    /// Widening rings, for starts deep inside a row of touching buildings. The place itself if it may not look any further.
     fn search(&self, p: F2, who: Who, least: f32, asked: &mut Asked) -> F2 {
         let (mut near, mut far) = (0.0, least.max(0.1));
         while far < 2000.0 {
             let n = ((far * 6.3 / 0.8) as usize).clamp(12, 240);
             for k in 0..n {
+                if asked.left == 0 {
+                    return p;
+                }
                 let (sin, cos) = (k as f32 / n as f32 * core::f32::consts::TAU).sin_cos();
                 if !self.room([p[0] + cos * far, p[1] + sin * far], who, asked) {
                     continue;
@@ -1164,4 +1203,107 @@ fn line_circle(o: F2, d: F2, c: F2, r: f32) -> [F2; 2] {
     let foot = [o[0] + d[0] * m, o[1] + d[1] * m];
     let h = ((r * r - dist2(foot, c)).max(0.0) / l2).sqrt();
     [[foot[0] + d[0] * h, foot[1] + d[1] * h], [foot[0] - d[0] * h, foot[1] - d[1] * h]]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Frame, parse_cell};
+    use serde_json::{Value, json};
+
+    /// Whoever looks for room among many things asks `room`, and is then where `free` was never asked about. Both have to say the same, on foot
+    /// and on wheels, in the air over water, at the border of two blocks, close to a wall and exactly as far from it as they are wide.
+    #[test]
+    fn there_is_room_where_it_is_free() {
+        let (key, mut seed) = (CellKey::at(40.0, -100.0), 11u32);
+        let c = key.centre();
+        let mut frame = Frame::new(c[0], c[1]);
+        let edge = frame.to_local(key.bounds()[2], c[0])[0];
+        let mut dice = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        let ring = |[w, s, e, n]: [f64; 4]| [[w, s], [e, s], [e, n], [w, n], [w, s]].iter().map(|p| json!(frame.to_geo(*p))).collect::<Value>();
+        let mut block = |x: f64| {
+            let mut small = |k: usize, most: f64| {
+                let [u, v, w, h] = [36.0, 36.0, most, most].map(|side| dice() as f64 * side);
+                (json!([ring([x + u, v, x + u + w + 0.3, v + h + 0.3])]), if k % 3 == 0 { 1.0 + 4.0 * dice() as f64 } else { 0.0 }, 2.0 + 5.0 * dice() as f64)
+            };
+            let parts: Value = (0..70).map(|k| small(k, 4.0)).map(|(rings, from, to)| json!({"rings": rings, "fromM": from, "heightM": from + to})).collect();
+            let whole = json!({"id": "osm:way:1", "rings": [ring([x, 0.0, x + 40.0, 40.0])], "heightM": 9.0, "heightSource": "published", "parts": parts, "partsCover": true});
+            let houses = (2..12).map(|k| small(k, 6.0)).zip(2..);
+            let houses = houses.map(|((rings, from, to), id)| json!({"id": format!("osm:way:{id}"), "rings": rings, "heightM": from + to + 1.0, "heightSource": "published", "fromM": from}));
+            let water = json!([{"id": "osm:way:99", "kind": "water", "rings": [ring([x + 8.0, 12.0, x + 32.0, 28.0])]}]);
+            let buildings: Value = std::iter::once(whole).chain(houses).collect();
+            json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": [], "areas": water, "buildings": buildings}}).to_string()
+        };
+        let (west, east) = (block(edge - 41.0), block(edge + 1.0));
+        let mut city = City::default();
+        for (text, cx) in [(west, key.cx), (east, key.cx + 1)] {
+            city.add(parse_cell(&mut frame, CellKey { cx, ..key }, text.as_bytes(), None).unwrap());
+        }
+        assert!(
+            city.cells().all(|c| c.has_water()
+                && c.buildings.iter().filter(|b| b.stop != Stop::House).count() > 60
+                && c.buildings.iter().any(|b| b.stop == Stop::House))
+        );
+        // Places with room and without, places that only the water makes wet, and those over water that are asked about in the air.
+        let mut n = [0; 4];
+        for k in 0..900 {
+            let p = [edge as f32 + 84.0 * dice() - 42.0, 40.0 * dice()];
+            let (z, r) = (5.0 * dice() - 0.5, [0.05, 0.35, 0.92, 1.2, 3.0][k % 5]);
+            let over = if k % 2 == 0 { city.over(z, &[[p[0], p[1], z, r]], &[], k % 4 == 0) } else { Vec::new() };
+            let (under, damp) = (z + if k % 2 == 0 { dice() } else { STEP }, k % 3 != 0);
+            let (over, mut asked) = (Told::new(&over), Asked::at_most(u64::MAX));
+            for i in 0..90 {
+                let slot = &city.slots[i % 2];
+                let w = &slot.walls[(dice() * slot.walls.len() as f32) as usize];
+                let (t, out) = (dice(), outward(w.a, w.b));
+                let wide = [3.0, 80.0][usize::from(i % 9 == 0)];
+                let q = match i % 3 {
+                    0 => [w.a[0] + (w.b[0] - w.a[0]) * t + out[0] * r, w.a[1] + (w.b[1] - w.a[1]) * t + out[1] * r],
+                    _ => [p[0] + wide * (dice() - 0.5), p[1] + wide * (dice() - 0.5)],
+                };
+                let who = Who { floor: z + STEP, r: if i % 4 == 0 { r - SLACK } else { r }, damp, under, over: &over };
+                let free = city.free(q, who);
+                assert_eq!(city.room(q, who, &mut asked), free, "{q:?} at {z} m, {r} m wide, water {damp}, over {:?}, question {i} of round {k}", over.list);
+                n[usize::from(free)] += 1;
+                n[2] += usize::from(damp && !free && city.free(q, Who { damp: false, ..who }));
+                n[3] += usize::from(!damp && free && !city.free(q, Who { damp: true, ..who }));
+            }
+        }
+        assert!(n.iter().all(|&n| n > 1000), "{n:?}");
+    }
+
+    /// What a limit is worth hangs on this: all that is looked at has to be counted, or a pile of just that is without a limit.
+    #[test]
+    fn all_that_is_looked_at_is_counted() {
+        let key = CellKey::at(40.0, -100.0);
+        let c = key.centre();
+        let mut frame = Frame::new(c[0], c[1]);
+        // Two wings, and the yard between them lies in the same square of the search as all six walls.
+        let ring = [[2.0, 2.0], [10.0, 2.0], [10.0, 4.0], [4.0, 4.0], [4.0, 10.0], [2.0, 10.0], [2.0, 2.0]];
+        let ring: Value = ring.iter().map(|p| json!(frame.to_geo(*p))).collect();
+        let house = json!([{"id": "osm:way:1", "rings": [ring], "heightM": 9.0, "heightSource": "published"}]);
+        let text = json!({"data": {"schema": "arxiviq.scene/3", "complete": true, "roads": [], "buildings": house}}).to_string();
+        let mut city = City::default();
+        city.add(parse_cell(&mut frame, key, text.as_bytes(), None).unwrap());
+        let over = Told::new(&[]);
+        let who = Who { floor: STEP, r: 0.35, damp: false, under: STEP, over: &over };
+        let mut asked = Asked::at_most(1000);
+        let mut cost = |p: F2| {
+            let was = asked.left;
+            (city.room(p, who, &mut asked), was - asked.left)
+        };
+        // In the yard: the place, six walls and six corners, and the first time the lists of one house and its walls are gone through as well.
+        assert_eq!([cost([7.0, 7.0]), cost([7.0, 7.0])], [(true, 20 + 6 + 6 + 7), (true, 20 + 6 + 6)]);
+        // Too close to a wall, and inside: what was in the way last is asked first.
+        assert!(!cost([7.0, 4.2]).0);
+        assert_eq!(cost([7.1, 4.2]), (false, 20 + 1));
+        assert!(!cost([3.0, 6.0]).0);
+        assert_eq!(cost([3.0, 6.1]), (false, 20 + 6));
+        // Whoever looks for the walls around, and may look at no more than those, asks about no place any more.
+        let found = |most| city.squeeze([7.0, 4.2], who, 0.15, None, &mut Asked::at_most(most)).is_some();
+        assert_eq!([found(6), found(7)], [false, true]);
+    }
 }

@@ -959,6 +959,18 @@ fn what_a_car_is_over_does_not_stop_it_and_a_wall_that_it_ran_into_does() {
     let above = hung.over(8.0, &[[10.0, 10.0, 8.0, 1.0]], &[], true);
     let below = |z: f32| hung.over(z, &[[10.0, 10.0, z, 1.0]], &above, true).len();
     assert_eq!((above.len(), below(4.2), below(4.0), hung.roof_of(10.0, 10.0, &above)), (1, 1, 0, Some(8.0)));
+    // The same for whoever is beside it and touches no more than its wall.
+    let beside = |z: f32| hung.over(z, &[[-0.5, 10.0, z, 1.0]], &above, true).len();
+    assert_eq!((beside(8.0), beside(4.2), beside(4.0)), (1, 1, 0));
+    // Having left it, it is stopped by it as anybody is, also where its walls are looked at for something else that stands close by.
+    let row = json!([part([0.0, 2.0], [0.0, 20.0], 0.0, 3.0), part([4.0, 6.0], [0.0, 20.0], 0.0, 3.1), part([8.0, 9.0], [0.0, 20.0], 0.0, 0.3)]);
+    let row = alone(&read(&[house([0.0, 9.0], [0.0, 20.0], Some(9.0), row, true)]));
+    let touched = |x: f32, r: f32, before: &[u64]| row.over(2.0, &[[x, 10.0, 2.0, r]], before, true);
+    let first = row.over(3.0, &[[1.0, 10.0, 3.0, 0.5]], &[], true);
+    assert_eq!((first.len(), touched(2.4, 0.5, &first), touched(2.6, 0.5, &first)), (1, first.clone(), vec![]));
+    assert!(row.push_wheels(1.9, 10.0, 2.0, 2.0, 0.5, &touched(2.6, 0.5, &first))[0] > 2.49);
+    // A step is nothing to be over: nobody is stopped by it.
+    assert_eq!((row.over(3.0, &[[8.5, 10.0, 3.0, 0.4]], &[], true), row.push_wheels(8.5, 10.0, 0.0, 0.0, 0.4, &[])), (vec![], [8.5, 10.0]));
     for parts in [[(0.0, 5.0), (5.0, 8.0)], [(5.0, 8.0), (0.0, 5.0)]] {
         let tower = parts.map(|(from, top)| part([0.0, 20.0], [0.0, 20.0], from, top));
         let tower = alone(&read(&[house([0.0, 20.0], [0.0, 20.0], Some(8.0), json!(tower), true)]));
@@ -1130,4 +1142,60 @@ fn a_car_in_the_fullest_place_there_may_be_is_not_long_in_finding_room() {
     let took = begun.elapsed().as_secs_f32();
     println!("200 times out of the fullest place, {far:.1} m at most: {took:.2} s");
     assert!(took < 2.0, "{took} s");
+}
+
+/// 900 small parts in one spot and a hundred round it, as many as there may be: to ask about one place there means to look at all of them.
+fn pins() -> Value {
+    let mut dice = dice(5);
+    let spot = (0..900).map(|k| ([5.8 + 0.06 * (k % 7) as f64, 5.8 + 0.06 * (k / 7 % 7) as f64], 30.0 - 0.012 * (k / 49) as f64));
+    let single: Vec<_> = (0..100).map(|k| ([k % 10, k / 10].map(|k| 1.2 * k as f64 + 0.3 + 0.3 * dice() as f64), 4.3 + 0.2 * dice() as f64)).collect();
+    spot.chain(single).map(|([x, y], top)| part([x, x + 0.25], [y, y + 0.25], 0.0, top)).collect()
+}
+/// Whoever goes only a little of the way out is told the same way as others are, on wheels, in the air and coming down, beside houses, parts
+/// and water. In the fullest place there may be they are told none, for they ask at every step.
+#[test]
+fn the_way_out_is_looked_for_as_long_as_that_may_take() {
+    let mut dice = dice(9);
+    let mut some = |n: usize| -> Value {
+        (0..n)
+            .map(|_| [30.0, 30.0, 6.0, 6.0, 5.0].map(|v| dice() as f64 * v))
+            .map(|[x, y, w, h, top]| part([x, x + w + 0.3], [y, y + h + 0.3], 0.0, 1.0 + top))
+            .collect()
+    };
+    let mut text: Value = serde_json::from_str(&reply(&[house([0.0, 40.0], [0.0, 40.0], Some(9.0), some(60), true)], &[])).unwrap();
+    text["data"]["areas"] = json!([{"id": "osm:way:8", "kind": "water", "rings": [ring([10.0, 60.0], [-10.0, 14.0])]}]);
+    let shore = alone(&parse_cell(&mut frame(), key(), text.to_string().as_bytes(), None).expect("a cell"));
+    let (mut put, mut wet, mut other) = ([0; 3], 0, [0; 2]);
+    let mut dice = self::dice(10);
+    for _ in 0..3000 {
+        let ([x, y], z, r) = ([50.0 * dice() - 5.0, 50.0 * dice() - 10.0], 5.0 * dice(), 0.3 + dice());
+        let over = shore.over(z, &[[x, y, z, r]], &[], false);
+        let (wheels, dry, air) = (shore.push_wheels(x, y, 0.5 * z, z, r, &over), shore.push_out(x, y, z, r), shore.push_walls(x, y, z, r));
+        let way = |water: bool, wheels: Option<(f32, &[u64])>| shore.way_out(x, y, if wheels.is_some() { 0.5 * z } else { z }, r, water, wheels);
+        assert_eq!((way(true, None), way(false, None)), (dry, air), "at {x}, {y}, {z} m up, {r} m wide");
+        let soon = way(true, Some((z, &over)));
+        // Between the shore and the walls it can be far to where a car has room. Then it is told of some that is not the nearest, or of none.
+        let far = (wheels[0] - x).hypot(wheels[1] - y);
+        let room = shore.push_wheels(soon[0], soon[1], 0.5 * z, z, r, &over) == soon;
+        assert!(soon == wheels || far > 3.0 && (room || soon == [x, y]), "at {x}, {y}, {z} m up, {r} m wide: {soon:?}, and room is at {wheels:?}, {far} m off");
+        for (n, is) in other.iter_mut().zip([soon != wheels && room, soon != wheels && !room]) {
+            *n += u32::from(is);
+        }
+        for (n, q) in put.iter_mut().zip([wheels, dry, air]) {
+            *n += u32::from(q != [x, y]);
+        }
+        wet += u32::from(dry != air);
+    }
+    assert!(put.iter().all(|&n| n > 300) && wet > 300 && other.iter().all(|n| (1..50).contains(n)), "{put:?} {wet} {other:?}");
+    let cell = read(&[house([0.0, 12.0], [0.0, 12.0], Some(40.0), pins(), true)]);
+    assert_eq!(of_parts(&cell), 1000);
+    let city = alone(&cell);
+    for r in [0.92, 1.0, 1.2] {
+        let p = [6.1, 6.1];
+        let far = [city.push_wheels(p[0], p[1], 2.0, 2.0, r, &[]), city.push_out(p[0], p[1], 0.0, r)].map(|q| (q[0] - p[0]).hypot(q[1] - p[1]));
+        assert!(far.iter().all(|far| (6.0..7.0).contains(far)), "{far:?}");
+        assert_eq!([city.way_out(p[0], p[1], 2.0, r, true, Some((2.0, &[]))), city.way_out(p[0], p[1], 0.0, r, true, None)], [p; 2], "{r} m wide");
+        // Above the hundred there is room beside the spot.
+        assert_ne!(city.way_out(p[0], p[1], 9.0, r, false, None), p);
+    }
 }

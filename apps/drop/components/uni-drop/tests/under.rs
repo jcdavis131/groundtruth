@@ -60,6 +60,7 @@ impl World for Road<'_> {
     fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.under_wheels(x, y, self.1) }
     fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { if r < 0.1 { self.0.push_walls(x, y, z, r) } else { self.0.push_out(x, y, z, r) } }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] { self.0.push_wheels(x, y, z, under, r, over) }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] { self.0.way_out(x, y, z, r, true, wheels) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.0.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.0.roof_of(x, y, over) }
     fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
@@ -806,4 +807,80 @@ fn nobody_is_thrown_about_on_hills_full_of_slabs() {
         }
     }
     assert!(walked > 40.0 * 60.0 && driven > 40.0 * 40.0 && low > 1000 && within > 100, "walked {walked} m, drove {driven} m, {low} pictures with a low ceiling, {within} over or on something low");
+}
+
+/// 900 small parts in one spot and a hundred round it in each of the four squares around a place, as many as there may be.
+fn pins([x, y]: [f64; 2]) -> Vec<Slab> {
+    let mut seed = 5u64;
+    let mut dice = move || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as f64 / (1u64 << 31) as f64 };
+    let pin = |e: f64, n: f64, top: f64| ([x + e, y + n, x + e + 0.25, y + n + 0.25], 0.0, top);
+    let mut all = Vec::new();
+    for [e, n] in [[-12.0, -12.0], [0.0, -12.0], [-12.0, 0.0], [0.0, 0.0f64]] {
+        for k in 0..900 { all.push(pin(e + 5.8 + 0.06 * f64::from(k % 7), n + 5.8 + 0.06 * f64::from(k / 7 % 7), 30.0 - 0.012 * f64::from(k / 49))); }
+        for k in 0..100 { let [x, y] = [k % 10, k / 10].map(|k| 1.2 * f64::from(k) + 0.3 + 0.3 * dice()); all.push(pin(e + x, n + y, 4.3 + 0.2 * dice())); }
+    }
+    all
+}
+/// One building that covers all of these parts.
+fn one(slabs: &[Slab], around: [f64; 4]) -> String {
+    let f = frame();
+    let ring = |[w, s, e, n]: [f64; 4]| {
+        let corners: Vec<String> = [[w, s], [e, s], [e, n], [w, n], [w, s]].iter().map(|p| { let g = f.to_geo(*p); format!("[{:.8},{:.8}]", g[0], g[1]) }).collect();
+        format!("[[{}]]", corners.join(","))
+    };
+    let parts: Vec<String> = slabs.iter().map(|(at, from, height)| format!(r#"{{"rings":{},"heightM":{height},"fromM":{from}}}"#, ring(*at))).collect();
+    let whole = format!(r#"{{"id":"osm:way:1","rings":{},"heightM":40,"heightSource":"published","partsCover":true,"parts":[{}]}}"#, ring(around), parts.join(","));
+    format!(r#"{{"data":{{"schema":"arxiviq.scene/3","complete":true,"roads":[],"buildings":[{whole}]}}}}"#)
+}
+/// Counts how often somebody is told all of the way out and it is longer than a metre, and how often only which way it is.
+struct Told<'a>(Road<'a>, std::cell::Cell<[u32; 2]>);
+impl Told<'_> { fn count(&self, k: usize, is: bool) { let mut n = self.1.get(); n[k] += u32::from(is); self.1.set(n); } }
+impl World for Told<'_> {
+    fn ground(&self, x: f32, y: f32) -> Option<f32> { self.0.ground(x, y) }
+    fn push_out(&self, x: f32, y: f32, z: f32, r: f32) -> [f32; 2] { let q = self.0.push_out(x, y, z, r); self.count(0, (q[0] - x).hypot(q[1] - y) > 1.0); q }
+    fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, r: f32, over: &[u64]) -> [f32; 2] { let q = self.0.push_wheels(x, y, z, under, r, over); self.count(0, (q[0] - x).hypot(q[1] - y) > 1.0); q }
+    fn way_out(&self, x: f32, y: f32, z: f32, r: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] { self.count(1, true); self.0.way_out(x, y, z, r, wheels) }
+    fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.0.over(z, circles, before, deep) }
+    fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.0.roof_of(x, y, over) }
+    fn ray(&self, a: [f32; 3], b: [f32; 3]) -> f32 { self.0.ray(a, b) }
+    fn headroom(&self, x: f32, y: f32, z: f32, r: f32) -> Option<f32> { self.0.headroom(x, y, z, r) }
+    fn hanging_top(&self, x: f32, y: f32, z: f32) -> Option<f32> { self.0.hanging_top(x, y, z) }
+}
+/// A car that has come down among them stands there for good, and asks in every picture. That once took half a second each time.
+#[test]
+fn a_car_that_rests_in_the_fullest_place_there_may_be_does_not_look_for_all_of_the_way() {
+    let mut city = City::default();
+    city.add(parse_cell(&mut frame(), key(), one(&pins([0.0; 2]), [-24.0, -24.0, 24.0, 24.0]).as_bytes(), Some(terrain(|_, _| 0.0).as_bytes())).unwrap());
+    for kind in 0..4u8 { for (at, heading) in [([-3.0, 2.5], 0.0f32), ([-0.9, 1.2], 0.7)] {
+        let pos = [at[0], at[1], 4.6];
+        let mut p = Player::new(pos, heading);
+        p.enter(Car { pos, heading, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+        let mut told = [0; 2];
+        for _ in 0..60 {
+            let w = Told(Road(&city, p.pos[2]), Default::default());
+            p.step(&w, &Input::default(), DT);
+            for (sum, n) in told.iter_mut().zip(w.1.get()) { *sum += n; }
+        }
+        assert!(told[0] <= 1 && told[1] > 500 && p.pos[2] < 4.3, "kind {kind} from {pos:?} to {:?}: {told:?}", p.pos);
+    } }
+}
+/// Neither does somebody who hovers among them, in the whole game: they are not led away from walls that are too close, as beside a house.
+#[test]
+fn whoever_hovers_in_the_fullest_place_there_may_be_does_not_either() {
+    let c = key().centre();
+    let mut moved = [0.0f32; 2];
+    for (k, slabs) in [pins([36.0, 0.0]), vec![([33.0, -3.0, 35.5, 3.0], 0.0, 4.5)]].iter().enumerate() {
+        let mut d = Drop::open(c[0], c[1], 0.0, NOON).unwrap();
+        d.cell_add(key(), one(slabs, [12.0, -24.0, 60.0, 24.0]).as_bytes(), Some(terrain(|_, _| 0.0).as_bytes())).unwrap();
+        for _ in 0..420 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+        d.step(DT, button::FLY, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for _ in 0..200 { d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, 1.0); }
+        for _ in 0..1500 { let p = d.player().pos; d.step(DT, 0, 0.0, ((36.0 - p[0]) / 8.0).clamp(-1.0, 1.0), 0.0, 0.0, 0.0); }
+        for _ in 0..300 { let z = d.player().pos[2]; d.step(DT, 0, 0.0, 0.0, 0.0, 0.0, ((2.0 - z) / 4.0).clamp(-1.0, 1.0)); }
+        let p = d.player().pos;
+        assert!((p[2] - 2.0).abs() < 0.1 && p[1].abs() < 0.1, "{p:?}");
+        moved[k] = (p[0] - 36.0).abs();
+    }
+    // From the one house until the wall is 1.2 m away.
+    assert!(moved[0] < 0.1 && (moved[1] - 0.7).abs() < 0.05, "{moved:?}");
 }

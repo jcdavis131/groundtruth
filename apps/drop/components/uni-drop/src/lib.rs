@@ -47,6 +47,7 @@ impl World for Streets<'_> {
         if self.flying || radius < 0.1 { self.city.push_walls(x, y, z, radius) } else { self.city.push_out(x, y, z, radius) }
     }
     fn push_wheels(&self, x: f32, y: f32, z: f32, under: f32, radius: f32, over: &[u64]) -> [f32; 2] { self.city.push_wheels(x, y, z, under, radius, over) }
+    fn way_out(&self, x: f32, y: f32, z: f32, radius: f32, wheels: Option<(f32, &[u64])>) -> [f32; 2] { self.city.way_out(x, y, z, radius, !self.flying, wheels) }
     fn over(&self, z: f32, circles: &[[f32; 4]], before: &[u64], deep: bool) -> Vec<u64> { self.city.over(z, circles, before, deep) }
     fn roof_of(&self, x: f32, y: f32, over: &[u64]) -> Option<f32> { self.city.roof_of(x, y, over) }
     fn ray(&self, from: [f32; 3], to: [f32; 3]) -> f32 { self.city.ray(from, to) }
@@ -488,4 +489,45 @@ impl Drop {
 
 fn as_mover(car: &Car) -> Mover {
     Mover { pos: car.pos, heading: car.heading, pitch: car.pitch, kind: car.kind as f32, paint: car.paint, phase: car.wheel }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever goes only a little of the way out is led the same way as whoever goes all of it: also off the water on foot and at the wheel,
+    /// and not in the air.
+    #[test]
+    fn a_little_of_the_way_is_the_same_way() {
+        let key = CellKey::at(40.0, -100.0);
+        let c = key.centre();
+        let mut frame = Frame::new(c[0], c[1]);
+        let ring = |[w, s, e, n]: [f64; 4]| {
+            let corners = [[w, s], [e, s], [e, n], [w, n], [w, s]].map(|p| { let g = frame.to_geo(p); format!("[{:.8},{:.8}]", g[0], g[1]) });
+            format!("[[{}]]", corners.join(","))
+        };
+        // Two houses in a pond, one of them of two parts.
+        let part = |at: [f64; 4], height: f64| format!(r#"{{"rings":{},"heightM":{height}}}"#, ring(at));
+        let text = format!(
+            r#"{{"data":{{"schema":"arxiviq.scene/3","complete":true,"roads":[],"areas":[{{"id":"osm:way:9","kind":"water","rings":{}}}],"buildings":[{{"id":"osm:way:1","rings":{},"heightM":9,"heightSource":"published"}},{{"id":"osm:way:2","rings":{},"heightM":9,"heightSource":"published","partsCover":true,"parts":[{},{}]}}]}}}}"#,
+            ring([-20.0, -12.0, 20.0, 12.0]), ring([-12.0, -3.0, -4.0, 3.0]), ring([4.0, -3.0, 12.0, 3.0]), part([4.0, -3.0, 8.0, 3.0], 5.0), part([8.0, -3.0, 12.0, 3.0], 9.0)
+        );
+        let mut city = City::default();
+        city.add(uni_city::parse_cell(&mut frame, key, text.as_bytes(), None).unwrap());
+        let mut n = [[0; 2]; 3];
+        for k in 0..3000 {
+            let [x, y] = [(k % 61) as f32 * 0.75 - 22.5, (k / 61) as f32 * 0.55 - 13.5];
+            let (z, r) = ([0.0, 4.7][k % 2], [0.4, 0.92, 1.2][k % 3]);
+            let over = if k % 5 == 0 { city.over(z, &[[x, y, z, r]], &[], true) } else { vec![] };
+            for (who, flying, driving) in [(0, false, false), (1, true, false), (2, false, true)] {
+                let w = Streets { city: &city, z, flying, driving };
+                let all = if driving { w.push_wheels(x, y, z, z + 0.3, r, &over) } else { w.push_out(x, y, z, r) };
+                assert_eq!(w.way_out(x, y, z, r, driving.then_some((z + 0.3, &over[..]))), all, "{who} at {x}, {y}, {z}, {r} m wide");
+                let dry = city.push_walls(x, y, z, r);
+                n[who][0] += u32::from(all != [x, y]);
+                n[who][1] += u32::from(!driving && all != dry || driving && all != [x, y] && dry == [x, y]);
+            }
+        }
+        assert!(n.iter().all(|n| n[0] > 100) && n[0][1] > 100 && n[1][1] == 0 && n[2][1] > 100, "{n:?}");
+    }
 }

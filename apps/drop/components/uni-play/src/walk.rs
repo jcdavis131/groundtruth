@@ -339,7 +339,7 @@ impl Walker {
             *v = damp(*v, d * top, 8.0, dt)
         }
         let mut drift = [0.0; 2];
-        if let Some(d) = w.push(self.at[0], self.at[1], self.at[2], 1.2) {
+        if let Some(d) = w.way_out(self.at[0], self.at[1], self.at[2], 1.2) {
             let far = d[0].hypot(d[1]);
             let k = (far * 6.0).min(3.0) / far;
             drift = [d[0] * k, d[1] * k];
@@ -392,7 +392,7 @@ impl Arrival {
         m.want = 1.0;
         let Some(g) = w.ground(m.at[0], m.at[1]) else { return false };
         if self.roof.is_none()
-            && let Some(d) = w.push(m.at[0], m.at[1], g, RADIUS + 0.05)
+            && let Some(d) = w.way_out(m.at[0], m.at[1], g, RADIUS + 0.05)
         {
             let k = 1.0 - (-3.0 * dt).exp();
             m.at[0] += d[0] * k;

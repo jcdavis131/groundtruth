@@ -648,17 +648,18 @@ impl Rig {
         (k < 4).then(|| ([if k & 1 == 0 { -1.0 } else { 1.0 } * (0.5 * w - C), if k < 2 { 1.0 } else { -1.0 } * (0.5 * l - C)], C))
     }
 
-    /// The circle deepest in a wall: where it is in the car's frame turned to the world, the way out, and its radius.
-    fn worst(&self, w: &Safe, s: &Spec, [middle, along, right]: [f64; 3], over: &[u64]) -> Option<([f64; 2], [f64; 2], f64)> {
+    /// The circle deepest in a wall: where it is in the car's frame turned to the world, the way out, and its radius. `ease` if not all of
+    /// that way will be gone at once.
+    fn worst(&self, w: &Safe, s: &Spec, [middle, along, right]: [f64; 3], over: &[u64], ease: bool) -> Option<([f64; 2], [f64; 2], f64)> {
         let (sn, cs) = self.heading.sin_cos();
         let mut out: Option<([f64; 2], [f64; 2], f64)> = None;
         let mut n = 0;
         while let Some(([lx, ly], r)) = Self::circle(s, n) {
             n += 1;
             let arm = [sn * ly + cs * lx, cs * ly - sn * lx];
-            let Some(d) = w.push_wheels(self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], middle + along * ly + right * lx, r, over) else {
-                continue;
-            };
+            let (x, y, z, under) = (self.at[0] + arm[0], self.at[1] + arm[1], self.at[2], middle + along * ly + right * lx);
+            let d = if ease { w.way_out_wheels(x, y, z, under, r, over) } else { w.push_wheels(x, y, z, under, r, over) };
+            let Some(d) = d else { continue };
             if out.is_none_or(|o| d[0].hypot(d[1]) > o.1[0].hypot(o.1[1])) {
                 out = Some((arm, d, r))
             }
@@ -672,7 +673,7 @@ impl Rig {
         const EASE: f64 = 0.03;
         let mut carried = self.carried(w, s);
         // Sinking past the edge of a roof its wall appears all at once: ease away from it instead of jumping.
-        let past = if self.over.len() > self.roofs.len() { self.worst(w, s, carried, self.roofs()) } else { None };
+        let past = if self.over.len() > self.roofs.len() { self.worst(w, s, carried, self.roofs(), true) } else { None };
         if let Some((arm, d, _)) = past {
             // Across a thin wall the ends of the car are on two sides of it: all of it goes to where its middle is, which is not beyond
             // this circle. Along the wall both are on the same side.
@@ -687,7 +688,7 @@ impl Rig {
             carried = self.carried(w, s);
         }
         for round in 0..6 {
-            let Some((arm, d, r)) = self.worst(w, s, carried, &self.over) else { break };
+            let Some((arm, d, r)) = self.worst(w, s, carried, &self.over, false) else { break };
             self.still = 0;
             self.apart = 0.0;
             if round == 5 {
@@ -711,11 +712,11 @@ impl Rig {
     fn give_up(&mut self, w: &Safe, s: &Spec) {
         self.vel = self.vel.map(|v| v * 0.2);
         self.turn = 0.0;
-        if self.worst(w, s, self.carried(w, s), &self.over).is_none() {
+        if self.worst(w, s, self.carried(w, s), &self.over, false).is_none() {
             return;
         }
         ([self.at[0], self.at[1]], self.heading) = self.clear;
-        if self.worst(w, s, self.carried(w, s), &self.over).is_none() {
+        if self.worst(w, s, self.carried(w, s), &self.over, false).is_none() {
             return;
         }
         let reach = 0.5 * s.size[0].hypot(s.size[1]);
