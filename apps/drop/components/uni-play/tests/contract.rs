@@ -1231,6 +1231,56 @@ fn a_resting_car_does_not_ask_in_vain_over_and_over() {
     }
 }
 
+/// A field with a wall in the west, which counts what cars ask. In a restless one a car is over something else at each step, which changes
+/// nothing for it but that it has to ask again.
+struct Field {
+    asked: Cell<u32>,
+    /// How often the wall was in somebody's way.
+    pushed: Cell<u32>,
+    restless: bool,
+}
+impl World for Field {
+    fn ground(&self, _: f32, _: f32) -> Option<f32> {
+        Some(0.0)
+    }
+    fn push_out(&self, x: f32, y: f32, _: f32, r: f32) -> [f32; 2] {
+        self.asked.set(self.asked.get() + 1);
+        self.pushed.set(self.pushed.get() + u32::from(x < r - 1.5));
+        [x.max(r - 1.5), y]
+    }
+    fn over(&self, _: f32, _: &[[f32; 4]], before: &[u64], _: bool) -> Vec<u64> {
+        if self.restless { vec![before.first().map_or(1, |n| n + 1)] } else { vec![] }
+    }
+    fn ray(&self, _: [f32; 3], _: [f32; 3]) -> f32 {
+        1.0
+    }
+}
+/// A car that stands still has as much room as at the step before. It asks once a second, for a block that comes in may have changed the
+/// place, and as soon as it moves at every step again: it goes no other way for that.
+#[test]
+fn a_car_that_stands_still_does_not_ask_at_every_step_whether_it_has_room() {
+    for kind in 0..4 {
+        let [still, asking] = [false, true].map(|restless| {
+            let w = Field { asked: Cell::default(), pushed: Cell::default(), restless };
+            let mut p = Player::new([0.0; 3], 0.0);
+            p.enter(Car { pos: [0.0; 3], heading: 0.0, pitch: 0.0, roll: 0.0, speed: 0.0, steer: 0.0, wheel: 0.0, paint: 0, kind });
+            let mut go = |n, side: f32| {
+                (0..n).for_each(|_| p.step(&w, &Input { ahead: -side, side, ..Default::default() }, 1.0 / 120.0));
+                (w.asked.take(), p.pos)
+            };
+            let one = go(1, 0.0).0;
+            go(600, 0.0);
+            let asked = go(1200, 0.0).0 / one;
+            assert!(if restless { asked >= 1200 } else { (9..=11).contains(&asked) }, "{kind}: {asked} times in ten seconds");
+            // To the left, into the wall.
+            let way: Vec<_> = (0..600).map(|_| go(1, -1.0)).collect();
+            assert!(w.pushed.get() > 10 && way.iter().all(|(asked, _)| *asked >= one), "{kind}");
+            way.into_iter().map(|(_, at)| at).collect::<Vec<_>>()
+        });
+        assert_eq!(still, asking, "{kind}");
+    }
+}
+
 /// What was not looked for to the end is no way out for a car, neither from between walls nor off an edge: its other circles were not asked
 /// about any more.
 #[test]

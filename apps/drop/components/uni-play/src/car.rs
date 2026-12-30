@@ -161,8 +161,8 @@ pub struct Rig {
     clear: ([f64; 2], f64),
     /// It has been put where it is because there was no room at the clear place either, and there is none here.
     lost: bool,
-    /// Where it was not soon found which way is out, and in how many steps that may be asked there again.
-    vain: Option<([f64; 6], u32)>,
+    /// Where asking again would be in vain: as long as it moves no further than that, and for how many steps.
+    vain: Option<([f64; 6], f64, u32)>,
     /// What it was over there, see `World::over`: that on whose roof it stands, and with it that past whose edge it has sunk.
     roofs: Vec<u64>,
     over: Vec<u64>,
@@ -690,11 +690,12 @@ impl Rig {
         // Steps after which even a car that has not moved asks again: a second, as a block that comes in may have changed the place.
         const AGAIN: u32 = 120;
         let from = self.pose();
-        let same = |v: &[f64; 6]| v.iter().zip(&from).all(|(a, b)| (a - b).abs() < 1e-3);
-        self.vain = self.vain.filter(|(v, n)| *n > 0 && same(v)).map(|(v, n)| (v, n - 1));
+        let same = |v: &[f64; 6], far: f64| v.iter().zip(&from).all(|(a, b)| (a - b).abs() <= far);
+        self.vain = self.vain.filter(|(v, far, n)| *n > 0 && same(v, *far)).map(|(v, far, n)| (v, far, n - 1));
         if self.vain.is_some() {
             return;
         }
+        let was = (self.over.clone(), self.roofs.clone());
         let mut carried = self.carried(w, s);
         // Sinking past the edge of a roof its wall appears all at once: ease away from it instead of jumping.
         let mut edge = LOOK;
@@ -735,7 +736,10 @@ impl Rig {
         }
         self.look_down(w, s, carried);
         if edge == 0 || left == 0 {
-            self.vain = Some((self.pose(), AGAIN));
+            // On its springs it may rock a little.
+            self.vain = Some((self.pose(), 1e-3, AGAIN));
+        } else if self.pose() == from && self.over == was.0 && self.roofs == was.1 {
+            self.vain = Some((from, 0.0, AGAIN));
         }
     }
 
