@@ -62,10 +62,12 @@ export type NightFadeViewer = {
  * Camera height above the ground under it. positionCartographic.height is above
  * the ellipsoid, so over high ground the grey would last too long. The ground is
  * the terrain height the globe reports at the point under the camera (the nadir,
- * not the view centre). It is held at sea level or above, as the terrain is drawn
- * (terrarium's sea floor sits at 0 m), so the sea does not bring the layer in early.
- * Where the globe reports no height yet (a tile not loaded, no terrain, or NaN),
- * the ground is the ellipsoid, 0 m: the rule before this change.
+ * not the view centre). With keyless terrain (terrarium clamps its sea floor to 0 m)
+ * the reported height is never below 0; the clamp below also holds the ground at
+ * sea level for any other terrain, which may report bathymetry, so the sea does
+ * not bring the layer in early. Where the globe reports no usable height (a tile
+ * not loaded, no terrain, or NaN), the ground is the ellipsoid, 0 m. For NaN this
+ * changes the output: NaN used to give the full layer at every height.
  */
 export function heightAboveGround(viewer: NightFadeViewer): number {
   const c = viewer.camera.positionCartographic;

@@ -282,7 +282,8 @@ describe("the fade wired to a real Cesium layer", () => {
 
     const off = setNightLights(fakeOnCollection, on, false);
     expect(off).toBeNull();
-    expect(imageryLayers.length).toBe(base); // removed and destroyed
+    expect(imageryLayers.length).toBe(base); // removed
+    expect(on!.isDestroyed()).toBe(true); // and destroyed, not just taken out of the collection
 
     // the frame loop follows the layer that is on now
     let current: { alpha: number } | null = null;
