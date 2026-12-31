@@ -33,7 +33,7 @@ import type { PeerStat } from "@/lib/places/percentiles";
 import { citationsOf, dedupeProvenance } from "@/lib/provenance/collect";
 import type { Provenance } from "@/lib/provenance/types";
 import { month, num, pct } from "./format";
-import { digestSentence, formatValue, joinList, metricCopy, moveSentence, possessive, rankSentence, releaseSentence, suppressedSentence, thresholdSentence } from "./sentence";
+import { digestSentence, formatValue, joinList, metricCopy, moveSentence, possessive, rankedNoun, rankSentence, releaseSentence, suppressedSentence, thresholdSentence } from "./sentence";
 import { triggeredPlaceThresholds, type PlaceThreshold } from "./thresholds";
 import { BRIEF_RULES_VERSION, type Brief, type BriefInput, type Finding, type FindingKind, type Severity } from "./types";
 
@@ -114,7 +114,7 @@ function disagreementSentence(metric: string, a: PeerStat, b: PeerStat, name: st
   const c = metricCopy(metric);
   const value = formatValue(a.value ?? b.value, c.unit);
   const gap = Math.abs((a.pct ?? 0) - (b.pct ?? 0));
-  return `${possessive(name)} ${c.noun} of ${value} scores ${num(a.pct, 0)} on the 0-to-100 scale across ${a.cohortLabel} but ${num(b.pct, 0)} across ${b.cohortLabel}, a gap of ${num(gap, 0)} points.`;
+  return `${possessive(name)} ${rankedNoun(metric)} of ${value} scores ${num(a.pct, 0)} on the 0-to-100 scale across ${a.cohortLabel} but ${num(b.pct, 0)} across ${b.cohortLabel}, a gap of ${num(gap, 0)} points.`;
 }
 
 /** How many findings the cap held back, said plainly. */

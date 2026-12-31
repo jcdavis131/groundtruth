@@ -118,6 +118,19 @@ describe("placeSeo priority order", () => {
     expect(seo.title).toBe("Travis County, TX: typical home value in the top 8% of Texas counties");
   });
 
+  it("says growth when it is the growth that ranks, not the level", () => {
+    const seo = placeSeo(
+      facts(travisWithMetro(), {
+        values: { "jobs.avgWeeklyWage": 1445, "jobs.yoy.avgWeeklyWage": 2.7 },
+        peers: {
+          "jobs.avgWeeklyWage": [peer({ value: 1445, pct: 72, rank: 15, n: 52, median: 1341, cohortKey: "state:us", cohortLabel: "US states" })],
+          "jobs.yoy.avgWeeklyWage": [peer({ value: 2.7, pct: 7, rank: 49, n: 52, median: 4, cohortKey: "state:us", cohortLabel: "US states" })],
+        },
+      }),
+    );
+    expect(seo.title).toBe("Travis County, TX: one-year average weekly wage growth in the bottom 7% of US states");
+  });
+
   it("falls to the metro's distinctive occupation when there is no rank either", () => {
     const seo = placeSeo(occupationFacts());
     expect(seo.branch).toBe("occupation");

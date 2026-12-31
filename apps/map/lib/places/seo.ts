@@ -29,7 +29,7 @@
 
 import { absoluteUrl } from "@/lib/seo/base";
 import { MISSING, month, num, pct } from "@/lib/brief/format";
-import { metricCopy, moveSentence, rankSentence, thresholdSentence } from "@/lib/brief/sentence";
+import { metricCopy, moveSentence, rankedNoun, rankSentence, thresholdSentence } from "@/lib/brief/sentence";
 import { triggeredPlaceThresholds, type TriggeredPlaceThreshold } from "@/lib/brief/thresholds";
 import type { Brief } from "@/lib/brief/types";
 // The OEWS metro index is imported as JSON rather than through
@@ -203,11 +203,10 @@ function leadPeer(f: PlaceFacts): LeadPeer | null {
 }
 
 function peerClause(lead: LeadPeer): string {
-  const c = metricCopy(lead.metric);
   const p = lead.peer.pct as number;
   const side = p >= 50 ? "top" : "bottom";
   const share = Math.max(1, Math.round(side === "top" ? 100 - p : p));
-  return `${c.noun} in the ${side} ${share}% of ${lead.peer.cohortLabel}`;
+  return `${rankedNoun(lead.metric)} in the ${side} ${share}% of ${lead.peer.cohortLabel}`;
 }
 
 /** What the page covers, for the branch that has no numbers to lead with. */
