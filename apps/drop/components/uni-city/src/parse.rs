@@ -2,7 +2,7 @@
 use crate::city::{HEAD, LOW, STEP};
 use crate::cover::{Painter, channel};
 use crate::ground::{Grid, SIDE, Survey};
-use crate::heights::{Guess, Told};
+use crate::heights::{Guess, Told, canopy_height};
 use crate::index::{BIN, closest, dist2};
 use crate::poly::{P2, inside, is_simple, ring_area, rings_meet, tidy, triangulate};
 use crate::props::{self, RawTree, Site};
@@ -99,6 +99,8 @@ struct RawBuilding {
     rings: Vec<Vec<[f64; 2]>>,
     height_m: Option<f64>,
     height_source: Option<String>,
+    /// "roof" for a roof on posts. Any other says nothing here.
+    kind: Option<String>,
     /// Its lower edge above the ground, for what hangs in the air.
     from_m: Option<f64>,
     /// What the building is made of, if the map tells: a `RawPart` each, read on its own, as streets for people on foot are.
@@ -487,7 +489,10 @@ fn houses(scene: &Scene, shapes: &[Shape], bounds: &[f32; 4], near_ground: impl 
     let most = across(shapes.iter().filter(|s| s.owned).flat_map(|s| s.parts.iter().map(|p| &p.rings).chain((s.from > 0.0).then_some(&s.rings))), bounds);
     for s in shapes.iter().filter(|s| s.owned) {
         let raw = &scene.buildings[s.raw];
-        let height = s.known.unwrap_or_else(|| guess.height(s.area, s.middle));
+        let height = s.known.unwrap_or_else(|| {
+            let height = guess.height(s.area, s.middle);
+            if raw.kind.as_deref() == Some("roof") { height.min(canopy_height(s.area)) } else { height }
+        });
         let (mut low, mut high) = (f32::MAX, f32::MIN);
         for ring in &s.rings {
             for i in 0..ring.len() {

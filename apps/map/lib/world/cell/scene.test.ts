@@ -70,6 +70,10 @@ describe("buildings", () => {
     const site = { ...rel(8, { building: "yes" }, [["outer", box(0.5, 0.5, 0.1)]]), tags: { type: "site", building: "yes" } };
     expect(scene(...tags, site, way(20, { building: "yes", location: "underground" }, box(0.8, 0.1, 0.1))).buildings).toEqual([]);
   });
+  it("say when they are only a roof, and no other kind", () => {
+    const s = scene(rel(5, { building: "roof", height: "6" }, [["outer", box(0.1, 0.1, 0.1)], ["outer", box(0.1, 0.3, 0.1)]]), way(1, { building: "roof", layer: "1" }, box(0.3, 0.1, 0.1)), way(2, { building: "yes", "building:part": "roof" }, box(0.5, 0.1, 0.1)), way(3, { building: "garage" }, box(0.7, 0.1, 0.1)));
+    expect(s.buildings.map((b) => [b.id, b.heightM, "kind" in b && b.kind])).toEqual([["osm:relation:5", 6, "roof"], ["osm:relation:5:1", 6, "roof"], ["osm:way:1", null, "roof"], ["osm:way:2", null, false], ["osm:way:3", null, false]]);
+  });
 });
 
 describe("parts of buildings", () => {
@@ -180,8 +184,8 @@ describe("parts of buildings", () => {
     const twice = scene(way(1, { building: "yes" }, outer), way(700, { "building:part": "yes", height: "9" }, outer), rel(7, { "building:part": "yes", height: "9" }, [["outer", outer]]));
     expect(twice.buildings[0].parts).toHaveLength(1);
     // A part that is mapped as a ruin takes its own ways with it too, whether it says a height or not.
-    const ruin = scene(way(1, { building: "yes" }, outer), way(700, { "building:part": "yes" }, outer), rel(7, { "building:part": "yes", ruins: "yes" }, [["outer", outer]]));
-    expect(ruin.buildings[0].parts).toHaveLength(1);
+    const ruin = scene(way(1, { building: "yes" }, outer), way(700, { "building:part": "yes", height: "9" }, outer), rel(7, { "building:part": "yes", ruins: "yes" }, [["outer", outer]]));
+    expect(ruin.buildings[0].parts?.map((q) => q.heightM)).toEqual([null]);
   });
   it("are not taken from below the street, from a no, or from a shape that crosses itself", () => {
     const s = scene(way(1, { building: "yes" }, box(0.2, 0.2, 0.2)), part(2, { location: "underground" }, box(0.2, 0.2, 0.1)), way(3, { "building:part": "no" }, box(0.2, 0.2, 0.1)), part(4, {}, [p(0.2, 0.2), p(0.3, 0.3), p(0.3, 0.2), p(0.2, 0.3), p(0.2, 0.2)]));

@@ -23,6 +23,9 @@ The fields are in `public/openapi.json`.
 - Roads, heights and what counts as a sound outline follow `lib/liveWorld/sceneSource.ts`, by the same functions.
 - Roads and buildings come whole. Areas and waterways are cut to the window. Area rings follow the even-odd rule.
 - A building made of several ways is joined from them, with its courtyards.
+- `building=roof` comes with `kind: "roof"`, so that the page's engine does not make a tall house of a canopy that says no
+  height. The store kept its name for this: cells from before have no such field and are read as ever, only with those roofs
+  as high as before. They are renewed when somebody asks for them after a week, who still gets the old reply.
 - Parts of buildings (`building:part`) come with the smallest building that holds them, and stand in for its outline
   (`partsCover`) when they cover nine tenths of it, one of them begins where the building does, one is at least nine tenths
   as high as the building is mapped, and all of it lies in the window. Left out, with a note that says how many: parts in no

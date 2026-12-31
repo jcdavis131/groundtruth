@@ -14,7 +14,7 @@ export interface SceneArea { id: string; kind: AreaKind; rings: Line[] }
 export interface SceneLine { id: string; kind: "river" | "stream" | "canal"; coordinates: Line; widthM: number | null }
 /** A piece of a building with a height of its own: a tower, a dome, a hall between them. Heights count from the ground at the building. */
 export interface BuildingPart extends Pick<SceneBuilding, "rings" | "heightM" | "heightSource"> { /** Its lower edge; it stands on the ground without one. */ fromM?: number }
-export interface CellBuilding extends SceneBuilding { fromM?: number; parts?: BuildingPart[]; /** The parts are all of it: the outline is not drawn. */ partsCover?: true }
+export interface CellBuilding extends SceneBuilding { /** A roof on posts, open at the sides: a canopy, a shelter at a stop, a covered walk. Not said of anything else. */ kind?: "roof"; fromM?: number; parts?: BuildingPart[]; /** The parts are all of it: the outline is not drawn. */ partsCover?: true }
 /** 0 unknown, 1 broad, 2 needle, 3 palm. */
 type Leaf = 0 | 1 | 2 | 3;
 export type SceneTree = [lon: number, lat: number, heightM: number | null, crownM: number | null, leaf: Leaf];
@@ -184,6 +184,7 @@ export function buildScene(cell: CellId, elements: readonly MapElement[], facts:
   const parts: BuildingPart[] = [];
   const building = (b: CellBuilding, t: Tags) => {
     scene.buildings.push(b);
+    if (t.building === "roof") b.kind = "roof";
     if (isUnsaid(t)) unsaid.add(b);
   };
 
