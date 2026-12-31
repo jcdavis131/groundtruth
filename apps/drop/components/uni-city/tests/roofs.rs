@@ -134,6 +134,8 @@ fn where_two_roofs_meet_there_is_one_row_of_posts() {
         assert!(posts(1).len() >= 4 && posts(1).iter().all(|p| p[1] < 9.0), "{:?}", posts(1));
         assert!(posts(1).iter().all(|a| posts(2).iter().all(|b| (a[0] - b[0]).hypot(a[1] - b[1]) >= 1.0)));
     }
+    // Never more than 8 m from one to the next: 25 m take three between the corners.
+    assert_eq!(read(&[roof(1, square([0.0, 25.0], [0.0, 5.0]), None)], json!({}), None).posts[0].1.len(), 10);
     // A narrow one still has a pair at each end.
     assert_eq!(read(&[roof(1, square([0.0, 4.0], [0.0, 1.2]), None)], json!({}), None).posts[0].1.len(), 4);
 }
@@ -179,6 +181,25 @@ fn a_roof_narrows_no_street_and_no_tree_grows_through_it() {
     let (free, below) = (of(&[]), of(&[roof(1, over, None)]));
     assert_eq!(below.roads[0].half_width, free.roads[0].half_width);
     assert_eq!((free.props.len(), below.props.len()), (2, 1), "the tree below the roof is left out");
+}
+
+/// High or low, all of it looks like a roof: no windows on the rim, no parapet on top. How much is drawn in a step changes nothing.
+#[test]
+fn rim_and_posts_have_neither_windows_nor_a_parapet() {
+    let list: Vec<Value> = (0..20).map(|k| roof(1 + k, square([k as f64 * 12.0, k as f64 * 12.0 + 8.0], [0.0, 8.0]), (k % 2 == 0).then_some(12.0))).collect();
+    let cell = read(&list, json!({}), None);
+    let mesh = mesh_cell(&cell, &alone(&cell));
+    assert!(mesh.vertices.iter().all(|v| v.normal[3] != 3), "nothing of kind wall");
+    assert_eq!(mesh.vertices.iter().map(|v| v.pos[2]).fold(f32::MIN, f32::max), 12.0);
+    // Rim, top and underside, and four posts.
+    let drawn = |r: std::ops::Range<f32>| mesh.vertices.iter().filter(|v| v.normal[3] == 4 && r.contains(&v.pos[0])).count();
+    assert!((0..20).all(|k| drawn(k as f32 * 12.0 - 1.0..k as f32 * 12.0 + 9.0) == 4 * 4 + 2 * 4 + 4 * 16));
+    for most in [1, 100, usize::MAX] {
+        let (city, mut slow) = (alone(&cell), Meshing::new(&cell).at_pace(most));
+        while !slow.step(&cell, &city) {}
+        let slow = slow.into_mesh();
+        assert!(slow.vertices == mesh.vertices && slow.indices == mesh.indices, "another mesh with {most} in a step");
+    }
 }
 
 /// Something round has no corner in every point, and an outline of thousands of corners no more posts than one can count.
