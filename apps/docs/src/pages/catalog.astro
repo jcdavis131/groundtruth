@@ -1,0 +1,7 @@
+---
+import catalog from "../data/catalog.json";
+---
+<html lang="en"><head><meta charset="utf-8" /><title>Catalogue — arXivIQ</title></head>
+<body><main><h1>Catalogue</h1><p>Assembled {catalog.assembled}</p>
+{catalog.cards.map((c) => <article><h2>{c.title}</h2><p>{c.citation}</p></article>)}
+</main></body></html>
