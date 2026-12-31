@@ -4,6 +4,7 @@
 // few largest features.
 
 import type { MultiPolygon, Polygon } from "geojson";
+import { labelRow } from "./labelBudget";
 import type { LayerStyle, StyledLine, StyledPolygon } from "./renderer";
 import { fmtUsd } from "@/lib/economy/features";
 import { perJobFill, type BranchExtra, type SpendingExtra } from "@/lib/finance/features";
@@ -73,7 +74,7 @@ export const spendingStyle: LayerStyle = {
   labelMax: 40,
   labelAlways: (f) => !!(f.properties.extra as SpendingExtra).labelled,
   // Below the jobs label of the same county (home values sit above, jobs below the anchor).
-  labelOffset: [14, 36],
+  labelOffset: labelRow(2),
   colorFor: (f) => perJobFill((f.properties.extra as SpendingExtra).perJob?.value)[0],
   polygons: (f) => {
     const [color, alpha] = perJobFill((f.properties.extra as SpendingExtra).perJob?.value);

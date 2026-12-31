@@ -1436,8 +1436,11 @@ body {
   row-gap: 4px;
 }
 .mobile-sheet .hud-panel button:not(table button) {
-  min-height: 32px;
   min-width: 32px;
+}
+/* A floor only: a button that asks for 44 px (min-h-11) keeps it. */
+.mobile-sheet .hud-panel button:not(table button, .min-h-11) {
+  min-height: 32px;
 }
 .mobile-sheet input,
 .mobile-sheet select,

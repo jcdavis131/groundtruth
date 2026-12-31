@@ -2,6 +2,7 @@
 // Styles for the trade, commerce and real-estate layers.
 
 import type { MultiPolygon, Polygon } from "geojson";
+import { labelRow } from "./labelBudget";
 import type { LayerStyle, StyledLine, StyledPolygon } from "./renderer";
 import { fmtNum, fmtPct, fmtUsd, greatCircle, type AreaExtra, type CountryExtra, type CrossingExtra, type PortExtra } from "@/lib/economy/features";
 import type { LayerFeature } from "@/lib/layers/types";
@@ -147,7 +148,7 @@ export const commerceStyle: LayerStyle = {
   labelMax: 40,
   labelAlways: (f) => !!(f.properties.extra as AreaExtra).labelled,
   // Below the anchor: the home-value label of the same county sits above it.
-  labelOffset: [14, 12],
+  labelOffset: labelRow(1),
   scaleByDistance: [1e5, 1.0, 3e6, 0.5],
   lines: (f) => outlines(f, JOBS, 0.22),
 };

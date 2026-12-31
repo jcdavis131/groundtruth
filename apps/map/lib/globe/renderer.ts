@@ -16,7 +16,8 @@ import type { MultiLineString, MultiPolygon, Polygon } from "geojson";
 import { getCesium } from "./cesium";
 import { getGlow, getIcon, iconKey, type IconKind } from "./icons";
 import { DEG, haversine } from "./geo";
-import { LAYER_LABEL_PRIORITY } from "./labelBudget";
+import { LABEL_INK, LABEL_PAD, LABEL_PLATE, LAYER_LABEL_PRIORITY } from "./labelBudget";
+import { fontWait } from "./labelFont";
 import { addOrdered, createTileLayer, inHeightGate, removeOrdered, type TileHealth, type TileSpec } from "./tiles";
 import type { LayerCollection, LayerFeature, LayerId } from "@/lib/layers/types";
 import type { WorldRegion } from "@/lib/liveWorld/contract";
@@ -140,9 +141,6 @@ function cssColor(hex: string, alpha?: number): CesiumNS.Color {
   return c;
 }
 
-/** One light ink for every label: a layer's own color cannot be read over land and sea. Points, icons and lines keep it. */
-const LABEL_INK = "#F4F1E8";
-
 /**
  * Globe labels are set in the HUD's own text face. next/font serves Geist Mono
  * under a generated family name, so read it from the CSS variable the layout
@@ -158,6 +156,16 @@ function labelFontCss(): string {
   }
   labelFont = `500 13px ${family ? `${family}, ` : ""}${fallback}`;
   return labelFont;
+}
+
+/** The wait for that font, shared by every layer; null once labels can be drawn. */
+let labelFontWait: Promise<void> | null | undefined;
+function awaitLabelFont(): Promise<void> | null {
+  if (labelFontWait === undefined) {
+    labelFontWait = fontWait(labelFontCss(), typeof document === "undefined" ? undefined : document.fonts);
+    void labelFontWait?.then(() => (labelFontWait = null));
+  }
+  return labelFontWait;
 }
 const MAX_HISTORY = 240;
 
@@ -229,6 +237,7 @@ export class LayerRenderer {
   /** Label keys the cross-layer budget let through; null = no budget applied yet. */
   private labelMask: Set<string> | null = null;
   private destroyed = false;
+  private awaitingFont = false;
 
   constructor(viewer: CesiumNS.Viewer, layer: LayerId, style: LayerStyle) {
     const C = getCesium();
@@ -746,6 +755,18 @@ export class LayerRenderer {
       }
       return;
     }
+    const wait = item.label ? null : awaitLabelFont();
+    if (wait) {
+      if (this.awaitingFont) return;
+      this.awaitingFont = true;
+      void wait.then(() => {
+        this.awaitingFont = false;
+        if (this.destroyed || this.viewer.isDestroyed()) return;
+        this.refreshLabels();
+        this.viewer.scene.requestRender();
+      });
+      return;
+    }
     const text = this.style.label!(item.feature);
     if (!item.label) {
       item.label = this.labels.add({
@@ -753,9 +774,10 @@ export class LayerRenderer {
         position: item.pos ?? new C.Cartesian3(),
         font: labelFontCss(),
         fillColor: cssColor(LABEL_INK),
-        outlineColor: cssColor("#020305", 0.92),
-        outlineWidth: 3,
-        style: C.LabelStyle.FILL_AND_OUTLINE,
+        style: C.LabelStyle.FILL,
+        showBackground: true,
+        backgroundColor: cssColor(LABEL_PLATE.color, LABEL_PLATE.alpha),
+        backgroundPadding: new C.Cartesian2(LABEL_PAD.x, LABEL_PAD.y),
         pixelOffset: new C.Cartesian2(...(this.style.labelOffset ?? [14, -12])),
         horizontalOrigin: C.HorizontalOrigin.LEFT,
         verticalOrigin: C.VerticalOrigin.CENTER,

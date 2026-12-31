@@ -49,8 +49,24 @@ export interface PlaceOptions {
 
 /** Glyph advance of Geist Mono at 13 px (0.6 em), rounded up so estimates err wide. */
 export const LABEL_CHAR_PX = 7.9;
-export const LABEL_LINE_H = 18;
+/** Height of a label's plate, its padding included, px. */
+export const LABEL_LINE_H = 22;
+/** Room between the text and the edge of its plate, px. */
+export const LABEL_PAD = { x: 5, y: 3 };
+/** One light ink for every label: a layer's own color cannot be read over land and sea. Points, icons and lines keep it. */
+export const LABEL_INK = "#F4F1E8";
+/** The dark plate behind it. An outline alone left 13 px strokes grey over bright land. */
+export const LABEL_PLATE = { color: "#020305", alpha: 0.72 };
 const DEFAULT_OFFSET: [number, number] = [14, -12];
+
+/**
+ * Offset for the labels several layers set at one anchor: row 0 is the default
+ * place, each further row sits below it. The pitch clears a plate and the
+ * margin between labels, so all rows can show together.
+ */
+export function labelRow(row: number): [number, number] {
+  return [DEFAULT_OFFSET[0], DEFAULT_OFFSET[1] + row * (LABEL_LINE_H + 6)];
+}
 
 /** How many labels a screen of this size carries: about one per 24,000 px², 6 to 36. */
 export function labelBudget(width: number, height: number): number {
@@ -60,8 +76,8 @@ export function labelBudget(width: number, height: number): number {
 /** The box a label occupies for a candidate (left-centre origin at anchor + offset). */
 export function labelBox(c: Pick<LabelCandidate, "x" | "y" | "text" | "offset">, charPx = LABEL_CHAR_PX, lineH = LABEL_LINE_H): Rect {
   const [ox, oy] = c.offset ?? DEFAULT_OFFSET;
-  const w = Math.ceil(c.text.length * charPx) + 6; // + the 3 px outline on each side
-  return { x: c.x + ox - 3, y: c.y + oy - lineH / 2, w, h: lineH };
+  const w = Math.ceil(c.text.length * charPx) + 2 * LABEL_PAD.x;
+  return { x: c.x + ox, y: c.y + oy - lineH / 2, w, h: lineH };
 }
 
 export function overlaps(a: Rect, b: Rect, pad = 0): boolean {
