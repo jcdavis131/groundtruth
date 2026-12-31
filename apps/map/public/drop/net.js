@@ -485,7 +485,9 @@ export function createNet({
     };
     const place = { lat, lon, radius };
     return limited(signal, within, async (both) => {
-      const site = (tries) => ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries });
+      // Whether a kept error of USGS may be passed by under a new address: not while the site's route is still to be asked.
+      let again = 0, renew = !covered;
+      const site = (tries) => { renew = true; return ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries }); };
       // One turn at USGS, queue, waits and tries together, leaves the site's route some of the time. One that hangs is left alone for a minute.
       // Where there is no second way, USGS has all of the time, and is asked again at the next try.
       const direct = async () => {
@@ -503,10 +505,10 @@ export function createNet({
         }
       };
       // USGS sends its errors like pictures, with status 200 and good for twelve hours, and both the browser and its CDN keep them by their address. So after
-      // an answer that was no use, and only then, the address is a new one each time.
-      let again = 0;
+      // an answer that was no use, and only then, the address is a new one each time. Where the site's route is a second way it is asked first, under the
+      // plain address until then: a new one is slow to answer, the route never meets a kept error, and it keeps the time it had.
       const failed = ({ kind }) => { if (again || kind === "bad-reply") again = Math.max(now(), again + 1); };
-      const usgs = (signal) => ask(() => heightsAddress(heightsUrl, place, again), { failed, step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: covered ? 15_000 : heightsMs * 0.6 });
+      const usgs = (signal) => ask(() => heightsAddress(heightsUrl, place, renew ? again : 0), { failed, step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: covered ? 15_000 : heightsMs * 0.6 });
       const either = async () => {
         // USGS drops connections in bursts, so it gets a second turn after the site's route.
         for (const way of covered ? [direct, () => site(1), direct] : [direct]) {
