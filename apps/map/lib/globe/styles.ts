@@ -436,6 +436,15 @@ export const trafficStyle: LayerStyle = {
   },
 };
 
+/** Fixture mesh nodes: hollow-feeling small points, FIXTURE label always shown. */
+export const meshFixtureStyle: LayerStyle = {
+  color: "#67E8F9",
+  pointSize: () => 6,
+  label: (f) => f.properties.name,
+  labelMax: 12,
+  scaleByDistance: [3e5, 1.0, 8e6, 0.3],
+};
+
 export const STYLES: Partial<Record<LayerId, LayerStyle>> = {
   aircraft: aircraftStyle,
   ships: shipsStyle,
@@ -519,6 +528,8 @@ export const STYLES: Partial<Record<LayerId, LayerStyle>> = {
   wikipedia: wikipediaStyle,
   wikiday: wikidayStyle,
   alerts: alertsStyle,
+  meshtastic: meshFixtureStyle,
+  meshcore: { ...meshFixtureStyle, color: "#F0ABFC" },
 };
 
 /** Camera range (m) to sit at when following an object of a given layer. */
@@ -611,4 +622,6 @@ export const FOLLOW_RANGE: Record<LayerId, number> = {
   // only sensible follow range (unreachable in practice: nothing to select).
   windflow: 20_000_000,
   oceanflow: 20_000_000,
+  meshtastic: 50_000,
+  meshcore: 50_000,
 };

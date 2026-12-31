@@ -4,6 +4,7 @@ import FadeContent from "@/components/react-bits/FadeContent";
 import { timeAgo } from "@/lib/globe/geo";
 import { LAYERS } from "@/lib/layers";
 import { erroringLayers, groupLayers, searchLayers } from "@/lib/layers/groups";
+import { layerStatusSrText, layerStatusText } from "@/lib/layers/status";
 import type { LayerDefinition, LayerId } from "@/lib/layers/types";
 import { useMobile } from "@/lib/mobile/store";
 import { PERSONA_BY_ID } from "@/lib/personas/registry";
@@ -27,15 +28,7 @@ function LayerRow({
   setLayer: (id: LayerId, on: boolean) => void;
 }) {
   const source = (on && status?.source) || layer.attribution;
-  const statusText = !on
-    ? null
-    : status?.error
-      ? "Error"
-      : !status?.fetchedAt || status.loading
-        ? "Loading…"
-        : status.picture
-          ? "Map"
-          : status.count.toLocaleString();
+  const statusText = layerStatusText(on, layer.simulated, status);
   const detailId = `layer-detail-${layer.id}`;
 
   return (
@@ -70,7 +63,7 @@ function LayerRow({
       <div id={detailId} className="space-y-1 px-2.5 pb-2 pl-7 text-[11px] leading-snug text-muted-foreground">
         {statusText && (
           <span className="sr-only">
-            {status?.fetchedAt && !status.loading && !status.error && !status.picture ? `${statusText} records` : statusText}.
+            {layerStatusSrText(layer.simulated, status, statusText)}.
           </span>
         )}
         {(layer.simulated || layer.estimate) && (

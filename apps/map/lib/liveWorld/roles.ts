@@ -90,13 +90,17 @@ export const ROLE_BY_LAYER = {
   wikiday: "context",
   windflow: "flow",
   oceanflow: "flow",
+  meshtastic: "actor",
+  meshcore: "actor",
 } as const satisfies Record<LayerId, WorldLayerRole>;
 
 type InventoryEntry = Pick<WorldLayerFrame, "id" | "label" | "role" | "status" | "attribution" | "estimate" | "cadenceMs" | "note">;
 
 const inventory: InventoryEntry[] = LAYERS.map((layer) => ({
-  id: layer.id, label: layer.label, role: ROLE_BY_LAYER[layer.id], status: "disabled",
-  attribution: layer.attribution, estimate: layer.estimate ?? null, cadenceMs: layer.updateIntervalMs, note: null,
+  id: layer.id, label: layer.label, role: ROLE_BY_LAYER[layer.id],
+  status: layer.simulated ? "excluded" : "disabled",
+  attribution: layer.attribution, estimate: layer.estimate ?? null, cadenceMs: layer.updateIntervalMs,
+  note: layer.simulated ? "Simulated fixture is excluded from public observations." : null,
 }));
 
 if (!inventory.some((layer) => layer.id === "airquality")) {

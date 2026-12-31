@@ -68,6 +68,7 @@ import { fieldLayer } from "./field";
 import { wikipediaLayer } from "./wikipedia";
 import { wikidayLayer } from "./wikiday";
 import { alertsLayer } from "./alerts";
+import { meshcoreFixtureLayer, meshtasticFixtureLayer } from "./mesh";
 
 export const LAYERS: LayerDefinition[] = [
   aircraftLayer,
@@ -139,6 +140,9 @@ export const LAYERS: LayerDefinition[] = [
   wikipediaLayer,
   wikidayLayer,
   alertsLayer,
+  // Fixture mesh layers: default off, SIMULATED badge, synthetic nodes only.
+  meshtasticFixtureLayer,
+  meshcoreFixtureLayer,
 ];
 
 export const LAYER_BY_ID: Partial<Record<LayerId, LayerDefinition>> = Object.fromEntries(
