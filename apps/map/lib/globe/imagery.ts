@@ -35,18 +35,57 @@ export function addBaseImagery(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
 }
 
 /**
- * How much of the night-lights layer to show at a camera height (metres).
- * Close in, GIBS's coarsest level (5) is stretched over a whole block and the
- * layer draws one flat grey over the city, so it fades out below 6 km and is
- * fully shown from 12 km up, where its lights read. Linear in between.
+ * How much of the night-lights layer to show at a height above the ground
+ * (metres). Close in, GIBS's coarsest level (5) is stretched over a whole block
+ * and the layer draws one flat grey over the city, so it fades out below
+ * NIGHT_FADE_FROM_M and is fully shown from NIGHT_FADE_TO_M up. Linear between.
  */
 export const NIGHT_FADE_FROM_M = 6_000;
 export const NIGHT_FADE_TO_M = 12_000;
-export function nightLightsAlpha(heightM: number): number {
-  if (!Number.isFinite(heightM)) return 1;
-  if (heightM <= NIGHT_FADE_FROM_M) return 0;
-  if (heightM >= NIGHT_FADE_TO_M) return 1;
-  return (heightM - NIGHT_FADE_FROM_M) / (NIGHT_FADE_TO_M - NIGHT_FADE_FROM_M);
+export function nightLightsAlpha(heightAboveGroundM: number): number {
+  if (!Number.isFinite(heightAboveGroundM)) return 1;
+  if (heightAboveGroundM <= NIGHT_FADE_FROM_M) return 0;
+  if (heightAboveGroundM >= NIGHT_FADE_TO_M) return 1;
+  return (heightAboveGroundM - NIGHT_FADE_FROM_M) / (NIGHT_FADE_TO_M - NIGHT_FADE_FROM_M);
+}
+
+/** The minimal viewer surface the fade reads: the camera and the globe's terrain height. */
+export type NightFadeViewer = {
+  camera: { positionCartographic: { longitude: number; latitude: number; height: number } };
+  scene: {
+    globe: { getHeight(c: { longitude: number; latitude: number; height: number }): number | undefined };
+    preRender: { addEventListener(fn: () => void): () => void };
+  };
+};
+
+/**
+ * Camera height above the ground under it. positionCartographic.height is above
+ * the ellipsoid, so over high ground the grey would last too long. The terrain
+ * height is read from the globe's loaded tiles; until that tile loads, or with
+ * no terrain, the ground is taken as the ellipsoid (0 m), the old behaviour.
+ */
+export function heightAboveGround(viewer: NightFadeViewer): number {
+  const c = viewer.camera.positionCartographic;
+  const ground = viewer.scene.globe.getHeight(c);
+  return c.height - (ground ?? 0);
+}
+
+/** Sets the layer's alpha for the camera now. Writes only when the value changes. */
+export function applyNightFade(layer: { alpha: number }, viewer: NightFadeViewer): void {
+  const a = nightLightsAlpha(heightAboveGround(viewer));
+  if (layer.alpha !== a) layer.alpha = a;
+}
+
+/**
+ * Runs the fade every frame while the layer exists: the layer is read through
+ * getLayer each frame, so a layer swapped by the settings toggle is the one faded.
+ * Returns the function that removes the listener.
+ */
+export function attachNightFade(viewer: NightFadeViewer, getLayer: () => { alpha: number } | null): () => void {
+  return viewer.scene.preRender.addEventListener(() => {
+    const layer = getLayer();
+    if (layer) applyNightFade(layer, viewer);
+  });
 }
 
 export function addNightLights(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
