@@ -58,6 +58,8 @@ impl Crossing {
 
 /// Most trees in one cell.
 pub(crate) const MOST_TREES: usize = 3500;
+/// Places a block looks at for the posts of its roofs. After that no further roof has any.
+pub(crate) const MOST_PLACES: usize = 4000;
 /// Invented trees stand on a grid of this many places along each side of a cell, each moved a little.
 const PLACES: usize = 150;
 /// A mapped tree or lamp this far into the carriageway is moved to its edge; further in it is left out.
@@ -353,7 +355,8 @@ pub(crate) fn trees(site: &Site, key: CellKey, mapped: &[RawTree], cover: Option
 
 /// Where the posts of a roof stand: at the corners of its outline, and between them where these are far apart. None stands in a carriageway,
 /// nor where a house or a post that has already `stood` there carries the roof. A landing stage has its posts in the water.
-pub(crate) fn posts(site: &Site, ring: &[F2], stood: &mut HashMap<[i32; 2], Vec<F2>>) -> Vec<F2> {
+/// `looked` grows by the places it looked at, also those that got none: that is the work.
+pub(crate) fn posts(site: &Site, ring: &[F2], stood: &mut HashMap<[i32; 2], Vec<F2>>, looked: &mut usize) -> Vec<F2> {
     /// Metres from one post to the next, more on an outline that would have too many of them.
     const APART: f32 = 8.0;
     const MOST: f32 = 64.0;
@@ -391,6 +394,7 @@ pub(crate) fn posts(site: &Site, ring: &[F2], stood: &mut HashMap<[i32; 2], Vec<
                 continue;
             }
             last = start + at;
+            *looked += 1;
             while i + 1 < to && before + side(i).1 < at {
                 before += side(i).1;
                 i += 1;
