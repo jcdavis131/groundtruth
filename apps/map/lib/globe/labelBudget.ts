@@ -42,14 +42,14 @@ export interface PlaceOptions {
   budget?: number;
   /** Clearance kept from the frame edge and between labels, px. */
   margin?: number;
-  /** Average glyph advance of the label face at 11 px, px. */
+  /** Average glyph advance of the label face at 13 px, px. */
   charPx?: number;
   lineH?: number;
 }
 
-/** Glyph advance of Geist Mono at 11 px (0.6 em), rounded up so estimates err wide. */
-export const LABEL_CHAR_PX = 6.7;
-export const LABEL_LINE_H = 15;
+/** Glyph advance of Geist Mono at 13 px (0.6 em), rounded up so estimates err wide. */
+export const LABEL_CHAR_PX = 7.9;
+export const LABEL_LINE_H = 18;
 const DEFAULT_OFFSET: [number, number] = [14, -12];
 
 /** How many labels a screen of this size carries: about one per 24,000 px², 6 to 36. */

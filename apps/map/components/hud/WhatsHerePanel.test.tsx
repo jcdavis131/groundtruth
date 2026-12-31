@@ -24,6 +24,17 @@ describe("the boundaries of a place", () => {
     expect(renderToStaticMarkup(<WhatsHerePanel />)).toMatch(/<button type="button" class="[^"]*min-h-11[^"]*">.{0,900}Show these boundaries<\/button>/);
   });
 
+  it("stand under the facts about the place, and nothing there is set smaller than 11 px", () => {
+    const place = { loading: false, data: [{ kind: "city or town", name: "Austin city" }, { kind: "county", name: "Travis County" }] };
+    Object.assign(first, { pick: { lat: 30.2672, lon: -97.7431, seq: 1, parts: { place } } });
+    const html = renderToStaticMarkup(<WhatsHerePanel />);
+    expect(html).not.toMatch(/text-\[(8\.5|9|10)px\]/);
+    const [fact, source, action] = ["Austin city", "Census TIGERweb", "Fly here"].map((text) => html.indexOf(text));
+    expect(fact).toBeGreaterThan(-1);
+    expect(source).toBeGreaterThan(fact);
+    expect(action).toBeGreaterThan(source);
+  });
+
   it("open for the point that was asked about, stay with it, and take the focus", () => {
     vi.useFakeTimers();
     const focus = vi.fn();

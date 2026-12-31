@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { labelBox, labelBudget, overlaps, placeLabels, type LabelCandidate } from "./labelBudget";
+import { LABEL_CHAR_PX, labelBox, labelBudget, overlaps, placeLabels, type LabelCandidate } from "./labelBudget";
 
 const c = (key: string, x: number, y: number, text: string, priority = 10, extra: Partial<LabelCandidate> = {}): LabelCandidate => ({ key, x, y, text, priority, ...extra });
 
@@ -13,7 +13,7 @@ describe("label budget", () => {
   it("estimates a box from the text at the default offset", () => {
     const b = labelBox(c("a", 100, 100, "ABCDEFGHIJ"));
     expect(b.x).toBe(111);
-    expect(b.w).toBe(Math.ceil(10 * 6.7) + 6);
+    expect(b.w).toBe(Math.ceil(10 * LABEL_CHAR_PX) + 6);
     expect(b.y + b.h / 2).toBe(88);
   });
 

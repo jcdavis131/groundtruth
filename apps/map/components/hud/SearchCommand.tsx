@@ -48,7 +48,11 @@ import { askJevAboutPick } from "@/lib/jev/store";
 import { JEV_PLACE_TYPES } from "@/lib/jev/ask";
 import { DropCommandItem, DropPlaceItem } from "@/components/dropin/SearchItems";
 import { dropInFocus } from "@/lib/dropin/actions";
+import { useDesk } from "@/lib/desk/store";
+import { isMobileViewport } from "@/lib/hooks/useIsMobile";
+import { panelInSight } from "@/lib/mobile/store";
 import { useJevOn } from "./AskJevOverlay";
+import { expandSheet } from "./MapToolsMenu";
 
 /** A catalogue card ranked by meaning (/api/catalog?op=search). */
 export interface CardSearchHit {
@@ -87,6 +91,9 @@ export function layersNamed(q: string): LayerDefinition[] {
 
 /** A place or a command: on a phone each is a full touch target, as components/dropin/SearchItems.tsx has it. */
 const commandStyle = "font-mono text-[11px] max-md:min-h-11 pointer-coarse:min-h-11";
+
+/** Places whose middle stands for them: choosing one opens What's here for that point. A county or a state is too wide for one point. */
+const SETTLEMENTS = new Set(["city", "town", "village", "municipality"]);
 
 /** Rows shown in the By meaning and Collections groups. */
 const RECORD_ROWS = 8;
@@ -379,6 +386,12 @@ export default function SearchCommand() {
                 onSelect={() => {
                   trackResultOpen("place");
                   flyTo(h.lon, h.lat, { height: heightForPlace(h) });
+                  // The desk workspace hides the column this panel stands in.
+                  if (SETTLEMENTS.has(h.type) && useDesk.getState().mode !== "desk") {
+                    expandSheet(isMobileViewport());
+                    void openHere(h.lon, h.lat);
+                    panelInSight("here");
+                  }
                   close();
                 }}
                 className={commandStyle}
