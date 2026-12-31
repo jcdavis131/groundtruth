@@ -1,0 +1,6 @@
+---
+export function getStaticPaths() { return [{ params: { code: "TX" } }]; }
+const { code } = Astro.params;
+---
+<html lang="en"><head><meta charset="utf-8" /><title>{code} — arXivIQ</title></head>
+<body><main><h1>{code}</h1><p>Document prototype. Citation strings byte-preserved from snapshot contracts.</p></main></body></html>
