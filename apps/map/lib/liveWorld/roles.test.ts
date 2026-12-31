@@ -10,7 +10,9 @@ it("keeps a role and source descriptor for every registered and gated layer id",
   expect(inventory.map(({ id }) => id).sort()).toEqual(ids);
   for (const layer of LAYERS) {
     expect(inventory.find(({ id }) => id === layer.id), layer.id).toMatchObject({
-      role: ROLE_BY_LAYER[layer.id], cadenceMs: layer.updateIntervalMs, attribution: layer.attribution, status: "disabled",
+      role: ROLE_BY_LAYER[layer.id], cadenceMs: layer.updateIntervalMs, attribution: layer.attribution,
+      status: layer.simulated ? "excluded" : "disabled",
+      note: layer.simulated ? "Simulated fixture is excluded from public observations." : null,
     });
   }
   expect(inventory.find(({ id }) => id === "airquality")).toMatchObject({ status: "unavailable", count: null });

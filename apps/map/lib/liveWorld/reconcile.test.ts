@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { civicLoadedBox } from "@/lib/layers/civicBox";
-import type { FetchResult, LayerFeature, LayerId } from "@/lib/layers/types";
+import type { FetchContext, FetchResult, LayerFeature, LayerId } from "@/lib/layers/types";
+import { meshcoreFixtureLayer, meshtasticFixtureLayer } from "@/lib/layers/mesh";
 import { worldQueryView } from "./project";
 import { reconcileWorldLayer, type LayerPublication } from "./reconcile";
 import { worldLayerInventory } from "./roles";
@@ -162,5 +163,29 @@ describe("layer-specific world descriptors", () => {
     expect(fresh.flow?.cells).toContainEqual(expect.objectContaining({ eastMps: null, northMps: null }));
     expect(fresh.flow?.observedAt).toBe(now - 3_600_000);
     expect(JSON.stringify(fresh)).not.toContain("fixture-key");
+  });
+
+  it("keeps both simulated mesh fixtures excluded, never error-held, active, disabled or empty", async () => {
+    const ctx = { keys: {}, view: { lon: 0, lat: 0, height: 1, heading: 0, pitch: 0 }, now: 0, options: {} } as FetchContext;
+    for (const fixture of [meshtasticFixtureLayer, meshcoreFixtureLayer]) {
+      const frame = layer(fixture.id);
+      expect(frame).toMatchObject({
+        status: "excluded", count: null, objects: [],
+        note: "Simulated fixture is excluded from public observations.",
+      });
+      expect(frame.label).toContain("SIMULATED");
+      const result = await fixture.fetch(ctx);
+      expect(result.fetchedAt).toBe(0);
+      // Live-world active with the real fixture answer: no false timestamp error.
+      expect(reconcileWorldLayer(frame, publication(fixture.id, result), region, now).layer)
+        .toMatchObject({ status: "excluded", count: null, objects: [], fetchedAt: null });
+      // Disabled in the globe: still excluded, not disabled or error.
+      expect(reconcileWorldLayer(frame, publication(fixture.id, result, { enabled: false }), region, now).layer)
+        .toMatchObject({ status: "excluded", count: null, objects: [] });
+      // Empty answer: still excluded, not empty or error.
+      const empty = answer([], { source: result.source, fetchedAt: 0, note: result.note });
+      expect(reconcileWorldLayer(frame, publication(fixture.id, empty), region, now).layer)
+        .toMatchObject({ status: "excluded", count: null, objects: [] });
+    }
   });
 });
