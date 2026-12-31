@@ -90,6 +90,8 @@ export const ROLE_BY_LAYER = {
   wikiday: "context",
   windflow: "flow",
   oceanflow: "flow",
+  meshtastic: "actor",
+  meshcore: "actor",
 } as const satisfies Record<LayerId, WorldLayerRole>;
 
 type InventoryEntry = Pick<WorldLayerFrame, "id" | "label" | "role" | "status" | "attribution" | "estimate" | "cadenceMs" | "note">;
