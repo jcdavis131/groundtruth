@@ -6,7 +6,7 @@
 import { useEffect, useRef } from "react";
 import type * as CesiumNS from "cesium";
 import { loadCesium, setViewer } from "@/lib/globe/cesium";
-import { addBaseImagery, addNightLights, applyNightFade, attachNightFade, setGoogleTiles, setTerrain, terrainLogText } from "@/lib/globe/imagery";
+import { addBaseImagery, attachNightFade, setGoogleTiles, setNightLights, setTerrain, terrainLogText } from "@/lib/globe/imagery";
 import { allRenderers, getRenderer } from "@/lib/globe/registry";
 import type { PickId } from "@/lib/globe/renderer";
 import { cinematicTick, followTick } from "@/lib/globe/camera";
@@ -112,8 +112,7 @@ export default function CesiumGlobe() {
       viewer.clock.shouldAnimate = true;
 
       addBaseImagery(viewer);
-      const night = prefs.nightLights ? addNightLights(viewer) : null;
-      let nightLayer: CesiumNS.ImageryLayer | null = night;
+      let nightLayer: CesiumNS.ImageryLayer | null = setNightLights(viewer, null, prefs.nightLights);
 
       void setGoogleTiles(viewer, keys.GOOGLE_MAPS_API_KEY, prefs.googleTiles).then((r) => {
         if (r.active) useGlobe.getState().pushLog({ level: "info", text: "Google Photorealistic 3D Tiles online" });
@@ -497,14 +496,7 @@ export default function CesiumGlobe() {
           globe.showGroundAtmosphere = p.atmosphere;
         }
         if (p.nightLights !== q.nightLights) {
-          if (p.nightLights && !nightLayer) {
-            nightLayer = addNightLights(viewer);
-            applyNightFade(nightLayer, viewer);
-          }
-          else if (!p.nightLights && nightLayer) {
-            viewer.imageryLayers.remove(nightLayer, true);
-            nightLayer = null;
-          }
+          nightLayer = setNightLights(viewer, nightLayer, p.nightLights);
         }
         if (p.labels !== q.labels) {
           for (const r of allRenderers()) r.setLabelsEnabled(p.labels);

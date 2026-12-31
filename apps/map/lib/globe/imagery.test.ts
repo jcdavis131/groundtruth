@@ -15,6 +15,7 @@ import {
   addNightLights,
   applyNightFade,
   attachNightFade,
+  setNightLights,
   GIBS_BLACK_MARBLE_URL,
   heightAboveGround,
   nightLightsAlpha,
@@ -156,8 +157,10 @@ describe("night lights fade out close in", () => {
     expect(NIGHT_FADE_TO_M).toBe(12_000);
     expect(nightLightsAlpha(2_500)).toBe(0);
     expect(nightLightsAlpha(6_000)).toBe(0);
+    expect(nightLightsAlpha(5_000)).toBe(0);
     expect(nightLightsAlpha(9_000)).toBeCloseTo(0.5, 10);
     expect(nightLightsAlpha(12_000)).toBe(1);
+    expect(nightLightsAlpha(15_000)).toBe(1);
     expect(nightLightsAlpha(45_000_000)).toBe(1);
   });
 
@@ -201,9 +204,25 @@ describe("the height the fade reads is above the ground", () => {
     expect(nightLightsAlpha(heightAboveGround(fakeViewer(9_000, 3_000).v))).toBe(0);
   });
 
-  it("is the ellipsoid height where the globe reports no terrain yet (no terrain, or the tile not loaded)", () => {
+  it("is the ellipsoid height where the globe reports no terrain yet (undefined, or NaN)", () => {
     expect(heightAboveGround(fakeViewer(9_000, undefined).v)).toBe(9_000);
+    expect(heightAboveGround(fakeViewer(9_000, Number.NaN).v)).toBe(9_000);
     expect(heightAboveGround(fakeViewer(9_000, 0).v)).toBe(9_000);
+  });
+
+  it("holds the ground at sea level: bathymetry below 0 m does not raise the height", () => {
+    // Over the sea the terrain reads -4000 m; drawn, it sits at 0 m. A camera at 5 km is 5 km up.
+    expect(heightAboveGround(fakeViewer(5_000, -4_000).v)).toBe(5_000);
+    expect(nightLightsAlpha(heightAboveGround(fakeViewer(5_000, -4_000).v))).toBe(0);
+  });
+
+  it("hands the globe a fresh position, not the camera's own object", () => {
+    const { v } = fakeViewer(9_000, 3_000);
+    const seen: unknown[] = [];
+    (v.scene.globe as { getHeight: (c: unknown) => number }).getHeight = (c) => { seen.push(c); return 3_000; };
+    heightAboveGround(v);
+    expect(seen[0]).not.toBe(v.camera.positionCartographic);
+    expect(seen[0]).toEqual({ longitude: 0, latitude: 0, height: 9_000 });
   });
 });
 
@@ -244,23 +263,38 @@ describe("the fade wired to a real Cesium layer", () => {
     expect(layer.alpha).toBe(1); // the listener is gone: nothing writes it any more
   });
 
-  it("the settings toggle: a layer swapped in is the one faded, and no layer means no write", () => {
-    let current: { alpha: number } | null = null;
+  it("the settings toggle: setNightLights adds, fades, removes and re-adds the layer on a real collection", () => {
+    const imageryLayers = new Cesium.ImageryLayerCollection();
+    const viewer = { imageryLayers } as unknown as Cesium.Viewer;
+    addBaseImagery(viewer);
+    const base = imageryLayers.length;
     const { v, frame } = fakeViewer(2_500, 0);
-    const off = attachNightFade(v, () => current);
-    expect(() => frame()).not.toThrow(); // night lights off: nothing to fade
-    const first = nightLayerIn();
-    current = first;
-    frame();
-    expect(first.alpha).toBe(0);
-    current = null; // switched off, and the layer removed
-    const second = nightLayerIn(); // switched on again: a new layer
-    current = second;
+    const fakeOnCollection = { ...v, imageryLayers } as unknown as Cesium.Viewer;
+    expect(setNightLights(fakeOnCollection, null, false)).toBeNull();
+    expect(imageryLayers.length).toBe(base); // off and nothing on: no layer added
+
+    const on = setNightLights(fakeOnCollection, null, true);
+    expect(on).not.toBeNull();
+    expect(imageryLayers.length).toBe(base + 1);
+    expect(on!.alpha).toBe(0); // added and faded at once, at 2.5 km
+    expect(setNightLights(fakeOnCollection, on, true)).toBe(on); // already on: the same layer, not a second one
+    expect(imageryLayers.length).toBe(base + 1);
+
+    const off = setNightLights(fakeOnCollection, on, false);
+    expect(off).toBeNull();
+    expect(imageryLayers.length).toBe(base); // removed and destroyed
+
+    // the frame loop follows the layer that is on now
+    let current: { alpha: number } | null = null;
+    const stop = attachNightFade(v, () => current);
+    expect(() => frame()).not.toThrow(); // off: nothing to fade
+    const again = setNightLights(fakeOnCollection, null, true);
+    current = again;
     (v.camera.positionCartographic as { height: number }).height = 15_000;
     frame();
-    expect(second.alpha).toBe(1);
-    expect(first.alpha).toBe(0); // the old layer is not written any more
-    off();
+    expect(again!.alpha).toBe(1);
+    expect(on!.alpha).toBe(0); // the removed layer is not written any more
+    stop();
   });
 
   it("writes the alpha only when it changes", () => {

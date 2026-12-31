@@ -60,20 +60,43 @@ export type NightFadeViewer = {
 
 /**
  * Camera height above the ground under it. positionCartographic.height is above
- * the ellipsoid, so over high ground the grey would last too long. The terrain
- * height is read from the globe's loaded tiles; until that tile loads, or with
- * no terrain, the ground is taken as the ellipsoid (0 m), the old behaviour.
+ * the ellipsoid, so over high ground the grey would last too long. The ground is
+ * the terrain height the globe reports at the point under the camera (the nadir,
+ * not the view centre). It is held at sea level or above, as the terrain is drawn
+ * (terrarium's sea floor sits at 0 m), so the sea does not bring the layer in early.
+ * Where the globe reports no height yet (a tile not loaded, no terrain, or NaN),
+ * the ground is the ellipsoid, 0 m: the rule before this change.
  */
 export function heightAboveGround(viewer: NightFadeViewer): number {
   const c = viewer.camera.positionCartographic;
-  const ground = viewer.scene.globe.getHeight(c);
-  return c.height - (ground ?? 0);
+  // A fresh object: the globe is not handed the camera's own cached position.
+  const reported = viewer.scene.globe.getHeight({ longitude: c.longitude, latitude: c.latitude, height: c.height });
+  const ground = reported !== undefined && Number.isFinite(reported) ? Math.max(0, reported) : 0;
+  return c.height - ground;
 }
 
 /** Sets the layer's alpha for the camera now. Writes only when the value changes. */
 export function applyNightFade(layer: { alpha: number }, viewer: NightFadeViewer): void {
   const a = nightLightsAlpha(heightAboveGround(viewer));
   if (layer.alpha !== a) layer.alpha = a;
+}
+
+/**
+ * The settings toggle for the night-lights layer. `current` is the layer now on
+ * the globe (or null). Turning it on adds the layer and fades it at once; turning
+ * it off removes and destroys it. Returns the layer now on the globe.
+ */
+export function setNightLights(viewer: CesiumNS.Viewer, current: CesiumNS.ImageryLayer | null, on: boolean): CesiumNS.ImageryLayer | null {
+  if (on && !current) {
+    const layer = addNightLights(viewer);
+    applyNightFade(layer, viewer);
+    return layer;
+  }
+  if (!on && current) {
+    viewer.imageryLayers.remove(current, true);
+    return null;
+  }
+  return current;
 }
 
 /**
