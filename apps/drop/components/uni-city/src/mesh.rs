@@ -842,7 +842,8 @@ impl Builder<'_> {
     }
 
     /// `roof` is worked out here when the cell no longer has it.
-    fn building(&mut self, b: &Building, roof: Option<&Vec<[u32; 3]>>) {
+    /// One that is `open` below is a slab: its rim looks like its top, without windows and without a parapet.
+    fn building(&mut self, b: &Building, roof: Option<&Vec<[u32; 3]>>, open: bool) {
         let (seed, tall) = ((b.seed & 65535) as u16, (b.height * 10.0).round() as u16);
         let spare = if b.whole > b.height { (b.whole * 10.0).round() as u32 } else { 0 };
         let top = b.base + b.height;
@@ -851,12 +852,12 @@ impl Builder<'_> {
         for ring in &b.rings {
             let n = ring.len();
             let mut along = 0.0f32;
-            let bevel = b.height > PARAPET_FROM;
+            let bevel = b.height > PARAPET_FROM && !open;
             for i in 0..n {
                 let (p, q) = (ring[i], ring[(i + 1) % n]);
                 let d = [q[0] - p[0], q[1] - p[1]];
                 let len = d[0].hypot(d[1]);
-                let normal = pack([d[1], -d[0], 0.0], WALL);
+                let normal = pack([d[1], -d[0], 0.0], if open { ROOF } else { WALL });
                 let start = (along * 10.0).round().min(65535.0) as u16;
                 let at = |p: [f32; 2], u: f32, v: f32, normal: [i8; 4], len: u16| Vertex {
                     pos: [p[0], p[1], b.base + v],
@@ -910,10 +911,28 @@ impl Builder<'_> {
             self.mesh.indices.extend(roof.iter().flat_map(|t| [t[0], t[2], t[1]]).map(|k| first + k));
         }
     }
+    /// A post below a roof, from the ground or the bed of the water to its lower edge and of the same stuff.
+    fn post(&mut self, cell: &Cell, b: &Building, at: [f32; 2]) {
+        const HALF: f32 = 0.1;
+        let (seed, tall) = ((b.seed & 65535) as u16, (b.height * 10.0).round() as u16);
+        let ground = cell.ground(at[0], at[1]);
+        let (low, high) = (cell.water(at[0], at[1]).map_or(ground, |w| ground.min(w - BED)) - 0.3, b.base + b.from);
+        for [x, y] in [[0.0f32, -1.0f32], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]] {
+            let normal = pack([x, y, 0.0], ROOF);
+            let corner = |s: f32, z: f32| Vertex {
+                pos: [at[0] + (x - y * s) * HALF, at[1] + (y + x * s) * HALF, z],
+                uv: [s * HALF, z - b.base],
+                normal,
+                data: [seed, tall, 0, 0],
+                spare: 0,
+            };
+            self.mesh.quad([corner(-1.0, low), corner(1.0, low), corner(1.0, high), corner(-1.0, high)]);
+        }
+    }
 }
 
-/// The corner moved 0.25 m into the building, for the inner side of a parapet.
-fn inset(ring: &[[f32; 2]], i: usize) -> [f32; 2] {
+/// The corner moved 0.25 m into the building, for the inner side of a parapet or the post of a roof.
+pub(crate) fn inset(ring: &[[f32; 2]], i: usize) -> [f32; 2] {
     let n = ring.len();
     let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
     let inward = |p: [f32; 2], q: [f32; 2]| {
@@ -943,6 +962,7 @@ enum Stage {
     Paving(i8, usize),
     Slabs,
     Houses(usize),
+    Posts(usize),
     Whole,
 }
 /// Work in one step of the ground, in rows, of the streets, in pieces held against another, and of the houses, in corners:
@@ -1080,11 +1100,28 @@ impl Meshing {
             Stage::Houses(from) => {
                 let (mut k, mut corners) = (from, 0);
                 while k < cell.buildings.len() && corners < most {
-                    b.building(&cell.buildings[k], cell.roofs.get(k).filter(|_| cell.roofs.len() == cell.buildings.len()));
+                    let open = cell.posts.binary_search_by_key(&(k as u32), |p| p.0).is_ok();
+                    b.building(&cell.buildings[k], cell.roofs.get(k).filter(|_| cell.roofs.len() == cell.buildings.len()), open);
                     corners += 4 + cell.buildings[k].rings.iter().map(Vec::len).sum::<usize>();
                     k += 1;
                 }
-                if k < cell.buildings.len() { Stage::Houses(k) } else { Stage::Whole }
+                if k < cell.buildings.len() {
+                    Stage::Houses(k)
+                } else if cell.posts.is_empty() {
+                    Stage::Whole
+                } else {
+                    Stage::Posts(0)
+                }
+            }
+            Stage::Posts(from) => {
+                let (mut k, mut corners) = (from, 0);
+                while k < cell.posts.len() && corners < most {
+                    let (building, at) = &cell.posts[k];
+                    at.iter().for_each(|&at| b.post(cell, &cell.buildings[*building as usize], at));
+                    corners += 4 + 16 * at.len();
+                    k += 1;
+                }
+                if k < cell.posts.len() { Stage::Posts(k) } else { Stage::Whole }
             }
             Stage::Whole => Stage::Whole,
         };

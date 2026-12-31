@@ -894,3 +894,43 @@ fn whoever_hovers_in_the_fullest_place_there_may_be_is_led_out_of_it() {
     // Out of all four squares of 12 m, and from the one house until the wall is 1.2 m away.
     assert!((12.3..13.2).contains(&moved[0]) && (moved[1] - 0.7).abs() < 0.05, "{moved:?}");
 }
+
+/// A roof on posts, told without a lower edge: one lands, runs and drives below it as if it were not there.
+#[test]
+fn below_a_roof_on_posts_one_passes() {
+    let roof = |[w, s, e, n]: [f64; 4]| scene(&[([w, s, e, n], 0.0, 5.0)], As::Houses).replace(r#""fromM":0"#, r#""kind":"roof""#);
+    let open = scene(&[], As::Houses);
+    let run = |text: &str| {
+        let c = key().centre();
+        let mut d = Drop::open(c[0], c[1], 0.0, NOON).unwrap();
+        d.cell_add(key(), text.as_bytes(), None).unwrap();
+        let mut track = Vec::new();
+        for k in 0..1200 {
+            d.step(DT, if k > 420 { button::RUN } else { 0 }, if k > 420 { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0);
+            track.push(d.player().pos);
+        }
+        track
+    };
+    // Over the place where one lands, and on the way.
+    for at in [[-30.0, -20.0, 30.0, 20.0], [-30.0, 20.0, 30.0, 45.0]] {
+        assert!(roof(at).contains("roof"));
+        let track = run(&roof(at));
+        assert_eq!(track, run(&open), "{at:?}");
+        assert!(track[1199][1] > 50.0, "through and out again: {:?}", track[1199]);
+    }
+    let city = |text: &str| {
+        let mut city = City::default();
+        city.add(parse_cell(&mut frame(), key(), text.as_bytes(), None).unwrap());
+        city
+    };
+    let (below, free) = (city(&roof([-30.0, 5.0, 30.0, 45.0])), city(&open));
+    for kind in 0..4 {
+        let drive = |city: &City| {
+            let mut p = at_the_wheel(city, [8.0, -30.0], 0.0, kind);
+            for _ in 0..1200 { p.step(&Road(city, p.pos[2]), &Input { ahead: 0.6, ..Default::default() }, DT); }
+            p.pos
+        };
+        assert_eq!(drive(&below), drive(&free), "kind {kind}");
+        assert!(drive(&below)[1] > 60.0);
+    }
+}
