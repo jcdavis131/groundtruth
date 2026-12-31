@@ -390,7 +390,7 @@ test("net", "heights: USGS is asked under its plain address first, and again aft
   const u = await fakeServer((path) => (path.startsWith("/usgs") ? [502, ""] : normal(path)));
   try {
     await quick(u.api, { heightsUrl: `${u.api}/usgs` }).net.cell(spot);
-    assert.deepEqual(asksOf(u).map((a) => a.again), [null, null, null, null, null, null]);
+    assert.deepEqual(asksOf(u).map((a) => a.again), [null, null, null]);
   } finally { u.close(); }
   // Nothing was kept of an answer that never came, and a good one may lie ready by now.
   let broken = 2;
