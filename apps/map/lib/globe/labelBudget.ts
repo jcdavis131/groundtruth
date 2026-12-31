@@ -59,6 +59,15 @@ export const LABEL_INK = "#F4F1E8";
 export const LABEL_PLATE = { color: "#020305", alpha: 0.72 };
 const DEFAULT_OFFSET: [number, number] = [14, -12];
 
+/**
+ * Offset for the labels several layers set at one anchor: row 0 is the default
+ * place, each further row sits below it. The pitch clears a plate and the
+ * margin between labels, so all rows can show together.
+ */
+export function labelRow(row: number): [number, number] {
+  return [DEFAULT_OFFSET[0], DEFAULT_OFFSET[1] + row * (LABEL_LINE_H + 6)];
+}
+
 /** How many labels a screen of this size carries: about one per 24,000 px², 6 to 36. */
 export function labelBudget(width: number, height: number): number {
   return Math.max(6, Math.min(36, Math.round((width * height) / 24_000)));

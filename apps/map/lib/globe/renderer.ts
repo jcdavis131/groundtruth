@@ -17,6 +17,7 @@ import { getCesium } from "./cesium";
 import { getGlow, getIcon, iconKey, type IconKind } from "./icons";
 import { DEG, haversine } from "./geo";
 import { LABEL_INK, LABEL_PAD, LABEL_PLATE, LAYER_LABEL_PRIORITY } from "./labelBudget";
+import { fontWait } from "./labelFont";
 import { addOrdered, createTileLayer, inHeightGate, removeOrdered, type TileHealth, type TileSpec } from "./tiles";
 import type { LayerCollection, LayerFeature, LayerId } from "@/lib/layers/types";
 import type { WorldRegion } from "@/lib/liveWorld/contract";
@@ -156,6 +157,16 @@ function labelFontCss(): string {
   labelFont = `500 13px ${family ? `${family}, ` : ""}${fallback}`;
   return labelFont;
 }
+
+/** The wait for that font, shared by every layer; null once labels can be drawn. */
+let labelFontWait: Promise<void> | null | undefined;
+function awaitLabelFont(): Promise<void> | null {
+  if (labelFontWait === undefined) {
+    labelFontWait = fontWait(labelFontCss(), typeof document === "undefined" ? undefined : document.fonts);
+    void labelFontWait?.then(() => (labelFontWait = null));
+  }
+  return labelFontWait;
+}
 const MAX_HISTORY = 240;
 
 type ObservationTerrain = { terrain?: SceneTerrain; region?: WorldRegion; listeners: Set<() => void> };
@@ -226,6 +237,7 @@ export class LayerRenderer {
   /** Label keys the cross-layer budget let through; null = no budget applied yet. */
   private labelMask: Set<string> | null = null;
   private destroyed = false;
+  private awaitingFont = false;
 
   constructor(viewer: CesiumNS.Viewer, layer: LayerId, style: LayerStyle) {
     const C = getCesium();
@@ -741,6 +753,18 @@ export class LayerRenderer {
         this.labels.remove(item.label);
         item.label = undefined;
       }
+      return;
+    }
+    const wait = item.label ? null : awaitLabelFont();
+    if (wait) {
+      if (this.awaitingFont) return;
+      this.awaitingFont = true;
+      void wait.then(() => {
+        this.awaitingFont = false;
+        if (this.destroyed || this.viewer.isDestroyed()) return;
+        this.refreshLabels();
+        this.viewer.scene.requestRender();
+      });
       return;
     }
     const text = this.style.label!(item.feature);

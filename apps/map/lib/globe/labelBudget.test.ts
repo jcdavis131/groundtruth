@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { contrastRatio } from "@/lib/route-check/contrast";
+import { commerceStyle, realestateStyle } from "./economyStyles";
+import { spendingStyle } from "./financeStyles";
 import { LABEL_CHAR_PX, LABEL_INK, LABEL_PAD, LABEL_PLATE, labelBox, labelBudget, overlaps, placeLabels, type LabelCandidate } from "./labelBudget";
 
 const c = (key: string, x: number, y: number, text: string, priority = 10, extra: Partial<LabelCandidate> = {}): LabelCandidate => ({ key, x, y, text, priority, ...extra });
@@ -22,6 +24,12 @@ describe("label budget", () => {
     const { color, alpha } = LABEL_PLATE;
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
     expect(contrastRatio(LABEL_INK, `rgba(${r}, ${g}, ${b}, ${alpha})`, "#ffffff")).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("shows a county's home, jobs and spending labels together", () => {
+    const rows = Object.entries({ home: realestateStyle, jobs: commerceStyle, spending: spendingStyle });
+    const out = placeLabels(rows.map(([key, style]) => c(key, 500, 400, "Travis County, TX", 10, { offset: style.labelOffset })), { width: 1440, height: 900 });
+    expect([...out].sort()).toEqual(["home", "jobs", "spending"]);
   });
 
   it("keeps the higher priority of two colliding labels", () => {
