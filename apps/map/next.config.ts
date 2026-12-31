@@ -25,6 +25,10 @@ const nextConfig: NextConfig = {
       { source: "/santa", destination: "/?santa=1", permanent: false },
       { source: "/santa/index.html", destination: "/?santa=1", permanent: false },
       { source: "/drop", destination: PAGE_PATH, permanent: false },
+      // The UI calls it the Catalogue; the document lives at /catalog.
+      // Typed and shared British spellings land on the same record.
+      { source: "/catalogue", destination: "/catalog", permanent: false },
+      { source: "/catalogue/index.html", destination: "/catalog", permanent: false },
       ...breakwaterRedirects(process.env.BREAKWATER_ORIGIN),
     ];
   },
