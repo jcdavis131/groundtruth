@@ -381,7 +381,7 @@ test("net", "heights: an error of USGS that is kept on the way can be got past",
   }
 });
 test("net", "heights: where the site's route is a second way, it is asked before USGS is asked under a new address", async () => {
-  // A new address is slow to answer (12 to 19 s seen), and the route never meets a kept error: it keeps the time it had.
+  // A new address is slow to answer (12 to 19 s seen), and the route never meets a kept error: it has all its askings first.
   const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, refused] : normal(path)));
   try {
     const line = (url, options) => { if (url.includes("/terrain")) s.seen.push("asked the route"); return fetch(url, options); };
@@ -454,6 +454,46 @@ test("net", "heights: a later block asks its route before it asks USGS under a n
     await net.cell({ ...spot, lat: spot.lat + 0.009 });
     assert.deepEqual(asksOf(s).map((a) => a.again), [null, null, null]);
   } finally { s.close(); }
+});
+test("net", "heights: a turn under new addresses that gets nothing changes nothing for what comes after", async () => {
+  // The site's route is down. One block gets an error, and its new address does not answer in time.
+  const good = (path) => {
+    const [west, south, east, north] = new URL(path, "http://x").searchParams.get("bbox").split(",").map(Number);
+    return tiff((south + north) / 2, (west + east) / 2, (north - south) / 2, () => 7);
+  };
+  let bad = false;
+  const s = await fakeServer((path) => {
+    if (path.startsWith("/usgs")) return !bad ? [200, good(path)] : path.includes("again=") ? [200, "", {}, 5000] : [200, refused];
+    return path.includes("/terrain") ? [502, ""] : normal(path);
+  });
+  try {
+    const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 1600 });
+    assert.equal((await net.cell(spot)).about.ground, "usgs");
+    bad = true;
+    const stuck = await net.cell({ ...spot, lat: spot.lat + 0.009 });
+    assert.equal(stuck.about.heights, "failed");
+    assert.ok(asksOf(s).some((a) => a.again !== null), "a new address was asked");
+    assert.match(stuck.terrainNote, /502/, "it ends on the route's error, as without that turn");
+    bad = false;
+    s.seen.length = 0;
+    assert.equal((await net.cell({ ...spot, lat: spot.lat + 0.018 })).about.heights, "ready");
+    assert.deepEqual(asksOf(s).map((a) => a.again), [null], "USGS is not left alone for it");
+  } finally { s.close(); }
+});
+test("net", "heights: no turn under new addresses once USGS hangs or the time is up", async () => {
+  // The first turn gets error pictures, so a new address would be next. Then either USGS stops answering, or the route's last asking outlasts the time.
+  for (const hangs of ["usgs", "route"]) {
+    const s = await fakeServer((path, n) => {
+      if (path.startsWith("/usgs")) return hangs === "usgs" && n > 3 ? [200, "", {}, 5000] : [200, refused];
+      if (!path.includes("/terrain")) return normal(path);
+      return [502, "", {}, hangs === "route" && n > 1 ? 5000 : 0];
+    });
+    try {
+      const got = await quick(s.api, { heightsUrl: `${s.api}/usgs`, heightsMs: 1600 }).net.cell(spot);
+      assert.equal(got.about.ground, "tiles", hangs);
+      assert.deepEqual([...new Set(asksOf(s).map((a) => a.again))], [null], hangs);
+    } finally { s.close(); }
+  }
 });
 test("net", "heights: the block after a kept error is asked under its plain address", async () => {
   const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, path.includes("again=") ? tiff(abroad.lat, abroad.lon, reach, () => 7) : refused] : normal(path)));

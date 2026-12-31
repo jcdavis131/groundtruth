@@ -495,7 +495,8 @@ export function createNet({
         both.signal.addEventListener("abort", end, { once: true });
         const bell = setTimeout(() => turn.abort(new NetError("timeout", "USGS took too long to answer.")), visitGround.source ? within * 0.4 : within * 0.75);
         try { return await usgs(turn.signal); } catch (error) {
-          if (error instanceof NetError && error.kind === "timeout" && !both.signal.aborted) usgsHangs = now() + 60_000;
+          // Not for a new address, which is slow by nature.
+          if (error instanceof NetError && error.kind === "timeout" && !both.signal.aborted && !renew) usgsHangs = now() + 60_000;
           throw error;
         } finally {
           clearTimeout(bell);
@@ -516,10 +517,14 @@ export function createNet({
         }
         if (covered) {
           try { return await site(now() < usgsHangs ? 3 : 1); } catch (error) {
-            // Everything that can answer under the plain address has been asked. After an answer that was no use there is still one turn under new ones.
+            // Everything that can answer under the plain address has been asked. After an answer that was no use there is still one turn under new ones. It
+            // may only turn the failure into heights: if it gets none, the block ends on the route's error, as it would have without it.
             if (!(error instanceof NetError) || both.signal.aborted || !again || now() < usgsHangs) throw error;
             renew = true;
-            return direct();
+            try { return await direct(); } catch (last) {
+              if (!(last instanceof NetError) || signal.aborted) throw last;
+              throw error;
+            }
           }
         }
         if (now() < usgsHangs) throw new NetError("timeout", "USGS took too long to answer.");
