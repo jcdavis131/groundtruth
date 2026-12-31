@@ -21,7 +21,8 @@ describe("mesh fixture layers", () => {
     for (const layer of [meshtasticFixtureLayer, meshcoreFixtureLayer]) {
       const result = await layer.fetch(ctx);
       expect(result.source).toContain("FIXTURE");
-      expect(result.note).toContain("not live");
+      expect(result.note).toContain("not live; opt-in fixture");
+      expect(result.note).not.toContain("not offered");
       expect(result.collection.features.length).toBeGreaterThan(0);
       for (const feature of result.collection.features) {
         expect(feature.properties.simulated).toBe(true);

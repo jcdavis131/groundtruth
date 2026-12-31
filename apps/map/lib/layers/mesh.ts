@@ -59,7 +59,7 @@ function fixtureResult(
     collection: { type: "FeatureCollection", features },
     source: FIXTURE_SOURCE,
     fetchedAt: 0,
-    note: `${nodes.length} synthetic fixture nodes · ${protocol} · not live, not offered`,
+    note: `${nodes.length} synthetic fixture nodes · ${protocol} · not live; opt-in fixture`,
   };
 }
 
