@@ -194,7 +194,7 @@ export default function WhatsHerePanel() {
                     useGlobe.getState().select({ layer, id: f.properties.id }, f);
                     flyToSelection({ layer, id: f.properties.id });
                   }}
-                  className="flex w-full items-baseline gap-1.5 text-left text-[12px] hover:text-primary"
+                  className="flex min-h-11 w-full items-center gap-1.5 text-left text-[12px] hover:text-primary md:min-h-8"
                 >
                   <span className="inline-block size-1.5 shrink-0 rounded-full" style={{ background: LAYER_BY_ID[layer]?.color }} aria-hidden />
                   <span className="truncate text-foreground/85">{f.properties.name}</span>
