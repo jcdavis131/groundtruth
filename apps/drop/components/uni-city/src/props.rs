@@ -1,6 +1,7 @@
 //! Trees, traffic signals and lamps: where they stand, how big they are, and which signals belong together.
 use crate::cover::COVER;
 use crate::index::{Bins, F2, closest, dist2};
+use crate::mesh::inset;
 use crate::poly::{P2, inside};
 use crate::region::DRY;
 use crate::streets::Way;
@@ -347,6 +348,68 @@ pub(crate) fn trees(site: &Site, key: CellKey, mapped: &[RawTree], cover: Option
         notes.push(format!("{} trees in mapped woods are invented.", grown.len()));
     }
     out.extend(grown.into_iter().map(|(_, at, seed)| tree(at, seed, None, None, 0, lat, true)));
+    out
+}
+
+/// Where the posts of a roof stand: at the corners of its outline, and between them where these are far apart. None stands in a carriageway,
+/// nor where a house or a post that has already `stood` there carries the roof. A landing stage has its posts in the water.
+pub(crate) fn posts(site: &Site, ring: &[F2], stood: &mut HashMap<[i32; 2], Vec<F2>>) -> Vec<F2> {
+    /// Metres from one post to the next, more on an outline that would have too many of them.
+    const APART: f32 = 8.0;
+    const MOST: f32 = 64.0;
+    /// Closer to the post of another roof there is none. Of the corners of something round, those that come sooner after another have
+    /// none either: so there are never more than four times as many.
+    const LEAST: f32 = 1.0;
+    let n = ring.len();
+    let cell = |p: F2| p.map(|v| (v / LEAST).floor() as i32);
+    let side = |i: usize| {
+        let (a, b) = (ring[i % n], ring[(i + 1) % n]);
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6);
+        ([(b[0] - a[0]) / l, (b[1] - a[1]) / l], l)
+    };
+    // More than 20 degrees.
+    let turns = |i: &usize| {
+        let (a, b) = (side(i + n - 1).0, side(*i).0);
+        a[0] * b[0] + a[1] * b[1] < 0.94
+    };
+    let mut corners: Vec<usize> = (0..n).filter(turns).collect();
+    if corners.is_empty() {
+        corners.push(0);
+    }
+    let around = (0..n).map(|i| side(i).1).sum::<f32>();
+    let (apart, least) = (APART.max(around / MOST), LEAST.max(around / (4.0 * MOST)));
+    let whole = [ring.to_vec()];
+    let (mut out, mut start, mut last) = (Vec::new(), 0.0, f32::MIN);
+    for (j, &from) in corners.iter().enumerate() {
+        let to = corners.get(j + 1).map_or(corners[0] + n, |&c| c);
+        let long = (from..to).map(|i| side(i).1).sum::<f32>();
+        let count = (long / apart).ceil().max(1.0);
+        let (mut i, mut before) = (from, 0.0);
+        for k in 0..count as usize {
+            let at = long * k as f32 / count;
+            if start + at - last < least || last >= 0.0 && around - start - at < least {
+                continue;
+            }
+            last = start + at;
+            while i + 1 < to && before + side(i).1 < at {
+                before += side(i).1;
+                i += 1;
+            }
+            let (d, a) = (side(i).0, ring[i % n]);
+            let p = if k == 0 { inset(ring, from % n) } else { [a[0] + d[0] * (at - before) - d[1] * 0.25, a[1] + d[1] * (at - before) + d[0] * 0.25] };
+            let clear = || !site.built(p, 0.4) && site.street(p).is_none_or(|s| s.0 < -0.3);
+            let place = cell(p);
+            let taken = || {
+                let around = (0..9).filter_map(|k| stood.get(&[place[0] + k % 3 - 1, place[1] + k / 3 - 1]));
+                around.flatten().any(|&q| dist2(p, q) < LEAST * LEAST)
+            };
+            if inside(&whole, p[0], p[1]) && !taken() && clear() {
+                out.push(p);
+            }
+        }
+        start += long;
+    }
+    out.iter().for_each(|&p| stood.entry(cell(p)).or_default().push(p));
     out
 }
 

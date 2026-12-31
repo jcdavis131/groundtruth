@@ -166,6 +166,8 @@ pub struct Cell {
     pub cover: Option<Vec<u8>>,
     /// Triangles of each building's roof, found while its outline was checked. Only the mesh needs them: a placed cell has none.
     pub(crate) roofs: Vec<Vec<[u32; 3]>>,
+    /// The roofs that one walks below, in the order of `buildings`: which of them, and where its posts stand. Like lamps these stop nobody.
+    pub posts: Vec<(u32, Vec<[f32; 2]>)>,
 }
 impl Cell {
     /// A flat cell with nothing on it.
@@ -186,6 +188,7 @@ impl Cell {
             crossings: Vec::new(),
             cover: None,
             roofs: Vec::new(),
+            posts: Vec::new(),
         }
     }
     /// How many buildings there are: one of several parts counts once.
