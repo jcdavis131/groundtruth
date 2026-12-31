@@ -26,13 +26,13 @@ function Part<T>({ title, who, state, children }: { title: string; who: string; 
     <section className="border-t border-border/60 px-3 py-1.5">
       <div className="hud-label">{title}</div>
       {state.loading ? (
-        <div className="text-[10px] text-muted-foreground">asking {who}…</div>
+        <div className="text-[12px] text-muted-foreground">asking {who}…</div>
       ) : state.error ? (
-        <div className="text-[10px] text-muted-foreground">{who} did not answer: {state.error.slice(0, 80)}</div>
+        <div className="text-[12px] text-muted-foreground">{who} did not answer: {state.error.slice(0, 80)}</div>
       ) : (
         children(state.data as T)
       )}
-      <div className="text-[8.5px] text-muted-foreground/70">{who}</div>
+      <div className="text-[11px] text-muted-foreground">{who}</div>
     </section>
   );
 }
@@ -70,21 +70,38 @@ export default function WhatsHerePanel() {
             What&apos;s here
           </div>
           <div className="hud-display truncate text-[15px] font-semibold leading-tight text-foreground">{formatLatLon(pick.lat, pick.lon)}</div>
-          <div className="text-[9px] text-muted-foreground">Each line is asked of its own source; one that did not answer says so.</div>
+          <div className="text-[11px] text-muted-foreground">Each line is asked of its own source; one that did not answer says so.</div>
         </div>
-        <button type="button" onClick={closeHere} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Close what's here">
+        <button type="button" onClick={closeHere} className="inline-flex size-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Close what's here">
           <X className="size-3.5" />
         </button>
       </div>
 
-      <div className="flex gap-1 px-3 py-2">
-        <button type="button" onClick={() => go()} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary">
+      <Part title="Place" who="Census TIGERweb, USGS WBD, NWS, Natural Earth (the constructs stack)" state={pick.parts.place as HereState<Array<{ kind: string; name: string; code?: string }>> | undefined}>
+        {(lines) =>
+          lines?.length ? (
+            <ul>
+              {lines.map((l) => (
+                <li key={`${l.kind}:${l.name}`} className="text-[12px] leading-snug">
+                  <span className="text-muted-foreground">{l.kind}</span> <span className="text-foreground/90">{l.name}</span>
+                  {l.code && <span className="text-muted-foreground"> · {l.code}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="text-[12px] text-muted-foreground">no construct answered for this point</div>
+          )
+        }
+      </Part>
+
+      <div className="flex flex-wrap gap-1 px-3 py-2">
+        <button type="button" onClick={() => go()} className="flex flex-1 min-h-11 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[12px] text-foreground/80 hover:bg-accent hover:text-primary">
           <Crosshair className="size-3" /> Fly here
         </button>
-        <button type="button" onClick={() => go("water")} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary">
+        <button type="button" onClick={() => go("water")} className="flex flex-1 min-h-11 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[12px] text-foreground/80 hover:bg-accent hover:text-primary">
           <Droplets className="size-3" /> Water report
         </button>
-        <button type="button" onClick={() => go("market")} className="flex flex-1 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary">
+        <button type="button" onClick={() => go("market")} className="flex flex-1 min-h-11 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[12px] text-foreground/80 hover:bg-accent hover:text-primary">
           <Landmark className="size-3" /> Market report
         </button>
       </div>
@@ -112,39 +129,22 @@ export default function WhatsHerePanel() {
           <button
             type="button"
             onClick={() => void askJevAboutPoint(pick.lon, pick.lat)}
-            className="flex w-full items-center justify-center gap-1 border border-border px-1.5 py-1 text-[9px] text-foreground/80 hover:bg-accent hover:text-primary"
+            className="flex w-full min-h-11 items-center justify-center gap-1 border border-border px-1.5 py-1 text-[12px] text-foreground/80 hover:bg-accent hover:text-primary"
           >
             <MessageCircleQuestionMark className="size-3" /> Ask Jev about this place
           </button>
         </div>
       )}
 
-      <Part title="Place" who="Census TIGERweb, USGS WBD, NWS, Natural Earth (the constructs stack)" state={pick.parts.place as HereState<Array<{ kind: string; name: string; code?: string }>> | undefined}>
-        {(lines) =>
-          lines?.length ? (
-            <ul>
-              {lines.map((l) => (
-                <li key={`${l.kind}:${l.name}`} className="text-[10px] leading-snug">
-                  <span className="text-muted-foreground">{l.kind}</span> <span className="text-foreground/90">{l.name}</span>
-                  {l.code && <span className="text-muted-foreground"> · {l.code}</span>}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="text-[10px] text-muted-foreground">no construct answered for this point</div>
-          )
-        }
-      </Part>
-
       <Part title="Ground elevation" who="USGS 3DEP Elevation Point Query Service" state={pick.parts.elevation as HereState<{ metres?: number; resolutionM?: number; note?: string }> | undefined}>
         {(e) =>
           e?.metres != null ? (
-            <div className="text-[11px] tabular-nums text-foreground">
+            <div className="text-[12px] tabular-nums text-foreground">
               {e.metres.toFixed(1)} m · {(e.metres / 0.3048).toFixed(0)} ft
-              {e.resolutionM != null && <span className="text-[9px] text-muted-foreground"> · source DEM {e.resolutionM} m</span>}
+              {e.resolutionM != null && <span className="text-[11px] text-muted-foreground"> · source DEM {e.resolutionM} m</span>}
             </div>
           ) : (
-            <div className="text-[10px] text-muted-foreground">no 3DEP value here (it covers the United States)</div>
+            <div className="text-[12px] text-muted-foreground">no 3DEP value here (it covers the United States)</div>
           )
         }
       </Part>
@@ -152,9 +152,9 @@ export default function WhatsHerePanel() {
       <Part title="Geology" who="Macrostrat (CC BY 4.0) and the map it cites" state={pick.parts.geology as HereState<GeologyAnswer> | undefined}>
         {(g) => {
           const u = g?.units?.[0];
-          if (!u) return <div className="text-[10px] text-muted-foreground">no mapped unit in Macrostrat&apos;s compilation</div>;
+          if (!u) return <div className="text-[12px] text-muted-foreground">no mapped unit in Macrostrat&apos;s compilation</div>;
           return (
-            <div className="text-[10px] leading-snug">
+            <div className="text-[12px] leading-snug">
               <div className="text-foreground/90">{u.name ?? "not named on this map"}</div>
               {u.age && (
                 <div className="text-muted-foreground">
@@ -163,7 +163,7 @@ export default function WhatsHerePanel() {
                 </div>
               )}
               {u.lith && <div className="text-muted-foreground">{u.lith}</div>}
-              {u.source && <div className="text-[9px] text-muted-foreground/80">map: {u.source}</div>}
+              {u.source && <div className="text-[11px] text-muted-foreground">map: {u.source}</div>}
             </div>
           );
         }}
@@ -172,12 +172,12 @@ export default function WhatsHerePanel() {
       <Part title="Public Land Survey" who="BLM National PLSS (CadNSDI)" state={pick.parts.survey as HereState<SurveyAnswer | null> | undefined}>
         {(s) =>
           s ? (
-            <div className="text-[11px] text-foreground">
+            <div className="text-[12px] text-foreground">
               {[s.section ? `S${s.section}` : null, s.township, s.range].filter(Boolean).join(" ")}
-              {s.meridian && <span className="text-[9px] text-muted-foreground"> · {s.meridian}{s.state ? ` (${s.state})` : ""}</span>}
+              {s.meridian && <span className="text-[11px] text-muted-foreground"> · {s.meridian}{s.state ? ` (${s.state})` : ""}</span>}
             </div>
           ) : (
-            <div className="text-[10px] text-muted-foreground">not in a PLSS township (Texas and the original colonies were never surveyed into them)</div>
+            <div className="text-[12px] text-muted-foreground">not in a PLSS township (Texas and the original colonies were never surveyed into them)</div>
           )
         }
       </Part>
@@ -194,7 +194,7 @@ export default function WhatsHerePanel() {
                     useGlobe.getState().select({ layer, id: f.properties.id }, f);
                     flyToSelection({ layer, id: f.properties.id });
                   }}
-                  className="flex w-full items-baseline gap-1.5 text-left text-[10px] hover:text-primary"
+                  className="flex w-full items-baseline gap-1.5 text-left text-[12px] hover:text-primary"
                 >
                   <span className="inline-block size-1.5 shrink-0 rounded-full" style={{ background: LAYER_BY_ID[layer]?.color }} aria-hidden />
                   <span className="truncate text-foreground/85">{f.properties.name}</span>
@@ -204,7 +204,7 @@ export default function WhatsHerePanel() {
             ))}
           </ul>
         ) : (
-          <div className="text-[10px] text-muted-foreground">nothing loaded within 50 km; switch layers on to see what is near</div>
+          <div className="text-[12px] text-muted-foreground">nothing loaded within 50 km; switch layers on to see what is near</div>
         )}
       </section>
     </div>

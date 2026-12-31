@@ -13,7 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerRenderer, unregisterRenderer } from "@/lib/globe/registry";
 import { flyTo } from "@/lib/globe/camera";
 import { useGlobe } from "@/lib/store/globe";
+import { useDesk } from "@/lib/desk/store";
+import { isMobileViewport } from "@/lib/hooks/useIsMobile";
 import { LAYERS } from "@/lib/layers";
+import { panelInSight } from "@/lib/mobile/store";
+import { openHere } from "@/lib/whatshere/here";
 import SearchCommand, { layersNamed, type GeocodeHit } from "./SearchCommand";
 
 interface Row {
@@ -66,6 +70,10 @@ vi.mock("@/components/ui/dialog", () => {
   };
 });
 vi.mock("@/lib/globe/camera", async (load) => ({ ...(await load<typeof import("@/lib/globe/camera")>()), flyTo: vi.fn() }));
+// What a chosen city opens: the stand-in window has no matchMedia or animation frame, and the stand-in fetch refuses the record's addresses.
+vi.mock("@/lib/whatshere/here", async (load) => ({ ...(await load<typeof import("@/lib/whatshere/here")>()), openHere: vi.fn() }));
+vi.mock("@/lib/mobile/store", async (load) => ({ ...(await load<typeof import("@/lib/mobile/store")>()), panelInSight: vi.fn() }));
+vi.mock("@/lib/hooks/useIsMobile", async (load) => ({ ...(await load<typeof import("@/lib/hooks/useIsMobile")>()), isMobileViewport: vi.fn(() => false) }));
 
 /** The least an element needs to be for React to mount into it and set text on it. */
 function fakeElement(tag: string, doc: object) {
@@ -85,7 +93,7 @@ let highlighted: string | undefined;
 let asked: Array<{ q: string; signal: AbortSignal; answer: (hits: GeocodeHit[]) => Promise<void> }>;
 let catalogAsked: string[];
 
-const hit = (name: string): GeocodeHit => ({ name, lat: 30.27, lon: -97.74, type: "city" });
+const hit = (name: string, type = "city"): GeocodeHit => ({ name, lat: 30.27, lon: -97.74, type });
 const json = (data: unknown) => new Response(JSON.stringify({ data }));
 const rows = () => ui.rows as Row[];
 const label = (r: Row) => renderToStaticMarkup(<>{r.children}</>).replace(/<[^>]*>/g, "");
@@ -153,7 +161,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => useGlobe.getState().setSearchOpen(false));
   await act(async () => root.unmount());
-  vi.mocked(flyTo).mockClear();
+  for (const mock of [flyTo, openHere, panelInSight, isMobileViewport]) vi.mocked(mock).mockClear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -287,6 +295,40 @@ describe("place search in the palette", () => {
     } finally {
       unregisterRenderer("aircraft");
     }
+  });
+});
+
+describe("a chosen place", () => {
+  const mode = useDesk.getState().mode;
+  afterEach(() => useDesk.setState({ mode }));
+
+  async function choose(type: string) {
+    await open();
+    await setText("austin");
+    await enter();
+    await asked[0].answer([hit("Austin, Texas", type)]);
+    await act(async () => rows().find((r) => r.value.startsWith("place:0:"))!.onSelect());
+    expect(flyTo).toHaveBeenCalledTimes(1);
+    expect(useGlobe.getState().searchOpen).toBe(false);
+  }
+
+  it.each(["city", "town", "village", "municipality"])("a %s opens its record, in sight", async (type) => {
+    await choose(type);
+    expect(vi.mocked(openHere).mock.calls).toEqual([[-97.74, 30.27]]);
+    expect(vi.mocked(panelInSight).mock.calls).toEqual([["here"]]);
+  });
+
+  it("a county is flown to, with no record of its middle", async () => {
+    await choose("county");
+    expect(openHere).not.toHaveBeenCalled();
+    expect(panelInSight).not.toHaveBeenCalled();
+  });
+
+  it("in the desk workspace a city is flown to only", async () => {
+    useDesk.setState({ mode: "desk" });
+    await choose("city");
+    expect(openHere).not.toHaveBeenCalled();
+    expect(panelInSight).not.toHaveBeenCalled();
   });
 });
 

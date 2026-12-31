@@ -140,6 +140,9 @@ function cssColor(hex: string, alpha?: number): CesiumNS.Color {
   return c;
 }
 
+/** One light ink for every label: a layer's own color cannot be read over land and sea. Points, icons and lines keep it. */
+const LABEL_INK = "#F4F1E8";
+
 /**
  * Globe labels are set in the HUD's own text face. next/font serves Geist Mono
  * under a generated family name, so read it from the CSS variable the layout
@@ -153,7 +156,7 @@ function labelFontCss(): string {
   if (typeof document !== "undefined") {
     family = getComputedStyle(document.documentElement).getPropertyValue("--font-geist-mono").trim();
   }
-  labelFont = `500 11px ${family ? `${family}, ` : ""}${fallback}`;
+  labelFont = `500 13px ${family ? `${family}, ` : ""}${fallback}`;
   return labelFont;
 }
 const MAX_HISTORY = 240;
@@ -749,7 +752,7 @@ export class LayerRenderer {
         text,
         position: item.pos ?? new C.Cartesian3(),
         font: labelFontCss(),
-        fillColor: cssColor(item.color),
+        fillColor: cssColor(LABEL_INK),
         outlineColor: cssColor("#020305", 0.92),
         outlineWidth: 3,
         style: C.LabelStyle.FILL_AND_OUTLINE,
@@ -763,7 +766,7 @@ export class LayerRenderer {
       if (item.pos) item.label.position = item.pos;
     } else {
       item.label.text = text;
-      item.label.fillColor = cssColor(item.color);
+      item.label.fillColor = cssColor(LABEL_INK);
     }
   }
 
