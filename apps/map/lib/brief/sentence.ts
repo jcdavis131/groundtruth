@@ -73,6 +73,20 @@ export function metricCopy(metric: string): MetricCopy {
   return COPY[metric] ?? { noun: metric, unit: "count", source: "the published table" };
 }
 
+/**
+ * The noun for a figure that is itself ranked or named on its own. A change
+ * shares its noun with the level it changes, and "average weekly wage in the
+ * bottom 7%" is false where it is the wage's growth that ranks there.
+ */
+export function rankedNoun(metric: string): string {
+  const { noun } = metricCopy(metric);
+  if (!Object.hasOwn(COPY, metric)) return noun;
+  if (metric.endsWith(".y5Pct")) return `five-year ${noun} growth`;
+  if (metric.endsWith(".momPct")) return `one-month ${noun} growth`;
+  if (metric.endsWith(".yoyPct") || metric.includes(".yoy.")) return `one-year ${noun} growth`;
+  return noun;
+}
+
 /** A metric's value at its own scale. */
 export function formatValue(v: number | null | undefined, unit: Unit): string {
   switch (unit) {
@@ -178,8 +192,8 @@ export function thresholdSentence(t: PlaceThreshold, value: number, name: string
         peer == null
           ? `${possessive(name)} ${c.noun} is ${formatValue(value, c.unit)}`
           : peer.rank != null
-            ? `${possessive(name)} ${c.noun} of ${formatValue(value, c.unit)} ranks ${countOf(peer.rank, peer.n)} ${peer.cohortLabel}`
-            : `${possessive(name)} ${c.noun} of ${formatValue(value, c.unit)} scores ${num(peer.pct, 0)} on the 0-to-100 scale across ${peer.cohortLabel}`;
+            ? `${possessive(name)} ${rankedNoun(t.metric)} of ${formatValue(value, c.unit)} ranks ${countOf(peer.rank, peer.n)} ${peer.cohortLabel}`
+            : `${possessive(name)} ${rankedNoun(t.metric)} of ${formatValue(value, c.unit)} scores ${num(peer.pct, 0)} on the 0-to-100 scale across ${peer.cohortLabel}`;
       break;
   }
   return `${subject}, ${level}: ${t.label} (${t.citation}).`;
@@ -190,9 +204,9 @@ export function rankSentence(metric: string, p: PeerStat, name: string): string 
   const c = metricCopy(metric);
   const value = formatValue(p.value, c.unit);
   if (p.rank == null || p.n < 1) {
-    return `${possessive(name)} ${c.noun} of ${value} carries no rank, because ${p.reason ?? `fewer than the minimum number of ${p.cohortLabel} published it`}.`;
+    return `${possessive(name)} ${rankedNoun(metric)} of ${value} carries no rank, because ${p.reason ?? `fewer than the minimum number of ${p.cohortLabel} published it`}.`;
   }
-  return `${possessive(name)} ${c.noun} of ${value} ranks ${countOf(p.rank, p.n)} ${p.cohortLabel}, against a median of ${formatValue(p.median, c.unit)}.`;
+  return `${possessive(name)} ${rankedNoun(metric)} of ${value} ranks ${countOf(p.rank, p.n)} ${p.cohortLabel}, against a median of ${formatValue(p.median, c.unit)}.`;
 }
 
 const SUPPRESSED_NOUN: Record<string, string> = {

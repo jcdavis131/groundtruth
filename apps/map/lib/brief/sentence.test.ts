@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PeerStat } from "@/lib/places/percentiles";
 import { PLACE_THRESHOLDS, type PlaceThreshold } from "./thresholds";
-import { digestSentence, metricCopy, moveSentence, rankSentence, releaseSentence, suppressedSentence, thresholdSentence } from "./sentence";
+import { digestSentence, metricCopy, moveSentence, rankedNoun, rankSentence, releaseSentence, suppressedSentence, thresholdSentence } from "./sentence";
 import { METRO_METRICS } from "@/lib/places/percentiles";
 import { fieldsFor } from "@/lib/screener/fields";
 
@@ -108,7 +108,21 @@ describe("thresholdSentence", () => {
   });
 });
 
+describe("rankedNoun", () => {
+  it("names a change as growth and leaves a level alone", () => {
+    expect(rankedNoun("jobs.yoy.avgWeeklyWage")).toBe("one-year average weekly wage growth");
+    expect(rankedNoun("home.y5Pct")).toBe("five-year typical home value growth");
+    expect(rankedNoun("rent.momPct")).toBe("one-month typical asking rent growth");
+    expect(rankedNoun("jobs.avgWeeklyWage")).toBe("average weekly wage");
+  });
+});
+
 describe("rankSentence", () => {
+  it("does not say a wage ranks where only its growth does", () => {
+    const s = rankSentence("jobs.yoy.avgWeeklyWage", peer({ value: 2.7, rank: 49, n: 52 }), "Minnesota");
+    expect(s).toContain("Minnesota's one-year average weekly wage growth of +2.7% ranks");
+  });
+
   it("prints the value, the position, the cohort size and the median", () => {
     const s = rankSentence("priceToRent", peer(), "Travis County, TX");
     isOneSentence(s);
