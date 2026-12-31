@@ -485,9 +485,7 @@ export function createNet({
     };
     const place = { lat, lon, radius };
     return limited(signal, within, async (both) => {
-      // Whether a kept error of USGS may be passed by under a new address: not while the site's route is still to be asked.
-      let again = 0, renew = !covered;
-      const site = (tries) => { renew = true; return ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries }); };
+      const site = (tries) => ask(`${api}/api/world/terrain?${query}`, { step: "heights", key, signal: both.signal, through: heightGate, read, tries });
       // One turn at USGS, queue, waits and tries together, leaves the site's route some of the time. One that hangs is left alone for a minute.
       // Where there is no second way, USGS has all of the time, and is asked again at the next try.
       const direct = async () => {
@@ -505,8 +503,9 @@ export function createNet({
         }
       };
       // USGS sends its errors like pictures, with status 200 and good for twelve hours, and both the browser and its CDN keep them by their address. So after
-      // an answer that was no use, and only then, the address is a new one each time. Where the site's route is a second way it is asked first, under the
-      // plain address until then: a new one is slow to answer, the route never meets a kept error, and it keeps the time it had.
+      // an answer that was no use, and only then, the address is a new one each time. Where the site's route is a second way, only after its last asking: a
+      // new address is slow to answer, and the route never meets a kept error.
+      let again = 0, renew = !covered;
       const failed = ({ kind }) => { if (again || kind === "bad-reply") again = Math.max(now(), again + 1); };
       const usgs = (signal) => ask(() => heightsAddress(heightsUrl, place, renew ? again : 0), { failed, step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: covered ? 15_000 : heightsMs * 0.6 });
       const either = async () => {
@@ -515,7 +514,14 @@ export function createNet({
           if (now() < usgsHangs) break;
           try { return await way(); } catch (error) { if (!(error instanceof NetError) || both.signal.aborted) throw error; }
         }
-        if (covered) return site(now() < usgsHangs ? 3 : 1);
+        if (covered) {
+          try { return await site(now() < usgsHangs ? 3 : 1); } catch (error) {
+            // Everything that can answer under the plain address has been asked. After an answer that was no use there is still one turn under new ones.
+            if (!(error instanceof NetError) || both.signal.aborted || !again || now() < usgsHangs) throw error;
+            renew = true;
+            return direct();
+          }
+        }
         if (now() < usgsHangs) throw new NetError("timeout", "USGS took too long to answer.");
         return direct();
       };

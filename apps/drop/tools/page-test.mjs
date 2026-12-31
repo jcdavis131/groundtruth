@@ -363,8 +363,8 @@ const keeping = () => {
 const refused = '{"error":{"code":400,"extendedCode":-2147024809,"message":"Invalid or missing input parameters.","details":["The requested image exceeds the size limit."]}}';
 const abroad = { lat: 21.3069, lon: -157.8583, radius: 560 };
 const asksOf = (s) => s.seen.filter((p) => p.startsWith("/usgs")).map((p) => { const u = new URL(p, "http://x"), again = u.searchParams.get("again"); u.searchParams.delete("again"); return { place: u.search, again }; });
-test("net", "heights: an error of USGS that is kept on the way does not come back at the second try", async () => {
-  // Honolulu has no second way. In the lower 48 states the site's route is asked first, and here it answers 502.
+test("net", "heights: an error of USGS that is kept on the way can be got past", async () => {
+  // Honolulu has no second way. In the lower 48 states the site's route is asked to the last first, and here it answers 502.
   for (const at of [spot, abroad]) {
     let well = false;
     const s = await fakeServer((path) => { const now = well; if (path.startsWith("/usgs")) well = true; return path.startsWith("/usgs") ? [200, now ? tiff(at.lat, at.lon, reach, () => 7) : refused] : path.includes("/terrain") ? [502, ""] : normal(path); });
@@ -412,12 +412,47 @@ test("net", "heights: without a second way USGS is asked under its plain address
     assert.deepEqual(asksOf(t).map((a) => a.again), [null, null, null, null], "three tries, and the third one reached the server");
   } finally { t.close(); }
 });
-test("net", "heights: the second turn at USGS does not begin with the kept error again", async () => {
+test("net", "heights: USGS is asked under a new address once the site's route has had its last asking", async () => {
   const s = await fakeServer((path) => (path.startsWith("/usgs") ? [200, refused] : path.includes("/terrain") ? [502, ""] : normal(path)));
   try {
     await quick(s.api, { heightsUrl: `${s.api}/usgs` }).net.cell(spot);
     const asks = asksOf(s);
-    assert.deepEqual([asks.length, asks.filter((a) => a.again === null).length, new Set(asks.map((a) => a.again)).size], [6, 3, 4]);
+    assert.deepEqual([asks.length, asks.filter((a) => a.again === null).length, new Set(asks.map((a) => a.again)).size], [9, 6, 4]);
+  } finally { s.close(); }
+  // An error that says it is one brings no further turn.
+  const u = await fakeServer((path) => (path.startsWith("/usgs") || path.includes("/terrain") ? [502, ""] : normal(path)));
+  try {
+    await quick(u.api, { heightsUrl: `${u.api}/usgs` }).net.cell(spot);
+    assert.equal(asksOf(u).length, 6);
+  } finally { u.close(); }
+});
+test("net", "heights: a route that fails once still has its second asking in time", async () => {
+  // New addresses are slow: had USGS been asked under them first, the route's second asking would come too late.
+  let failed = false;
+  const s = await fakeServer((path) => {
+    if (path.startsWith("/usgs")) return [200, refused];
+    if (path.includes("/terrain") && !failed) { failed = true; return [502, ""]; }
+    return normal(path);
+  });
+  try {
+    assert.equal((await quick(s.api, { heightsUrl: `${s.api}/usgs` }).net.cell(spot)).about.ground, "usgs");
+    assert.deepEqual(asksOf(s).map((a) => a.again), [null, null, null, null, null, null]);
+  } finally { s.close(); }
+});
+test("net", "heights: a later block asks its route before it asks USGS under a new address", async () => {
+  // The first block's route fails, so that block goes on to a new address.
+  let route = false;
+  const s = await fakeServer((path) => {
+    if (path.startsWith("/usgs")) return [200, path.includes("again=") ? tiff(spot.lat, spot.lon, reach, () => 7) : refused];
+    return path.includes("/terrain") && !route ? [502, ""] : normal(path);
+  });
+  try {
+    const { net } = quick(s.api, { heightsUrl: `${s.api}/usgs` });
+    assert.equal((await net.cell(spot)).about.ground, "usgs");
+    route = true;
+    s.seen.length = 0;
+    await net.cell({ ...spot, lat: spot.lat + 0.009 });
+    assert.deepEqual(asksOf(s).map((a) => a.again), [null, null, null]);
   } finally { s.close(); }
 });
 test("net", "heights: the block after a kept error is asked under its plain address", async () => {
