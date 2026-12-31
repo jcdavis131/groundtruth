@@ -224,3 +224,51 @@ fn there_are_never_too_many_posts() {
     assert_eq!(count(star(4_100)), 0, "more corners than a place may have: it stays a block");
     assert!(start.elapsed().as_secs_f32() < 5.0, "{:?}", start.elapsed());
 }
+
+/// Roofs of 10 m by 10 m, eight posts each, `many` of them in rows, and what is told about the posts.
+fn field(many: u64, more: Vec<Value>) -> (Cell, usize, Vec<String>) {
+    let at = |k: u64| [(k % 30) as f64 * 14.0 - 210.0, (k / 30) as f64 * 14.0 - 210.0];
+    let mut list: Vec<Value> = (0..many).map(|k| (k, at(k))).map(|(k, [x, y])| roof(100 + k, square([x, x + 10.0], [y, y + 10.0]), Some(6.0))).collect();
+    list.extend(more);
+    let cell = read(&list, json!({}), None);
+    let (posts, told) = (cell.posts.iter().map(|p| p.1.len()).sum(), cell.notes.iter().filter(|n| n.contains("post")).cloned().collect());
+    (cell, posts, told)
+}
+
+/// A whole block has a limit too. A roof has all of its posts or none, one without is open below all the same, and the block says so.
+#[test]
+fn after_four_thousand_places_no_further_roof_has_posts() {
+    let (_, posts, told) = field(500, vec![]);
+    assert_eq!((posts, told), (4_000, vec![]), "as many as there may be");
+    let (cell, posts, told) = field(700, vec![]);
+    assert_eq!((posts, cell.posts.len()), (4_000, 700));
+    assert!(cell.buildings.iter().all(|b| b.stop == Stop::Head && b.from == 5.6), "all of them stay open");
+    assert_eq!(told, ["200 roofs have no posts: there are too many in this cell."]);
+    assert_eq!(field(501, vec![]).2, ["1 roof has no posts: there are too many in this cell."]);
+}
+
+/// Looking for a place is the work, so it counts as well where a house carries the roof already.
+#[test]
+fn places_without_a_post_count_too() {
+    let low = || roof(1, square([300.0, 310.0], [0.0, 10.0]), Some(4.0));
+    let all = house(2, square([-220.0, 220.0], [-220.0, 220.0]));
+    assert_eq!(field(100, vec![low(), all.clone()]).1, 8, "only the one beside the house has posts");
+    assert_eq!(field(700, vec![low(), all]).1, 0, "and none when it comes after too many others");
+}
+
+/// Two blocks draw one street, and each sees the roofs of both.
+#[test]
+fn an_open_roof_of_the_next_block_is_as_open_as_ones_own() {
+    let east = frame().to_local(key().bounds()[2], key().centre()[0])[0];
+    let road = json!({"id": "osm:way:900", "coordinates": [frame().to_geo([east - 150.0, 0.0]), frame().to_geo([east + 40.0, 0.0])], "nodeIds": [1, 2], "highway": "residential", "oneway": "no", "bridge": false, "level": 0, "widthM": null});
+    let p = frame().to_geo([east - 5.0, 12.0]);
+    // Its middle lies beyond the border, a strip of 20 m on this side.
+    let ring = square([east - 20.0, east + 40.0], [-3.0, 20.0]);
+    let of = |buildings: &[Value]| read(buildings, json!({"roads": [road], "trees": [[p[0], p[1], 9.0, 5.0, 1]]}), None);
+    let (free, below, solid) = (of(&[]), of(&[roof(1, ring.clone(), None)]), of(&[house(1, ring)]));
+    let width = |c: &Cell| c.roads.iter().map(|r| r.half_width).fold(f32::MAX, f32::min);
+    assert!(below.buildings.is_empty() && below.posts.is_empty(), "the next block's to draw");
+    assert!(width(&solid) < width(&free), "a house there does narrow it");
+    assert_eq!(width(&below), width(&free));
+    assert_eq!([&free, &below, &solid].map(|c| c.props.len()), [1, 0, 0], "no tree grows through it");
+}

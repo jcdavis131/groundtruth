@@ -416,8 +416,16 @@ impl Reading {
                     let mut order: Vec<(f32, u64, usize)> = open.iter().enumerate().map(|(i, &k)| (roof(k).base + roof(k).from, roof(k).id, i)).collect();
                     order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
                     let (mut stood, mut posts) = (HashMap::new(), vec![Vec::new(); open.len()]);
+                    let (mut looked, mut bare) = (0, 0);
                     for (_, _, i) in order {
-                        posts[i] = props::posts(&site, &roof(open[i]).rings[0], &mut stood);
+                        if looked < props::MOST_PLACES {
+                            posts[i] = props::posts(&site, &roof(open[i]).rings[0], &mut stood, &mut looked);
+                        } else {
+                            bare += 1;
+                        }
+                    }
+                    if bare > 0 {
+                        notes.push(format!("{bare} roof{} no posts: there are too many in this cell.", if bare == 1 { " has" } else { "s have" }));
                     }
                     cell.posts = open.into_iter().zip(posts).collect();
                 }
