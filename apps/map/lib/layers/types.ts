@@ -95,7 +95,11 @@ export type LayerId =
   | "wikipedia"
   | "wikiday"
   | "windflow"
-  | "oceanflow";
+  | "oceanflow"
+  // Fixture-only mesh layers (lib/layers/mesh.ts): offered default-off
+  // and badged SIMULATED; synthetic nodes are never counted as live.
+  | "meshtastic"
+  | "meshcore";
 
 export const LAYER_IDS: LayerId[] = [
   "aircraft",
@@ -185,6 +189,8 @@ export const LAYER_IDS: LayerId[] = [
   "wikiday",
   "windflow",
   "oceanflow",
+  "meshtastic",
+  "meshcore",
 ];
 
 /** Properties every feature carries, whatever the layer. */
@@ -208,7 +214,7 @@ export interface BaseProps {
   observedAt?: number;
   /** Human readable upstream name shown in the HUD. */
   source: string;
-  /** true ONLY for the traffic simulation layer. Simulated features are never counted as live. */
+  /** true ONLY for simulated layers (traffic, mesh fixtures). Simulated features are never counted as live. */
   simulated?: boolean;
   /** Key/value pairs rendered verbatim in the info panel. */
   details?: Record<string, string | number | boolean | null | undefined>;
@@ -317,7 +323,7 @@ export interface LayerDefinition {
   viewDependent?: boolean;
   /** Custom view key for view-dependent layers; defaults to viewKey(). */
   viewKey?: (view: ViewState) => string;
-  /** Marks the whole layer as a simulation (traffic). Shown loudly in the UI. */
+  /** Marks the whole layer as a simulation (traffic, mesh fixtures). Shown loudly in the UI. */
   simulated?: boolean;
   /** Re-fetch when the mission clock moves to another day (satellite scenes). */
   timeDependent?: boolean;

@@ -82,8 +82,18 @@ describe("groupLayers", () => {
     }
   });
 
-  it("offers no simulated layer on the globe (Traffic (sim) is off the list)", () => {
-    expect(LAYERS.filter((l) => l.simulated).map((l) => l.id)).toEqual([]);
+  it("offers only the labelled mesh fixtures as simulated layers (Traffic (sim) stays off)", () => {
+    // Cameron's opt-in exception (2026-12-31): Meshtastic/MeshCore fixture
+    // layers may be switched on, default off, SIMULATED-badged, synthetic
+    // nodes only. No other simulated layer is offered.
+    expect(LAYERS.filter((l) => l.simulated).map((l) => l.id)).toEqual([
+      "meshtastic",
+      "meshcore",
+    ]);
+    for (const layer of LAYERS.filter((l) => l.simulated)) {
+      expect(layer.defaultEnabled).toBe(false);
+      expect(layer.label).toContain("SIMULATED");
+    }
     expect(LAYERS.map((l) => l.id)).not.toContain("traffic");
   });
 });
