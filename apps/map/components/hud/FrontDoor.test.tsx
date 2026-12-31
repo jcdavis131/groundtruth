@@ -93,6 +93,25 @@ describe("the promise", () => {
     expect(PROOF_LINE).toMatch(/missing means missing/i);
     expect(PROOF_LINE).not.toMatch(/\blive\b/i);
   });
+
+  it("the hero reads as a record before it reads as loading", () => {
+    // Server HTML order is the reading order: name, promise, dated proof,
+    // and only then the boot status. The type roles ride on classes
+    // (globals.css: Hanken name, Newsreader promise, Plex Mono proof and
+    // status), so no copy is set under 11 px by a utility class.
+    const html = renderToStaticMarkup(<TitleCard />);
+    const at = (s: string) => html.indexOf(s);
+    expect(at("Embedding Atlas")).toBeGreaterThanOrEqual(0);
+    expect(at(PROMISE)).toBeGreaterThan(at("Embedding Atlas"));
+    expect(at(PROOF_LINE)).toBeGreaterThan(at(PROMISE));
+    expect(at("Acquiring globe")).toBeGreaterThan(at(PROOF_LINE));
+    expect(html).toContain("title-card-sheet");
+    expect(html).toContain("title-card-promise");
+    expect(html).toContain("title-card-proof");
+    expect(html).toContain("title-card-status");
+    expect(html).not.toMatch(/text-\[(?:[0-9]|10)(?:\.\d+)?px\]/);
+    expect(html).not.toContain("blink");
+  });
 });
 
 describe("example chips", () => {

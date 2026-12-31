@@ -816,26 +816,45 @@ html:not(.dark) * {
   background: var(--signal);
 }
 
-/* ---------- Title card ----------
-   The first frame: the name, the rule, one line of fact, the boot status. It sits
-   over the globe while Cesium loads and fades once the globe is online; any key
-   or tap skips it and it never takes pointer events. */
+/* ---------- Title card: the hero record ----------
+   The first frame is a record sheet, not a loading screen: it reads
+   top-down in the Drafting Board type roles -- the name in Hanken
+   (--font-display), the promise in Newsreader (--font-body) at reading
+   size, the dated example and the boot status in Plex Mono
+   (--font-geist-mono), the status last and smallest. The sheet carries
+   the contrast in both themes, so the backdrop stays light and the globe
+   shows around it while it loads. Any key or tap skips it and it never
+   takes pointer events. */
 .title-card {
   position: absolute;
   inset: 0;
   z-index: 45;
   pointer-events: none;
-  /* Follows the theme: the dark cockpit keeps its deep radial, the paper
-     shell gets a clean white one. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--bar-h) + 16px) 16px 24px;
   background: radial-gradient(
-    ellipse 60% 60% at 50% 50%,
-    color-mix(in oklab, var(--background) 55%, transparent),
-    var(--background) 80%
+    ellipse 75% 70% at 50% 50%,
+    color-mix(in oklab, var(--background) 42%, transparent),
+    color-mix(in oklab, var(--background) 80%, transparent) 100%
   );
-  transition: opacity 1200ms var(--ease-slow);
+  /* Keep in step with FADE_MS in components/hud/TitleCard.tsx. */
+  transition: opacity 700ms var(--ease-slow);
 }
 .title-card[data-state="out"] {
   opacity: 0;
+}
+.title-card-sheet {
+  width: min(680px, 100%);
+  padding: clamp(24px, 4.5vw, 44px);
+  text-align: left;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 2px 0 var(--signal),
+    0 24px 64px -32px rgba(0, 0, 0, 0.55);
 }
 .title-card-name {
   white-space: nowrap;
@@ -844,16 +863,19 @@ html:not(.dark) * {
   font-size: var(--text-card);
   line-height: 1;
   letter-spacing: -0.02em;
-  /* Tracking adds space after the last letter; pull it back so the word is centred. */
-  margin-right: calc(-1 * var(--track-title));
   color: var(--bright);
 }
-@media (max-width: 520px) {
-  .title-card-name {
-    --track-title: 0;
-  }
+/* On the sheet the name steps down so the promise can carry the hierarchy. */
+.title-card-sheet .title-card-name {
+  font-size: clamp(30px, 5.2vw, 54px);
 }
-/* The rule runs along the horizontal axis and parts around the reticle. */
+/* The firm rule under the name: a signal segment, then the hairline. */
+.title-card-rule-line {
+  height: 1px;
+  margin-top: 18px;
+  transform-origin: left;
+  background: linear-gradient(90deg, var(--signal) 0 72px, var(--hairline) 72px);
+}
 .title-card-rule {
   height: 1px;
   width: min(220px, 30vw);
@@ -867,19 +889,79 @@ html:not(.dark) * {
   margin: 28px auto;
   background: linear-gradient(90deg, transparent, var(--signal) 30%, var(--signal) 70%, transparent);
 }
+/* The promise is the hero line: Newsreader, full ink, reading size. */
+.title-card-promise {
+  margin-top: 20px;
+  max-width: 36ch;
+  font-family: var(--font-body), Georgia, serif;
+  font-size: clamp(20px, 2.7vw, 27px);
+  font-weight: 500;
+  line-height: 1.32;
+  color: var(--foreground);
+}
+/* The dated example is data: Plex Mono under a hairline, like a record's
+   provenance line. */
+.title-card-proof {
+  margin-top: 22px;
+  padding-top: 14px;
+  max-width: 62ch;
+  border-top: 1px solid var(--hairline);
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+/* Boot status is a footnote, not the headline: smallest, last, no blink. */
+.title-card-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.title-card-error {
+  margin-top: 14px;
+  max-width: 52ch;
+  font-family: var(--font-body), Georgia, serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+/* Choreographed reveal: name, rule, promise, proof, status, in reading
+   order and done inside 700 ms. Every step starts readable (opacity
+   0.55, never blank), so the record is legible at first paint and the
+   motion is polish, not a gate. Reduced motion turns it all off below. */
 .tc-1,
 .tc-3,
-.tc-4 {
-  animation: title-rise 1400ms var(--ease-slow) both;
+.tc-4,
+.tc-5 {
+  animation: record-rise 520ms var(--ease-slow) both;
 }
 .tc-2 {
-  animation: title-draw 1600ms var(--ease-slow) 250ms both;
+  animation: title-draw 520ms var(--ease-slow) 70ms both;
 }
 .tc-3 {
-  animation-delay: 500ms;
+  animation-delay: 90ms;
 }
 .tc-4 {
-  animation-delay: 750ms;
+  animation-delay: 160ms;
+}
+.tc-5 {
+  animation-delay: 230ms;
+}
+@keyframes record-rise {
+  from {
+    opacity: 0.55;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes title-rise {
   from {
@@ -893,7 +975,7 @@ html:not(.dark) * {
 }
 @keyframes title-draw {
   from {
-    opacity: 0;
+    opacity: 0.55;
     transform: scaleX(0);
   }
   to {
@@ -925,6 +1007,7 @@ html:not(.dark) * {
   .tc-2,
   .tc-3,
   .tc-4,
+  .tc-5,
   .hud-enter {
     animation: none;
   }
