@@ -34,6 +34,85 @@ export function addBaseImagery(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
   return layer;
 }
 
+/**
+ * How much of the night-lights layer to show at a height above the ground
+ * (metres). Close in, GIBS's coarsest level (5) is stretched over a whole block
+ * and the layer draws one flat grey over the city, so it fades out below
+ * NIGHT_FADE_FROM_M and is fully shown from NIGHT_FADE_TO_M up. Linear between.
+ */
+export const NIGHT_FADE_FROM_M = 6_000;
+export const NIGHT_FADE_TO_M = 12_000;
+export function nightLightsAlpha(heightAboveGroundM: number): number {
+  if (!Number.isFinite(heightAboveGroundM)) return 1;
+  if (heightAboveGroundM <= NIGHT_FADE_FROM_M) return 0;
+  if (heightAboveGroundM >= NIGHT_FADE_TO_M) return 1;
+  return (heightAboveGroundM - NIGHT_FADE_FROM_M) / (NIGHT_FADE_TO_M - NIGHT_FADE_FROM_M);
+}
+
+/** The minimal viewer surface the fade reads: the camera and the globe's terrain height. */
+export type NightFadeViewer = {
+  camera: { positionCartographic: { longitude: number; latitude: number; height: number } };
+  scene: {
+    globe: { getHeight(c: { longitude: number; latitude: number; height: number }): number | undefined };
+    preRender: { addEventListener(fn: () => void): () => void };
+  };
+};
+
+/**
+ * Camera height above the ground under it. positionCartographic.height is above
+ * the ellipsoid, so over high ground the grey would last too long. The ground is
+ * the terrain height the globe reports at the point under the camera (the nadir,
+ * not the view centre). With keyless terrain (terrarium clamps its sea floor to 0 m)
+ * the reported height is never below 0; the clamp below also holds the ground at
+ * sea level for any other terrain, which may report bathymetry, so the sea does
+ * not bring the layer in early. Where the globe reports no usable height (a tile
+ * not loaded, no terrain, or NaN), the ground is the ellipsoid, 0 m. For NaN this
+ * changes the output: NaN used to give the full layer at every height.
+ */
+export function heightAboveGround(viewer: NightFadeViewer): number {
+  const c = viewer.camera.positionCartographic;
+  // A fresh object: the globe is not handed the camera's own cached position.
+  const reported = viewer.scene.globe.getHeight({ longitude: c.longitude, latitude: c.latitude, height: c.height });
+  const ground = reported !== undefined && Number.isFinite(reported) ? Math.max(0, reported) : 0;
+  return c.height - ground;
+}
+
+/** Sets the layer's alpha for the camera now. Writes only when the value changes. */
+export function applyNightFade(layer: { alpha: number }, viewer: NightFadeViewer): void {
+  const a = nightLightsAlpha(heightAboveGround(viewer));
+  if (layer.alpha !== a) layer.alpha = a;
+}
+
+/**
+ * The settings toggle for the night-lights layer. `current` is the layer now on
+ * the globe (or null). Turning it on adds the layer and fades it at once; turning
+ * it off removes and destroys it. Returns the layer now on the globe.
+ */
+export function setNightLights(viewer: CesiumNS.Viewer, current: CesiumNS.ImageryLayer | null, on: boolean): CesiumNS.ImageryLayer | null {
+  if (on && !current) {
+    const layer = addNightLights(viewer);
+    applyNightFade(layer, viewer);
+    return layer;
+  }
+  if (!on && current) {
+    viewer.imageryLayers.remove(current, true);
+    return null;
+  }
+  return current;
+}
+
+/**
+ * Runs the fade every frame while the layer exists: the layer is read through
+ * getLayer each frame, so a layer swapped by the settings toggle is the one faded.
+ * Returns the function that removes the listener.
+ */
+export function attachNightFade(viewer: NightFadeViewer, getLayer: () => { alpha: number } | null): () => void {
+  return viewer.scene.preRender.addEventListener(() => {
+    const layer = getLayer();
+    if (layer) applyNightFade(layer, viewer);
+  });
+}
+
 export function addNightLights(viewer: CesiumNS.Viewer): CesiumNS.ImageryLayer {
   const C = getCesium();
   // GIBS's EPSG:4326 "500m" matrix set is 2x1, 3x2, 5x3, 10x5, 20x10, ...:

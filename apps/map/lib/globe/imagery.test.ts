@@ -10,7 +10,19 @@ vi.mock("./cesium", async () => {
   return { getCesium: () => C, loadCesium: async () => C };
 });
 
-import { addBaseImagery, addNightLights, GIBS_BLACK_MARBLE_URL } from "./imagery";
+import {
+  addBaseImagery,
+  addNightLights,
+  applyNightFade,
+  attachNightFade,
+  setNightLights,
+  GIBS_BLACK_MARBLE_URL,
+  heightAboveGround,
+  nightLightsAlpha,
+  NIGHT_FADE_FROM_M,
+  NIGHT_FADE_TO_M,
+  type NightFadeViewer,
+} from "./imagery";
 
 // TileMatrixSet "500m", read 2026-12-23 from GIBS's own
 // https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml:
@@ -134,5 +146,171 @@ describe("night lights on GIBS's 500m matrix set", () => {
     // Every tile GIBS has at the levels used, so there is no hole either.
     const counts = GIBS_500M.map((_, z) => tiles.filter((t) => t.z === z).length);
     expect(counts).toEqual(GIBS_500M.map(([w, h], z) => (z < 2 ? 0 : w * h)));
+  });
+});
+
+describe("night lights fade out close in", () => {
+  // Recorded on the live site (2026-12-30): at 08:00Z over Austin the layer drew one flat grey
+  // (stddev 3 to 6 over the view) at 2.5 km and 5 km, and showed light detail (stddev 18) at 15 km.
+  it("is off at and below 6 km, on from 12 km, and linear between", () => {
+    expect(NIGHT_FADE_FROM_M).toBe(6_000);
+    expect(NIGHT_FADE_TO_M).toBe(12_000);
+    expect(nightLightsAlpha(2_500)).toBe(0);
+    expect(nightLightsAlpha(6_000)).toBe(0);
+    expect(nightLightsAlpha(5_000)).toBe(0);
+    expect(nightLightsAlpha(9_000)).toBeCloseTo(0.5, 10);
+    expect(nightLightsAlpha(12_000)).toBe(1);
+    expect(nightLightsAlpha(15_000)).toBe(1);
+    expect(nightLightsAlpha(45_000_000)).toBe(1);
+  });
+
+  it("never leaves 0 to 1 and never falls as the camera rises", () => {
+    let last = -1;
+    for (let h = 0; h <= 60_000; h += 250) {
+      const a = nightLightsAlpha(h);
+      expect(a).toBeGreaterThanOrEqual(0);
+      expect(a).toBeLessThanOrEqual(1);
+      expect(a).toBeGreaterThanOrEqual(last);
+      last = a;
+    }
+  });
+
+  it("a height that is not a number shows the layer, as it did before the fade", () => {
+    expect(nightLightsAlpha(Number.NaN)).toBe(1);
+    expect(nightLightsAlpha(Number.POSITIVE_INFINITY)).toBe(1);
+  });
+});
+
+// A viewer the fade can read: a camera at a height over a ground the test sets, and a real
+// Cesium Event standing in for scene.preRender, so the listener is the real registration.
+function fakeViewer(cameraHeight: number, ground: number | undefined) {
+  const C = Cesium;
+  const pre = new C.Event();
+  const v = {
+    camera: { positionCartographic: { longitude: 0, latitude: 0, height: cameraHeight } },
+    scene: {
+      globe: { getHeight: () => ground },
+      preRender: { addEventListener: (fn: () => void) => { const off = pre.addEventListener(() => fn()); return off; } },
+    },
+  };
+  return { v: v as unknown as NightFadeViewer & typeof v, frame: () => pre.raiseEvent(undefined as never, 0 as never) };
+}
+
+describe("the height the fade reads is above the ground", () => {
+  // The review's concern: positionCartographic.height is above the ellipsoid. On a 3 km
+  // plateau a camera at 9 km is 6 km above it, so the fade must read 6 km, not 9 km.
+  it("subtracts the terrain height the globe reports under the camera", () => {
+    expect(heightAboveGround(fakeViewer(9_000, 3_000).v)).toBe(6_000);
+    expect(nightLightsAlpha(heightAboveGround(fakeViewer(9_000, 3_000).v))).toBe(0);
+  });
+
+  it("is the ellipsoid height where the globe reports no terrain yet (undefined, or NaN)", () => {
+    expect(heightAboveGround(fakeViewer(9_000, undefined).v)).toBe(9_000);
+    expect(heightAboveGround(fakeViewer(9_000, Number.NaN).v)).toBe(9_000);
+    expect(heightAboveGround(fakeViewer(9_000, 0).v)).toBe(9_000);
+  });
+
+  it("holds the ground at sea level: bathymetry below 0 m does not raise the height", () => {
+    // Over the sea the terrain reads -4000 m; drawn, it sits at 0 m. A camera at 5 km is 5 km up.
+    expect(heightAboveGround(fakeViewer(5_000, -4_000).v)).toBe(5_000);
+    expect(nightLightsAlpha(heightAboveGround(fakeViewer(5_000, -4_000).v))).toBe(0);
+  });
+
+  it("hands the globe a fresh position, not the camera's own object", () => {
+    const { v } = fakeViewer(9_000, 3_000);
+    const seen: unknown[] = [];
+    (v.scene.globe as { getHeight: (c: unknown) => number }).getHeight = (c) => { seen.push(c); return 3_000; };
+    heightAboveGround(v);
+    expect(seen[0]).not.toBe(v.camera.positionCartographic);
+    expect(seen[0]).toEqual({ longitude: 0, latitude: 0, height: 9_000 });
+  });
+});
+
+describe("the fade wired to a real Cesium layer", () => {
+  function nightLayerIn() {
+    const imageryLayers = new Cesium.ImageryLayerCollection();
+    const viewer = { imageryLayers } as unknown as Cesium.Viewer;
+    addBaseImagery(viewer);
+    return addNightLights(viewer);
+  }
+
+  it("applyNightFade sets the real layer's alpha from the height above the ground", () => {
+    const layer = nightLayerIn();
+    const { v } = fakeViewer(2_500, 0);
+    applyNightFade(layer, v);
+    expect(layer.alpha).toBe(0);
+    const high = fakeViewer(15_000, 0).v;
+    applyNightFade(layer, high);
+    expect(layer.alpha).toBe(1);
+    // the plateau case: 9 km above the ellipsoid is 6 km above ground, so the layer is off
+    applyNightFade(layer, fakeViewer(9_000, 3_000).v);
+    expect(layer.alpha).toBe(0);
+  });
+
+  it("attachNightFade follows the camera every frame, and the layer getLayer returns", () => {
+    const layer = nightLayerIn();
+    const { v, frame } = fakeViewer(2_500, 0);
+    const off = attachNightFade(v, () => layer);
+    frame();
+    expect(layer.alpha).toBe(0);
+    // the camera rises between frames: the next frame follows, with no camera event
+    (v.camera.positionCartographic as { height: number }).height = 15_000;
+    frame();
+    expect(layer.alpha).toBe(1);
+    off();
+    (v.camera.positionCartographic as { height: number }).height = 2_500;
+    frame();
+    expect(layer.alpha).toBe(1); // the listener is gone: nothing writes it any more
+  });
+
+  it("the settings toggle: setNightLights adds, fades, removes and re-adds the layer on a real collection", () => {
+    const imageryLayers = new Cesium.ImageryLayerCollection();
+    const viewer = { imageryLayers } as unknown as Cesium.Viewer;
+    addBaseImagery(viewer);
+    const base = imageryLayers.length;
+    const { v, frame } = fakeViewer(2_500, 0);
+    const fakeOnCollection = { ...v, imageryLayers } as unknown as Cesium.Viewer;
+    expect(setNightLights(fakeOnCollection, null, false)).toBeNull();
+    expect(imageryLayers.length).toBe(base); // off and nothing on: no layer added
+
+    const on = setNightLights(fakeOnCollection, null, true);
+    expect(on).not.toBeNull();
+    expect(imageryLayers.length).toBe(base + 1);
+    expect(on!.alpha).toBe(0); // added and faded at once, at 2.5 km
+    expect(setNightLights(fakeOnCollection, on, true)).toBe(on); // already on: the same layer, not a second one
+    expect(imageryLayers.length).toBe(base + 1);
+
+    const off = setNightLights(fakeOnCollection, on, false);
+    expect(off).toBeNull();
+    expect(imageryLayers.length).toBe(base); // removed
+    expect(on!.isDestroyed()).toBe(true); // and destroyed, not just taken out of the collection
+
+    // the frame loop follows the layer that is on now
+    let current: { alpha: number } | null = null;
+    const stop = attachNightFade(v, () => current);
+    expect(() => frame()).not.toThrow(); // off: nothing to fade
+    const again = setNightLights(fakeOnCollection, null, true);
+    current = again;
+    (v.camera.positionCartographic as { height: number }).height = 15_000;
+    frame();
+    expect(again!.alpha).toBe(1);
+    expect(on!.alpha).toBe(0); // the removed layer is not written any more
+    stop();
+  });
+
+  it("writes the alpha only when it changes", () => {
+    const layer = nightLayerIn();
+    const writes: number[] = [];
+    let a = layer.alpha;
+    Object.defineProperty(layer, "alpha", {
+      get: () => a,
+      set: (x: number) => { writes.push(x); a = x; },
+      configurable: true,
+    });
+    const { v, frame } = fakeViewer(2_500, 0);
+    const off = attachNightFade(v, () => layer);
+    frame(); frame(); frame();
+    expect(writes).toEqual([0]);
+    off();
   });
 });
