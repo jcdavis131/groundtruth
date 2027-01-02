@@ -224,13 +224,17 @@ function readTerrain(bytes) {
     notCovered: s.includes("is available for bounded windows in the contiguous United States") };
 }
 
-/** The USGS picture of `radius` metres around a place, with a margin, as 32-bit heights in metres above NAVD88. */
-export function heightsAddress(base, { lat, lon, radius }) {
+/**
+ * The USGS picture of `radius` metres around a place, with a margin, as 32-bit heights in metres above NAVD88. USGS takes no notice of `again`; to whoever
+ * keeps replies on the way it is another address.
+ */
+export function heightsAddress(base, { lat, lon, radius }, again) {
   const dy = (radius * 1.03) / 111_000;
   const dx = dy / Math.cos((lat * Math.PI) / 180);
   const q = new URLSearchParams({
     f: "image", format: "tiff", pixelType: "F32", bboxSR: "4326", imageSR: "4326", bbox: [lon - dx, lat - dy, lon + dx, lat + dy].map((v) => v.toFixed(6)).join(","),
     size: `${GRID},${GRID}`, renderingRule: '{"rasterFunction":"None"}', compression: "None", adjustAspectRatio: "false", interpolation: "RSP_BilinearInterpolation",
+    ...(again && { again }),
   });
   return `${base}?${q}`;
 }
@@ -368,10 +372,14 @@ export function createNet({
     return new NetError(kind, typeof said === "string" && said ? said : `The source answered with error ${status}.`, { status, retryAfterMs: retryAfterMs(reply.headers.get("retry-after"), now()) });
   }
 
-  /** Asks until `read` accepts the reply. Waits grow, and are never shorter than the server's own Retry-After. `faults`: how many failures other than "busy" it takes. */
-  async function ask(url, { step, key, signal, through, read, tries = attempts, source = step, within, faults = tries, cache }) {
+  /**
+   * Asks until `read` accepts the reply. Waits grow, and are never shorter than the server's own Retry-After. `faults`: how many failures other than "busy" it takes.
+   * `url` may be a function, asked at each try. `failed` hears of each failure.
+   */
+  async function ask(url, { step, key, signal, through, read, tries = attempts, source = step, within, faults = tries, cache, failed }) {
     let faulty = 0;
     for (let attempt = 1; ; attempt++) {
+      const address = typeof url === "function" ? url() : url;
       let leave;
       // Looked at again once inside: a refusal may have come while this one stood in line.
       for (;;) {
@@ -385,14 +393,15 @@ export function createNet({
       }
       let failure;
       try {
-        const answer = await once(url, signal, within, cache);
+        const answer = await once(address, signal, within, cache);
         if (!answer.reply.ok) throw refusal(answer);
         return { bytes: answer.body, ...read(answer.body) };
       } catch (error) {
         if (!(error instanceof NetError)) throw error;
         failure = error;
-        if (failure.kind === "offline" && url.startsWith(`${api}/api/`)) lineAway = now();
+        if (failure.kind === "offline" && address.startsWith(`${api}/api/`)) lineAway = now();
       } finally { leave(); }
+      failed?.(failure);
       // The street source rests for up to a minute after a refusal but does not say so: every cell waits, not only this one.
       if (step === "streets" && failure.status === 503) failure.retryAfterMs ||= 8000 * attempt;
       if (failure.retryAfterMs) quietUntil[source] = Math.max(quietUntil[source], now() + failure.retryAfterMs);
@@ -486,21 +495,38 @@ export function createNet({
         both.signal.addEventListener("abort", end, { once: true });
         const bell = setTimeout(() => turn.abort(new NetError("timeout", "USGS took too long to answer.")), visitGround.source ? within * 0.4 : within * 0.75);
         try { return await usgs(turn.signal); } catch (error) {
-          if (error instanceof NetError && error.kind === "timeout" && !both.signal.aborted) usgsHangs = now() + 60_000;
+          // Not for a new address, which is slow by nature.
+          if (error instanceof NetError && error.kind === "timeout" && !both.signal.aborted && !renew) usgsHangs = now() + 60_000;
           throw error;
         } finally {
           clearTimeout(bell);
           both.signal.removeEventListener("abort", end);
         }
       };
-      const usgs = (signal) => ask(heightsAddress(heightsUrl, place), { step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: covered ? 15_000 : heightsMs * 0.6 });
+      // USGS sends its errors like pictures, with status 200 and good for twelve hours, and both the browser and its CDN keep them by their address. So after
+      // an answer that was no use, and only then, the address is a new one each time. Where the site's route is a second way, only after its last asking: a
+      // new address is slow to answer, and the route never meets a kept error.
+      let again = 0, renew = !covered;
+      const failed = ({ kind }) => { if (again || kind === "bad-reply") again = Math.max(now(), again + 1); };
+      const usgs = (signal) => ask(() => heightsAddress(heightsUrl, place, renew ? again : 0), { failed, step: "heights", source: "usgs", key, signal, through: heightGate, read: (bytes) => terrainFromTiff(bytes, place, now()), tries: Math.min(3, attempts), within: covered ? 15_000 : heightsMs * 0.6 });
       const either = async () => {
         // USGS drops connections in bursts, so it gets a second turn after the site's route.
         for (const way of covered ? [direct, () => site(1), direct] : [direct]) {
           if (now() < usgsHangs) break;
           try { return await way(); } catch (error) { if (!(error instanceof NetError) || both.signal.aborted) throw error; }
         }
-        if (covered) return site(now() < usgsHangs ? 3 : 1);
+        if (covered) {
+          try { return await site(now() < usgsHangs ? 3 : 1); } catch (error) {
+            // Everything that can answer under the plain address has been asked. After an answer that was no use there is still one turn under new ones. It
+            // may only turn the failure into heights: if it gets none, the block ends on the route's error, as it would have without it.
+            if (!(error instanceof NetError) || both.signal.aborted || !again || now() < usgsHangs) throw error;
+            renew = true;
+            try { return await direct(); } catch (last) {
+              if (!(last instanceof NetError) || signal.aborted) throw last;
+              throw error;
+            }
+          }
+        }
         if (now() < usgsHangs) throw new NetError("timeout", "USGS took too long to answer.");
         return direct();
       };

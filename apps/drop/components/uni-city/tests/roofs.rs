@@ -256,6 +256,30 @@ fn places_without_a_post_count_too() {
     assert_eq!(field(700, vec![low(), all]).1, 0, "and none when it comes after too many others");
 }
 
+/// The one that reaches the limit is finished.
+#[test]
+fn no_roof_has_only_some_of_its_posts() {
+    let more = [roof(700, square([0.0, 30.0], [100.0, 110.0]), Some(6.0)), roof(701, square([50.0, 80.0], [100.0, 110.0]), Some(6.0))];
+    let (cell, posts, _) = field(499, more.to_vec());
+    let of = |id: u64| cell.posts.iter().find(|p| cell.buildings[p.0 as usize].id == id).map(|p| p.1.len());
+    assert_eq!((of(700), of(701), posts), (Some(12), Some(0), 499 * 8 + 12));
+}
+
+/// Nor do roofs one over the other come free, though the posts of the highest carry them all.
+#[test]
+fn places_at_the_post_of_another_roof_count_too() {
+    let above = |many: u64| {
+        // A little aside, or it would be one roof mapped twice.
+        let at = |k: u64| [(k % 30) as f64 * 14.0 - 209.6, (k / 30) as f64 * 14.0 - 209.6];
+        let mut more: Vec<Value> = (0..many).map(|k| (k, at(k))).map(|(k, [x, y])| roof(2000 + k, square([x, x + 10.0], [y, y + 10.0]), Some(8.0))).collect();
+        more.push(roof(1, square([300.0, 310.0], [0.0, 10.0]), Some(4.0)));
+        more
+    };
+    let of = |many: u64| (field(many, above(many)).0.posts.len(), field(many, above(many)).1);
+    assert_eq!(of(200), (401, 200 * 8 + 8));
+    assert_eq!(of(300), (601, 300 * 8), "the lowest, which stands alone, comes too late");
+}
+
 /// Two blocks draw one street, and each sees the roofs of both.
 #[test]
 fn an_open_roof_of_the_next_block_is_as_open_as_ones_own() {
